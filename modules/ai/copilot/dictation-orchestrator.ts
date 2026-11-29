@@ -189,6 +189,7 @@ export class DictationOrchestrator {
           systemPrompt: DOCTOR_DICTATION_PROMPT_V1,
           userPrompt:
             "Extract complete clinical consultation details into structured JSON adhering to the VisitExtraction schema.",
+          timeoutMs: 45000,
         },
         VisitExtractionSchema
       );
@@ -203,6 +204,7 @@ export class DictationOrchestrator {
           task: "doctor_dictation_extract",
           systemPrompt: DOCTOR_DICTATION_PROMPT_V1,
           userPrompt: text.trim(),
+          timeoutMs: 35000,
         },
         VisitExtractionSchema
       );

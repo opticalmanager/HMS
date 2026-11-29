@@ -124,7 +124,7 @@ export function ContextRail({
   const patientChronic = (selectedPatient?.chronicConditions as string[]) || [];
 
   return (
-    <div className="flex flex-col h-full bg-white border-r border-slate-200 w-full sm:w-72 lg:w-80 shrink-0 select-none overflow-hidden text-xs">
+    <div className="flex flex-col h-full bg-white border-r border-slate-200 w-full sm:w-72 shrink-0 select-none overflow-hidden text-xs">
       {/* 1. Active Doctor Selector Strip */}
       <div className="p-3 border-b border-slate-200 bg-slate-50/80">
         <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">

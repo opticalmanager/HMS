@@ -31,6 +31,9 @@ import {
   Loader2,
   Bot,
   User,
+  Pill,
+  Receipt,
+  X,
 } from "lucide-react";
 import type { AllergyAlert } from "@/modules/ai/copilot/dictation-orchestrator";
 import type { GroundedPrescriptionItem } from "@/services/domain/prescription-service";
@@ -50,36 +53,26 @@ interface ChatMessage {
 
 const STARTER_PROMPTS = [
   {
-    icon: Sparkles,
-    label: "Load Sample Hinglish Visit",
-    action: "sample_visit",
-    color: "text-indigo-600 bg-indigo-50 border-indigo-200 hover:bg-indigo-100",
-  },
-  {
     icon: Users,
     label: "Who is next in today's OPD queue?",
-    action: "chat",
     query: "Who is next in today's OPD queue?",
     color: "text-blue-600 bg-blue-50 border-blue-200 hover:bg-blue-100",
   },
   {
     icon: Calendar,
     label: "Check open appointment slots for tomorrow",
-    action: "chat",
     query: "Check open appointment slots for tomorrow",
     color: "text-emerald-600 bg-emerald-50 border-emerald-200 hover:bg-emerald-100",
   },
   {
     icon: FileText,
     label: "Summarize active patient history & allergies",
-    action: "chat",
     query: "Summarize active patient history and allergies",
     color: "text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100",
   },
   {
     icon: Clock,
     label: "Block doctor schedule 2-4 PM today",
-    action: "chat",
     query: "Block doctor schedule 2-4 PM today for emergency surgery",
     color: "text-rose-600 bg-rose-50 border-rose-200 hover:bg-rose-100",
   },
@@ -94,6 +87,7 @@ export function CopilotWorkspace() {
   // Context State
   const [isLoadingContext, setIsLoadingContext] = React.useState(true);
   const [contextError, setContextError] = React.useState<string | null>(null);
+  const [isRailOpen, setIsRailOpen] = React.useState(true);
   const [doctors, setDoctors] = React.useState<any[]>([]);
   const [selectedDoctorId, setSelectedDoctorId] = React.useState<string>("");
   const [queue, setQueue] = React.useState<any[]>([]);
@@ -119,16 +113,31 @@ export function CopilotWorkspace() {
   const [invoiceNumber, setInvoiceNumber] = React.useState<string | undefined>(undefined);
   const [invoiceItems, setInvoiceItems] = React.useState<GroundedInvoiceItem[]>([]);
   const [invoiceNotes, setInvoiceNotes] = React.useState("");
+  const [draftViewTab, setDraftViewTab] = React.useState<"all" | "rx" | "bill">("all");
 
   // Allergy Alerts
   const [allergyAlerts, setAllergyAlerts] = React.useState<AllergyAlert[]>([]);
 
-  // Action Bar Status
+  // Action Bar & Recording Status
   const [isDictating, setIsDictating] = React.useState(false);
+  const [isRecordingState, setIsRecordingState] = React.useState(false);
   const [dictationStatus, setDictationStatus] = React.useState<string>("");
   const [isSaving, setIsSaving] = React.useState(false);
   const [isApproving, setIsApproving] = React.useState(false);
   const [showPrintModal, setShowPrintModal] = React.useState(false);
+
+  // In-App Toast Notification
+  const [toastNotification, setToastNotification] = React.useState<{
+    type: "error" | "success" | "warning";
+    message: string;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (toastNotification) {
+      const timer = setTimeout(() => setToastNotification(null), 6000);
+      return () => clearTimeout(timer);
+    }
+  }, [toastNotification]);
 
   // Chat & Streaming State
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
@@ -222,7 +231,10 @@ export function CopilotWorkspace() {
   // Handle audio dictation
   const handleDictateAudio = async (audioBlob: Blob) => {
     if (!selectedPatient || !selectedDoctorId) {
-      alert("Please select a patient and doctor from the left rail before dictating.");
+      setToastNotification({
+        type: "warning",
+        message: "Please select an active patient and doctor before dictating.",
+      });
       return;
     }
 
@@ -283,7 +295,10 @@ export function CopilotWorkspace() {
         },
       ]);
     } catch (err: any) {
-      alert(`Audio dictation failed: ${err.message}`);
+      setToastNotification({
+        type: "error",
+        message: `Audio dictation failed: ${err.message}`,
+      });
     } finally {
       setIsDictating(false);
       setDictationStatus("");
@@ -293,7 +308,10 @@ export function CopilotWorkspace() {
   // Handle text dictation
   const handleDictateText = async (text: string) => {
     if (!selectedPatient || !selectedDoctorId) {
-      alert("Please select a patient and doctor from the left rail before extracting.");
+      setToastNotification({
+        type: "warning",
+        message: "Please select an active patient and doctor before extracting notes.",
+      });
       return;
     }
 
@@ -331,7 +349,10 @@ export function CopilotWorkspace() {
 
       setAllergyAlerts(data.allergyAlerts || []);
     } catch (err: any) {
-      alert(`Dictation extraction failed: ${err.message}`);
+      setToastNotification({
+        type: "error",
+        message: `Dictation extraction failed: ${err.message}`,
+      });
     } finally {
       setIsDictating(false);
       setDictationStatus("");
@@ -507,7 +528,10 @@ export function CopilotWorkspace() {
 
       loadContext(selectedPatient?.id, selectedDoctorId);
     } catch (err: any) {
-      alert(`Confirmation failed: ${err.message}`);
+      setToastNotification({
+        type: "error",
+        message: `Confirmation failed: ${err.message}`,
+      });
     } finally {
       setConfirmingAction(null);
     }
@@ -554,9 +578,10 @@ export function CopilotWorkspace() {
   // Handle loading sample visit note
   const handleLoadSampleVisit = async () => {
     if (!selectedPatient) {
-      alert(
-        "Please select a patient from today's queue or clinic directory on the left before running sample consultation."
-      );
+      setToastNotification({
+        type: "warning",
+        message: "Please select a patient from today's queue or clinic directory on the left before running sample consultation.",
+      });
       return;
     }
     setComposerText("");
@@ -616,7 +641,10 @@ export function CopilotWorkspace() {
         throw new Error(data.error || "Failed to save drafts");
       }
     } catch (err: any) {
-      alert(`Save failed: ${err.message}`);
+      setToastNotification({
+        type: "error",
+        message: `Save failed: ${err.message}`,
+      });
     } finally {
       setIsSaving(false);
     }
@@ -649,7 +677,10 @@ export function CopilotWorkspace() {
       setShowPrintModal(true);
       loadContext(selectedPatient?.id, selectedDoctorId);
     } catch (err: any) {
-      alert(`Approval error: ${err.message}`);
+      setToastNotification({
+        type: "error",
+        message: `Approval error: ${err.message}`,
+      });
     } finally {
       setIsApproving(false);
     }
@@ -677,34 +708,59 @@ export function CopilotWorkspace() {
   const hasEncounterStarted = hasDrafts || messages.length > 0 || isDictating;
 
   return (
-    <div className="flex flex-col lg:flex-row h-full min-h-[calc(100vh-3.5rem)] overflow-hidden bg-slate-100">
-      {/* Left Rail: OPD Queue & Selected Patient Snapshot */}
-      <ContextRail
-        doctors={doctors}
-        selectedDoctorId={selectedDoctorId}
-        onSelectDoctor={(docId) => {
-          setSelectedDoctorId(docId);
-          loadContext(selectedPatient?.id, docId);
-        }}
-        queue={queue}
-        selectedPatient={selectedPatient}
-        onSelectPatient={handleSelectPatient}
-        isLoading={isLoadingContext}
-      />
+    <div className="flex flex-col lg:flex-row h-full min-h-[calc(100vh-3.5rem)] overflow-hidden bg-slate-100 w-full min-w-0">
+      {/* Left Rail: OPD Queue & Selected Patient Snapshot (Collapsible) */}
+      {isRailOpen && (
+        <ContextRail
+          doctors={doctors}
+          selectedDoctorId={selectedDoctorId}
+          onSelectDoctor={(docId) => {
+            setSelectedDoctorId(docId);
+            loadContext(selectedPatient?.id, docId);
+          }}
+          queue={queue}
+          selectedPatient={selectedPatient}
+          onSelectPatient={handleSelectPatient}
+          isLoading={isLoadingContext}
+        />
+      )}
 
       {/* Main Unified Canvas Area */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-white">
+      <div className="flex-1 flex flex-col min-w-0 max-w-full overflow-hidden bg-white">
         {/* Top Header Bar */}
-        <div className="px-4 py-2.5 border-b border-slate-200 bg-white flex items-center justify-between">
+        <div className="px-4 py-2 border-b border-slate-200 bg-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <div className="h-6 w-6 rounded-md bg-[#2563EB]/10 text-[#2563EB] flex items-center justify-center">
-              <Sparkles className="h-3.5 w-3.5" />
-            </div>
-            <div>
-              <h1 className="text-xs font-bold text-slate-800">Doctor AI Copilot</h1>
-              <p className="text-[10px] text-slate-400">
-                Context-aware clinical voice dictation & assistant
-              </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsRailOpen((v) => !v)}
+              className="h-7 text-[11px] gap-1.5 border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+              title={isRailOpen ? "Hide patient & queue rail" : "Show patient & queue rail"}
+            >
+              <Users className="h-3.5 w-3.5 text-[#2563EB]" />
+              <span className="hidden sm:inline">{isRailOpen ? "Hide Queue" : "Patients & Queue"}</span>
+              {queue.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-blue-100 text-blue-800 text-[10px] font-bold">
+                  {queue.length}
+                </span>
+              )}
+            </Button>
+
+            <div className="h-4 w-px bg-slate-200 hidden sm:block" />
+
+            <div className="flex items-center gap-2">
+              <div className="h-6 w-6 rounded-md bg-[#2563EB]/10 text-[#2563EB] flex items-center justify-center">
+                <Sparkles className="h-3.5 w-3.5" />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-xs font-bold text-slate-800">Doctor AI Copilot</h1>
+                {selectedPatient && (
+                  <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                    {selectedPatient.fullName} ({selectedPatient.uhid})
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -723,8 +779,8 @@ export function CopilotWorkspace() {
               </Button>
             )}
 
-            <div className="flex items-center gap-2 text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 px-2.5 py-1 rounded-md">
-              <span>Doctor Desk:</span>
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 px-2.5 py-1 rounded-md">
+              <span className="text-slate-400">Desk:</span>
               <strong className="text-slate-800 font-semibold">
                 {activeDoctorObj?.fullName
                   ? `Dr. ${activeDoctorObj.fullName.replace(/^(Dr\.?\s*)+/i, "")}`
@@ -733,6 +789,38 @@ export function CopilotWorkspace() {
             </div>
           </div>
         </div>
+
+        {/* In-App Notification Toast */}
+        {toastNotification && (
+          <div
+            className={cn(
+              "mx-4 mt-2 p-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 animate-in fade-in-50 duration-200 shadow-2xs",
+              toastNotification.type === "error"
+                ? "bg-rose-50 border-rose-200 text-rose-800"
+                : toastNotification.type === "warning"
+                ? "bg-amber-50 border-amber-200 text-amber-900"
+                : "bg-emerald-50 border-emerald-200 text-emerald-900"
+            )}
+          >
+            <div className="flex items-center gap-2">
+              {toastNotification.type === "error" ? (
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              ) : toastNotification.type === "warning" ? (
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              )}
+              <span className="font-medium">{toastNotification.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setToastNotification(null)}
+              className="text-slate-400 hover:text-slate-700 cursor-pointer p-0.5"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {contextError && (
           <div className="mx-4 mt-2 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between animate-in fade-in-50 duration-200">
@@ -750,16 +838,17 @@ export function CopilotWorkspace() {
         )}
 
         {/* Scrollable Encounter Stream */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-4 min-w-0 max-w-full">
           {/* =========================================================================
               1. HERO VIEW (Empty state before encounter starts)
              ========================================================================= */}
           {!hasEncounterStarted && (
             <div className="max-w-2xl mx-auto py-6 sm:py-10 space-y-6 text-center animate-in fade-in-50 duration-300">
               <div className="space-y-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full border border-blue-200 inline-block">
-                  Clinical Copilot Monolith
-                </span>
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200/80 text-[11px] font-semibold text-[#2563EB]">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Clinical AI Copilot
+                </div>
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
                   Welcome,{" "}
                   {activeDoctorObj?.fullName
@@ -784,6 +873,7 @@ export function CopilotWorkspace() {
                   patientName={selectedPatient?.fullName}
                   disabled={false}
                   collapsed={false}
+                  onRecordingChange={setIsRecordingState}
                 />
               </div>
 
@@ -800,9 +890,7 @@ export function CopilotWorkspace() {
                         key={i}
                         type="button"
                         onClick={() => {
-                          if (chip.action === "sample_visit") {
-                            handleLoadSampleVisit();
-                          } else if (chip.query) {
+                          if (chip.query) {
                             setComposerMode("chat");
                             handleSendMessage(chip.query);
                           }
@@ -826,22 +914,25 @@ export function CopilotWorkspace() {
               2. ACTIVE ENCOUNTER FEED (Hero collapses when consultation/chat starts)
              ========================================================================= */}
           {hasEncounterStarted && (
-            <div className="space-y-4 max-w-4xl mx-auto animate-in fade-in-50 duration-300">
+            <div className="space-y-4 max-w-3xl mx-auto w-full min-w-0 animate-in fade-in-50 duration-300">
               {/* HITL Medical Safeguard Strip */}
               <ClinicalSafetyBanner allergyAlerts={allergyAlerts} />
 
-              {/* Collapsed / Expandable Dictation Status Bar */}
-              <DictationWorkspace
-                ref={dictationRef}
-                onDictateAudio={handleDictateAudio}
-                onDictateText={handleDictateText}
-                isProcessing={isDictating}
-                statusMessage={dictationStatus}
-                hasPatient={!!selectedPatient}
-                patientName={selectedPatient?.fullName}
-                disabled={false}
-                collapsed={true}
-              />
+              {/* Live Voice Recording Console (Mounted with clean hidden/active state) */}
+              <div className={cn(isRecordingState || isDictating ? "block" : "hidden")}>
+                <DictationWorkspace
+                  ref={dictationRef}
+                  onDictateAudio={handleDictateAudio}
+                  onDictateText={handleDictateText}
+                  isProcessing={isDictating}
+                  statusMessage={dictationStatus}
+                  hasPatient={!!selectedPatient}
+                  patientName={selectedPatient?.fullName}
+                  disabled={false}
+                  collapsed={false}
+                  onRecordingChange={setIsRecordingState}
+                />
+              </div>
 
               {/* Conversation Messages Thread */}
               {messages.length > 0 && (
@@ -852,7 +943,7 @@ export function CopilotWorkspace() {
                       <div
                         key={msg.id}
                         className={cn(
-                          "flex gap-2.5 max-w-[88%]",
+                          "flex gap-2.5 max-w-[90%]",
                           isUser ? "ml-auto flex-row-reverse" : "mr-auto"
                         )}
                       >
@@ -865,7 +956,7 @@ export function CopilotWorkspace() {
                           {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
                         </div>
 
-                        <div className="space-y-2">
+                        <div className="space-y-2 min-w-0">
                           <div
                             className={cn(
                               "p-3 rounded-xl leading-relaxed whitespace-pre-wrap break-words text-xs shadow-2xs",
@@ -875,6 +966,9 @@ export function CopilotWorkspace() {
                             )}
                           >
                             {msg.content}
+                            {isStreaming && !isUser && msg === messages[messages.length - 1] && (
+                              <span className="inline-block w-1.5 h-3.5 bg-[#2563EB] animate-pulse ml-0.5 align-middle" />
+                            )}
                           </div>
 
                           {/* Interactive Action Card (Slot Block / Followup) */}
@@ -1012,31 +1106,93 @@ export function CopilotWorkspace() {
                 </div>
               )}
 
-              {/* Extracted Clinical Cards (Prescription & Invoice) */}
+              {/* Extracted Clinical Cards (Prescription & Invoice) with Tab Switcher */}
               {hasDrafts && (
-                <div className="space-y-4 pt-2 animate-in fade-in-50 slide-in-from-bottom-2 duration-300 ease-out">
-                  <DraftPrescriptionCard
-                    prescriptionId={prescriptionId}
-                    chiefComplaint={chiefComplaint}
-                    onChangeChiefComplaint={setChiefComplaint}
-                    diagnosis={diagnosis}
-                    onChangeDiagnosis={setDiagnosis}
-                    followUpDays={followUpDays}
-                    onChangeFollowUpDays={setFollowUpDays}
-                    items={prescriptionItems}
-                    onChangeItems={setPrescriptionItems}
-                    readOnly={isApproved}
-                  />
+                <div className="space-y-3 pt-2 animate-in fade-in-50 slide-in-from-bottom-2 duration-300 ease-out">
+                  {/* Draft Switcher Tabs */}
+                  <div className="flex items-center justify-between bg-slate-100 p-1 rounded-xl border border-slate-200">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setDraftViewTab("all")}
+                        className={cn(
+                          "px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer",
+                          draftViewTab === "all"
+                            ? "bg-white text-slate-900 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        )}
+                      >
+                        All Drafts
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDraftViewTab("rx")}
+                        className={cn(
+                          "px-3 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
+                          draftViewTab === "rx"
+                            ? "bg-white text-[#2563EB] shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        )}
+                      >
+                        <Pill className="h-3.5 w-3.5" />
+                        Prescription ({prescriptionItems.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDraftViewTab("bill")}
+                        className={cn(
+                          "px-3 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
+                          draftViewTab === "bill"
+                            ? "bg-white text-[#2563EB] shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        )}
+                      >
+                        <Receipt className="h-3.5 w-3.5" />
+                        OPD Invoice ({invoiceItems.length})
+                      </button>
+                    </div>
 
-                  <DraftInvoiceCard
-                    invoiceId={invoiceId}
-                    invoiceNumber={invoiceNumber}
-                    items={invoiceItems}
-                    onChangeItems={setInvoiceItems}
-                    notes={invoiceNotes}
-                    onChangeNotes={setInvoiceNotes}
-                    readOnly={isApproved}
-                  />
+                    <div className="hidden sm:flex items-center gap-2 pr-2 text-[11px] text-slate-500">
+                      <span>Status:</span>
+                      <span
+                        className={cn(
+                          "font-semibold px-2 py-0.5 rounded-full text-[10px]",
+                          isApproved
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        )}
+                      >
+                        {isApproved ? "Approved & Finalized" : "Draft Pending Approval"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {(draftViewTab === "all" || draftViewTab === "rx") && (
+                    <DraftPrescriptionCard
+                      prescriptionId={prescriptionId}
+                      chiefComplaint={chiefComplaint}
+                      onChangeChiefComplaint={setChiefComplaint}
+                      diagnosis={diagnosis}
+                      onChangeDiagnosis={setDiagnosis}
+                      followUpDays={followUpDays}
+                      onChangeFollowUpDays={setFollowUpDays}
+                      items={prescriptionItems}
+                      onChangeItems={setPrescriptionItems}
+                      readOnly={isApproved}
+                    />
+                  )}
+
+                  {(draftViewTab === "all" || draftViewTab === "bill") && (
+                    <DraftInvoiceCard
+                      invoiceId={invoiceId}
+                      invoiceNumber={invoiceNumber}
+                      items={invoiceItems}
+                      onChangeItems={setInvoiceItems}
+                      notes={invoiceNotes}
+                      onChangeNotes={setInvoiceNotes}
+                      readOnly={isApproved}
+                    />
+                  )}
                 </div>
               )}
 
@@ -1061,9 +1217,9 @@ export function CopilotWorkspace() {
         {/* =========================================================================
             3. DOCKED BOTTOM COMPOSER BAR (Modern AI Copilot Architecture)
            ========================================================================= */}
-        <div className="border-t border-slate-200 bg-white/95 backdrop-blur-sm p-3 sm:px-5">
-          <div className="max-w-4xl mx-auto space-y-2">
-            {/* Mode Selector Pill & Helper */}
+        <div className="border-t border-slate-200 bg-white/95 backdrop-blur-sm p-3 sm:px-5 shrink-0">
+          <div className="max-w-3xl mx-auto space-y-2">
+            {/* Mode Selector Pill */}
             <div className="flex items-center justify-between text-[11px]">
               <div className="flex items-center gap-1.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
                 <button
@@ -1094,21 +1250,12 @@ export function CopilotWorkspace() {
                 </button>
               </div>
 
-              <div className="hidden sm:flex items-center gap-2 text-slate-400">
-                <span>
-                  {composerMode === "dictation"
-                    ? "Extracts grounded Rx & bill"
-                    : "Queries queue, schedule & records"}
-                </span>
-                <span>•</span>
-                <span>
-                  Press{" "}
-                  <kbd className="px-1 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px]">
-                    Enter
-                  </kbd>{" "}
-                  to submit
-                </span>
-              </div>
+              {selectedPatient && (
+                <div className="text-[11px] text-slate-500 hidden sm:flex items-center gap-1">
+                  <span>Target:</span>
+                  <strong className="text-slate-700">{selectedPatient.fullName}</strong>
+                </div>
+              )}
             </div>
 
             {/* Composer Input Area */}
@@ -1116,10 +1263,20 @@ export function CopilotWorkspace() {
               {/* Mic trigger button */}
               <button
                 type="button"
-                onClick={() => dictationRef.current?.startRecording()}
+                onClick={() => {
+                  if (hasEncounterStarted) {
+                    setIsRecordingState(true);
+                  }
+                  dictationRef.current?.startRecording();
+                }}
                 disabled={isDictating}
                 title="Start voice consultation dictation"
-                className="h-9 w-9 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563EB] flex items-center justify-center shrink-0 transition-colors cursor-pointer active:scale-95"
+                className={cn(
+                  "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-95",
+                  isRecordingState
+                    ? "bg-rose-500 text-white animate-pulse"
+                    : "bg-blue-50 hover:bg-blue-100 text-[#2563EB]"
+                )}
               >
                 <Mic className="h-4 w-4" />
               </button>

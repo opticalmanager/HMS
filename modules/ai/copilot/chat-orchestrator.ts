@@ -529,12 +529,21 @@ AVAILABLE TOOLS (Bounded Loop Max 5 iterations):
 ${toolList.join("\n")}
 
 TOOL INVOCATION PROTOCOL:
-If you need to invoke a tool, output ONLY a single JSON block on a new line:
+Context for today's queue (${ctx.queue.length} patients), active doctor, and selected patient is already pre-loaded above.
+Answer questions about today's queue, appointment tokens, active patient summary/allergies, and clinical queries DIRECTLY from this context WITHOUT invoking tools.
+Only invoke a tool if:
+- User explicitly requests to check open slots for another date (get_available_slots).
+- User explicitly requests to search patient directory for an unlisted patient (search_patients).
+- User explicitly requests to block doctor schedule or take leave (preview_block_doctor_slot).
+- User explicitly requests to book a follow-up appointment (prepare_followup_booking).
+- User explicitly requests to search catalog prices/medicines (search_catalog).
+
+If invoking a tool, output ONLY a single JSON block on a new line:
 \`\`\`json
 {"tool": "TOOL_NAME", "args": { ... }}
 \`\`\`
-Do not include commentary or explanations alongside the JSON tool call block.
-When receiving a tool observation, summarize the findings for the clinician.
+Do not include commentary alongside the JSON tool call block.
+When receiving a tool observation, summarize the findings concisely for the clinician.
 If no tool is needed, respond directly with clear, concise clinical answers.`;
 
     // Bounded Tool Loop (Max 5 Iterations)
@@ -558,7 +567,7 @@ If no tool is needed, respond directly with clear, concise clinical answers.`;
         iteration++;
         yield {
           type: "status",
-          status: iteration === 1 ? "Formulating clinical answer..." : "Processing tool observation...",
+          status: iteration === 1 ? "Thinking..." : "Processing tool observation...",
         };
 
         const response = await this.llmClient.generateText({
@@ -566,7 +575,7 @@ If no tool is needed, respond directly with clear, concise clinical answers.`;
           channel: "WEB_COPILOT",
           actorRole,
           actorId: actorUserId,
-          task: "clinical_summary",
+          task: "copilot_chat",
           systemPrompt: systemInstruction,
           userPrompt: currentPrompt,
           temperature: 0.1,

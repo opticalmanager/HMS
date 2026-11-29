@@ -108,8 +108,10 @@ export class LlmClient {
     // 2. Model Routing
     const resolution = ModelRouter.resolveModelForTask(options.task);
     const startMs = Date.now();
-    const totalTimeout = options.timeoutMs || env.AI_REQUEST_TIMEOUT_MS;
-    const primaryTimeout = Math.min(totalTimeout, 22000);
+    const totalTimeout = options.timeoutMs || Math.max(env.AI_REQUEST_TIMEOUT_MS, 45000);
+    const primaryTimeout = options.timeoutMs
+      ? Math.min(options.timeoutMs, 35000)
+      : Math.min(totalTimeout, 32000);
     let fallbackUsed = false;
 
     try {
@@ -214,8 +216,10 @@ export class LlmClient {
     // 2. Model Routing
     const resolution = ModelRouter.resolveModelForTask(options.task);
     const startMs = Date.now();
-    const totalTimeout = options.timeoutMs || env.AI_REQUEST_TIMEOUT_MS;
-    const primaryTimeout = Math.min(totalTimeout, 22000);
+    const totalTimeout = options.timeoutMs || Math.max(env.AI_REQUEST_TIMEOUT_MS, 45000);
+    const primaryTimeout = options.timeoutMs
+      ? Math.min(options.timeoutMs, 35000)
+      : Math.min(totalTimeout, 32000);
     let fallbackUsed = false;
 
     try {
@@ -301,8 +305,10 @@ export class LlmClient {
     const channel = options.channel || "WEB_COPILOT";
     const resolution = ModelRouter.resolveModelForTask(options.task);
     const startMs = Date.now();
-    const totalTimeout = options.timeoutMs || env.AI_REQUEST_TIMEOUT_MS;
-    const primaryTimeout = Math.min(totalTimeout, 22000);
+    const totalTimeout = options.timeoutMs || Math.max(env.AI_REQUEST_TIMEOUT_MS, 45000);
+    const primaryTimeout = options.timeoutMs
+      ? Math.min(options.timeoutMs, 35000)
+      : Math.min(totalTimeout, 32000);
     let fallbackUsed = false;
 
     try {

@@ -7,7 +7,8 @@ export type AiTaskType =
   | "voice_turn"
   | "doctor_dictation_extract"
   | "clinical_summary"
-  | "schedule_conflict_chat";
+  | "schedule_conflict_chat"
+  | "copilot_chat";
 
 export type ModelTier = "fast" | "reasoning";
 
@@ -23,6 +24,8 @@ const FAST_TASKS = new Set<AiTaskType>([
   "slot_summary",
   "voice_turn",
   "doctor_dictation_extract",
+  "copilot_chat",
+  "clinical_summary",
 ]);
 
 export class ModelRouter {

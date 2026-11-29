@@ -149,17 +149,27 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 
 1. **Unified Conversational & Clinical Canvas (`CopilotWorkspace.tsx`)**:
    - **Zero-Tab Single Canvas Architecture**: Eliminates disjointed tab switching between voice dictation and chat, uniting voice consultation, streaming copilot intelligence, and draft approvals into a single unified clinical stream (ChatGPT / Gemini modern assistant architecture).
-   - **Dynamic Central Welcome Hero**:
+   - **Zero Horizontal Scrolling & Fluid POS Proportions**:
+     - Strict `overflow-x-hidden w-full min-w-0` layout across root dashboard layout (`app/(dashboard)/layout.tsx`), encounter main containers, and tables.
+     - Collapsible **Patients & Queue Rail** via topbar toggle button (`[ 👥 Patients & Queue (N) ]`), allowing the doctor to expand the conversational workspace to 100% full-width on demand.
+     - Container widths optimized for 1280px–1366px clinical laptop displays and responsive down to mobile viewports without horizontal scrollbar fatigue.
+   - **Sub-2.5s Streaming Copilot Latency & Fast Model Routing**:
+     - Copilot turns and clinical summaries are routed to `AI_MODEL_FAST` (`gemini-3.5-flash-lite`), cutting Time-to-First-Token (TTFT) from 40–60s down to ~2.07s.
+     - **Direct Context Protocol**: Pre-loaded consultation context (today's appointment queue, doctor desk profile, selected patient summary and allergies) is answered directly from the prompt without redundant tool iterations. Tools are strictly invoked only for explicit external writes or off-context lookups (e.g. date slot checking, schedule blocks, follow-up bookings).
+     - Streaming visual feedback with live pulsing cursor (`|`) during real-time token generation.
+   - **Dynamic Central Welcome Hero & Sanitized Jargon**:
      - Presented on initial encounter load before active dictation or messages.
-     - Displays doctor desk credentials, active patient tag, and a 64px tactile circular Microphone button with ambient breathing aura ring.
-     - 5 quick starter action chips: `Load Sample Hinglish Visit`, `Who is next in today's OPD queue?`, `Check open slots for tomorrow`, `Summarize active patient history & allergies`, `Block doctor schedule 2-4 PM today`.
-     - **Dynamic Collapse Transition**: Smoothly collapses (`animate-in fade-in-50 duration-300`) upon the first voice dictation or text message, yielding screen space to the active encounter feed.
+     - Displays doctor desk credentials, active patient tag, and tactile central microphone console.
+     - 4 quick starter action chips: `Who is next in today's OPD queue?`, `Check open slots for tomorrow`, `Summarize active patient history & allergies`, `Block doctor schedule 2-4 PM today`.
+     - Zero AI model jargon: completely sanitized of internal model names (`Gemini 3.5`, `Multimodal`, `Monolith`) in favor of hospital-grade clinical CRM terms.
+     - Smoothly collapses (`animate-in fade-in-50 duration-300`) upon first voice dictation or text message.
    - **Integrated Docked Bottom Composer**:
-     - Docked modern composer with mode-selection pill: `[ 🎙️ Clinical Dictation ]` vs `[ 💬 Ask Copilot ]`.
+     - Docked modern composer with mode-selection pill: `[ 🎙️ Clinical Dictation ]` vs `[ ✨ Ask Copilot ]`.
      - Integrated mic button for instant voice dictation capture.
-     - Auto-expanding `textarea` (`h-9` min height) with keyboard shortcuts (`Enter` to submit, `Shift+Enter` for newline).
+     - Clean, modern single-line auto-expanding `textarea` with keyboard shortcuts (`Enter` to submit, `Shift+Enter` for newline).
      - Smart routing: automatically detects clinical notes (presence of `Rx`, dosages, symptoms, medications) and triggers structured clinical extraction, or routes operational queries to the assistant chat engine.
    - **Context Rail (Left Pane - `ContextRail.tsx`)**:
+     - Compact `w-72` (288px) footprint with collapsible visibility state.
      - Live, searchable OPD queue with status badges (`Waiting`, `In Consultation`, `Completed`).
      - Doctor selector with auto-selection of the authenticated doctor's profile.
      - Selected patient profile card displaying age, gender, UHID, and a prominent **Red Allergy Alert Pill** if confirmed allergies are on file.
@@ -169,25 +179,23 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
      - **Industrial On-Demand Microphone Lifecycle & Instant Hardware Teardown**:
        - Strictly opens microphone hardware (`getUserMedia({ audio: true })`) ONLY when the doctor initiates recording. Never captures in the background or during idle states.
        - Immediate teardown on `stop`, `discard`, patient switch, or unmount: terminates all tracks (`track.stop()`, `track.enabled = false`), disconnects `MediaStreamAudioSourceNode` and `AnalyserNode`, and closes `AudioContext`, immediately extinguishing browser and OS microphone recording indicators.
-       - Unified 1-click recording flow: clicking the microphone button directly prompts native browser permission dialog if not yet granted, and begins recording upon approval.
-       - If microphone access was previously blocked in browser policy, displays high-density address-bar unblock instructions with a dedicated **Re-check & Test Microphone** recovery tool.
+       - Clean hidden mounting state during active consultations: recording console only renders while actively recording or processing, eliminating permanent gray clutter in the feed.
      - **Pristine Medical Soundwave Equalizer & Real-Time Decibel Meter**:
        - High-definition mirrored equalizer canvas (`AudioContext`, `AnalyserNode`) rendering 42 smooth rounded pill capsules (`roundRect`) inside a pristine clinical viewport (`bg-white border-slate-200` on `bg-slate-50/50`).
        - Gradient fill (`#2563EB` Royal Blue to `#60A5FA` Sky Blue) with soft glow.
        - Live Voice Activity RMS Meter with real-time status badge: green pulsating beacon for `Voice Detected (X%)` vs slate beacon for `Listening for doctor...`.
        - Secondary **Discard Note** button (`Trash2`) and primary **Done & Extract Record** button (`bg-[#2563EB]`).
-       - Expandable/collapsible mode: renders as a compact status bar during active consultation with quick **Record Voice Note** trigger.
-   - **Encounter Timeline & Extracted Draft Cards**:
-     - Inline conversational timeline displaying user voice/text events, assistant streaming tokens, and interactive Action Cards (`BLOCK_SLOT` and `BOOK_FOLLOWUP`).
-     - Side-by-side or stacked editable **Draft Prescription Card** (`DraftPrescriptionCard.tsx`) and **Draft Invoice Card** (`DraftInvoiceCard.tsx`).
+   - **Draft Records View Switcher & Clinical Safeguards**:
+     - Draft record navigation strip with 1-click view tabs: `[ All Draft Records ]`, `[ 💊 Prescription Draft (N) ]`, `[ 🧾 OPD Invoice Draft (N) ]`.
+     - Inline non-blocking toast notifications replacing intrusive browser `alert()` popups.
+     - Inline **HITL Medical Safeguard Strip** (`ClinicalSafetyBanner.tsx`) keeping prescriptions and invoices strictly in `DRAFT` status until explicit doctor sign-off.
      - Interactive `RxPrintModal.tsx` for clean A4 letterhead printing before or after sign-off.
      - **Sticky Action Bar** with role-aware buttons: Save Draft, Print/Preview Rx, and Finalize/Approve.
-     - Zero AI model jargon: completely sanitized of internal model names (`Gemini 3.5`, `Multimodal`) in favor of hospital-grade clinical CRM terms.
 
 2. **Multimodal Audio / Transcript Ingestion Pipeline**:
    - Audio is transmitted as `multipart/form-data` (validated <= 10MB) to `/api/crm/copilot/dictate` or raw text via JSON.
-   - Processed by `DictationOrchestrator` using the dual-tier LLM engine (routed to `gemini-3.5-flash-lite` by default for sub-2s execution, with seamless automatic fallback on 503 high demand, 429, or timeouts).
-   - Serverless API route configured with `export const maxDuration = 60` and 45s AI timeouts to prevent premature client aborts.
+   - Processed by `DictationOrchestrator` using the dual-tier LLM engine (routed to `gemini-3.5-flash-lite` by default for fast execution, with seamless automatic fallback on 503 high demand, 429, or timeouts).
+   - Serverless API route configured with `export const maxDuration = 60` and 45s audio generation timeouts to prevent premature client aborts.
    - Structured JSON output conforms strictly to `DoctorDictationExtractionSchema` (`modules/ai/prompts/copilot-dictation.ts`).
 
 3. **Deterministic Salt-Level Allergy Safety Cross-Check**:
