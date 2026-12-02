@@ -2,17 +2,19 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Search, Building2, User, LogOut, ChevronDown, Check, Plus, Settings } from "lucide-react";
+import { Search, Building2, User, LogOut, ChevronDown, Check, Plus, Settings, Menu } from "lucide-react";
 import { useSession, useActiveOrganization, signOut, authClient } from "@/lib/auth-client";
+import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
 
 interface AppTopbarProps {
   onOpenCommand?: () => void;
+  onOpenMobileMenu?: () => void;
   isOffline?: boolean;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
 }
 
-export function AppTopbar({ onOpenCommand }: AppTopbarProps) {
+export function AppTopbar({ onOpenCommand, onOpenMobileMenu }: AppTopbarProps) {
   const router = useRouter();
   const { data: session } = useSession();
   const { data: activeOrg } = useActiveOrganization();
@@ -33,7 +35,10 @@ export function AppTopbar({ onOpenCommand }: AppTopbarProps) {
   }, []);
 
   React.useEffect(() => {
-    loadOrganizations();
+    const run = async () => {
+      await loadOrganizations();
+    };
+    void run();
   }, [loadOrganizations]);
 
   const handleSwitchOrg = async (orgId: string) => {
@@ -67,23 +72,36 @@ export function AppTopbar({ onOpenCommand }: AppTopbarProps) {
 
   return (
     <header
-      className="h-12 border-b border-slate-200 bg-white px-4 flex items-center justify-between gap-4 sticky top-0 z-30 print:hidden select-none"
+      className="h-12 border-b border-slate-200 bg-white px-2.5 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 print:hidden select-none"
       data-topbar
     >
-      <div className="flex items-center gap-3 flex-1 max-w-xl">
+      <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 max-w-xl">
+        {onOpenMobileMenu && (
+          <button
+            type="button"
+            onClick={onOpenMobileMenu}
+            className="md:hidden p-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer"
+            aria-label="Open navigation menu"
+            title="Menu"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+        )}
         <button
           onClick={onOpenCommand}
-          className="flex items-center gap-2 w-full max-w-md px-3 py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-500 text-xs hover:border-slate-300 transition-colors text-left"
+          className="flex items-center gap-2 w-auto sm:w-full max-w-md px-2.5 sm:px-3 py-1.5 sm:py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-500 text-xs hover:border-slate-300 transition-colors text-left"
+          title="Quick Search (Ctrl+K)"
         >
-          <Search className="h-3.5 w-3.5 text-slate-400" />
-          <span className="flex-1 truncate">Search patient UHID, phone, or doctor...</span>
-          <kbd className="px-1.5 py-0.2 rounded bg-white border border-slate-200 text-[10px] font-mono font-medium shadow-2xs">
+          <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+          <span className="hidden sm:inline flex-1 truncate">Search patient UHID, phone, or doctor...</span>
+          <kbd className="hidden md:inline-block px-1.5 py-0.2 rounded bg-white border border-slate-200 text-[10px] font-mono font-medium shadow-2xs">
             Ctrl+K
           </kbd>
         </button>
       </div>
 
-      <div className="flex items-center gap-3 relative">
+      <div className="flex items-center gap-1.5 sm:gap-3 relative shrink-0">
+        <BranchSwitcher />
         {/* Interactive Clinic Switcher Dropdown */}
         <div className="relative">
           <button
@@ -91,11 +109,11 @@ export function AppTopbar({ onOpenCommand }: AppTopbarProps) {
               setOrgDropdownOpen(!orgDropdownOpen);
               if (!orgDropdownOpen) loadOrganizations();
             }}
-            className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 rounded-md border border-slate-200 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 px-2 sm:px-2.5 py-1.5 rounded-md border border-slate-200 transition-colors cursor-pointer"
             title="Switch Clinic Organization"
           >
             <Building2 className="h-3.5 w-3.5 text-[#2563EB] shrink-0" />
-            <span className="max-w-[130px] truncate">{orgName}</span>
+            <span className="max-w-[82px] sm:max-w-[130px] truncate">{orgName}</span>
             <ChevronDown className="h-3 w-3 text-slate-500 shrink-0" />
           </button>
 

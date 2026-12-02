@@ -83,7 +83,9 @@ export function AppointmentMatrixGrid({
 
           // Compute count breakdown by status
           const totalCount = dayApts.length;
-          const scheduledCount = dayApts.filter((a) => a.status === "scheduled").length;
+          const scheduledCount = dayApts.filter(
+            (a) => a.status === "scheduled" || a.status === "pending_approval"
+          ).length;
           const waitingCount = dayApts.filter((a) => a.status === "arrived").length;
           const engagedCount = dayApts.filter((a) => a.status === "in_consultation").length;
           const completedCount = dayApts.filter((a) => a.status === "completed").length;

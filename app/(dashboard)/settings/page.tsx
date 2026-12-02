@@ -15,6 +15,9 @@ import {
   Plus,
   Trash2,
   CalendarDays,
+  CalendarCheck,
+  UserCheck,
+  MapPin,
   BookOpen,
   Users,
   ArrowUpRight,
@@ -144,7 +147,7 @@ export default function SettingsPage() {
       />
 
       {/* Operational Settings Hub (Quick Navigation Grid) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <Link
           href="/settings/clinic"
           className="group p-3.5 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:shadow-xs transition-all text-left flex flex-col justify-between"
@@ -166,6 +169,78 @@ export default function SettingsPage() {
           <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
             <span>Operating Profile</span>
             <span className="font-semibold text-blue-600">Configure &rarr;</span>
+          </div>
+        </Link>
+
+        <Link
+          href="/settings/branches"
+          className="group p-3.5 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:shadow-xs transition-all text-left flex flex-col justify-between"
+        >
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <div className="h-8 w-8 rounded-md bg-sky-50 text-sky-600 flex items-center justify-center group-hover:bg-sky-600 group-hover:text-white transition-colors">
+                <MapPin className="h-4 w-4" />
+              </div>
+              <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-sky-600 transition-colors" />
+            </div>
+            <h3 className="text-xs font-bold text-slate-900 group-hover:text-sky-600 transition-colors">
+              Branches &amp; Hours
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">
+              Primary &amp; outstation branches, WABA lines &amp; booking windows.
+            </p>
+          </div>
+          <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
+            <span>Multi-Branch Setup</span>
+            <span className="font-semibold text-sky-600">Manage &rarr;</span>
+          </div>
+        </Link>
+
+        <Link
+          href="/settings/practitioners"
+          className="group p-3.5 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:shadow-xs transition-all text-left flex flex-col justify-between"
+        >
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <div className="h-8 w-8 rounded-md bg-teal-50 text-teal-600 flex items-center justify-center group-hover:bg-teal-600 group-hover:text-white transition-colors">
+                <UserCheck className="h-4 w-4" />
+              </div>
+              <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-teal-600 transition-colors" />
+            </div>
+            <h3 className="text-xs font-bold text-slate-900 group-hover:text-teal-600 transition-colors">
+              Practitioners Matrix
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">
+              Location assignments, 48h notice &amp; specialty exclusions.
+            </p>
+          </div>
+          <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
+            <span>Location Matrix</span>
+            <span className="font-semibold text-teal-600">Configure &rarr;</span>
+          </div>
+        </Link>
+
+        <Link
+          href="/settings/appointment-types"
+          className="group p-3.5 rounded-lg border border-slate-200 bg-white hover:border-blue-400 hover:shadow-xs transition-all text-left flex flex-col justify-between"
+        >
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <div className="h-8 w-8 rounded-md bg-indigo-50 text-indigo-600 flex items-center justify-center group-hover:bg-indigo-600 group-hover:text-white transition-colors">
+                <CalendarCheck className="h-4 w-4" />
+              </div>
+              <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-indigo-600 transition-colors" />
+            </div>
+            <h3 className="text-xs font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
+              Appointment Types
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">
+              15+ consult types, slot durations, buffers &amp; referral rules.
+            </p>
+          </div>
+          <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
+            <span>SOP Rule Matrix</span>
+            <span className="font-semibold text-indigo-600">Manage &rarr;</span>
           </div>
         </Link>
 

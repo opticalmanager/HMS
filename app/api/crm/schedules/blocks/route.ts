@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
 import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
-import { ScheduleService } from "@/services/domain/schedule-service";
+import { ScheduleService, ScheduleValidationError } from "@/services/domain/schedule-service";
 import { DoctorService } from "@/services/domain/doctor-service";
 import { createDoctorSlotBlockSchema } from "@/lib/validations/master-data";
 
@@ -13,14 +14,35 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const doctorId = searchParams.get("doctorId") || undefined;
+    const branchId = searchParams.get("branchId") || undefined;
     const fromStr = searchParams.get("fromDate");
     const toStr = searchParams.get("toDate");
 
+    if (doctorId && !z.string().uuid().safeParse(doctorId).success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid doctorId UUID query parameter" },
+        { status: 400 }
+      );
+    }
+    if (branchId && !z.string().uuid().safeParse(branchId).success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid branchId UUID query parameter" },
+        { status: 400 }
+      );
+    }
+
     const fromDate = fromStr ? new Date(fromStr) : undefined;
     const toDate = toStr ? new Date(toStr) : undefined;
+    if ((fromDate && isNaN(fromDate.getTime())) || (toDate && isNaN(toDate.getTime()))) {
+      return NextResponse.json(
+        { success: false, error: "Invalid fromDate or toDate timestamp" },
+        { status: 400 }
+      );
+    }
 
     const blocks = await ScheduleService.listSlotBlocks(clinicId, {
       doctorId,
+      branchId,
       fromDate,
       toDate,
     });
@@ -53,7 +75,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const parsed = createDoctorSlotBlockSchema.safeParse(body);
+    const createBlockExtendedSchema = createDoctorSlotBlockSchema.and(
+      z.object({
+        dryRun: z.boolean().optional(),
+        notifyAffectedPatients: z.boolean().optional(),
+      })
+    );
+
+    const parsed = createBlockExtendedSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
         { success: false, error: "Validation failed", details: parsed.error.flatten() },
@@ -69,12 +98,34 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const newBlock = await ScheduleService.createSlotBlock(clinicId, parsed.data, user.id);
-
-    return NextResponse.json(
-      { success: true, block: newBlock },
-      { status: 201 }
-    );
+    try {
+      const result = await ScheduleService.blockDoctorSlot(clinicId, {
+        doctorId: parsed.data.doctorId,
+        branchId: parsed.data.branchId,
+        startAt: parsed.data.startAt,
+        endAt: parsed.data.endAt,
+        reason: parsed.data.reason,
+        createdVia: parsed.data.createdVia,
+        createdByUserId: user.id,
+        dryRun: parsed.data.dryRun ?? false,
+        notifyAffectedPatients: parsed.data.notifyAffectedPatients ?? true,
+      });
+      return NextResponse.json(
+        {
+          success: true,
+          ...result,
+        },
+        { status: result.dryRun ? 200 : 201 }
+      );
+    } catch (err) {
+      if (err instanceof ScheduleValidationError) {
+        return NextResponse.json(
+          { success: false, error: err.message, code: err.code },
+          { status: 400 }
+        );
+      }
+      throw err;
+    }
   } catch (error) {
     return handleAuthError(error);
   }
@@ -91,9 +142,9 @@ export async function DELETE(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const blockId = searchParams.get("id");
 
-    if (!blockId) {
+    if (!blockId || !z.string().uuid().safeParse(blockId).success) {
       return NextResponse.json(
-        { success: false, error: "Block ID ('id' query param) is required" },
+        { success: false, error: "Valid block UUID ('id' query param) is required" },
         { status: 400 }
       );
     }

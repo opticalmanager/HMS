@@ -16,9 +16,9 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
    - All database tables include mandatory `organization_id` foreign keys backed by explicit B-Tree indexes.
    - Zero client trust: `clinicId` is derived exclusively on the server from the verified session.
 3. **Role-Based Access Control**:
-   - 4 Clinic Roles: `owner`, `admin`, `doctor`, `receptionist`.
-   - 9 Domain Statements: `clinic`, `team`, `patient`, `appointment`, `schedule`, `prescription`, `billing`, `knowledge`, `aiSettings`.
-   - Granular RBAC enforcement blocking unauthorized schedule modifications and master tariff alterations.
+   - 5 Clinic Roles: `owner`, `admin`, `branch_incharge`, `doctor`, `receptionist`.
+   - 11 Domain Statements: `clinic`, `branch`, `appointmentType`, `team`, `patient`, `appointment`, `schedule`, `prescription`, `billing`, `knowledge`, `aiSettings`.
+   - Granular RBAC enforcement blocking unauthorized branch/appointment-type configuration, schedule modifications, and master tariff alterations.
 4. **Staff Management & Onboarding**:
    - `/onboarding`: Interactive clinic organization creation and auto-activation.
    - Interactive Clinic Switcher in `AppTopbar` to jump seamlessly across multiple memberships.
@@ -93,7 +93,7 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
 | # | Module | Operational Focus | Key Features |
 |---|---|---|---|
 | **01** | **Reception & Token Board** | Patient intake & queue flow | Full-screen kiosk display, audio chime, department & doctor room routing, ticket printing. |
-| **02** | **Appointments & Scheduling** | Slot allocation & capacity | Multi-doctor slot booking, atomic concurrency lock, priority tagging, token issuance. |
+| **02** | **Appointments & Scheduling** | Branch-aware slot engine & capacity | Branch -> Type -> Eligible Practitioner booking, monthly visit calendars (scheduled & 2x/mo outstation), holiday/emergency closures, contiguous buffer locks, doctor approval queue & duration override audit. |
 | **03** | **OPD (Outpatient Department)** | Clinical consultation & EMR | Patient triage, vital sign anomaly detection, in-memory ICD-10 search, e-Prescription builder. |
 | **04** | **IPD (Inpatient Department)** | Wards, beds, & admissions | Interactive bed visualizer, ward occupancy tracking, nurse round charts, discharge summaries. |
 | **05** | **Patient Master & Records** | Demographics & longitudinal PHI | UHID sequence generation, ABHA ID linking, E.164 phone normalization, allergy tracking. |

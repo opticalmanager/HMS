@@ -5,6 +5,7 @@ import {
   AppointmentDomainService,
   SlotConflictError,
   SlotBlockedError,
+  SchedulingRuleError,
 } from "@/services/domain/appointment-service";
 
 const updateAppointmentSchema = z.object({
@@ -12,8 +13,19 @@ const updateAppointmentSchema = z.object({
   timeSlot: z.string().min(1).optional(),
   slotStart: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
   slotEnd: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
+  durationMinutes: z.number().int().min(5).max(240).optional(),
+  durationOverrideReason: z.string().trim().optional().nullable(),
+  cancellationReason: z.string().trim().optional().nullable(),
   status: z
-    .enum(["scheduled", "arrived", "in_consultation", "completed", "cancelled", "no_show"])
+    .enum([
+      "pending_approval",
+      "scheduled",
+      "arrived",
+      "in_consultation",
+      "completed",
+      "cancelled",
+      "no_show",
+    ])
     .optional(),
   priority: z.enum(["normal", "urgent", "emergency"]).optional(),
   chiefComplaints: z.string().optional(),
@@ -61,7 +73,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
 export async function PATCH(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { appointment: ["update"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
@@ -89,7 +101,12 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       const updatedAppointment = await AppointmentDomainService.updateAppointment(
         clinicId,
         id,
-        parsed.data
+        parsed.data,
+        {
+          userId: user.id,
+          role,
+          userEmail: user.email,
+        }
       );
 
       if (!updatedAppointment) {
@@ -110,8 +127,23 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     } catch (err: unknown) {
       if (err instanceof SlotConflictError || err instanceof SlotBlockedError) {
         return NextResponse.json(
-          { success: false, error: err.message, code: err.code },
+          {
+            success: false,
+            error: err.message,
+            code: err.code,
+            suggestedSlots: err.suggestedSlots,
+          },
           { status: 409 }
+        );
+      }
+      if (err instanceof SchedulingRuleError) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: err.message,
+            code: err.code,
+          },
+          { status: err.status }
         );
       }
       throw err;

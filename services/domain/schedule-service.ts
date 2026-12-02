@@ -1,32 +1,81 @@
 import "server-only";
-import { eq, and, asc, desc, gte, lte, inArray, lt, gt, sql } from "drizzle-orm";
+import { eq, and, asc, desc, gte, lte, inArray, lt, gt, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import {
   doctorSchedules,
   doctorSlotBlocks,
+  monthlyVisitCalendars,
+  clinicHolidays,
   type DoctorScheduleEntity,
   type DoctorSlotBlockEntity,
+  type MonthlyVisitCalendarEntity,
+  type MonthlyVisitDateEntry,
+  type ClinicHolidayEntity,
 } from "@/db/schema/schedules";
+import { branches, type OperatingHoursMap } from "@/db/schema/branches";
+import { doctors, doctorBranchAssignments } from "@/db/schema/doctors";
 import { appointments } from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
+import { clinicProfiles } from "@/db/schema/clinic-profiles";
 import { enqueueWebhookEvent } from "./notification-service";
 import type { z } from "zod";
 import type {
   createDoctorScheduleSchema,
   updateDoctorScheduleSchema,
   createDoctorSlotBlockSchema,
+  upsertMonthlyVisitCalendarSchema,
+  cancelMonthlyVisitSchema,
+  createClinicHolidaySchema,
 } from "@/lib/validations/master-data";
 
 export interface ConflictingAppointment {
   appointmentId: string;
+  patientId?: string;
   patientName: string;
+  patientPhone?: string | null;
+  doctorId?: string;
+  branchId?: string | null;
   slotStart: Date | null;
   appointmentDate?: string;
   timeSlot?: string;
 }
 
+export interface AlternateVisitOption {
+  type: "SAME_BRANCH_DATE" | "ALTERNATE_BRANCH";
+  branchId: string;
+  branchName: string;
+  branchCode: string;
+  date?: string;
+  note: string;
+}
+
+export interface MonthlyVisitCalendarResult {
+  calendar: MonthlyVisitCalendarEntity;
+  isPublishedOnTime: boolean;
+  targetPublishDate: string;
+}
+
+export interface CancelMonthlyVisitResult {
+  calendar: MonthlyVisitCalendarEntity;
+  cancelledDates: string[];
+  affectedAppointmentsCount: number;
+  affectedAppointments: ConflictingAppointment[];
+  alternateOptions: AlternateVisitOption[];
+  notifyByDeadlineAt: string;
+}
+
+export interface CreateHolidayResult {
+  dryRun: boolean;
+  requiresConfirmation: boolean;
+  affectedAppointmentsCount: number;
+  affectedAppointments: ConflictingAppointment[];
+  holiday?: ClinicHolidayEntity;
+  notifyByDeadlineAt?: string;
+}
+
 export interface BlockDoctorSlotInput {
   doctorId: string;
+  branchId?: string | null;
   startAt: Date | string;
   endAt: Date | string;
   reason?: string | null;
@@ -44,17 +93,84 @@ export interface BlockDoctorSlotResult {
   block?: DoctorSlotBlockEntity;
 }
 
+export class ScheduleValidationError extends Error {
+  code = "SCHEDULE_INVALID_INPUT";
+  status = 400;
+  constructor(message: string, code = "SCHEDULE_INVALID_INPUT") {
+    super(message);
+    this.name = "ScheduleValidationError";
+    this.code = code;
+  }
+}
+
+export class ScheduleConflictError extends Error {
+  code = "SCHEDULE_CONFLICT";
+  status = 409;
+  constructor(message: string, code = "SCHEDULE_CONFLICT") {
+    super(message);
+    this.name = "ScheduleConflictError";
+    this.code = code;
+  }
+}
+
+const DAY_KEYS = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+] as const;
+
+export function isValidCalendarDate(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+export function getLocalDateString(timeZone: string, date: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+export function diffCalendarDays(fromDateStr: string, toDateStr: string): number {
+  const [fy, fm, fd] = fromDateStr.split("-").map(Number);
+  const [ty, tm, td] = toDateStr.split("-").map(Number);
+  const fromUtc = Date.UTC(fy, fm - 1, fd);
+  const toUtc = Date.UTC(ty, tm - 1, td);
+  return Math.round((toUtc - fromUtc) / 86_400_000);
+}
+
+export function getDayOfWeekFromDateString(dateStr: string): number {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
 export class ScheduleService {
   /**
-   * Retrieves recurring weekly schedules for all doctors or a specific doctor.
+   * Retrieves recurring weekly schedules for all doctors or a specific doctor/branch.
    */
   static async listSchedules(
     organizationId: string,
-    doctorId?: string
+    doctorId?: string,
+    branchId?: string
   ): Promise<DoctorScheduleEntity[]> {
     const conditions = [eq(doctorSchedules.organizationId, organizationId)];
     if (doctorId) {
       conditions.push(eq(doctorSchedules.doctorId, doctorId));
+    }
+    if (branchId) {
+      conditions.push(eq(doctorSchedules.branchId, branchId));
     }
 
     return db
@@ -87,11 +203,36 @@ export class ScheduleService {
     organizationId: string,
     input: z.input<typeof createDoctorScheduleSchema>
   ): Promise<DoctorScheduleEntity> {
+    if (input.startTime >= input.endTime) {
+      throw new ScheduleValidationError("Start time must be earlier than end time.");
+    }
+
+    const [doc] = await db
+      .select({ id: doctors.id })
+      .from(doctors)
+      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, input.doctorId)))
+      .limit(1);
+    if (!doc) {
+      throw new ScheduleValidationError("Doctor does not belong to this clinic.");
+    }
+
+    if (input.branchId) {
+      const [br] = await db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(and(eq(branches.organizationId, organizationId), eq(branches.id, input.branchId)))
+        .limit(1);
+      if (!br) {
+        throw new ScheduleValidationError("Branch does not belong to this clinic.");
+      }
+    }
+
     const [created] = await db
       .insert(doctorSchedules)
       .values({
         organizationId,
         doctorId: input.doctorId,
+        branchId: input.branchId || null,
         dayOfWeek: input.dayOfWeek,
         startTime: input.startTime,
         endTime: input.endTime,
@@ -111,10 +252,33 @@ export class ScheduleService {
     scheduleId: string,
     input: z.infer<typeof updateDoctorScheduleSchema>
   ): Promise<DoctorScheduleEntity | null> {
+    const existing = await this.getScheduleById(organizationId, scheduleId);
+    if (!existing) {
+      return null;
+    }
+
+    const effectiveStart = input.startTime ?? existing.startTime;
+    const effectiveEnd = input.endTime ?? existing.endTime;
+    if (effectiveStart >= effectiveEnd) {
+      throw new ScheduleValidationError("Start time must be earlier than end time.");
+    }
+
+    if (input.branchId) {
+      const [br] = await db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(and(eq(branches.organizationId, organizationId), eq(branches.id, input.branchId)))
+        .limit(1);
+      if (!br) {
+        throw new ScheduleValidationError("Branch does not belong to this clinic.");
+      }
+    }
+
     const updateValues: Partial<typeof doctorSchedules.$inferInsert> = {
       updatedAt: new Date(),
     };
 
+    if (input.branchId !== undefined) updateValues.branchId = input.branchId || null;
     if (input.dayOfWeek !== undefined) updateValues.dayOfWeek = input.dayOfWeek;
     if (input.startTime !== undefined) updateValues.startTime = input.startTime;
     if (input.endTime !== undefined) updateValues.endTime = input.endTime;
@@ -146,16 +310,19 @@ export class ScheduleService {
   }
 
   /**
-   * Lists doctor slot blocks (leave, breaks, off-duty) with optional date filtering.
+   * Lists doctor slot blocks (leave, breaks, off-duty) with optional date and branch filtering.
    */
   static async listSlotBlocks(
     organizationId: string,
-    options: { doctorId?: string; fromDate?: Date; toDate?: Date } = {}
+    options: { doctorId?: string; branchId?: string; fromDate?: Date; toDate?: Date } = {}
   ): Promise<DoctorSlotBlockEntity[]> {
     const conditions = [eq(doctorSlotBlocks.organizationId, organizationId)];
 
     if (options.doctorId) {
       conditions.push(eq(doctorSlotBlocks.doctorId, options.doctorId));
+    }
+    if (options.branchId) {
+      conditions.push(eq(doctorSlotBlocks.branchId, options.branchId));
     }
     if (options.fromDate) {
       conditions.push(gte(doctorSlotBlocks.endAt, options.fromDate));
@@ -202,7 +369,42 @@ export class ScheduleService {
     const parsedEnd = input.endAt instanceof Date ? input.endAt : new Date(input.endAt);
     const dryRun = input.dryRun ?? false;
 
+    if (isNaN(parsedStart.getTime()) || isNaN(parsedEnd.getTime()) || parsedStart >= parsedEnd) {
+      throw new ScheduleValidationError("Valid startAt strictly before endAt is required.");
+    }
+
+    const [doc] = await db
+      .select({ id: doctors.id })
+      .from(doctors)
+      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, input.doctorId)))
+      .limit(1);
+    if (!doc) {
+      throw new ScheduleValidationError("Doctor does not belong to this clinic.");
+    }
+
+    if (input.branchId) {
+      const [br] = await db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(and(eq(branches.organizationId, organizationId), eq(branches.id, input.branchId)))
+        .limit(1);
+      if (!br) {
+        throw new ScheduleValidationError("Branch does not belong to this clinic.");
+      }
+    }
+
     // 1. Query overlapping active appointments
+    const overlapConditions = [
+      eq(appointments.organizationId, organizationId),
+      eq(appointments.doctorId, input.doctorId),
+      inArray(appointments.status, ["pending_approval", "scheduled", "arrived", "in_consultation"]),
+      lt(appointments.slotStart, parsedEnd),
+      gt(sql`COALESCE(${appointments.slotEnd}, ${appointments.slotStart} + INTERVAL '15 minutes')`, parsedStart.toISOString()),
+    ];
+    if (input.branchId) {
+      overlapConditions.push(eq(appointments.branchId, input.branchId));
+    }
+
     const overlapping = await db
       .select({
         appointmentId: appointments.id,
@@ -214,15 +416,7 @@ export class ScheduleService {
       })
       .from(appointments)
       .leftJoin(patients, eq(appointments.patientId, patients.id))
-      .where(
-        and(
-          eq(appointments.organizationId, organizationId),
-          eq(appointments.doctorId, input.doctorId),
-          inArray(appointments.status, ["scheduled", "arrived", "in_consultation"]),
-          lt(appointments.slotStart, parsedEnd),
-          gt(sql`COALESCE(${appointments.slotEnd}, ${appointments.slotStart} + INTERVAL '15 minutes')`, parsedStart.toISOString())
-        )
-      );
+      .where(and(...overlapConditions));
 
     const conflicts: ConflictingAppointment[] = overlapping.map((row) => ({
       appointmentId: row.appointmentId,
@@ -249,6 +443,7 @@ export class ScheduleService {
         .values({
           organizationId,
           doctorId: input.doctorId,
+          branchId: input.branchId || null,
           startAt: parsedStart,
           endAt: parsedEnd,
           reason: input.reason?.trim() || null,
@@ -293,6 +488,7 @@ export class ScheduleService {
   ): Promise<DoctorSlotBlockEntity> {
     const result = await this.blockDoctorSlot(organizationId, {
       doctorId: input.doctorId,
+      branchId: input.branchId,
       startAt: input.startAt,
       endAt: input.endAt,
       reason: input.reason,
@@ -317,5 +513,910 @@ export class ScheduleService {
       .returning();
 
     return result.length > 0;
+  }
+
+  // =========================================================================
+  // Monthly Visit Calendars (Scheduled Visits & 2x/Month Outstation Camps)
+  // =========================================================================
+
+  static async listMonthlyVisitCalendars(
+    organizationId: string,
+    options: {
+      doctorId?: string;
+      branchId?: string;
+      calendarMonth?: string;
+      status?: "DRAFT" | "PUBLISHED" | "CANCELLED";
+      visitType?: "SCHEDULED_VISIT" | "OUTSTATION";
+    } = {}
+  ): Promise<MonthlyVisitCalendarEntity[]> {
+    const conditions = [eq(monthlyVisitCalendars.organizationId, organizationId)];
+    if (options.doctorId) conditions.push(eq(monthlyVisitCalendars.doctorId, options.doctorId));
+    if (options.branchId) conditions.push(eq(monthlyVisitCalendars.branchId, options.branchId));
+    if (options.calendarMonth) {
+      conditions.push(eq(monthlyVisitCalendars.calendarMonth, options.calendarMonth));
+    }
+    if (options.status) conditions.push(eq(monthlyVisitCalendars.status, options.status));
+    if (options.visitType) conditions.push(eq(monthlyVisitCalendars.visitType, options.visitType));
+
+    return db
+      .select()
+      .from(monthlyVisitCalendars)
+      .where(and(...conditions))
+      .orderBy(desc(monthlyVisitCalendars.calendarMonth), asc(monthlyVisitCalendars.createdAt));
+  }
+
+  static async getMonthlyVisitCalendarById(
+    organizationId: string,
+    calendarId: string
+  ): Promise<MonthlyVisitCalendarEntity | null> {
+    const [row] = await db
+      .select()
+      .from(monthlyVisitCalendars)
+      .where(
+        and(
+          eq(monthlyVisitCalendars.organizationId, organizationId),
+          eq(monthlyVisitCalendars.id, calendarId)
+        )
+      )
+      .limit(1);
+    return row || null;
+  }
+
+  static async upsertMonthlyVisitCalendar(
+    organizationId: string,
+    input: z.input<typeof upsertMonthlyVisitCalendarSchema> &
+      Partial<z.output<typeof upsertMonthlyVisitCalendarSchema>>,
+    actorUserId?: string | null
+  ): Promise<MonthlyVisitCalendarResult> {
+    const [doc] = await db
+      .select()
+      .from(doctors)
+      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, input.doctorId)))
+      .limit(1);
+    if (!doc) {
+      throw new ScheduleValidationError("Practitioner does not belong to this clinic.");
+    }
+
+    const [branch] = await db
+      .select()
+      .from(branches)
+      .where(and(eq(branches.organizationId, organizationId), eq(branches.id, input.branchId)))
+      .limit(1);
+    if (!branch) {
+      throw new ScheduleValidationError("Branch does not belong to this clinic.");
+    }
+
+    const [assignment] = await db
+      .select()
+      .from(doctorBranchAssignments)
+      .where(
+        and(
+          eq(doctorBranchAssignments.organizationId, organizationId),
+          eq(doctorBranchAssignments.doctorId, input.doctorId),
+          eq(doctorBranchAssignments.branchId, input.branchId)
+        )
+      )
+      .limit(1);
+
+    if (assignment && (!assignment.isActive || assignment.assignmentMode === "UNAVAILABLE")) {
+      throw new ScheduleValidationError(
+        `${doc.fullName} is marked UNAVAILABLE at ${branch.name}. Update branch assignment before creating a visit calendar.`
+      );
+    }
+
+    if (branch.branchType === "OUTSTATION" && input.visitType !== "OUTSTATION") {
+      throw new ScheduleValidationError(
+        `Branch ${branch.branchCode} is an Outstation branch; visitType must be OUTSTATION.`
+      );
+    }
+
+    const seenDates = new Set<string>();
+    const normalizedDates: MonthlyVisitDateEntry[] = [];
+    const operatingHours = branch.operatingHoursJson as OperatingHoursMap | null | undefined;
+
+    for (const entry of input.visitDates) {
+      if (!isValidCalendarDate(entry.date)) {
+        throw new ScheduleValidationError(`Invalid calendar date '${entry.date}'.`);
+      }
+      if (!entry.date.startsWith(`${input.calendarMonth}-`)) {
+        throw new ScheduleValidationError(
+          `Visit date '${entry.date}' does not belong to calendar month '${input.calendarMonth}'.`
+        );
+      }
+      if (seenDates.has(entry.date)) {
+        throw new ScheduleValidationError(`Duplicate visit date '${entry.date}' in calendar.`);
+      }
+      seenDates.add(entry.date);
+
+      const dow = getDayOfWeekFromDateString(entry.date);
+      const dayHours = operatingHours?.[DAY_KEYS[dow]];
+      if (dayHours && dayHours.enabled === false) {
+        throw new ScheduleValidationError(
+          `Cannot schedule visit on ${entry.date}: ${branch.name} is closed on ${DAY_KEYS[dow]}.`
+        );
+      }
+
+      const defaultStart = dayHours?.start || "09:30";
+      const defaultEnd = dayHours?.end || "19:00";
+      const startTime = entry.startTime || defaultStart;
+      const endTime = entry.endTime || defaultEnd;
+      if (startTime >= endTime) {
+        throw new ScheduleValidationError(
+          `Visit date ${entry.date}: startTime (${startTime}) must be before endTime (${endTime}).`
+        );
+      }
+
+      normalizedDates.push({
+        date: entry.date,
+        startTime,
+        endTime,
+        slotDurationMins: entry.slotDurationMins ?? 15,
+        status: entry.status ?? "ACTIVE",
+        cancellationReason: entry.cancellationReason ?? null,
+        cancelledAt: entry.cancelledAt ?? null,
+        notes: entry.notes ?? null,
+      });
+    }
+
+    normalizedDates.sort((a, b) => a.date.localeCompare(b.date));
+
+    const activeDates = normalizedDates.filter((d) => d.status === "ACTIVE");
+    if (
+      input.visitType === "OUTSTATION" &&
+      branch.visitsPerMonth &&
+      activeDates.length > branch.visitsPerMonth
+    ) {
+      throw new ScheduleValidationError(
+        `${branch.name} is capped at ${branch.visitsPerMonth} visits per month (received ${activeDates.length} active dates).`,
+        "VISITS_PER_MONTH_EXCEEDED"
+      );
+    }
+
+    const shouldPublish = Boolean(input.publish);
+    const publishedAt = shouldPublish
+      ? input.publishedAt
+        ? new Date(input.publishedAt)
+        : new Date()
+      : null;
+
+    const targetPublishDate = `${input.calendarMonth}-01`;
+    const timeZone = branch.timezone || "Asia/Kolkata";
+    const isPublishedOnTime = publishedAt
+      ? getLocalDateString(timeZone, publishedAt) <= targetPublishDate
+      : false;
+
+    const now = new Date();
+    const [existing] = await db
+      .select()
+      .from(monthlyVisitCalendars)
+      .where(
+        and(
+          eq(monthlyVisitCalendars.organizationId, organizationId),
+          eq(monthlyVisitCalendars.doctorId, input.doctorId),
+          eq(monthlyVisitCalendars.branchId, input.branchId),
+          eq(monthlyVisitCalendars.calendarMonth, input.calendarMonth)
+        )
+      )
+      .limit(1);
+
+    let saved: MonthlyVisitCalendarEntity;
+    if (existing) {
+      const nextStatus = shouldPublish
+        ? "PUBLISHED"
+        : existing.status === "CANCELLED"
+        ? "DRAFT"
+        : existing.status;
+
+      const [updated] = await db
+        .update(monthlyVisitCalendars)
+        .set({
+          visitType: input.visitType,
+          visitDatesJson: normalizedDates,
+          status: nextStatus,
+          publishedAt: shouldPublish ? existing.publishedAt ?? publishedAt : existing.publishedAt,
+          publishedByUserId: shouldPublish
+            ? existing.publishedByUserId ?? actorUserId ?? null
+            : existing.publishedByUserId,
+          cancelledAt: nextStatus === "PUBLISHED" ? null : existing.cancelledAt,
+          cancellationReason: nextStatus === "PUBLISHED" ? null : existing.cancellationReason,
+          notes: input.notes !== undefined ? input.notes?.trim() || null : existing.notes,
+          updatedAt: now,
+        })
+        .where(eq(monthlyVisitCalendars.id, existing.id))
+        .returning();
+      saved = updated;
+    } else {
+      const [created] = await db
+        .insert(monthlyVisitCalendars)
+        .values({
+          organizationId,
+          doctorId: input.doctorId,
+          branchId: input.branchId,
+          calendarMonth: input.calendarMonth,
+          visitType: input.visitType,
+          visitDatesJson: normalizedDates,
+          status: shouldPublish ? "PUBLISHED" : "DRAFT",
+          publishedAt,
+          publishedByUserId: shouldPublish ? actorUserId ?? null : null,
+          notes: input.notes?.trim() || null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      saved = created;
+    }
+
+    return {
+      calendar: saved,
+      isPublishedOnTime: saved.publishedAt
+        ? getLocalDateString(timeZone, saved.publishedAt) <= targetPublishDate
+        : isPublishedOnTime,
+      targetPublishDate,
+    };
+  }
+
+  static async publishMonthlyVisitCalendar(
+    organizationId: string,
+    calendarId: string,
+    actorUserId?: string | null,
+    publishedAtOverride?: Date
+  ): Promise<MonthlyVisitCalendarResult | null> {
+    const existing = await this.getMonthlyVisitCalendarById(organizationId, calendarId);
+    if (!existing) return null;
+
+    const [branch] = await db
+      .select({ timezone: branches.timezone, branchCode: branches.branchCode, name: branches.name })
+      .from(branches)
+      .where(and(eq(branches.organizationId, organizationId), eq(branches.id, existing.branchId)))
+      .limit(1);
+
+    const activeDates = (existing.visitDatesJson || []).filter((d) => d.status === "ACTIVE");
+    if (activeDates.length === 0) {
+      throw new ScheduleValidationError("Cannot publish a monthly calendar with zero active visit dates.");
+    }
+
+    const publishedAt = publishedAtOverride ?? new Date();
+    const timeZone = branch?.timezone || "Asia/Kolkata";
+    const targetPublishDate = `${existing.calendarMonth}-01`;
+    const isPublishedOnTime = getLocalDateString(timeZone, publishedAt) <= targetPublishDate;
+
+    const calendar = await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(monthlyVisitCalendars)
+        .set({
+          status: "PUBLISHED",
+          publishedAt,
+          publishedByUserId: actorUserId ?? null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(monthlyVisitCalendars.organizationId, organizationId),
+            eq(monthlyVisitCalendars.id, calendarId)
+          )
+        )
+        .returning();
+
+      await enqueueWebhookEvent(tx, {
+        organizationId,
+        eventType: "visit_calendar.published",
+        payload: {
+          calendarId: updated.id,
+          doctorId: updated.doctorId,
+          branchId: updated.branchId,
+          branchCode: branch?.branchCode ?? null,
+          calendarMonth: updated.calendarMonth,
+          visitType: updated.visitType,
+          visitDates: activeDates.map((d) => d.date),
+          publishedAt: publishedAt.toISOString(),
+          isPublishedOnTime,
+        },
+      });
+
+      return updated;
+    });
+
+    return {
+      calendar,
+      isPublishedOnTime,
+      targetPublishDate,
+    };
+  }
+
+  /**
+   * Cancels either a specific visit date or the entire monthly visit calendar.
+   * Automatically notifies affected booked patients within 30 minutes via webhook_outbox
+   * with alternate visit/branch options.
+   */
+  static async cancelMonthlyVisit(
+    organizationId: string,
+    input: z.infer<typeof cancelMonthlyVisitSchema>,
+    cancelledByUserId?: string | null
+  ): Promise<CancelMonthlyVisitResult | null> {
+    const existing = await this.getMonthlyVisitCalendarById(organizationId, input.id);
+    if (!existing) return null;
+
+    const currentDates = [...(existing.visitDatesJson || [])];
+    let targetDates: string[] = [];
+
+    if (input.visitDate) {
+      const targetEntry = currentDates.find((d) => d.date === input.visitDate);
+      if (!targetEntry) {
+        throw new ScheduleValidationError(
+          `Visit date '${input.visitDate}' does not exist in calendar ${existing.calendarMonth}.`
+        );
+      }
+      if (targetEntry.status === "CANCELLED") {
+        throw new ScheduleValidationError(
+          `Visit date '${input.visitDate}' is already cancelled.`
+        );
+      }
+      targetDates = [input.visitDate];
+    } else {
+      targetDates = currentDates.filter((d) => d.status === "ACTIVE").map((d) => d.date);
+      if (targetDates.length === 0 && existing.status === "CANCELLED") {
+        throw new ScheduleValidationError("This monthly visit calendar is already cancelled.");
+      }
+    }
+
+    const now = new Date();
+    const notifyByDeadlineAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
+
+    const updatedDates: MonthlyVisitDateEntry[] = currentDates.map((entry) => {
+      if (targetDates.includes(entry.date)) {
+        return {
+          ...entry,
+          status: "CANCELLED",
+          cancellationReason: input.reason.trim(),
+          cancelledAt: now.toISOString(),
+        };
+      }
+      return entry;
+    });
+
+    const remainingActiveDates = updatedDates.filter((d) => d.status === "ACTIVE");
+    const wholeCalendarCancelled = !input.visitDate || remainingActiveDates.length === 0;
+
+    // Build alternate options (other active visit dates at this branch + doctor's other primary branches)
+    const [currentBranch] = await db
+      .select()
+      .from(branches)
+      .where(and(eq(branches.organizationId, organizationId), eq(branches.id, existing.branchId)))
+      .limit(1);
+
+    const timeZone = currentBranch?.timezone || "Asia/Kolkata";
+    const todayLocal = getLocalDateString(timeZone, now);
+
+    const alternateOptions: AlternateVisitOption[] = [];
+    for (const d of remainingActiveDates) {
+      if (d.date >= todayLocal && currentBranch) {
+        alternateOptions.push({
+          type: "SAME_BRANCH_DATE",
+          branchId: currentBranch.id,
+          branchName: currentBranch.name,
+          branchCode: currentBranch.branchCode,
+          date: d.date,
+          note: `Next scheduled visit at ${currentBranch.name} on ${d.date}`,
+        });
+      }
+    }
+
+    if (input.alternateDates) {
+      for (const altDate of input.alternateDates) {
+        if (!targetDates.includes(altDate) && currentBranch) {
+          alternateOptions.push({
+            type: "SAME_BRANCH_DATE",
+            branchId: currentBranch.id,
+            branchName: currentBranch.name,
+            branchCode: currentBranch.branchCode,
+            date: altDate,
+            note: `Proposed alternate camp date at ${currentBranch.name} on ${altDate}`,
+          });
+        }
+      }
+    }
+
+    // Check next month's published calendar at same branch if still sparse
+    const nextMonthCalendars = await db
+      .select()
+      .from(monthlyVisitCalendars)
+      .where(
+        and(
+          eq(monthlyVisitCalendars.organizationId, organizationId),
+          eq(monthlyVisitCalendars.doctorId, existing.doctorId),
+          eq(monthlyVisitCalendars.branchId, existing.branchId),
+          eq(monthlyVisitCalendars.status, "PUBLISHED"),
+          gt(monthlyVisitCalendars.calendarMonth, existing.calendarMonth)
+        )
+      )
+      .orderBy(asc(monthlyVisitCalendars.calendarMonth))
+      .limit(2);
+
+    for (const nm of nextMonthCalendars) {
+      for (const d of nm.visitDatesJson || []) {
+        if (d.status === "ACTIVE" && d.date >= todayLocal && currentBranch) {
+          alternateOptions.push({
+            type: "SAME_BRANCH_DATE",
+            branchId: currentBranch.id,
+            branchName: currentBranch.name,
+            branchCode: currentBranch.branchCode,
+            date: d.date,
+            note: `Upcoming published visit at ${currentBranch.name} on ${d.date}`,
+          });
+        }
+      }
+    }
+
+    // Also include doctor's active primary clinic branches for tele/in-clinic alternate option
+    const otherAssignments = await db
+      .select({
+        branchId: branches.id,
+        branchName: branches.name,
+        branchCode: branches.branchCode,
+        branchType: branches.branchType,
+        assignmentMode: doctorBranchAssignments.assignmentMode,
+      })
+      .from(doctorBranchAssignments)
+      .innerJoin(branches, eq(doctorBranchAssignments.branchId, branches.id))
+      .where(
+        and(
+          eq(doctorBranchAssignments.organizationId, organizationId),
+          eq(doctorBranchAssignments.doctorId, existing.doctorId),
+          eq(doctorBranchAssignments.isActive, true),
+          eq(branches.isActive, true)
+        )
+      );
+
+    for (const oa of otherAssignments) {
+      if (oa.branchId !== existing.branchId && oa.assignmentMode !== "UNAVAILABLE" && oa.branchType === "PRIMARY") {
+        alternateOptions.push({
+          type: "ALTERNATE_BRANCH",
+          branchId: oa.branchId,
+          branchName: oa.branchName,
+          branchCode: oa.branchCode,
+          note: `Consult at ${oa.branchName} (${oa.branchCode}) or request video follow-up`,
+        });
+      }
+    }
+
+    return await db.transaction(async (tx) => {
+      const [updatedCalendar] = await tx
+        .update(monthlyVisitCalendars)
+        .set({
+          visitDatesJson: updatedDates,
+          status: wholeCalendarCancelled ? "CANCELLED" : existing.status,
+          cancelledAt: wholeCalendarCancelled ? now : existing.cancelledAt,
+          cancelledByUserId: wholeCalendarCancelled
+            ? cancelledByUserId ?? null
+            : existing.cancelledByUserId,
+          cancellationReason: wholeCalendarCancelled
+            ? input.reason.trim()
+            : existing.cancellationReason,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(monthlyVisitCalendars.organizationId, organizationId),
+            eq(monthlyVisitCalendars.id, existing.id)
+          )
+        )
+        .returning();
+
+      let affected: ConflictingAppointment[] = [];
+      if (targetDates.length > 0) {
+        const overlapping = await tx
+          .select({
+            appointmentId: appointments.id,
+            patientId: appointments.patientId,
+            patientName: patients.fullName,
+            patientPhone: patients.phoneE164,
+            doctorId: appointments.doctorId,
+            branchId: appointments.branchId,
+            slotStart: appointments.slotStart,
+            appointmentDate: appointments.appointmentDate,
+            timeSlot: appointments.timeSlot,
+          })
+          .from(appointments)
+          .leftJoin(patients, eq(appointments.patientId, patients.id))
+          .where(
+            and(
+              eq(appointments.organizationId, organizationId),
+              eq(appointments.doctorId, existing.doctorId),
+              eq(appointments.branchId, existing.branchId),
+              inArray(appointments.appointmentDate, targetDates),
+              inArray(appointments.status, [
+                "pending_approval",
+                "scheduled",
+                "arrived",
+                "in_consultation",
+              ])
+            )
+          );
+
+        affected = overlapping.map((row) => ({
+          appointmentId: row.appointmentId,
+          patientId: row.patientId,
+          patientName: row.patientName || "Unknown Patient",
+          patientPhone: row.patientPhone,
+          doctorId: row.doctorId,
+          branchId: row.branchId,
+          slotStart: row.slotStart,
+          appointmentDate: row.appointmentDate,
+          timeSlot: row.timeSlot,
+        }));
+
+        if (affected.length > 0) {
+          await tx
+            .update(appointments)
+            .set({
+              status: "cancelled",
+              cancellationReason: `Visit cancelled: ${input.reason.trim()}`,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(appointments.organizationId, organizationId),
+                inArray(
+                  appointments.id,
+                  affected.map((a) => a.appointmentId)
+                )
+              )
+            );
+        }
+      }
+
+      await enqueueWebhookEvent(tx, {
+        organizationId,
+        eventType: "visit_calendar.visit_cancelled",
+        payload: {
+          calendarId: updatedCalendar.id,
+          doctorId: existing.doctorId,
+          branchId: existing.branchId,
+          branchCode: currentBranch?.branchCode ?? null,
+          visitType: existing.visitType,
+          cancelledDates: targetDates,
+          reason: input.reason.trim(),
+          affectedAppointmentsCount: affected.length,
+          slaMinutes: 30,
+          notifyByDeadlineAt,
+          alternateOptions,
+        },
+      });
+
+      for (const apt of affected) {
+        await enqueueWebhookEvent(tx, {
+          organizationId,
+          eventType: "appointment.reschedule_needed",
+          payload: {
+            appointmentId: apt.appointmentId,
+            patientId: apt.patientId,
+            patientName: apt.patientName,
+            patientPhone: apt.patientPhone,
+            doctorId: existing.doctorId,
+            branchId: existing.branchId,
+            branchName: currentBranch?.name ?? null,
+            appointmentDate: apt.appointmentDate,
+            timeSlot: apt.timeSlot,
+            slotStart: apt.slotStart ? apt.slotStart.toISOString() : null,
+            reason: `Outstation/Scheduled visit cancelled: ${input.reason.trim()}`,
+            slaMinutes: 30,
+            notifyByDeadlineAt,
+            alternateOptions,
+          },
+        });
+      }
+
+      return {
+        calendar: updatedCalendar,
+        cancelledDates: targetDates,
+        affectedAppointmentsCount: affected.length,
+        affectedAppointments: affected,
+        alternateOptions,
+        notifyByDeadlineAt,
+      };
+    });
+  }
+
+  static async deleteMonthlyVisitCalendar(
+    organizationId: string,
+    calendarId: string
+  ): Promise<boolean> {
+    const existing = await this.getMonthlyVisitCalendarById(organizationId, calendarId);
+    if (!existing) return false;
+    if (existing.status === "PUBLISHED") {
+      throw new ScheduleValidationError(
+        "Published calendars cannot be hard-deleted; cancel the visit dates instead so booked patients are notified."
+      );
+    }
+    const deleted = await db
+      .delete(monthlyVisitCalendars)
+      .where(
+        and(
+          eq(monthlyVisitCalendars.organizationId, organizationId),
+          eq(monthlyVisitCalendars.id, calendarId)
+        )
+      )
+      .returning();
+    return deleted.length > 0;
+  }
+
+  // =========================================================================
+  // Clinic Holidays & Branch Closures (7-Day Rule + Emergency 30-Min Alert)
+  // =========================================================================
+
+  static async listHolidays(
+    organizationId: string,
+    options: {
+      branchId?: string;
+      fromDate?: string;
+      toDate?: string;
+      holidayType?: "NATIONAL_PUBLIC" | "BRANCH_CLOSURE" | "EMERGENCY_CLOSURE";
+      includeInactive?: boolean;
+    } = {}
+  ): Promise<ClinicHolidayEntity[]> {
+    const conditions = [eq(clinicHolidays.organizationId, organizationId)];
+    if (!options.includeInactive) {
+      conditions.push(eq(clinicHolidays.isActive, true));
+    }
+    if (options.branchId) {
+      conditions.push(
+        or(eq(clinicHolidays.branchId, options.branchId), isNull(clinicHolidays.branchId))!
+      );
+    }
+    if (options.fromDate) {
+      conditions.push(gte(clinicHolidays.holidayDate, options.fromDate));
+    }
+    if (options.toDate) {
+      conditions.push(lte(clinicHolidays.holidayDate, options.toDate));
+    }
+    if (options.holidayType) {
+      conditions.push(eq(clinicHolidays.holidayType, options.holidayType));
+    }
+
+    return db
+      .select()
+      .from(clinicHolidays)
+      .where(and(...conditions))
+      .orderBy(asc(clinicHolidays.holidayDate), asc(clinicHolidays.createdAt));
+  }
+
+  static async getHolidayById(
+    organizationId: string,
+    holidayId: string
+  ): Promise<ClinicHolidayEntity | null> {
+    const [row] = await db
+      .select()
+      .from(clinicHolidays)
+      .where(
+        and(
+          eq(clinicHolidays.organizationId, organizationId),
+          eq(clinicHolidays.id, holidayId)
+        )
+      )
+      .limit(1);
+    return row || null;
+  }
+
+  static async createHoliday(
+    organizationId: string,
+    input: z.input<typeof createClinicHolidaySchema> &
+      Partial<z.output<typeof createClinicHolidaySchema>>,
+    actorUserId?: string | null,
+    nowOverride?: Date
+  ): Promise<CreateHolidayResult> {
+    if (!isValidCalendarDate(input.holidayDate)) {
+      throw new ScheduleValidationError(`Invalid holiday date '${input.holidayDate}'.`);
+    }
+
+    let timeZone = "Asia/Kolkata";
+    let branchName: string | null = null;
+    if (input.branchId) {
+      const [br] = await db
+        .select()
+        .from(branches)
+        .where(and(eq(branches.organizationId, organizationId), eq(branches.id, input.branchId)))
+        .limit(1);
+      if (!br) {
+        throw new ScheduleValidationError("Selected branch does not belong to this clinic.");
+      }
+      timeZone = br.timezone || timeZone;
+      branchName = br.name;
+    } else {
+      const [profile] = await db
+        .select({ timezone: clinicProfiles.timezone })
+        .from(clinicProfiles)
+        .where(eq(clinicProfiles.organizationId, organizationId))
+        .limit(1);
+      if (profile?.timezone) timeZone = profile.timezone;
+    }
+
+    const now = nowOverride ?? new Date();
+    const todayLocal = getLocalDateString(timeZone, now);
+    const daysAhead = diffCalendarDays(todayLocal, input.holidayDate);
+
+    if (daysAhead < 0) {
+      throw new ScheduleValidationError(
+        `Cannot register a holiday or closure for a past date (${input.holidayDate}).`
+      );
+    }
+
+    const isEmergency = Boolean(input.isEmergency || input.holidayType === "EMERGENCY_CLOSURE");
+    const effectiveHolidayType: "NATIONAL_PUBLIC" | "BRANCH_CLOSURE" | "EMERGENCY_CLOSURE" =
+      isEmergency && (input.holidayType ?? "BRANCH_CLOSURE") === "BRANCH_CLOSURE"
+        ? "EMERGENCY_CLOSURE"
+        : (input.holidayType ?? (isEmergency ? "EMERGENCY_CLOSURE" : "BRANCH_CLOSURE"));
+
+    if (effectiveHolidayType === "BRANCH_CLOSURE" && !isEmergency && daysAhead < 7) {
+      throw new ScheduleValidationError(
+        `Branch-specific closures must be entered at least 7 days in advance (${input.holidayDate} is only ${daysAhead} day(s) ahead). Use Emergency Closure for same-day or short-notice closures.`,
+        "CLOSURE_ADVANCE_NOTICE_REQUIRED"
+      );
+    }
+
+    // Query existing active appointments on holidayDate (filtered by branchId if branch-scoped)
+    const aptConditions = [
+      eq(appointments.organizationId, organizationId),
+      eq(appointments.appointmentDate, input.holidayDate),
+      inArray(appointments.status, [
+        "pending_approval",
+        "scheduled",
+        "arrived",
+        "in_consultation",
+      ]),
+    ];
+    if (input.branchId) {
+      aptConditions.push(eq(appointments.branchId, input.branchId));
+    }
+
+    const overlapping = await db
+      .select({
+        appointmentId: appointments.id,
+        patientId: appointments.patientId,
+        patientName: patients.fullName,
+        patientPhone: patients.phoneE164,
+        doctorId: appointments.doctorId,
+        branchId: appointments.branchId,
+        slotStart: appointments.slotStart,
+        appointmentDate: appointments.appointmentDate,
+        timeSlot: appointments.timeSlot,
+      })
+      .from(appointments)
+      .leftJoin(patients, eq(appointments.patientId, patients.id))
+      .where(and(...aptConditions));
+
+    const affectedAppointments: ConflictingAppointment[] = overlapping.map((row) => ({
+      appointmentId: row.appointmentId,
+      patientId: row.patientId,
+      patientName: row.patientName || "Unknown Patient",
+      patientPhone: row.patientPhone,
+      doctorId: row.doctorId,
+      branchId: row.branchId,
+      slotStart: row.slotStart,
+      appointmentDate: row.appointmentDate,
+      timeSlot: row.timeSlot,
+    }));
+
+    if (input.dryRun) {
+      return {
+        dryRun: true,
+        requiresConfirmation: affectedAppointments.length > 0,
+        affectedAppointmentsCount: affectedAppointments.length,
+        affectedAppointments,
+      };
+    }
+
+    // Check duplicate active holiday
+    const dupConditions = [
+      eq(clinicHolidays.organizationId, organizationId),
+      eq(clinicHolidays.holidayDate, input.holidayDate),
+      eq(clinicHolidays.isActive, true),
+    ];
+    if (input.branchId) {
+      dupConditions.push(eq(clinicHolidays.branchId, input.branchId));
+    } else {
+      dupConditions.push(isNull(clinicHolidays.branchId));
+    }
+    const [existingDup] = await db
+      .select({ id: clinicHolidays.id })
+      .from(clinicHolidays)
+      .where(and(...dupConditions))
+      .limit(1);
+
+    if (existingDup) {
+      throw new ScheduleConflictError(
+        `An active holiday or closure already exists on ${input.holidayDate} for this scope.`
+      );
+    }
+
+    const notifyByDeadlineAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
+
+    const holiday = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(clinicHolidays)
+        .values({
+          organizationId,
+          branchId: input.branchId || null,
+          holidayDate: input.holidayDate,
+          name: input.name.trim(),
+          holidayType: effectiveHolidayType,
+          isEmergency,
+          reason: input.reason?.trim() || null,
+          isActive: true,
+          createdByUserId: actorUserId || null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+
+      if (isEmergency || affectedAppointments.length > 0) {
+        await enqueueWebhookEvent(tx, {
+          organizationId,
+          eventType: isEmergency ? "branch.emergency_closure" : "branch.closure_alert",
+          payload: {
+            holidayId: created.id,
+            branchId: created.branchId,
+            branchName,
+            holidayDate: created.holidayDate,
+            name: created.name,
+            holidayType: created.holidayType,
+            isEmergency,
+            reason: created.reason || created.name,
+            affectedAppointmentsCount: affectedAppointments.length,
+            slaMinutes: 30,
+            notifyByDeadlineAt,
+          },
+        });
+
+        for (const apt of affectedAppointments) {
+          await enqueueWebhookEvent(tx, {
+            organizationId,
+            eventType: "appointment.reschedule_needed",
+            payload: {
+              appointmentId: apt.appointmentId,
+              patientId: apt.patientId,
+              patientName: apt.patientName,
+              patientPhone: apt.patientPhone,
+              doctorId: apt.doctorId,
+              branchId: apt.branchId,
+              branchName,
+              appointmentDate: apt.appointmentDate,
+              timeSlot: apt.timeSlot,
+              slotStart: apt.slotStart ? apt.slotStart.toISOString() : null,
+              reason: `${isEmergency ? "Emergency Branch Closure" : "Branch Holiday/Closure"}: ${created.name}`,
+              slaMinutes: 30,
+              notifyByDeadlineAt,
+            },
+          });
+        }
+      }
+
+      return created;
+    });
+
+    return {
+      dryRun: false,
+      requiresConfirmation: false,
+      affectedAppointmentsCount: affectedAppointments.length,
+      affectedAppointments,
+      holiday,
+      notifyByDeadlineAt:
+        isEmergency || affectedAppointments.length > 0 ? notifyByDeadlineAt : undefined,
+    };
+  }
+
+  static async deleteHoliday(organizationId: string, holidayId: string): Promise<boolean> {
+    const [deactivated] = await db
+      .update(clinicHolidays)
+      .set({ isActive: false, updatedAt: new Date() })
+      .where(
+        and(
+          eq(clinicHolidays.organizationId, organizationId),
+          eq(clinicHolidays.id, holidayId),
+          eq(clinicHolidays.isActive, true)
+        )
+      )
+      .returning();
+
+    return Boolean(deactivated);
   }
 }

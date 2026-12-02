@@ -31,6 +31,7 @@ export interface Patient {
 }
 
 export type AppointmentStatus =
+  | "pending_approval"
   | "scheduled"
   | "arrived"
   | "in_consultation"
@@ -78,6 +79,15 @@ export interface Appointment {
   id: string;
   organizationId: string;
   branchId: string;
+  branchName?: string;
+  branchCode?: string;
+  appointmentTypeId?: string;
+  appointmentTypeName?: string;
+  appointmentTypeCode?: string;
+  durationMinutes?: number;
+  bufferMinutes?: number;
+  approvalStatus?: "NOT_REQUIRED" | "PENDING" | "APPROVED" | "REJECTED";
+  requiresDoctorApproval?: boolean;
   patientId: string;
   patientName?: string;
   patientPhone?: string;

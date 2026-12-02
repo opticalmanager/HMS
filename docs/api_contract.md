@@ -21,6 +21,11 @@ static listDoctors(
   options?: { isActiveOnly?: boolean }
 ): Promise<DoctorEntity[]>;
 
+static listDoctorsWithAssignments(
+  organizationId: string,
+  options?: { isActiveOnly?: boolean; branchId?: string }
+): Promise<DoctorWithAssignments[]>;
+
 static getDoctorById(
   organizationId: string,
   doctorId: string
@@ -33,7 +38,7 @@ static getDoctorByUserId(
 
 static createDoctor(
   organizationId: string,
-  input: z.infer<typeof createDoctorSchema>
+  input: z.input<typeof createDoctorSchema>
 ): Promise<DoctorEntity>;
 
 static updateDoctor(
@@ -41,18 +46,61 @@ static updateDoctor(
   doctorId: string,
   input: z.infer<typeof updateDoctorSchema>
 ): Promise<DoctorEntity | null>;
+
+static listBranchAssignments(
+  organizationId: string,
+  options?: { doctorId?: string; branchId?: string }
+): Promise<DoctorBranchAssignmentEntity[]>;
+
+static upsertBranchAssignment(
+  organizationId: string,
+  input: z.input<typeof upsertDoctorBranchAssignmentSchema>
+): Promise<DoctorBranchAssignmentEntity>;
+
+static deleteBranchAssignment(
+  organizationId: string,
+  doctorId: string,
+  branchId: string
+): Promise<boolean>;
+```
+
+### 2b. `BranchService` (`services/domain/branch-service.ts`)
+```ts
+static listBranches(
+  organizationId: string,
+  options?: { isActiveOnly?: boolean; branchType?: "PRIMARY" | "OUTSTATION" }
+): Promise<Branch[]>;
+static getBranchById(organizationId: string, branchId: string): Promise<Branch | null>;
+static getBranchByCode(organizationId: string, branchCode: string): Promise<Branch | null>;
+static createBranch(organizationId: string, input: z.input<typeof createBranchSchema>): Promise<Branch>;
+static updateBranch(organizationId: string, branchId: string, input: z.infer<typeof updateBranchSchema>): Promise<Branch | null>;
+static deactivateBranch(organizationId: string, branchId: string): Promise<Branch | null>;
+```
+
+### 2c. `AppointmentTypeService` (`services/domain/appointment-type-service.ts`)
+```ts
+static listAppointmentTypes(
+  organizationId: string,
+  options?: { isActiveOnly?: boolean; branchId?: string; doctorId?: string }
+): Promise<AppointmentTypeEntity[]>;
+static getAppointmentTypeById(organizationId: string, id: string): Promise<AppointmentTypeEntity | null>;
+static getAppointmentTypeByCode(organizationId: string, code: string): Promise<AppointmentTypeEntity | null>;
+static createAppointmentType(organizationId: string, input: z.input<typeof createAppointmentTypeSchema>): Promise<AppointmentTypeEntity>;
+static updateAppointmentType(organizationId: string, id: string, input: z.infer<typeof updateAppointmentTypeSchema>): Promise<AppointmentTypeEntity | null>;
+static deactivateAppointmentType(organizationId: string, id: string): Promise<AppointmentTypeEntity | null>;
 ```
 
 ### 3. `ScheduleService` (`services/domain/schedule-service.ts`)
 ```ts
 static listSchedules(
   organizationId: string,
-  doctorId?: string
+  doctorId?: string,
+  branchId?: string
 ): Promise<DoctorScheduleEntity[]>;
 
 static createSchedule(
   organizationId: string,
-  input: z.infer<typeof createDoctorScheduleSchema>
+  input: z.input<typeof createDoctorScheduleSchema>
 ): Promise<DoctorScheduleEntity>;
 
 static updateSchedule(
@@ -63,20 +111,23 @@ static updateSchedule(
 
 static listSlotBlocks(
   organizationId: string,
-  options?: { doctorId?: string; fromDate?: Date; toDate?: Date }
+  options?: { doctorId?: string; branchId?: string; fromDate?: Date; toDate?: Date }
 ): Promise<DoctorSlotBlockEntity[]>;
 
-static blockDoctorSlot(input: {
-  organizationId: string;
-  doctorId: string;
-  startAt: Date;
-  endAt: Date;
-  reason?: string;
-  createdVia?: string;
-  createdByUserId?: string;
-  dryRun?: boolean;
-  notifyAffectedPatients?: boolean;
-}): Promise<BlockDoctorSlotResult>;
+static blockDoctorSlot(
+  organizationId: string,
+  input: {
+    doctorId: string;
+    branchId?: string | null;
+    startAt: Date | string;
+    endAt: Date | string;
+    reason?: string | null;
+    createdVia?: "WEB" | "WHATSAPP";
+    createdByUserId?: string | null;
+    dryRun?: boolean;
+    notifyAffectedPatients?: boolean;
+  }
+): Promise<BlockDoctorSlotResult>;
 
 static createSlotBlock(
   organizationId: string,
@@ -93,41 +144,122 @@ static deleteSchedule(
   organizationId: string,
   scheduleId: string
 ): Promise<boolean>;
+
+static listMonthlyVisitCalendars(
+  organizationId: string,
+  options?: { doctorId?: string; branchId?: string; calendarMonth?: string; status?: string; visitType?: string }
+): Promise<MonthlyVisitCalendarEntity[]>;
+
+static upsertMonthlyVisitCalendar(
+  organizationId: string,
+  input: z.input<typeof upsertMonthlyVisitCalendarSchema>,
+  actorUserId?: string | null
+): Promise<MonthlyVisitCalendarResult>;
+
+static publishMonthlyVisitCalendar(
+  organizationId: string,
+  calendarId: string,
+  actorUserId?: string | null,
+  publishedAtOverride?: Date
+): Promise<MonthlyVisitCalendarResult | null>;
+
+static cancelMonthlyVisit(
+  organizationId: string,
+  input: z.infer<typeof cancelMonthlyVisitSchema>,
+  cancelledByUserId?: string | null
+): Promise<CancelMonthlyVisitResult | null>;
+
+static listHolidays(
+  organizationId: string,
+  options?: { branchId?: string; fromDate?: string; toDate?: string; holidayType?: string; includeInactive?: boolean }
+): Promise<ClinicHolidayEntity[]>;
+
+static createHoliday(
+  organizationId: string,
+  input: z.input<typeof createClinicHolidaySchema>,
+  actorUserId?: string | null
+): Promise<CreateHolidayResult>;
+
+static deleteHoliday(
+  organizationId: string,
+  holidayId: string
+): Promise<boolean>;
 ```
 
 ### 4. `AppointmentDomainService` (`services/domain/appointment-service.ts`)
 ```ts
 static listAppointments(
   clinicId: string,
-  options?: { limit?: number; doctorId?: string; patientId?: string; status?: string; appointmentDate?: string }
-): Promise<AppointmentEntity[]>;
+  options?: {
+    limit?: number;
+    doctorId?: string;
+    branchId?: string;
+    patientId?: string;
+    status?: string;
+    appointmentDate?: string;
+    startDate?: string;
+    endDate?: string;
+  }
+): Promise<AppointmentWithDetails[]>;
 
 static getAppointmentById(
   clinicId: string,
   appointmentId: string
-): Promise<AppointmentEntity | null>;
+): Promise<AppointmentWithDetails | null>;
+
+static getAvailableSlotsWithContext(options: {
+  organizationId: string;
+  doctorId: string;
+  date: string | Date;
+  branchId?: string | null;
+  appointmentTypeId?: string | null;
+  durationOverrideMinutes?: number | null;
+  maxSlots?: number;
+  filterPastSlots?: boolean;
+}): Promise<AvailableSlotsContextResult>;
 
 static getAvailableSlots(options: {
   organizationId: string;
   doctorId: string;
-  date: string;
+  date: string | Date;
+  branchId?: string | null;
+  appointmentTypeId?: string | null;
+  durationOverrideMinutes?: number | null;
   maxSlots?: number;
-}): Promise<AvailableSlotItem[]>;
+  filterPastSlots?: boolean;
+}): Promise<AvailableSlot[]>;
+
+static getSchedulingRecommendations(options: {
+  organizationId: string;
+  doctorId: string;
+  date: string;
+  branchId?: string | null;
+  appointmentTypeId?: string | null;
+}): Promise<SchedulingRecommendations>;
 
 static createAppointment(
   clinicId: string,
-  input: CreateAppointmentInput
+  input: CreateAppointmentInput,
+  actor?: AppointmentActorContext
 ): Promise<{ appointment: AppointmentEntity; isDuplicate?: boolean }>;
+
+static reviewAppointmentApproval(
+  clinicId: string,
+  appointmentId: string,
+  input: { action: "APPROVE" | "REJECT"; notes?: string | null; reason?: string | null; actor: AppointmentActorContext }
+): Promise<AppointmentEntity | null>;
 
 static updateAppointment(
   clinicId: string,
   appointmentId: string,
-  input: UpdateAppointmentInput
+  input: UpdateAppointmentInput,
+  actor?: AppointmentActorContext
 ): Promise<AppointmentEntity | null>;
 
 static cancelAppointment(
   clinicId: string,
-  appointmentId: string
+  appointmentId: string,
+  reason?: string
 ): Promise<AppointmentEntity | null>;
 ```
 
@@ -348,21 +480,21 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Response**: `{ success: true, profile: {...} }`
 
 ### 3. `GET /api/crm/schedules`
-- **Purpose**: List recurring weekly consultation schedules by clinic or doctor.
+- **Purpose**: List recurring weekly consultation schedules by clinic, doctor, or branch.
 - **RBAC Requirement**: `{ schedule: ["read"] }`
-- **Query Params**: `doctorId?`
+- **Query Params**: `doctorId?`, `branchId?`
 - **Response**: `{ success: true, count, schedules: [...] }`
 
 ### 4. `POST /api/crm/schedules`
-- **Purpose**: Create a recurring weekly schedule block.
+- **Purpose**: Create a recurring weekly schedule block (optionally branch-scoped).
 - **RBAC Requirement**: `{ schedule: ["manage_own"] }`. Doctors may only create schedules for their own clinician record; Receptionists get 403 Forbidden.
-- **Payload**: `{ doctorId, dayOfWeek, startTime, endTime, slotDurationMins, isActive? }`
+- **Payload**: `{ doctorId, branchId?, dayOfWeek, startTime, endTime, slotDurationMins, isActive? }`
 - **Response**: `{ success: true, schedule: {...} }` with HTTP 201.
 
 ### 5. `PUT /api/crm/schedules`
 - **Purpose**: Update a recurring weekly schedule block.
 - **RBAC Requirement**: `{ schedule: ["manage_own"] }`. Doctors get 403 Forbidden when attempting to modify another doctor's schedule.
-- **Payload**: `{ id, dayOfWeek?, startTime?, endTime?, slotDurationMins?, isActive? }`
+- **Payload**: `{ id, branchId?, dayOfWeek?, startTime?, endTime?, slotDurationMins?, isActive? }`
 - **Response**: `{ success: true, schedule: {...} }`
 
 ### 6. `DELETE /api/crm/schedules`
@@ -374,13 +506,13 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 ### 6. `GET /api/crm/schedules/blocks`
 - **Purpose**: List doctor calendar leaves and temporary slot blocks.
 - **RBAC Requirement**: `{ schedule: ["read"] }`
-- **Query Params**: `doctorId?`, `fromDate?`, `toDate?`
+- **Query Params**: `doctorId?`, `branchId?`, `fromDate?`, `toDate?`
 - **Response**: `{ success: true, count, blocks: [...] }`
 
 ### 7. `POST /api/crm/schedules/blocks`
-- **Purpose**: Register a temporary doctor slot block (leave, meeting, break).
+- **Purpose**: Register a temporary doctor slot block (leave, meeting, break; optionally branch-scoped).
 - **RBAC Requirement**: `{ schedule: ["manage_own"] }`. Doctors may only block their own slots; Receptionists get 403.
-- **Payload**: `{ doctorId, startAt, endAt, reason?, createdVia? }`
+- **Payload**: `{ doctorId, branchId?, startAt, endAt, reason?, createdVia? }`
 - **Response**: `{ success: true, block: {...} }` with HTTP 201.
 
 ### 8. `DELETE /api/crm/schedules/blocks`
@@ -426,22 +558,35 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Response**: `{ success: true, tariff: {...} }`
 
 ### 15. `GET /api/crm/appointments/slots`
-- **Purpose**: Query verified open time slots for a doctor on a specific date, calculated in clinic timezone (`Asia/Kolkata`) against weekly schedules, slot blocks, and active bookings.
+- **Purpose**: Query verified open time slots for a doctor on a specific date, enforcing clinic holidays (`clinic_holidays`), branch Sunday/operating hours, branch advance booking window (`advanceBookingWindowDays`, e.g., 21d outstation), published monthly visit calendars (`monthly_visit_calendars`), appointment type eligibility and contiguous `durationMinutes + bufferAfterMinutes` occupancy, min advance notice hours (`48h`), slot blocks, and active bookings. Optionally returns `recommendations` (`nextBranchSlots` + `alternateBranches`).
 - **RBAC Requirement**: `{ appointment: ["read"] }`
-- **Query Params**: `doctorId` (UUID), `date` (`YYYY-MM-DD`, default today)
-- **Response**: HTTP 200 `{ success: true, doctorId, date, slots: [{ slotStart, slotEnd, timeSlot, localDisplay }] }`
+- **Query Params**: `doctorId` (UUID), `branchId?` (UUID), `appointmentTypeId?` (UUID), `durationOverrideMinutes?` (5–240), `includeAlternatives?` (`"true"`), `date` (`YYYY-MM-DD`, default today)
+- **Response**: HTTP 200 `{ success: true, doctorId, branchId, appointmentTypeId, date, slots: [...], unavailableCode, unavailableReason, effectiveDurationMinutes, bufferMinutes, minAdvanceNoticeHours, advanceBookingWindowDays, recommendations }`
 
-### 16. `POST /api/crm/appointments`
-- **Purpose**: Atomically schedule an appointment with concurrency locking, slot block conflict detection, and write idempotency.
-- **RBAC Requirement**: `{ appointment: ["create"] }`
-- **Payload**: `{ patientId, doctorId, branchId?, department, appointmentDate, timeSlot, slotStart?, slotEnd?, source?, idempotencyKey?, tokenNumber?, priority?, chiefComplaints?, consultationFee? }`
-- **Response**: HTTP 201 `{ success: true, appointment: {...}, duplicate: false }` on new booking; HTTP 200 `{ success: true, appointment: {...}, duplicate: true }` on duplicate idempotency key retry; HTTP 409 `{ success: false, error: "...", code: "SLOT_CONFLICT" | "SLOT_BLOCKED" }` on concurrent collision or slot block.
+### 16. `GET / POST /api/crm/appointments`
+- **Purpose**:
+  - `GET`: List appointments scoped to the active clinic organization (optionally filtered by `branchId`, `doctorId`, `patientId`, `status`, `date`, `startDate`, `endDate`, `limit`).
+  - `POST`: Atomically schedule an appointment with per-doctor advisory locking (`pg_advisory_xact_lock`), branch/practitioner/appointment-type eligibility enforcement, contiguous buffer overlap detection, `pending_approval` gating (`requiresDoctorApproval`), `Branch Incharge` duration override auditing (`audit_logs`), and transactional outbox event creation.
+- **RBAC Requirement**: `{ appointment: ["read"] }` (`GET`), `{ appointment: ["create"] }` (`POST`), `{ appointment: ["override_duration"] }` (when overriding appointment type duration)
+- **Query Params (`GET`)**: `doctorId?`, `branchId?`, `patientId?`, `status?`, `date?`, `startDate?`, `endDate?`, `limit?`
+- **Payload (`POST`)**: `{ patientId, doctorId, branchId?, appointmentTypeId?, durationMinutes?, durationOverrideReason?, hasReferral?, approveImmediately?, department, appointmentDate, timeSlot, slotStart?, slotEnd?, source?, idempotencyKey?, tokenNumber?, priority?, chiefComplaints?, consultationFee? }`
+- **Response (`POST`)**: HTTP 201 `{ success: true, appointment: {...}, duplicate: false }`; HTTP 200 on idempotent replay; HTTP 409/400/403 with `code`, `suggestedSlots`, and `alternateBranches` on conflict or scheduling rule rejection.
 
-### 16. `PATCH /api/crm/appointments/:id`
-- **Purpose**: Update appointment status or reschedule with concurrency checking.
-- **RBAC Requirement**: `{ appointment: ["update"] }`
-- **Payload**: `{ appointmentDate?, timeSlot?, slotStart?, slotEnd?, status?, priority?, chiefComplaints?, consultationFee?, isPaid? }`
-- **Response**: `{ success: true, appointment: {...} }` or HTTP 409 on slot collision.
+### 16b. `PATCH /api/crm/appointments/:id` & `POST /api/crm/appointments/:id/approve`
+- **Purpose**:
+  - `PATCH /api/crm/appointments/:id`: Update appointment status, duration override, or reschedule with concurrency & approval-state checking.
+  - `POST /api/crm/appointments/:id/approve`: Explicit Doctor/Owner review (`APPROVE` or `REJECT`) for `pending_approval` appointments (e.g., Custom Made Ocular Prosthesis), transitioning status to `scheduled` or `cancelled`, writing `audit_logs`, and queuing `appointment.confirmed` or `appointment.approval_rejected`.
+- **RBAC Requirement**: `{ appointment: ["update"] }` (`PATCH`), `{ appointment: ["approve"] }` (`POST /approve`; `doctor` role is strictly restricted to their own assigned practitioner appointments)
+- **Payload (`PATCH`)**: `{ appointmentDate?, timeSlot?, slotStart?, slotEnd?, durationMinutes?, durationOverrideReason?, cancellationReason?, status?, priority?, chiefComplaints?, consultationFee?, isPaid? }`
+- **Payload (`/approve`)**: `{ action: "APPROVE" | "REJECT", notes?, reason? }`
+
+### 16c. `GET / POST / PUT / PATCH / DELETE /api/crm/schedules/visit-calendars`
+- **Purpose**: Manage monthly practitioner visit calendars (`SCHEDULED_VISIT` and 2x/month `OUTSTATION`), 1st-of-month publish timestamp tracking, and visit cancellation workflow that cancels affected bookings and queues 30-min SLA `appointment.reschedule_needed` outbox alerts with alternate options.
+- **RBAC Requirement**: `GET` `{ schedule: ["read"] }`; `POST`/`PUT`/`PATCH`/`DELETE` `{ schedule: ["manage_own"] }` (`doctor` restricted to own practitioner ID).
+
+### 16d. `GET / POST / DELETE /api/crm/schedules/holidays`
+- **Purpose**: Manage national public holidays (`branchId: null`), planned branch closures (`>= 7` days advance validation), and same-day/short-notice `EMERGENCY_CLOSURE` alerts (queuing 30-min SLA outbox notifications for booked patients, with `dryRun` conflict check).
+- **RBAC Requirement**: `GET` `{ schedule: ["read"] }`; `POST`/`DELETE` `{ schedule: ["manage_all"] }` (`owner`, `admin`, `branch_incharge`).
 
 ### 17. `POST /api/crm/prescriptions`
 - **Purpose**: Create a human-in-the-loop DRAFT prescription with fuzzy drug grounding from doctor dictation extraction.
@@ -538,3 +683,60 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **RBAC Requirement**: Authenticated clinic session.
 - **Query Params**: `templateType` (required)
 - **Response**: `{ success: true, clinicId, role, data: {...} }` (returns default configuration)
+
+### 33. `GET /api/crm/branches`
+- **Purpose**: List clinic branches (Primary & Outstation) scoped to the active organization, including WABA numbers, operating hours, advance booking window, and monthly visit caps.
+- **RBAC Requirement**: `{ branch: ["read"] }`
+- **Query Params**: `activeOnly?` (`"true"`), `branchType?` (`"PRIMARY"` | `"OUTSTATION"`)
+- **Response**: `{ success: true, clinicId, role, count, branches: [...] }`
+
+### 34. `POST / PUT / PATCH / DELETE /api/crm/branches`
+- **Purpose**:
+  - `POST`: Create a new branch with normalized E.164 clinic/WABA phone numbers (Indian mobile & STD landline supported via `normalizeClinicPhoneE164`) and uppercase `branchCode` uniqueness per organization.
+  - `PUT` / `PATCH`: Update branch metadata, WABA routing phone/ID, operating hours, advance booking window, monthly visit limits, or primary designation.
+  - `DELETE`: Soft-deactivate a branch (`isActive = false`).
+- **RBAC Requirement**: `{ branch: ["manage"] }` (`owner`, `admin`, `branch_incharge`)
+- **Query Params (`DELETE`)**: `id=<branchUuid>`
+- **Payloads**: `createBranchSchema` (`POST`); `updateBranchSchema & { id }` (`PUT`/`PATCH`)
+- **Response**: `{ success: true, branch: {...} }` (`201` on `POST`, `409` on duplicate `branchCode`, `404` if missing)
+
+### 35. `GET /api/crm/appointment-types`
+- **Purpose**: List configured appointment types scoped to the clinic, optionally filtered by active status, allowed branch, or eligible practitioner (applying capability/exclusion rules).
+- **RBAC Requirement**: `{ appointmentType: ["read"] }`
+- **Query Params**: `activeOnly?` (`"true"`), `branchId?` (UUID), `doctorId?` (UUID)
+- **Response**: `{ success: true, clinicId, role, count, appointmentTypes: [...] }`
+
+### 36. `POST / PUT / PATCH / DELETE /api/crm/appointment-types`
+- **Purpose**: Create, update, or soft-deactivate an appointment type with slot duration bounds, post-slot buffer minutes, branch restrictions, practitioner eligibility rules, pre-registration mode (`"NONE"` | `"REQUIRED"` | `"AUTO"`), referral requirement, and doctor approval requirement.
+- **RBAC Requirement**: `{ appointmentType: ["manage"] }` (`owner`, `admin`, `branch_incharge`)
+- **Query Params (`DELETE`)**: `id=<appointmentTypeUuid>`
+- **Payloads**: `createAppointmentTypeSchema` (`POST`); `updateAppointmentTypeBaseSchema & { id }` (`PUT`/`PATCH`)
+- **Response**: `{ success: true, appointmentType: {...} }` (`201` on `POST`, `409` on duplicate code, `400` on invalid branch/practitioner refs, practitionerRule constraints, or `durationMaxMinutes < durationMinutes`)
+
+### 37. `GET /api/crm/doctors`
+- **Purpose**: List clinic practitioners, optionally including per-branch assignment rows and filtered by assigned branch.
+- **RBAC Requirement**: `{ clinic: ["read"] }`
+- **Query Params**: `includeAssignments?` (`"true"`), `includeInactive?` (`"true"`), `branchId?` (UUID)
+- **Response**: `{ success: true, clinicId, role, count, doctors: [...] }`
+
+### 38. `POST / PATCH /api/crm/doctors`
+- **Purpose**:
+  - `POST`: Create a practitioner profile with specialty, role title, primary branch, advance notice hours, covered/blocked appointment type codes, and visiting consultant flag.
+  - `PATCH`: Update practitioner capabilities, exclusions, notice lead time, or primary branch.
+- **RBAC Requirement**:
+  - `POST`: `{ branch: ["manage"] }` (`owner`, `admin`, `branch_incharge`)
+  - `PATCH`: `{ schedule: ["manage_own"] }` (`doctor` role may only patch their own linked practitioner record; `403 Forbidden` otherwise)
+- **Payloads**: `createDoctorSchema` (`POST`), `updateDoctorSchema & { id }` (`PATCH`)
+- **Response**: HTTP `201` `{ success: true, doctor: {...} }` (`POST`), HTTP `200` `{ success: true, doctor: {...} }` (`PATCH`)
+
+### 39. `GET / POST / PUT / DELETE /api/crm/doctors/assignments`
+- **Purpose**:
+  - `GET`: List practitioner×branch assignment matrix rows (`"PRIMARY"` | `"ON_DEMAND"` | `"SCHEDULED_VISITS"` | `"ROSTERED_SUPPORT"` | `"OUTSTATION"` | `"UNAVAILABLE"`), filtered by `doctorId?` and/or `branchId?`.
+  - `POST` / `PUT`: Upsert a `(doctorId, branchId)` assignment mode, allowed appointment type codes, per-branch advance notice hours (`minNoticeHours`), active flag, and notes.
+  - `DELETE`: Remove a `(doctorId, branchId)` assignment row.
+- **RBAC Requirement**:
+  - `GET`: `{ clinic: ["read"] }`
+  - `POST` / `PUT` / `DELETE`: `{ schedule: ["manage_all"] }` (`owner`, `admin`, `branch_incharge`)
+- **Query Params (`GET`/`DELETE`)**: `doctorId?`, `branchId?` (both required as UUIDs for `DELETE`)
+- **Payload (`POST`/`PUT`)**: `{ doctorId, branchId, assignmentMode, allowedAppointmentTypeCodes?, minNoticeHours?, isActive?, notes? }`
+- **Response**: `{ success: true, assignments }` (`GET`), `{ success: true, assignment }` (`POST`/`PUT`), `{ success: true, message: "Branch assignment removed" }` (`DELETE`)

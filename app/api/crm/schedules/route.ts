@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
-import { ScheduleService } from "@/services/domain/schedule-service";
+import { ScheduleService, ScheduleValidationError } from "@/services/domain/schedule-service";
 import { DoctorService } from "@/services/domain/doctor-service";
 import {
   createDoctorScheduleSchema,
@@ -17,8 +17,22 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const doctorId = searchParams.get("doctorId") || undefined;
+    const branchId = searchParams.get("branchId") || undefined;
 
-    const schedules = await ScheduleService.listSchedules(clinicId, doctorId);
+    if (doctorId && !z.string().uuid().safeParse(doctorId).success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid doctorId UUID query parameter" },
+        { status: 400 }
+      );
+    }
+    if (branchId && !z.string().uuid().safeParse(branchId).success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid branchId UUID query parameter" },
+        { status: 400 }
+      );
+    }
+
+    const schedules = await ScheduleService.listSchedules(clinicId, doctorId, branchId);
 
     return NextResponse.json({
       success: true,
@@ -64,12 +78,21 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const newSchedule = await ScheduleService.createSchedule(clinicId, parsed.data);
-
-    return NextResponse.json(
-      { success: true, schedule: newSchedule },
-      { status: 201 }
-    );
+    try {
+      const newSchedule = await ScheduleService.createSchedule(clinicId, parsed.data);
+      return NextResponse.json(
+        { success: true, schedule: newSchedule },
+        { status: 201 }
+      );
+    } catch (err) {
+      if (err instanceof ScheduleValidationError) {
+        return NextResponse.json(
+          { success: false, error: err.message, code: err.code },
+          { status: 400 }
+        );
+      }
+      throw err;
+    }
   } catch (error) {
     return handleAuthError(error);
   }
@@ -131,12 +154,21 @@ export async function PUT(request: NextRequest) {
       }
     }
 
-    const updated = await ScheduleService.updateSchedule(clinicId, parsed.data.id, parsed.data);
-
-    return NextResponse.json({
-      success: true,
-      schedule: updated,
-    });
+    try {
+      const updated = await ScheduleService.updateSchedule(clinicId, parsed.data.id, parsed.data);
+      return NextResponse.json({
+        success: true,
+        schedule: updated,
+      });
+    } catch (err) {
+      if (err instanceof ScheduleValidationError) {
+        return NextResponse.json(
+          { success: false, error: err.message, code: err.code },
+          { status: 400 }
+        );
+      }
+      throw err;
+    }
   } catch (error) {
     return handleAuthError(error);
   }
@@ -152,9 +184,9 @@ export async function DELETE(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const scheduleId = searchParams.get("id");
 
-    if (!scheduleId) {
+    if (!scheduleId || !z.string().uuid().safeParse(scheduleId).success) {
       return NextResponse.json(
-        { success: false, error: "Schedule ID ('id' query param) is required" },
+        { success: false, error: "Valid schedule UUID ('id' query param) is required" },
         { status: 400 }
       );
     }

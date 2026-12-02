@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
-import { ac, ownerRole, adminRole, doctorRole, receptionistRole, clinicRoles } from "../lib/auth-permissions";
+import { ac, ownerRole, adminRole, branchInchargeRole, doctorRole, receptionistRole, clinicRoles } from "../lib/auth-permissions";
 import {
   requireClinicSession,
   requirePageSession,
@@ -102,12 +102,26 @@ describe("Better Auth Multi-Tenant RBAC & Clinical Access Control Suite", () => 
       assert.strictEqual(receptionistRole.authorize({ organization: ["delete"] }).success, false);
     });
 
-    it("exports all 4 clinic roles in clinicRoles registry", () => {
+    it("exports all 5 clinic roles in clinicRoles registry including branch_incharge", () => {
       assert.ok(clinicRoles.owner);
       assert.ok(clinicRoles.admin);
+      assert.ok(clinicRoles.branch_incharge);
       assert.ok(clinicRoles.doctor);
       assert.ok(clinicRoles.receptionist);
-      assert.strictEqual(Object.keys(clinicRoles).length, 4);
+      assert.strictEqual(Object.keys(clinicRoles).length, 5);
+    });
+
+    it("branch_incharge can manage branches, appointment types & schedules, but CANNOT prescribe or void bills", () => {
+      assert.strictEqual(branchInchargeRole.authorize({ branch: ["read", "manage"] }).success, true);
+      assert.strictEqual(branchInchargeRole.authorize({ appointmentType: ["read", "manage"] }).success, true);
+      assert.strictEqual(branchInchargeRole.authorize({ schedule: ["read", "manage_own", "manage_all"] }).success, true);
+      assert.strictEqual(branchInchargeRole.authorize({ billing: ["read", "draft", "issue"] }).success, true);
+
+      assert.strictEqual(branchInchargeRole.authorize({ prescription: ["draft"] }).success, false);
+      assert.strictEqual(branchInchargeRole.authorize({ prescription: ["approve"] }).success, false);
+      assert.strictEqual(branchInchargeRole.authorize({ billing: ["void"] }).success, false);
+      assert.strictEqual(branchInchargeRole.authorize({ team: ["invite"] }).success, false);
+      assert.strictEqual(branchInchargeRole.authorize({ organization: ["delete"] }).success, false);
     });
   });
 

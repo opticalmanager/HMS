@@ -25,7 +25,7 @@ export function normalizePhoneE164(
     : `+${defaultCountryCode}`;
 
   let digitsOnly = "";
-  let hasPlus = cleaned.startsWith("+");
+  const hasPlus = cleaned.startsWith("+");
 
   if (hasPlus) {
     digitsOnly = cleaned.slice(1);
@@ -117,4 +117,37 @@ function isValidIndianMobileNational(digits: string): boolean {
   if (/^(\d)\1{9}$/.test(digits)) return false;
 
   return true;
+}
+
+/**
+ * Normalizes clinic landline or mobile numbers (including Indian STD landlines such as +91 120 4730505
+ * as well as mobile WABA lines such as +91 9205240505) into compact E.164 format (+911204730505).
+ */
+export function normalizeClinicPhoneE164(
+  input: string | null | undefined,
+  defaultCountryCode = "+91"
+): string | null {
+  const mobileMatch = normalizePhoneE164(input, defaultCountryCode);
+  if (mobileMatch) return mobileMatch;
+
+  if (!input || typeof input !== "string") return null;
+  const cleaned = input.trim().replace(/[\s\-\(\)\.]/g, "");
+  if (!cleaned) return null;
+
+  const hasPlus = cleaned.startsWith("+");
+  const digits = hasPlus ? cleaned.slice(1) : cleaned;
+  if (!/^\d{7,15}$/.test(digits)) return null;
+
+  if (hasPlus) {
+    return `+${digits}`;
+  }
+
+  const ccDigits = defaultCountryCode.replace(/^\+/, "");
+  if (digits.startsWith(ccDigits) && digits.length >= 10 && digits.length <= 15) {
+    return `+${digits}`;
+  }
+  if (digits.startsWith("0") && digits.length >= 9 && digits.length <= 12) {
+    return `+${ccDigits}${digits.slice(1)}`;
+  }
+  return `+${ccDigits}${digits}`;
 }

@@ -5,7 +5,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Building2,
+  MapPin,
   CalendarDays,
+  CalendarCheck,
+  UserCheck,
   BookOpen,
   Users,
   Printer,
@@ -30,6 +33,27 @@ export const SETTINGS_TABS: SettingsTabItem[] = [
     href: "/settings/clinic",
     icon: Building2,
     description: "Timezone, slot durations, WABA ID & webhook secrets",
+  },
+  {
+    id: "branches",
+    label: "Branches",
+    href: "/settings/branches",
+    icon: MapPin,
+    description: "Primary & outstation branches, operating hours & WABA phones",
+  },
+  {
+    id: "practitioners",
+    label: "Practitioners",
+    href: "/settings/practitioners",
+    icon: UserCheck,
+    description: "Practitioner branch availability matrix & specialty exclusions",
+  },
+  {
+    id: "appointment-types",
+    label: "Appointment Types",
+    href: "/settings/appointment-types",
+    icon: CalendarCheck,
+    description: "Slot durations, post-slot buffers, branch & practitioner rules",
   },
   {
     id: "schedules",
@@ -85,7 +109,7 @@ export function SettingsNav({ title, description, action }: SettingsNavProps) {
         return pathname === "/settings";
       }
       return pathname === tab.href || pathname.startsWith(`${tab.href}/`);
-    }) || SETTINGS_TABS[4]; // Default to letterhead/settings
+    }) || SETTINGS_TABS[SETTINGS_TABS.length - 1]; // Default to letterhead/settings
 
   const Icon = activeTab.icon;
 

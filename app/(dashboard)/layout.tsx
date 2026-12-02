@@ -20,6 +20,7 @@ export default function DashboardLayout({
     pathname === "/copilot";
   const [commandOpen, setCommandOpen] = React.useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
 
   // Global Keyboard Shortcut: Ctrl+B or Cmd+B to smartly toggle navigation sidebar
   React.useEffect(() => {
@@ -43,17 +44,20 @@ export default function DashboardLayout({
       <AppSidebar
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
       />
       <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
         <AppTopbar
           onOpenCommand={() => setCommandOpen(true)}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
         <main
           className={cn(
             "flex-1 min-w-0 overflow-x-hidden",
             isDockedWorkspace
               ? "h-[calc(100vh-3.5rem)] max-h-[calc(100vh-3.5rem)] overflow-hidden p-0 sm:p-2 flex flex-col"
-              : "overflow-y-auto p-6"
+              : "overflow-y-auto p-3 sm:p-6"
           )}
         >
           {children}

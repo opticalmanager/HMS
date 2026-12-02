@@ -23,13 +23,18 @@
    - Owner hierarchy enforcement: administrative staff cannot demote or remove hospital owners; only owners possess owner-level management privileges.
    - Copyable dev invitation acceptance links and invitation cancellation.
 5. **Operational Settings Hub & Unified Navigation (`/settings`)**:
-   - Comprehensive Settings Hub providing multi-channel operational management across 5 dedicated panels:
+   - Comprehensive Settings Hub providing multi-channel operational management across dedicated panels:
      - **Clinic Profile (`/settings/clinic`)**: Timezone, slot duration, WABA ID, broadcast webhook, and AES-256-GCM encrypted API key.
-     - **Doctor Schedules & Availability (`/settings/schedules`)**: Weekly doctor shift recurring hours, slot durations, and temporary doctor slot blocks.
+     - **Branches & Operating Hours (`/settings/branches`)**: Primary and outstation clinic branches, WABA routing numbers, Mon–Sun operating hours, advance booking windows (e.g., 21d outstation), and monthly visit limits.
+     - **Practitioners & Branch Matrix (`/settings/practitioners`)**: Clinician role titles, home branch, min advance notice (e.g., 48h), blocked appointment types, and per-branch staffing modes (`PRIMARY`, `ON_DEMAND`, `SCHEDULED_VISITS`, `ROSTERED_SUPPORT`, `OUTSTATION`, `UNAVAILABLE`).
+     - **Appointment Types (`/settings/appointment-types`)**: Configurable clinical appointment types with exact durations, post-slot buffers, branch restrictions, practitioner rules, pre-reg flags, referral/existing/approval gates, and linked tariffs.
+     - **Doctor Schedules, Visit Calendars & Holidays (`/settings/schedules`)**: Branch-scoped weekly doctor shift recurring hours, monthly visit calendars (`SCHEDULED_VISIT` & 2x/month `OUTSTATION` with 1st-of-month publish tracking and 30-min SLA visit cancellation alerts), national public holidays, planned (`>=7d`) & emergency (`30-min alert`) branch closures, and 2-step dry-run slot blocks.
      - **Master Catalog & Tariffs (`/settings/catalog`)**: Formularies for prescription drugs (`medicine_master`) with `pg_trgm` fuzzy matching, and clinic service tariffs (`service_tariffs`) with GST calculations.
-     - **Clinic Staff & RBAC (`/settings/team`)**: Staff membership, invitation status, and role management.
+     - **Clinic Staff & RBAC (`/settings/team`)**: Staff membership, invitation status, and 5-role (`owner`, `admin`, `branch_incharge`, `doctor`, `receptionist`) access management.
+     - **Printout Templates (`/settings/printouts`)**: OPD, IPD, Billing & Thermal print layouts and field ordering.
      - **Hospital Branding & Letterhead (`/settings`)**: A4 letterhead designer, document sequence codes, branch GSTIN, and ABDM gateway.
-   - All 5 panels are unified via `components/shell/SettingsNav.tsx` (1-click tab switching), accessed directly from the `/settings` Overview Hub cards, indexed in the `Ctrl+K` Global Command Palette, linked via contextual in-workflow action buttons (e.g. from Appointments, Staff, and Billing), and accessible via the Topbar user profile dropdown without sidebar clutter.
+   - All panels are unified via `components/shell/SettingsNav.tsx` (1-click tab switching), accessed directly from `/settings` Overview Hub cards, indexed in the `Ctrl+K` Global Command Palette, and linked without primary sidebar clutter.
+   - Topbar `BranchSwitcher` dynamically fetches active branches from `/api/crm/branches` for multi-branch tenant switching.
 6. **Multi-Origin & Reverse Proxy Resilience**:
    - `lib/auth.ts` dynamically validates incoming request origins against trusted local patterns (`localhost:*`, `127.0.0.1:*`, private LAN subnets) and production domains, eliminating `Invalid origin` rejections across reverse proxies, Docker standalone environments, and local dev ports.
 
@@ -74,8 +79,8 @@ The hospital monolith coordinates patient care through a seamless multi-departme
 ### Step 1: Reception & Token Issuance
 1. Reception staff enters patient mobile number, searches registered UHID/name, or scans ABHA QR code.
 2. If patient already exists in the clinic database (matching 10-digit mobile or `phoneE164`), demographics auto-populate seamlessly without duplicate key errors; otherwise, a unique `UHID-YYYY-XXXXXX` is generated.
-3. Patient selects visiting department and doctor from the multi-doctor roster (with deduplicated `Dr.` titles).
-4. System queries verified live available slots via `/api/crm/appointments/slots`, synchronizing with doctor weekly schedules (`doctor_schedules`), temporary slot blocks (`doctor_slot_blocks`), and active bookings in clinic timezone (`Asia/Kolkata`) with dual 12h/24h time parsing resilience (`parseTimeString`).
+3. Staff selects **Branch -> Appointment Type -> Eligible Practitioner** (automatically enforcing branch availability, practitioner exclusions, 48h advance notice, 21-day outstation windows, referral/existing-patient requirements, and `requiresDoctorApproval` pending-approval routing).
+4. System queries verified live available slots via `/api/crm/appointments/slots`, synchronizing with `clinic_holidays`, branch operating hours (Sunday closed), published `monthly_visit_calendars`, `doctor_schedules`, contiguous `durationMinutes + bufferAfterMinutes` occupancy, `doctor_slot_blocks`, and active bookings in clinic timezone (`Asia/Kolkata`). When no slots are open or a conflict occurs, displays next 3 branch slots and alternate branch availability recommendations.
 5. The high-density appointment dialog features anchored top/bottom bars with a dedicated Close (`X`) button and scrollable body (`max-h-[92vh]`), preventing viewport clipping on any screen resolution.
 6. Fast-track Walk-in Token generator issues instant token slip (`TKN-XXX`) and announces the token on the full-screen reception TV board (`/token-board`) with Web Audio API chime.
 7. An automated WhatsApp appointment confirmation is dispatched asynchronously via transactional outbox.

@@ -16,7 +16,6 @@ import { formatCurrencyINR } from "@/utils/formatting";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
 import {
   Clock,
-  User,
   Phone,
   Stethoscope,
   Receipt,
@@ -24,8 +23,10 @@ import {
   CheckCircle2,
   Calendar,
   XCircle,
-  FileText,
+  ShieldCheck,
+  MapPin,
 } from "lucide-react";
+import { toast } from "sonner";
 
 interface AppointmentDetailsPopoverProps {
   appointment: Appointment | null;
@@ -33,6 +34,7 @@ interface AppointmentDetailsPopoverProps {
   onOpenChange: (open: boolean) => void;
   onStatusTransition?: (aptId: string, status: AppointmentStatus) => void;
   onReschedule?: (aptId: string, date: string, slot: string) => void;
+  onApprovalChanged?: () => void;
 }
 
 export function AppointmentDetailsPopover({
@@ -41,20 +43,68 @@ export function AppointmentDetailsPopover({
   onOpenChange,
   onStatusTransition,
   onReschedule,
+  onApprovalChanged,
 }: AppointmentDetailsPopoverProps) {
   const [rescheduleMode, setRescheduleMode] = React.useState(false);
   const [newDate, setNewDate] = React.useState("");
-  const [newSlot, setNewSlot] = React.useState("10:00 AM");
+  const [newSlot, setNewSlot] = React.useState("10:00");
+  const [rescheduleSlots, setRescheduleSlots] = React.useState<
+    Array<{ timeSlot: string; localDisplay: string }>
+  >([]);
+  const [reviewingApproval, setReviewingApproval] = React.useState(false);
 
   React.useEffect(() => {
-    if (appointment) {
-      setNewDate(appointment.appointmentDate);
-      setNewSlot(appointment.timeSlot);
-      setRescheduleMode(false);
+    if (!rescheduleMode || !appointment || !newDate) return;
+    const params = new URLSearchParams({
+      doctorId: appointment.doctorId,
+      date: newDate,
+    });
+    if (appointment.branchId && /^[0-9a-f-]{36}$/i.test(appointment.branchId)) {
+      params.set("branchId", appointment.branchId);
     }
-  }, [appointment]);
+    if (appointment.appointmentTypeId) {
+      params.set("appointmentTypeId", appointment.appointmentTypeId);
+    }
+    fetch(`/api/crm/appointments/slots?${params.toString()}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.slots)) {
+          setRescheduleSlots(data.slots);
+          if (data.slots.length > 0) {
+            setNewSlot(data.slots[0].timeSlot);
+          }
+        }
+      })
+      .catch(() => setRescheduleSlots([]));
+  }, [rescheduleMode, appointment, newDate]);
 
   if (!appointment) return null;
+
+  const handleReviewApproval = async (action: "APPROVE" | "REJECT") => {
+    try {
+      setReviewingApproval(true);
+      const res = await fetch(`/api/crm/appointments/${appointment.id}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to process approval");
+      }
+      toast.success(
+        action === "APPROVE"
+          ? "Appointment approved and confirmed"
+          : "Appointment request rejected"
+      );
+      if (onApprovalChanged) onApprovalChanged();
+      onOpenChange(false);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Approval failed");
+    } finally {
+      setReviewingApproval(false);
+    }
+  };
 
   const handleStatusChange = async (status: AppointmentStatus) => {
     clinicalStore.updateAppointmentStatus(appointment.id, status);
@@ -125,7 +175,7 @@ export function AppointmentDetailsPopover({
                 variant={
                   appointment.status === "in_consultation"
                     ? "info"
-                    : appointment.status === "arrived"
+                    : appointment.status === "arrived" || appointment.status === "pending_approval"
                     ? "warning"
                     : appointment.status === "completed"
                     ? "success"
@@ -133,7 +183,7 @@ export function AppointmentDetailsPopover({
                 }
                 className="capitalize text-xs"
               >
-                {appointment.status.replace("_", " ")}
+                {appointment.status.replace(/_/g, " ")}
               </Badge>
             </div>
             <span className="text-xs font-semibold text-slate-500">{appointment.appointmentDate}</span>
@@ -154,6 +204,25 @@ export function AppointmentDetailsPopover({
               </span>
             </div>
           </div>
+
+          {/* Branch & Appointment Type */}
+          {(appointment.branchCode || appointment.appointmentTypeName) && (
+            <div className="border-t border-slate-200/80 pt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+              {appointment.branchCode && (
+                <Badge variant="outline" className="font-mono text-[10px] bg-white gap-1">
+                  <MapPin className="h-3 w-3 text-blue-600" />
+                  {appointment.branchCode}
+                </Badge>
+              )}
+              {appointment.appointmentTypeName && (
+                <Badge variant="outline" className="text-[10px] bg-white">
+                  {appointment.appointmentTypeName}
+                  {appointment.durationMinutes ? ` (${appointment.durationMinutes}m` : ""}
+                  {appointment.bufferMinutes ? ` + ${appointment.bufferMinutes}m buf)` : appointment.durationMinutes ? ")" : ""}
+                </Badge>
+              )}
+            </div>
+          )}
 
           {/* Doctor Details */}
           <div className="border-t border-slate-200/80 pt-2 flex items-center justify-between text-xs">
@@ -202,20 +271,21 @@ export function AppointmentDetailsPopover({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">New Slot</label>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">New Verified Slot</label>
                 <select
                   value={newSlot}
                   onChange={(e) => setNewSlot(e.target.value)}
                   className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
                 >
-                  <option value="09:30 AM">09:30 AM</option>
-                  <option value="10:00 AM">10:00 AM</option>
-                  <option value="10:30 AM">10:30 AM</option>
-                  <option value="11:00 AM">11:00 AM</option>
-                  <option value="11:30 AM">11:30 AM</option>
-                  <option value="04:00 PM">04:00 PM</option>
-                  <option value="04:30 PM">04:30 PM</option>
-                  <option value="05:00 PM">05:00 PM</option>
+                  {rescheduleSlots.length === 0 ? (
+                    <option value={newSlot}>{newSlot} (Check date)</option>
+                  ) : (
+                    rescheduleSlots.map((s) => (
+                      <option key={s.timeSlot} value={s.timeSlot}>
+                        {s.localDisplay}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
             </div>
@@ -242,6 +312,30 @@ export function AppointmentDetailsPopover({
         ) : (
           /* Operational Action Buttons */
           <div className="grid grid-cols-2 gap-2 pt-2">
+            {appointment.status === "pending_approval" && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={reviewingApproval}
+                  onClick={() => handleReviewApproval("APPROVE")}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" /> Approve &amp; Confirm
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={reviewingApproval}
+                  onClick={() => handleReviewApproval("REJECT")}
+                  className="border-rose-200 text-rose-700 hover:bg-rose-50 text-xs gap-1"
+                >
+                  <XCircle className="h-3.5 w-3.5" /> Reject Request
+                </Button>
+              </>
+            )}
+
             {appointment.status === "scheduled" && (
               <Button
                 type="button"
@@ -279,7 +373,11 @@ export function AppointmentDetailsPopover({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setRescheduleMode(true)}
+              onClick={() => {
+                setNewDate(appointment.appointmentDate);
+                setNewSlot(appointment.timeSlot);
+                setRescheduleMode(true);
+              }}
               className="text-xs gap-1"
             >
               <Calendar className="h-3.5 w-3.5 text-slate-500" /> Reschedule

@@ -85,6 +85,7 @@ Before marking any task complete, verify and report:
 - [ ] TypeScript compiles cleanly (`npm run typecheck` / `tsc --noEmit`) and migrations (if any) are safe and reversible.
 - [ ] No secrets, PII, or raw transcripts are logged.
 - [ ] Relevant documentation files in `docs/` are updated to reflect the new feature, schema, route, or workflow changes.
+- [ ] All temporary scripts, debug files, one-off test harnesses, and generated scratch artifacts are deleted from the repository (`git status` verified clean of unnecessary files before committing/pushing).
 
 ---
 
@@ -150,3 +151,14 @@ Before marking any task complete, verify and report:
        - **Zero Fixed Pixel Containers:** Never use fixed pixel container widths (e.g., `w-[1100px]`); always use fluid percentages or Tailwind responsive containers (`w-full max-w-7xl mx-auto`).
        - **Zero Viewport Bleed:** Prevent horizontal window scrollbars on root layout (`w-full overflow-x-hidden`).
        - Always test and verify responsive UI rendering across mobile (`375px`), tablet (`768px`), and desktop (`1280px+`) viewports before marking any frontend task complete.
+
+---
+
+## 11. Workspace Hygiene & Temporary File Cleanup (Clean GitHub Commits)
+
+1. **Delete All Temporary & Scratch Files Before Finishing:**
+   - Any one-off verification scripts, debug helpers, temporary test dumps, screenshots, or scratch files created inside the workspace during task execution MUST be deleted as soon as verification finishes.
+   - If temporary scratch scripts are needed during a session, prefer placing them in the conversation's `<appDataDir>/brain/<conversation-id>/scratch/` directory rather than inside the repository, or remove them from the repo immediately after running.
+2. **Pre-Commit `git status` Audit:**
+   - Always inspect `git status` before staging, committing, or pushing to GitHub.
+   - Only production code, intentional tests (`tests/*`), migrations, and synchronized `docs/*` updates may remain in the working tree—never commit ad-hoc scripts, logs, or unused assets.

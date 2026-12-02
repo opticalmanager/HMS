@@ -156,8 +156,10 @@ export async function GET(request: NextRequest) {
     const capabilities = {
       canPrescribeDraft: role === "owner" || role === "admin" || role === "doctor",
       canApprovePrescription: role === "owner" || role === "doctor",
-      canIssueInvoice: role === "owner" || role === "admin" || role === "receptionist",
-      canBlockSlots: role === "owner" || role === "admin" || role === "doctor",
+      canIssueInvoice:
+        role === "owner" || role === "admin" || role === "branch_incharge" || role === "receptionist",
+      canBlockSlots:
+        role === "owner" || role === "admin" || role === "branch_incharge" || role === "doctor",
       isDoctorUser: role === "doctor",
       role,
     };

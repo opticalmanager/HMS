@@ -121,6 +121,15 @@ export default function AppointmentsPage() {
             id: a.id,
             organizationId: a.organizationId,
             branchId: a.branchId || "br-main-001",
+            branchName: a.branchName || undefined,
+            branchCode: a.branchCode || undefined,
+            appointmentTypeId: a.appointmentTypeId || undefined,
+            appointmentTypeName: a.appointmentTypeName || undefined,
+            appointmentTypeCode: a.appointmentTypeCode || undefined,
+            durationMinutes: a.durationMinutes ?? undefined,
+            bufferMinutes: a.bufferMinutes ?? undefined,
+            approvalStatus: a.approvalStatus || undefined,
+            requiresDoctorApproval: a.requiresDoctorApproval ?? undefined,
             patientId: a.patientId,
             patientName: a.patientName || "Unknown Patient",
             patientPhone: a.patientPhone || "",
@@ -150,7 +159,10 @@ export default function AppointmentsPage() {
   }, []);
 
   React.useEffect(() => {
-    loadAppointments();
+    const run = async () => {
+      await loadAppointments();
+    };
+    void run();
   }, [loadAppointments]);
 
   // Merge DB appointments with local store for complete backwards compatibility
@@ -588,6 +600,33 @@ export default function AppointmentsPage() {
         </div>
       </div>
 
+      {/* Pending Doctor Approval Queue Banner (e.g., Custom Made Ocular Prosthesis) */}
+      {activeAppointments.some((a) => a.status === "pending_approval") && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-900">
+            <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+            <span className="font-bold">
+              {activeAppointments.filter((a) => a.status === "pending_approval").length} Appointment(s) Awaiting Doctor Approval
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeAppointments
+              .filter((a) => a.status === "pending_approval")
+              .slice(0, 4)
+              .map((pa) => (
+                <button
+                  key={pa.id}
+                  type="button"
+                  onClick={() => handleAppointmentClick(pa)}
+                  className="px-2.5 py-1 rounded-md bg-white border border-amber-300 text-amber-900 font-medium hover:bg-amber-100 cursor-pointer"
+                >
+                  {pa.patientName} • {pa.appointmentTypeName || pa.department} ({pa.appointmentDate})
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+
       {/* =========================================================================
           MAIN CALENDAR VIEWPORT: Left Queue Drawer + Right Calendar Surface
          ========================================================================= */}
@@ -744,6 +783,7 @@ export default function AppointmentsPage() {
                             : "bg-slate-50 text-slate-700 border-slate-200"
                         }`}
                       >
+                        <option value="pending_approval">Pending Approval</option>
                         <option value="scheduled">Scheduled</option>
                         <option value="arrived">Arrived (Check-In)</option>
                         <option value="in_consultation">In Consultation</option>
@@ -819,6 +859,9 @@ export default function AppointmentsPage() {
         onOpenChange={setDetailsPopoverOpen}
         onStatusTransition={handleStatusTransition}
         onReschedule={(_aptId, _date, _slot) => {
+          loadAppointments();
+        }}
+        onApprovalChanged={() => {
           loadAppointments();
         }}
       />

@@ -14,7 +14,8 @@
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "db:seed:visual-eyez": "tsx --env-file=.env db/seed-visual-eyez.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",

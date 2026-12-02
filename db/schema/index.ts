@@ -25,6 +25,7 @@ export * from "./prescriptions";
 export * from "./outbox";
 export * from "./ai-audit";
 export * from "./print-settings";
+export * from "./appointment-types";
 
 import { relations } from "drizzle-orm";
 import { organizations } from "./organizations";
@@ -42,13 +43,19 @@ import { whatsappMessages } from "./whatsapp";
 import { auditLogs } from "./audit";
 
 import { clinicProfiles } from "./clinic-profiles";
-import { doctors } from "./doctors";
-import { doctorSchedules, doctorSlotBlocks } from "./schedules";
+import { doctors, doctorBranchAssignments } from "./doctors";
+import {
+  doctorSchedules,
+  doctorSlotBlocks,
+  monthlyVisitCalendars,
+  clinicHolidays,
+} from "./schedules";
 import { medicineMaster, serviceTariffs } from "./catalog";
 import { prescriptions } from "./prescriptions";
 import { webhookOutbox } from "./outbox";
 import { aiAuditLogs } from "./ai-audit";
 import { printSettings } from "./print-settings";
+import { appointmentTypes } from "./appointment-types";
 
 // Organization Relations
 export const organizationsRelations = relations(organizations, ({ one, many }) => ({
@@ -62,8 +69,12 @@ export const organizationsRelations = relations(organizations, ({ one, many }) =
     references: [clinicProfiles.organizationId],
   }),
   doctors: many(doctors),
+  doctorBranchAssignments: many(doctorBranchAssignments),
   doctorSchedules: many(doctorSchedules),
   doctorSlotBlocks: many(doctorSlotBlocks),
+  monthlyVisitCalendars: many(monthlyVisitCalendars),
+  clinicHolidays: many(clinicHolidays),
+  appointmentTypes: many(appointmentTypes),
   medicines: many(medicineMaster),
   serviceTariffs: many(serviceTariffs),
   prescriptions: many(prescriptions),
@@ -90,10 +101,31 @@ export const doctorsRelations = relations(doctors, ({ one, many }) => ({
     fields: [doctors.userId],
     references: [user.id],
   }),
+  primaryBranch: one(branches, {
+    fields: [doctors.primaryBranchId],
+    references: [branches.id],
+  }),
+  branchAssignments: many(doctorBranchAssignments),
   schedules: many(doctorSchedules),
   slotBlocks: many(doctorSlotBlocks),
+  monthlyVisitCalendars: many(monthlyVisitCalendars),
   appointments: many(appointments),
   prescriptions: many(prescriptions),
+}));
+
+export const doctorBranchAssignmentsRelations = relations(doctorBranchAssignments, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [doctorBranchAssignments.organizationId],
+    references: [organizations.id],
+  }),
+  doctor: one(doctors, {
+    fields: [doctorBranchAssignments.doctorId],
+    references: [doctors.id],
+  }),
+  branch: one(branches, {
+    fields: [doctorBranchAssignments.branchId],
+    references: [branches.id],
+  }),
 }));
 
 // Doctor Schedules Relations
@@ -105,6 +137,10 @@ export const doctorSchedulesRelations = relations(doctorSchedules, ({ one }) => 
   doctor: one(doctors, {
     fields: [doctorSchedules.doctorId],
     references: [doctors.id],
+  }),
+  branch: one(branches, {
+    fields: [doctorSchedules.branchId],
+    references: [branches.id],
   }),
 }));
 
@@ -118,10 +154,71 @@ export const doctorSlotBlocksRelations = relations(doctorSlotBlocks, ({ one }) =
     fields: [doctorSlotBlocks.doctorId],
     references: [doctors.id],
   }),
+  branch: one(branches, {
+    fields: [doctorSlotBlocks.branchId],
+    references: [branches.id],
+  }),
   createdByUser: one(user, {
     fields: [doctorSlotBlocks.createdByUserId],
     references: [user.id],
   }),
+}));
+
+// Monthly Visit Calendars Relations
+export const monthlyVisitCalendarsRelations = relations(monthlyVisitCalendars, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [monthlyVisitCalendars.organizationId],
+    references: [organizations.id],
+  }),
+  doctor: one(doctors, {
+    fields: [monthlyVisitCalendars.doctorId],
+    references: [doctors.id],
+  }),
+  branch: one(branches, {
+    fields: [monthlyVisitCalendars.branchId],
+    references: [branches.id],
+  }),
+  publishedByUser: one(user, {
+    fields: [monthlyVisitCalendars.publishedByUserId],
+    references: [user.id],
+  }),
+  cancelledByUser: one(user, {
+    fields: [monthlyVisitCalendars.cancelledByUserId],
+    references: [user.id],
+  }),
+}));
+
+// Clinic Holidays Relations
+export const clinicHolidaysRelations = relations(clinicHolidays, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [clinicHolidays.organizationId],
+    references: [organizations.id],
+  }),
+  branch: one(branches, {
+    fields: [clinicHolidays.branchId],
+    references: [branches.id],
+  }),
+  createdByUser: one(user, {
+    fields: [clinicHolidays.createdByUserId],
+    references: [user.id],
+  }),
+}));
+
+// Appointment Types Relations
+export const appointmentTypesRelations = relations(appointmentTypes, ({ one, many }) => ({
+  organization: one(organizations, {
+    fields: [appointmentTypes.organizationId],
+    references: [organizations.id],
+  }),
+  preferredDoctor: one(doctors, {
+    fields: [appointmentTypes.preferredDoctorId],
+    references: [doctors.id],
+  }),
+  defaultTariff: one(serviceTariffs, {
+    fields: [appointmentTypes.defaultTariffId],
+    references: [serviceTariffs.id],
+  }),
+  appointments: many(appointments),
 }));
 
 // Master Catalog Relations
@@ -185,6 +282,11 @@ export const branchesRelations = relations(branches, ({ one, many }) => ({
     fields: [branches.organizationId],
     references: [organizations.id],
   }),
+  doctorAssignments: many(doctorBranchAssignments),
+  doctorSchedules: many(doctorSchedules),
+  doctorSlotBlocks: many(doctorSlotBlocks),
+  monthlyVisitCalendars: many(monthlyVisitCalendars),
+  clinicHolidays: many(clinicHolidays),
   profiles: many(profiles),
   patients: many(patients),
   appointments: many(appointments),
@@ -236,6 +338,10 @@ export const appointmentsRelations = relations(appointments, ({ one, many }) => 
   branch: one(branches, {
     fields: [appointments.branchId],
     references: [branches.id],
+  }),
+  appointmentType: one(appointmentTypes, {
+    fields: [appointments.appointmentTypeId],
+    references: [appointmentTypes.id],
   }),
   prescriptions: many(prescriptions),
   invoices: many(invoices),

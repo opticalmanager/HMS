@@ -5,12 +5,19 @@ import {
   AppointmentDomainService,
   SlotConflictError,
   SlotBlockedError,
+  AppointmentReferenceError,
+  SchedulingRuleError,
 } from "@/services/domain/appointment-service";
 
 const createAppointmentSchema = z.object({
   patientId: z.string().uuid("Invalid patient UUID"),
   doctorId: z.string().uuid("Invalid doctor UUID"),
   branchId: z.string().uuid("Invalid branch UUID").nullable().optional(),
+  appointmentTypeId: z.string().uuid("Invalid appointment type UUID").nullable().optional(),
+  durationMinutes: z.number().int().min(5).max(240).nullable().optional(),
+  durationOverrideReason: z.string().trim().nullable().optional(),
+  hasReferral: z.boolean().optional(),
+  approveImmediately: z.boolean().optional(),
   department: z.string().min(1, "Department is required"),
   appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD"),
   timeSlot: z.string().min(1, "Time slot is required"),
@@ -33,6 +40,7 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const doctorId = searchParams.get("doctorId") || undefined;
+    const branchId = searchParams.get("branchId") || undefined;
     const patientId = searchParams.get("patientId") || undefined;
     const status = searchParams.get("status") || undefined;
     const appointmentDate = searchParams.get("date") || undefined;
@@ -40,9 +48,20 @@ export async function GET(request: NextRequest) {
     const endDate = searchParams.get("endDate") || undefined;
     const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 100;
 
+    if (doctorId && doctorId !== "all" && !z.string().uuid().safeParse(doctorId).success) {
+      return NextResponse.json({ success: false, error: "Invalid doctorId UUID" }, { status: 400 });
+    }
+    if (branchId && branchId !== "all" && !z.string().uuid().safeParse(branchId).success) {
+      return NextResponse.json({ success: false, error: "Invalid branchId UUID" }, { status: 400 });
+    }
+    if (patientId && !z.string().uuid().safeParse(patientId).success) {
+      return NextResponse.json({ success: false, error: "Invalid patientId UUID" }, { status: 400 });
+    }
+
     // Strict tenant isolation: Single Domain Service Layer
     const data = await AppointmentDomainService.listAppointments(clinicId, {
       doctorId,
+      branchId,
       patientId,
       status,
       appointmentDate,
@@ -65,7 +84,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { appointment: ["create"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
@@ -89,8 +108,12 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-      // Concurrency locks, slot blocks & idempotency managed by single domain service
-      const result = await AppointmentDomainService.createAppointment(clinicId, parsed.data);
+      // Concurrency locks, branch scheduling rules, slot blocks & idempotency managed by single domain service
+      const result = await AppointmentDomainService.createAppointment(clinicId, parsed.data, {
+        userId: user.id,
+        role,
+        userEmail: user.email,
+      });
 
       return NextResponse.json(
         {
@@ -103,8 +126,32 @@ export async function POST(request: NextRequest) {
     } catch (err: unknown) {
       if (err instanceof SlotConflictError || err instanceof SlotBlockedError) {
         return NextResponse.json(
-          { success: false, error: err.message, code: err.code },
+          {
+            success: false,
+            error: err.message,
+            code: err.code,
+            suggestedSlots: err.suggestedSlots,
+            alternateBranches: err.alternateBranches,
+          },
           { status: 409 }
+        );
+      }
+      if (err instanceof SchedulingRuleError) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: err.message,
+            code: err.code,
+            suggestedSlots: err.suggestedSlots,
+            alternateBranches: err.alternateBranches,
+          },
+          { status: err.status }
+        );
+      }
+      if (err instanceof AppointmentReferenceError) {
+        return NextResponse.json(
+          { success: false, error: err.message, code: err.code },
+          { status: 400 }
         );
       }
       throw err;

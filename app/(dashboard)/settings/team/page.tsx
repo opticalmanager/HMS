@@ -32,6 +32,7 @@ import {
 import { authClient, organization, useSession } from "@/lib/auth-client";
 import { toast } from "sonner";
 import { SettingsNav } from "@/components/shell/SettingsNav";
+import { handleEnterNavigation } from "@/utils/form-navigation";
 
 interface MemberRecord {
   id: string;
@@ -68,6 +69,12 @@ const ROLE_CONFIG: Record<
     icon: <Building className="h-3 w-3" />,
     desc: "Manage staff, appointments, billing, and clinic operations",
   },
+  branch_incharge: {
+    label: "Branch Incharge",
+    badgeClass: "bg-indigo-100 text-indigo-800 border-indigo-200",
+    icon: <Building className="h-3 w-3" />,
+    desc: "Monitor daily branch load, resolve conflicts, and approve slot overrides",
+  },
   doctor: {
     label: "Doctor (Consultant)",
     badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-200",
@@ -92,15 +99,18 @@ export default function TeamSettingsPage() {
 
   // Invite form state
   const [inviteEmail, setInviteEmail] = React.useState("");
-  const [inviteRole, setInviteRole] = React.useState<"admin" | "doctor" | "receptionist">("doctor");
+  const [inviteRole, setInviteRole] = React.useState<
+    "admin" | "branch_incharge" | "doctor" | "receptionist"
+  >("doctor");
   const [inviteLoading, setInviteLoading] = React.useState(false);
   const [inviteError, setInviteError] = React.useState<string | null>(null);
 
   const fetchTeamData = React.useCallback(async () => {
     try {
-      setLoading(true);
       const res = await authClient.organization.getFullOrganization();
-      if (res.data) {
+      if (res.error) {
+        toast.error(res.error.message || "Failed to load team data");
+      } else if (res.data) {
         setOrgDetails({
           id: res.data.id,
           name: res.data.name,
@@ -111,13 +121,17 @@ export default function TeamSettingsPage() {
       }
     } catch (err) {
       console.error("Failed to load team data:", err);
+      toast.error("Failed to load team data");
     } finally {
       setLoading(false);
     }
   }, []);
 
   React.useEffect(() => {
-    fetchTeamData();
+    const run = async () => {
+      await fetchTeamData();
+    };
+    void run();
   }, [fetchTeamData]);
 
   const currentMember = members.find((m) => m.user?.id === session?.user?.id);
@@ -261,7 +275,10 @@ export default function TeamSettingsPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={fetchTeamData}
+            onClick={() => {
+              setLoading(true);
+              void fetchTeamData();
+            }}
             disabled={loading}
             className="h-8 text-xs text-slate-600 gap-1.5"
           >
@@ -276,7 +293,7 @@ export default function TeamSettingsPage() {
                 <span>Invite Staff Member</span>
               </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-md bg-white">
+            <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md max-h-[90vh] overflow-y-auto bg-white">
               <DialogHeader>
                 <DialogTitle className="text-base font-semibold text-slate-900 flex items-center gap-2">
                   <UserPlus className="h-4 w-4 text-[#2563EB]" />
@@ -294,7 +311,11 @@ export default function TeamSettingsPage() {
                 </div>
               )}
 
-              <form onSubmit={handleInviteStaff} className="space-y-3.5 py-2">
+              <form
+                onSubmit={handleInviteStaff}
+                onKeyDown={(e) => handleEnterNavigation(e)}
+                className="space-y-3.5 py-2"
+              >
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">
                     Staff Email Address
@@ -317,7 +338,7 @@ export default function TeamSettingsPage() {
                     Assign Clinical RBAC Role
                   </label>
                   <div className="grid grid-cols-1 gap-2">
-                    {(["doctor", "receptionist", "admin"] as const).map((r) => {
+                    {(["doctor", "branch_incharge", "receptionist", "admin"] as const).map((r) => {
                       const cfg = ROLE_CONFIG[r];
                       const isSelected = inviteRole === r;
                       return (
@@ -372,7 +393,7 @@ export default function TeamSettingsPage() {
     />
 
       {/* Role Summary Badges Banner */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {Object.entries(ROLE_CONFIG).map(([roleKey, cfg]) => {
           const count = members.filter((m) => m.role === roleKey).length;
           return (
@@ -457,6 +478,7 @@ export default function TeamSettingsPage() {
                           >
                             <option value="owner">Owner</option>
                             <option value="admin">Admin</option>
+                            <option value="branch_incharge">Branch Incharge</option>
                             <option value="doctor">Doctor</option>
                             <option value="receptionist">Receptionist</option>
                           </select>

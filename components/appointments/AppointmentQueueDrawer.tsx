@@ -377,7 +377,7 @@ export function AppointmentQueueDrawer({
                     variant={
                       apt.status === "in_consultation"
                         ? "info"
-                        : apt.status === "arrived"
+                        : apt.status === "arrived" || apt.status === "pending_approval"
                         ? "warning"
                         : apt.status === "completed"
                         ? "success"
@@ -385,7 +385,7 @@ export function AppointmentQueueDrawer({
                     }
                     className="text-[10px] capitalize py-0"
                   >
-                    {apt.status.replace("_", " ")}
+                    {apt.status.replace(/_/g, " ")}
                   </Badge>
                 </div>
 
@@ -419,6 +419,12 @@ export function AppointmentQueueDrawer({
 
               {/* 1-Click Action Buttons */}
               <div className="flex items-center justify-between pt-2 mt-2 border-t border-slate-200/80">
+                {apt.status === "pending_approval" && (
+                  <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                    Awaiting Doctor Approval
+                  </span>
+                )}
+
                 {apt.status === "scheduled" && (
                   <Button
                     type="button"

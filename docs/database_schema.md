@@ -14,7 +14,7 @@ The database is built on PostgreSQL using **Drizzle ORM**. Schemas are modulariz
 - **`account`**: User credentials & OAuth links (`id` UUID PK, `userId` FK, `accountId`, `providerId`, `password` hash).
 - **`verification`**: Email verification & password reset tokens (`id` UUID PK, `identifier`, `value`, `expiresAt`).
 - **`organizations`**: Hospital & clinic tenant roots (`id` UUID PK, `name`, `slug` UNIQUE, `logo`, `metadata`).
-- **`member`**: Clinic staff memberships with RBAC roles (`id` UUID PK, `organizationId` FK, `userId` FK, `role` [owner/admin/doctor/receptionist]). Indexed on `organization_id`.
+- **`member`**: Clinic staff memberships with RBAC roles (`id` UUID PK, `organizationId` FK, `userId` FK, `role` [owner/admin/branch_incharge/doctor/receptionist]). Indexed on `organization_id`.
 - **`invitation`**: Staff onboarding invitations (`id` UUID PK, `organizationId` FK, `email`, `role`, `status`, `expiresAt`, `inviterId` FK). Indexed on `organization_id`.
 - **`apikey`**: Machine-to-machine integration credentials (`id` UUID PK, `referenceId`, `key`, `metadata`, `permissions`).
 
@@ -32,28 +32,93 @@ The database is built on PostgreSQL using **Drizzle ORM**. Schemas are modulariz
 - `invoicePrefix` (TEXT, default: 'INV')
 - `createdAt`, `updatedAt` (TIMESTAMPTZ)
 
-### 2. `doctors` (`db/schema/doctors.ts`)
-Clinician directory tied to tenant clinics and Better Auth users.
+### 2. `doctors` & `doctor_branch_assignments` (`db/schema/doctors.ts`)
+Clinician directory and per-branch staffing matrix tied to tenant clinics and Better Auth users.
+- **`doctors`**:
+  - `id` (UUID, PK)
+  - `organizationId` (UUID, FK -> organizations.id, ON DELETE CASCADE, Indexed)
+  - `userId` (UUID, nullable FK -> user.id, ON DELETE SET NULL)
+  - `primaryBranchId` (UUID, nullable FK -> branches.id, ON DELETE SET NULL)
+  - `fullName` (TEXT, NOT NULL)
+  - `roleTitle` (TEXT, nullable, e.g. "Lead Optometrist & Director", "Optometrist - Specialty")
+  - `specialty` (TEXT, NOT NULL)
+  - `phoneE164` (TEXT, nullable)
+  - `consultationFee` (NUMERIC(10,2), default: '500.00')
+  - `minAdvanceNoticeHours` (INTEGER, default: 0, e.g. 48h advance notice for visiting directors)
+  - `isVisitingConsultant` (BOOLEAN, default: false)
+  - `coveredAppointmentTypeCodes` (JSONB `string[]`, default `[]`)
+  - `blockedAppointmentTypeCodes` (JSONB `string[]`, default `[]`, explicit specialty exclusions)
+  - `notes` (TEXT, nullable)
+  - `isActive` (BOOLEAN, default: true)
+  - `createdAt`, `updatedAt` (TIMESTAMPTZ)
+  - **Indexes**:
+    - `doctors_organization_id_idx` on (`organization_id`)
+    - `doctors_org_phone_idx` on (`organization_id`, `phone_e164`)
+    - `doctors_org_primary_branch_idx` on (`organization_id`, `primary_branch_id`)
+    - `doctors_org_user_unique_idx` (UNIQUE) on (`organization_id`, `user_id`) WHERE `user_id IS NOT NULL`
+- **`doctor_branch_assignments`**:
+  - `id` (UUID, PK)
+  - `organizationId` (UUID, FK -> organizations.id, ON DELETE CASCADE, Indexed)
+  - `doctorId` (UUID, FK -> doctors.id, ON DELETE CASCADE)
+  - `branchId` (UUID, FK -> branches.id, ON DELETE CASCADE, Indexed)
+  - `assignmentMode` (ENUM: `PRIMARY`, `ON_DEMAND`, `SCHEDULED_VISITS`, `ROSTERED_SUPPORT`, `OUTSTATION`, `UNAVAILABLE`)
+  - `allowedAppointmentTypeCodes` (JSONB `string[]`, default `[]`, optional per-branch procedure scope)
+  - `minNoticeHours` (INTEGER, default: 0)
+  - `isActive` (BOOLEAN, default: true)
+  - `notes` (TEXT, nullable)
+  - `createdAt`, `updatedAt` (TIMESTAMPTZ)
+  - **Unique Compound Index**: `doctor_branch_assignments_org_doc_branch_uidx` on (`organization_id`, `doctor_id`, `branch_id`)
+
+### 2b. `branches` (`db/schema/branches.ts`)
+Multi-branch clinic locations covering Primary daily clinics and Outstation camp sites.
 - `id` (UUID, PK)
 - `organizationId` (UUID, FK -> organizations.id, ON DELETE CASCADE, Indexed)
-- `userId` (UUID, nullable FK -> user.id, ON DELETE SET NULL)
-- `fullName` (TEXT, NOT NULL)
-- `specialty` (TEXT, NOT NULL)
-- `phoneE164` (TEXT, nullable)
-- `consultationFee` (NUMERIC(10,2), default: '500.00')
+- `name` (TEXT, NOT NULL)
+- `branchCode` (TEXT, NOT NULL; unique per org via `branches_org_code_unique_idx`)
+- `branchType` (ENUM: `PRIMARY`, `OUTSTATION`, default: `'PRIMARY'`)
+- `isPrimary` (BOOLEAN, default: false)
+- `gstin`, `stateCode`, `addressLine1`, `addressLine2`, `city`, `pincode`, `phone`, `email`
+- `wabaPhoneNumber` (TEXT, nullable; indexed via `branches_org_waba_phone_idx`), `wabaPhoneNumberId` (TEXT, nullable)
+- `timezone` (TEXT, default: `'Asia/Kolkata'`)
+- `operatingHoursJson` (JSONB: Mon–Sun `{ start, end, enabled }`)
+- `advanceBookingWindowDays` (INTEGER, default: 30; e.g. 21 for Outstation 3-week advance windows)
+- `visitsPerMonth` (INTEGER, nullable; e.g. 2 for Outstation camps)
+- `printHeaderConfig` (JSONB, nullable)
 - `isActive` (BOOLEAN, default: true)
 - `createdAt`, `updatedAt` (TIMESTAMPTZ)
-- **Indexes**:
-  - `doctors_organization_id_idx` on (`organization_id`)
-  - `doctors_org_phone_idx` on (`organization_id`, `phone_e164`)
-  - `doctors_org_user_unique_idx` (UNIQUE) on (`organization_id`, `user_id`) WHERE `user_id IS NOT NULL`
 
-### 3. `doctor_schedules` & `doctor_slot_blocks` (`db/schema/schedules.ts`)
-Weekly consultation hours and calendar leave/break blocks.
+### 2c. `appointment_types` (`db/schema/appointment-types.ts`)
+Configurable clinical appointment types encoding exact slot durations, post-slot buffers, branch restrictions, practitioner rules, and clinical pre-registration/referral gates.
+- `id` (UUID, PK)
+- `organizationId` (UUID, FK -> organizations.id, ON DELETE CASCADE, Indexed)
+- `code` (TEXT, NOT NULL; unique per org via `appointment_types_org_code_uidx`)
+- `name` (TEXT, NOT NULL)
+- `category` (ENUM: `CONSULTATION`, `THERAPY`, `REHABILITATION`, `PROSTHESIS`, `DIAGNOSTIC`, `FOLLOW_UP`, `OUTSTATION`, `WALK_IN`)
+- `durationMinutes` (INTEGER, default: 30)
+- `durationMaxMinutes` (INTEGER, nullable, e.g. 60 for 45–60 min sessions)
+- `bufferAfterMinutes` (INTEGER, default: 0, e.g. 15 min post-slot buffer)
+- `allowedBranchIds` (JSONB `string[]`, default `[]`; empty = all active branches)
+- `practitionerRule` (ENUM: `ANY_AVAILABLE`, `PREFERRED`, `REQUIRED`, `SPECIFIC_LIST`)
+- `allowedDoctorIds` (JSONB `string[]`, default `[]`)
+- `preferredDoctorId` (UUID, nullable FK -> doctors.id, ON DELETE SET NULL)
+- `preRegMode` (ENUM: `NONE`, `REQUIRED`, `AUTO`)
+- `requiresReferral` (BOOLEAN, default: false)
+- `requiresExistingPatient` (BOOLEAN, default: false)
+- `allowExistingOrReferral` (BOOLEAN, default: false)
+- `requiresDoctorApproval` (BOOLEAN, default: false)
+- `defaultTariffId` (UUID, nullable FK -> service_tariffs.id, ON DELETE SET NULL)
+- `notes` (TEXT, nullable)
+- `displayOrder` (INTEGER, default: 0)
+- `isActive` (BOOLEAN, default: true)
+- `createdAt`, `updatedAt` (TIMESTAMPTZ)
+
+### 3. `doctor_schedules`, `doctor_slot_blocks`, `monthly_visit_calendars` & `clinic_holidays` (`db/schema/schedules.ts`)
+Weekly consultation hours, calendar leave/break blocks, monthly visiting practitioner calendars, and clinic/branch holidays & emergency closures.
 - **`doctor_schedules`**:
   - `id` (UUID, PK)
   - `organizationId` (UUID, FK -> organizations.id, Indexed)
   - `doctorId` (UUID, FK -> doctors.id, Indexed)
+  - `branchId` (UUID, nullable FK -> branches.id, ON DELETE SET NULL, Indexed)
   - `dayOfWeek` (SMALLINT, 0=Sun to 6=Sat)
   - `startTime` (TEXT, HH:mm 24h)
   - `endTime` (TEXT, HH:mm 24h)
@@ -65,6 +130,7 @@ Weekly consultation hours and calendar leave/break blocks.
   - `id` (UUID, PK)
   - `organizationId` (UUID, FK -> organizations.id, Indexed)
   - `doctorId` (UUID, FK -> doctors.id, Indexed)
+  - `branchId` (UUID, nullable FK -> branches.id, ON DELETE SET NULL, Indexed; null = blocks all branches)
   - `startAt` (TIMESTAMPTZ, NOT NULL)
   - `endAt` (TIMESTAMPTZ, NOT NULL)
   - `reason` (TEXT, nullable)
@@ -72,6 +138,33 @@ Weekly consultation hours and calendar leave/break blocks.
   - `createdByUserId` (UUID, nullable FK -> user.id)
   - `createdAt`, `updatedAt` (TIMESTAMPTZ)
   - **Index**: `doctor_slot_blocks_org_doc_range_idx` on (`organization_id`, `doctor_id`, `start_at`, `end_at`)
+- **`monthly_visit_calendars`**:
+  - `id` (UUID, PK)
+  - `organizationId` (UUID, FK -> organizations.id, ON DELETE CASCADE, Indexed)
+  - `doctorId` (UUID, FK -> doctors.id, ON DELETE CASCADE)
+  - `branchId` (UUID, FK -> branches.id, ON DELETE CASCADE)
+  - `calendarMonth` (TEXT, `YYYY-MM`, Indexed)
+  - `visitType` (ENUM: `SCHEDULED_VISIT`, `OUTSTATION`)
+  - `visitDatesJson` (JSONB array of `{ date, startTime?, endTime?, slotDurationMins?, status: 'ACTIVE' | 'CANCELLED', cancellationReason?, cancelledAt?, notes? }`)
+  - `status` (ENUM: `DRAFT`, `PUBLISHED`, `CANCELLED`, default: `'DRAFT'`)
+  - `publishedAt` (TIMESTAMPTZ, nullable; tracks 1st-of-month publish SLA)
+  - `publishedByUserId`, `cancelledByUserId` (UUID, nullable FK -> user.id)
+  - `cancelledAt` (TIMESTAMPTZ, nullable), `cancellationReason` (TEXT, nullable), `notes` (TEXT, nullable)
+  - `createdAt`, `updatedAt` (TIMESTAMPTZ)
+  - **Unique Index**: `monthly_visit_calendars_org_doc_branch_month_uidx` on (`organization_id`, `doctor_id`, `branch_id`, `calendar_month`)
+- **`clinic_holidays`**:
+  - `id` (UUID, PK)
+  - `organizationId` (UUID, FK -> organizations.id, ON DELETE CASCADE, Indexed)
+  - `branchId` (UUID, nullable FK -> branches.id, ON DELETE CASCADE; null = clinic-wide national public holiday)
+  - `holidayDate` (TEXT, `YYYY-MM-DD`, Indexed)
+  - `name` (TEXT, NOT NULL)
+  - `holidayType` (ENUM: `NATIONAL_PUBLIC`, `BRANCH_CLOSURE`, `EMERGENCY_CLOSURE`, default: `'BRANCH_CLOSURE'`)
+  - `isEmergency` (BOOLEAN, default: false)
+  - `reason` (TEXT, nullable), `isActive` (BOOLEAN, default: true), `createdByUserId` (UUID, nullable FK -> user.id)
+  - `createdAt`, `updatedAt` (TIMESTAMPTZ)
+  - **Partial Unique Indexes**:
+    - `clinic_holidays_org_global_date_uidx` on (`organization_id`, `holiday_date`) WHERE `branch_id IS NULL AND is_active = true`
+    - `clinic_holidays_org_branch_date_uidx` on (`organization_id`, `branch_id`, `holiday_date`) WHERE `branch_id IS NOT NULL AND is_active = true`
 
 ### 4. `medicine_master` & `service_tariffs` (`db/schema/catalog.ts`)
 Standard clinic formulary and procedure charge master with `pg_trgm` GIN indexes.
@@ -174,10 +267,13 @@ Universal patient master file with longitudinal clinical identifiers.
 - **Partial Unique Index**: `patients_org_phone_e164_unique_idx` on (`organization_id`, `phone_e164`) WHERE `phone_e164 IS NOT NULL`
 
 ### 9. `appointments` (`db/schema/appointments.ts`)
-Outpatient appointments with concurrency locking and write idempotency.
+Outpatient appointments with contiguous duration+buffer occupancy locking, practitioner approval workflow, duration override audit columns, and write idempotency.
 - `id` (UUID, PK)
 - `organizationId` (UUID, FK -> organizations.id, Indexed)
 - `branchId` (UUID, nullable FK -> branches.id)
+- `appointmentTypeId` (UUID, nullable FK -> appointment_types.id, ON DELETE SET NULL)
+- `durationMinutes` (INTEGER, nullable)
+- `bufferMinutes` (INTEGER, default: 0)
 - `patientId` (UUID, FK -> patients.id)
 - `doctorId` (UUID, FK -> doctors.id)
 - `department` (TEXT)
@@ -185,17 +281,21 @@ Outpatient appointments with concurrency locking and write idempotency.
 - `appointmentDate` (TEXT, YYYY-MM-DD)
 - `timeSlot` (TEXT, HH:mm)
 - `slotStart` (TIMESTAMPTZ, nullable)
-- `slotEnd` (TIMESTAMPTZ, nullable)
+- `slotEnd` (TIMESTAMPTZ, nullable; includes `durationMinutes + bufferMinutes` occupancy)
 - `source` (ENUM: `WEB`, `WHATSAPP`, `VOICE_DOGRAH`, default: 'WEB')
 - `idempotencyKey` (TEXT, nullable)
-- `status` (ENUM: `scheduled`, `arrived`, `in_consultation`, `completed`, `cancelled`, `no_show`)
+- `status` (ENUM: `pending_approval`, `scheduled`, `arrived`, `in_consultation`, `completed`, `cancelled`, `no_show`)
+- `approvalStatus` (ENUM: `NOT_REQUIRED`, `PENDING`, `APPROVED`, `REJECTED`, default: `'NOT_REQUIRED'`)
+- `approvedByUserId` (UUID, nullable FK -> user.id), `approvedAt` (TIMESTAMPTZ, nullable), `approvalNotes` (TEXT, nullable)
+- `cancellationReason` (TEXT, nullable)
+- `durationOverrideMinutes` (INTEGER, nullable), `durationOverrideByUserId` (UUID, nullable FK -> user.id), `durationOverrideReason` (TEXT, nullable)
 - `priority` (ENUM: `normal`, `urgent`, `emergency`)
 - `consultationFee` (NUMERIC(10,2))
 - `isPaid` (BOOLEAN)
 - `createdAt`, `updatedAt` (TIMESTAMPTZ)
 - **Partial Unique Concurrency Index**:
   `appointments_doctor_slot_concurrency_idx` on (`organization_id`, `doctor_id`, `slot_start`)
-  WHERE `status IN ('scheduled', 'arrived', 'in_consultation') AND slot_start IS NOT NULL`
+  WHERE `status IN ('pending_approval', 'scheduled', 'arrived', 'in_consultation') AND slot_start IS NOT NULL`
 - **Partial Unique Idempotency Index**:
   `appointments_idempotency_key_idx` on (`organization_id`, `idempotency_key`)
   WHERE `idempotency_key IS NOT NULL`

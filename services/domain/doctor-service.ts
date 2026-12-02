@@ -1,10 +1,35 @@
 import "server-only";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, asc } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
-import { doctors, type DoctorEntity } from "@/db/schema/doctors";
+import {
+  doctors,
+  doctorBranchAssignments,
+  type DoctorEntity,
+  type DoctorBranchAssignmentEntity,
+} from "@/db/schema/doctors";
+import { branches } from "@/db/schema/branches";
+import { appointmentTypes } from "@/db/schema/appointment-types";
+import { isPractitionerEligibleForType } from "./appointment-type-service";
 import { normalizePhoneE164 } from "@/lib/phone";
 import type { z } from "zod";
-import type { createDoctorSchema, updateDoctorSchema } from "@/lib/validations/master-data";
+import type {
+  createDoctorSchema,
+  updateDoctorSchema,
+  upsertDoctorBranchAssignmentSchema,
+} from "@/lib/validations/master-data";
+
+export interface DoctorWithAssignments extends DoctorEntity {
+  branchAssignments: DoctorBranchAssignmentEntity[];
+}
+
+export class DoctorReferenceError extends Error {
+  code = "DOCTOR_INVALID_REF";
+  status = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = "DoctorReferenceError";
+  }
+}
 
 export class DoctorService {
   /**
@@ -23,7 +48,83 @@ export class DoctorService {
       .select()
       .from(doctors)
       .where(and(...conditions))
-      .orderBy(desc(doctors.createdAt));
+      .orderBy(asc(doctors.createdAt), asc(doctors.fullName));
+  }
+
+  /**
+   * Lists doctors along with their branch assignment matrix, optionally filtered by branchId
+   * and/or appointmentTypeId (applying SOP practitioner eligibility & exclusion rules).
+   */
+  static async listDoctorsWithAssignments(
+    organizationId: string,
+    options: { isActiveOnly?: boolean; branchId?: string; appointmentTypeId?: string } = {}
+  ): Promise<DoctorWithAssignments[]> {
+    const docList = await this.listDoctors(organizationId, {
+      isActiveOnly: options.isActiveOnly,
+    });
+
+    const assignmentConditions = [eq(doctorBranchAssignments.organizationId, organizationId)];
+    if (options.branchId) {
+      assignmentConditions.push(eq(doctorBranchAssignments.branchId, options.branchId));
+    }
+
+    const assignments = await db
+      .select()
+      .from(doctorBranchAssignments)
+      .where(and(...assignmentConditions))
+      .orderBy(desc(doctorBranchAssignments.createdAt));
+
+    const byDoctor = new Map<string, DoctorBranchAssignmentEntity[]>();
+    for (const a of assignments) {
+      const list = byDoctor.get(a.doctorId) ?? [];
+      list.push(a);
+      byDoctor.set(a.doctorId, list);
+    }
+
+    let result: DoctorWithAssignments[] = docList.map((doc) => ({
+      ...doc,
+      branchAssignments: byDoctor.get(doc.id) ?? [],
+    }));
+
+    if (options.branchId) {
+      result = result.filter((doc) =>
+        doc.branchAssignments.some(
+          (a) => a.branchId === options.branchId && a.isActive && a.assignmentMode !== "UNAVAILABLE"
+        )
+      );
+    }
+
+    if (options.appointmentTypeId) {
+      const [at] = await db
+        .select()
+        .from(appointmentTypes)
+        .where(
+          and(
+            eq(appointmentTypes.organizationId, organizationId),
+            eq(appointmentTypes.id, options.appointmentTypeId),
+            eq(appointmentTypes.isActive, true)
+          )
+        )
+        .limit(1);
+
+      if (!at) {
+        return [];
+      }
+
+      result = result.filter((doc) => {
+        const branchAssign = options.branchId
+          ? doc.branchAssignments.find((a) => a.branchId === options.branchId) ?? null
+          : null;
+        return isPractitionerEligibleForType({
+          appointmentType: at,
+          doctor: doc,
+          assignment: branchAssign,
+          branchId: options.branchId,
+        });
+      });
+    }
+
+    return result;
   }
 
   /**
@@ -63,19 +164,37 @@ export class DoctorService {
    */
   static async createDoctor(
     organizationId: string,
-    input: z.infer<typeof createDoctorSchema>
+    input: z.input<typeof createDoctorSchema> & Partial<z.output<typeof createDoctorSchema>>
   ): Promise<DoctorEntity> {
     const normalizedPhone = input.phone ? normalizePhoneE164(input.phone) : null;
+
+    if (input.primaryBranchId) {
+      const [branch] = await db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(and(eq(branches.organizationId, organizationId), eq(branches.id, input.primaryBranchId)))
+        .limit(1);
+      if (!branch) {
+        throw new DoctorReferenceError("Primary branch does not belong to this clinic.");
+      }
+    }
 
     const [newDoc] = await db
       .insert(doctors)
       .values({
         organizationId,
         userId: input.userId || null,
+        primaryBranchId: input.primaryBranchId || null,
         fullName: input.fullName.trim(),
+        roleTitle: input.roleTitle?.trim() || null,
         specialty: input.specialty.trim(),
         phoneE164: normalizedPhone,
-        consultationFee: input.consultationFee,
+        consultationFee: input.consultationFee !== undefined ? String(input.consultationFee) : "500.00",
+        minAdvanceNoticeHours: input.minAdvanceNoticeHours ?? 0,
+        isVisitingConsultant: input.isVisitingConsultant ?? false,
+        coveredAppointmentTypeCodes: input.coveredAppointmentTypeCodes ?? [],
+        blockedAppointmentTypeCodes: input.blockedAppointmentTypeCodes ?? [],
+        notes: input.notes?.trim() || null,
         isActive: input.isActive ?? true,
       })
       .returning();
@@ -91,17 +210,43 @@ export class DoctorService {
     doctorId: string,
     input: z.infer<typeof updateDoctorSchema>
   ): Promise<DoctorEntity | null> {
+    if (input.primaryBranchId) {
+      const [branch] = await db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(and(eq(branches.organizationId, organizationId), eq(branches.id, input.primaryBranchId)))
+        .limit(1);
+      if (!branch) {
+        throw new DoctorReferenceError("Primary branch does not belong to this clinic.");
+      }
+    }
+
     const updateValues: Partial<typeof doctors.$inferInsert> = {
       updatedAt: new Date(),
     };
 
     if (input.fullName !== undefined) updateValues.fullName = input.fullName.trim();
+    if (input.roleTitle !== undefined) updateValues.roleTitle = input.roleTitle?.trim() || null;
     if (input.specialty !== undefined) updateValues.specialty = input.specialty.trim();
     if (input.phone !== undefined) {
       updateValues.phoneE164 = input.phone ? normalizePhoneE164(input.phone) : null;
     }
     if (input.consultationFee !== undefined) updateValues.consultationFee = input.consultationFee;
     if (input.userId !== undefined) updateValues.userId = input.userId || null;
+    if (input.primaryBranchId !== undefined) updateValues.primaryBranchId = input.primaryBranchId || null;
+    if (input.minAdvanceNoticeHours !== undefined) {
+      updateValues.minAdvanceNoticeHours = input.minAdvanceNoticeHours;
+    }
+    if (input.isVisitingConsultant !== undefined) {
+      updateValues.isVisitingConsultant = input.isVisitingConsultant;
+    }
+    if (input.coveredAppointmentTypeCodes !== undefined) {
+      updateValues.coveredAppointmentTypeCodes = input.coveredAppointmentTypeCodes;
+    }
+    if (input.blockedAppointmentTypeCodes !== undefined) {
+      updateValues.blockedAppointmentTypeCodes = input.blockedAppointmentTypeCodes;
+    }
+    if (input.notes !== undefined) updateValues.notes = input.notes?.trim() || null;
     if (input.isActive !== undefined) updateValues.isActive = input.isActive;
 
     const [updated] = await db
@@ -111,5 +256,103 @@ export class DoctorService {
       .returning();
 
     return updated || null;
+  }
+
+  /**
+   * Lists doctor-branch assignments strictly scoped by organization.
+   */
+  static async listBranchAssignments(
+    organizationId: string,
+    options: { doctorId?: string; branchId?: string } = {}
+  ): Promise<DoctorBranchAssignmentEntity[]> {
+    const conditions = [eq(doctorBranchAssignments.organizationId, organizationId)];
+    if (options.doctorId) {
+      conditions.push(eq(doctorBranchAssignments.doctorId, options.doctorId));
+    }
+    if (options.branchId) {
+      conditions.push(eq(doctorBranchAssignments.branchId, options.branchId));
+    }
+
+    return db
+      .select()
+      .from(doctorBranchAssignments)
+      .where(and(...conditions))
+      .orderBy(asc(doctorBranchAssignments.createdAt));
+  }
+
+  /**
+   * Upserts a practitioner's assignment mode & overrides for a specific branch.
+   */
+  static async upsertBranchAssignment(
+    organizationId: string,
+    input: z.input<typeof upsertDoctorBranchAssignmentSchema>
+  ): Promise<DoctorBranchAssignmentEntity> {
+    const [doc] = await db
+      .select({ id: doctors.id })
+      .from(doctors)
+      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, input.doctorId)))
+      .limit(1);
+    if (!doc) {
+      throw new DoctorReferenceError("Doctor does not belong to this clinic.");
+    }
+
+    const [branch] = await db
+      .select({ id: branches.id })
+      .from(branches)
+      .where(and(eq(branches.organizationId, organizationId), eq(branches.id, input.branchId)))
+      .limit(1);
+    if (!branch) {
+      throw new DoctorReferenceError("Branch does not belong to this clinic.");
+    }
+
+    const now = new Date();
+    const values = {
+      organizationId,
+      doctorId: input.doctorId,
+      branchId: input.branchId,
+      assignmentMode: input.assignmentMode ?? "PRIMARY",
+      allowedAppointmentTypeCodes: input.allowedAppointmentTypeCodes ?? [],
+      minNoticeHours: input.minNoticeHours ?? 0,
+      isActive: input.isActive ?? true,
+      notes: input.notes?.trim() || null,
+      updatedAt: now,
+    };
+
+    const [upserted] = await db
+      .insert(doctorBranchAssignments)
+      .values({ ...values, createdAt: now })
+      .onConflictDoUpdate({
+        target: [
+          doctorBranchAssignments.organizationId,
+          doctorBranchAssignments.doctorId,
+          doctorBranchAssignments.branchId,
+        ],
+        set: values,
+      })
+      .returning();
+
+    return upserted;
+  }
+
+  /**
+   * Removes a practitioner-branch assignment.
+   */
+  static async deleteBranchAssignment(
+    organizationId: string,
+    doctorId: string,
+    branchId: string
+  ): Promise<boolean> {
+    const deleted = await db
+      .delete(doctorBranchAssignments)
+      .where(
+        and(
+          eq(doctorBranchAssignments.organizationId, organizationId),
+          eq(doctorBranchAssignments.doctorId, doctorId),
+          eq(doctorBranchAssignments.branchId, branchId)
+        )
+      )
+      .returning();
+
+    return deleted.length > 0;
   }
 }

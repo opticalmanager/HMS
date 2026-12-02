@@ -1,67 +1,138 @@
 "use client";
 
 import * as React from "react";
-import { Building2, ChevronDown, Check } from "lucide-react";
+import { Building2, ChevronDown, Check, MapPin } from "lucide-react";
+import { useActiveOrganization } from "@/lib/auth-client";
 
-export interface Branch {
+export interface BranchItem {
   id: string;
   name: string;
-  code: string;
-  isMain: boolean;
+  branchCode: string;
+  branchType?: "PRIMARY" | "OUTSTATION";
+  isPrimary?: boolean;
+  city?: string;
 }
 
-const DEFAULT_BRANCHES: Branch[] = [
-  { id: "b1", name: "Apex Main Campus & Trauma Centre", code: "AMC-01", isMain: true },
-  { id: "b2", name: "Apex City OPD Clinic & Diagnostics", code: "AOPD-02", isMain: false },
-  { id: "b3", name: "Apex Super Speciality Eye & ENT Wing", code: "ASE-03", isMain: false },
-];
+const STORAGE_KEY_PREFIX = "hms_active_branch_id";
 
 export function BranchSwitcher() {
-  const [branches] = React.useState<Branch[]>(DEFAULT_BRANCHES);
-  const [selectedBranch, setSelectedBranch] = React.useState<Branch>(DEFAULT_BRANCHES[0]);
+  const { data: activeOrg } = useActiveOrganization();
+  const [branches, setBranches] = React.useState<BranchItem[]>([]);
+  const [selectedBranch, setSelectedBranch] = React.useState<BranchItem | null>(null);
   const [isOpen, setIsOpen] = React.useState(false);
+
+  const storageKey = activeOrg?.id
+    ? `${STORAGE_KEY_PREFIX}_${activeOrg.id}`
+    : STORAGE_KEY_PREFIX;
+
+  const fetchActiveBranches = React.useCallback(async (key: string) => {
+    try {
+      const res = await fetch("/api/crm/branches?activeOnly=true");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.success && Array.isArray(data.branches) && data.branches.length > 0) {
+        setBranches(data.branches);
+        const storedId =
+          typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
+        const match =
+          data.branches.find((b: BranchItem) => b.id === storedId) ||
+          data.branches.find((b: BranchItem) => b.isPrimary) ||
+          data.branches[0];
+        setSelectedBranch(match);
+      } else {
+        setBranches([]);
+        setSelectedBranch(null);
+      }
+    } catch {
+      // Silently ignore when unauthenticated or offline
+    }
+  }, []);
+
+  React.useEffect(() => {
+    let active = true;
+    const run = async () => {
+      if (!active) return;
+      await fetchActiveBranches(storageKey);
+    };
+    void run();
+
+    const handleUpdated = () => {
+      void fetchActiveBranches(storageKey);
+    };
+    window.addEventListener("hms-branches-updated", handleUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener("hms-branches-updated", handleUpdated);
+    };
+  }, [fetchActiveBranches, storageKey]);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsOpen(false);
+    };
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [isOpen]);
+
+  const handleSelect = (branch: BranchItem) => {
+    setSelectedBranch(branch);
+    setIsOpen(false);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(storageKey, branch.id);
+      window.dispatchEvent(new CustomEvent("hms-branch-changed", { detail: branch }));
+    }
+  };
+
+  if (branches.length === 0 || !selectedBranch) {
+    return null;
+  }
 
   return (
     <div className="relative inline-block text-left">
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 transition-colors"
+        className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 transition-colors cursor-pointer"
+        title="Switch Active Branch"
+        aria-expanded={isOpen}
       >
-        <Building2 className="h-3.5 w-3.5 text-blue-600 shrink-0" />
-        <span className="truncate max-w-[140px] md:max-w-[200px]">{selectedBranch.name}</span>
+        <MapPin className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+        <span className="truncate max-w-[78px] sm:max-w-[160px]">{selectedBranch.name}</span>
         <ChevronDown className="h-3 w-3 text-slate-400 shrink-0" />
       </button>
 
       {isOpen && (
         <>
-          <div
-            className="fixed inset-0 z-40"
-            onClick={() => setIsOpen(false)}
-          />
-          <div className="absolute right-0 mt-1 w-64 rounded-md border border-slate-200 bg-white py-1 shadow-lg z-50">
-            <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-100">
-              Active Hospital Branches
+          <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
+          <div className="fixed left-2 right-2 top-12 sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-1 sm:w-72 rounded-lg border border-slate-200 bg-white py-1 shadow-xl z-50">
+            <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-100 flex items-center gap-1.5">
+              <Building2 className="h-3 w-3" />
+              <span>Clinic Branches ({branches.length})</span>
             </div>
-            {branches.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => {
-                  setSelectedBranch(b);
-                  setIsOpen(false);
-                }}
-                className="flex items-center justify-between w-full px-3 py-2 text-xs text-left hover:bg-slate-50 text-slate-700"
-              >
-                <div>
-                  <div className="font-medium text-slate-900">{b.name}</div>
-                  <div className="text-[10px] text-slate-400 font-mono">{b.code} {b.isMain ? "• Primary HQ" : ""}</div>
-                </div>
-                {selectedBranch.id === b.id && (
-                  <Check className="h-4 w-4 text-blue-600" />
-                )}
-              </button>
-            ))}
+            <div className="max-h-60 overflow-y-auto py-1">
+              {branches.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => handleSelect(b)}
+                  className="flex items-center justify-between w-full px-3 py-2 text-xs text-left hover:bg-slate-50 text-slate-700 cursor-pointer"
+                >
+                  <div className="min-w-0 pr-2">
+                    <div className="font-medium text-slate-900 truncate">{b.name}</div>
+                    <div className="text-[10px] text-slate-400 font-mono flex items-center gap-1.5">
+                      <span>{b.branchCode}</span>
+                      {b.branchType === "OUTSTATION" ? (
+                        <span className="text-amber-600 font-sans font-semibold">• Outstation</span>
+                      ) : b.isPrimary ? (
+                        <span className="text-blue-600 font-sans font-semibold">• Primary</span>
+                      ) : null}
+                    </div>
+                  </div>
+                  {selectedBranch.id === b.id && <Check className="h-4 w-4 text-blue-600 shrink-0" />}
+                </button>
+              ))}
+            </div>
           </div>
         </>
       )}

@@ -25,6 +25,9 @@ import {
   Printer,
   Settings,
   Sparkles,
+  MapPin,
+  UserCheck,
+  CalendarCheck,
 } from "lucide-react";
 
 interface CommandPaletteProps {
@@ -61,6 +64,9 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     { label: "Billing & Cash Counter", desc: "OPD/IPD invoices & thermal receipts", href: "/billing", icon: Receipt },
     { label: "Pharmacy Stock & Expiry", desc: "Medicine batches & reorder alerts", href: "/inventory", icon: Pill },
     { label: "Clinic Profile & AI Settings", desc: "Timezone, slot durations, WABA ID, broadcast webhook", href: "/settings/clinic", icon: Building2 },
+    { label: "Branches & Operating Hours", desc: "Primary & outstation branches, WABA phones & booking windows", href: "/settings/branches", icon: MapPin },
+    { label: "Practitioners & Branch Matrix", desc: "Doctor locations, specialty exclusions & advance notice rules", href: "/settings/practitioners", icon: UserCheck },
+    { label: "Appointment Types & Durations", desc: "Slot durations, post-slot buffers & practitioner eligibility", href: "/settings/appointment-types", icon: CalendarCheck },
     { label: "Doctor Schedules & Blocks", desc: "Weekly consultation shifts, slot durations & leave blocks", href: "/settings/schedules", icon: CalendarDays },
     { label: "Master Catalog & Tariffs", desc: "Prescription drug master (pg_trgm) & service pricing", href: "/settings/catalog", icon: BookOpen },
     { label: "Staff & Team Roles (RBAC)", desc: "Invite members, manage doctor/admin roles & permissions", href: "/settings/team", icon: Users },

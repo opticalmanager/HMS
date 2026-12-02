@@ -2,6 +2,7 @@ import { pgTable, text, timestamp, uuid, jsonb, index } from "drizzle-orm/pg-cor
 import { organizations } from "./organizations";
 import { branches } from "./branches";
 import { profiles } from "./profiles";
+import { user } from "./auth";
 
 export const auditLogs = pgTable(
   "audit_logs",
@@ -12,6 +13,7 @@ export const auditLogs = pgTable(
       .references(() => organizations.id, { onDelete: "cascade" }),
     branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
     userId: uuid("user_id").references(() => profiles.id, { onDelete: "set null" }),
+    actorUserId: uuid("actor_user_id").references(() => user.id, { onDelete: "set null" }),
     userEmail: text("user_email").notNull(),
     userRole: text("user_role").notNull(),
     action: text("action").notNull(), // e.g. "VIEW_PHI", "PRESCRIBE_MEDICATION", "DISCOUNT_OVERRIDE", "DISCHARGE_PATIENT"
