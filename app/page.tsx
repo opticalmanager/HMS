@@ -114,7 +114,7 @@ export default function LandingPage() {
       try {
         const orgName =
           signupClinicName.trim() ||
-          (signupName.trim() ? `${signupName.trim()}'s Clinic` : "Apex Healthcare Clinic");
+          (signupName.trim() ? `${signupName.trim()}'s Clinic` : "Visual Eyez Clinic");
         const baseSlug =
           orgName
             .toLowerCase()
@@ -155,7 +155,7 @@ export default function LandingPage() {
             <Activity className="h-4 w-4" />
           </div>
           <div>
-            <span className="font-bold text-sm tracking-tight text-slate-900">Apex HMS & EMR</span>
+            <span className="font-bold text-sm tracking-tight text-slate-900">Visual Eyez HMS & EMR</span>
             <span className="hidden sm:inline-block ml-2 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
               v1.0 Multi-Tenant
             </span>
@@ -380,7 +380,7 @@ export default function LandingPage() {
                           value={signupClinicName}
                           onChange={(e) => setSignupClinicName(e.target.value)}
                           className="pl-8 h-8 text-xs"
-                          placeholder={signupName.trim() ? `${signupName.trim()}'s Clinic` : "Apex Care Clinic"}
+                          placeholder={signupName.trim() ? `${signupName.trim()}'s Clinic` : "Visual Eyez Clinic"}
                         />
                       </div>
                     </div>
@@ -487,7 +487,7 @@ export default function LandingPage() {
       {/* Footer */}
       <footer className="border-t border-slate-200 bg-white py-3 px-6 text-center text-xs text-slate-500">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>&copy; 2026 Apex HMS & Clinical EMR. All clinical records encrypted.</span>
+          <span>&copy; 2026 Visual Eyez HMS & Clinical EMR. All clinical records encrypted.</span>
           <div className="flex items-center gap-3">
             <Link href="/settings/team" className="hover:underline flex items-center gap-1">
               <Users className="h-3 w-3" /> Team RBAC

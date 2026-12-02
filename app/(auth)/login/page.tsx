@@ -67,7 +67,7 @@ function LoginForm() {
           <Activity className="h-6 w-6" />
         </div>
         <CardTitle className="text-xl font-bold text-slate-900 tracking-tight">
-          Apex HMS & Clinical EMR
+          Visual Eyez HMS & Clinical EMR
         </CardTitle>
         <CardDescription className="text-xs text-slate-500">
           Multi-Tenant Doctor & Healthcare Staff Authentication

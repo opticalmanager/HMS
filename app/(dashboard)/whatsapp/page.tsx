@@ -63,7 +63,7 @@ export default function WhatsAppPage() {
         patientName: testPatient,
         consultationNumber: `OPD-2026-0000${Math.floor(100 + Math.random() * 900)}`,
         doctorName: activeDoctor,
-        pdfDownloadUrl: "https://portal.apexhospital.org/rx/sample.pdf",
+        pdfDownloadUrl: "https://portal.visualeyezindia.com/rx/sample.pdf",
       }).catch(() => {});
     }
 

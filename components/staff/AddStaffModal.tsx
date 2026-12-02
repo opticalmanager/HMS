@@ -121,7 +121,7 @@ export function AddStaffModal({ open, onOpenChange, onSuccess }: AddStaffModalPr
               type="email"
               value={formData.email}
               onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-              placeholder="e.g. dr.rajesh@apexhospital.org"
+              placeholder="e.g. dr.rajesh@visualeyezindia.com"
               required
             />
           </div>

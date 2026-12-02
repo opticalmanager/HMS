@@ -84,7 +84,7 @@ export function AppSidebar({
             </div>
             {!isCollapsed && (
               <div className="min-w-0">
-                <span className="font-bold text-slate-900 leading-none block text-sm">Apex HMS</span>
+                <span className="font-bold text-slate-900 leading-none block text-sm">Visual Eyez</span>
                 <span className="text-[10px] font-medium text-slate-500 block mt-0.5 truncate">
                   Clinical Monolith
                 </span>

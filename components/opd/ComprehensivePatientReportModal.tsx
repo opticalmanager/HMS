@@ -283,7 +283,7 @@ export function ComprehensivePatientReportModal({
           {/* Doctor Signature & Seal Footer */}
           <div className="pt-8 border-t border-slate-200 flex items-end justify-between">
             <div className="text-[10px] text-slate-400 space-y-0.5">
-              <div>Generated electronically via Apex Hospital EMR System</div>
+              <div>Generated electronically via Visual Eyez EMR System</div>
               <div>Digitally signed and cryptographically verified under IT Act 2000</div>
             </div>
             <div className="text-right">

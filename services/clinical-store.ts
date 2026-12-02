@@ -1512,12 +1512,12 @@ const INITIAL_AUDIT_LOGS: AuditLogItem[] = [
 ];
 
 const INITIAL_SETTINGS: HospitalSettings = {
-  hospitalName: "Apex Superspeciality Hospital",
-  tagline: "Center for Advanced Clinical Care & Interventional Medicine",
+  hospitalName: "Visual Eyez India: RE-Vision Optometry",
+  tagline: "Complete Vision & Eye Care Solutions",
   registrationNumber: "HOSP-MAH-2016-89021",
-  phone: "+91 20 2567 8900",
-  email: "care@apexhospital.org",
-  address: "Plot 42, Health City Avenue, Model Colony, Pune - 411016",
+  phone: "+91 92052 40505",
+  email: "care@visualeyezindia.com",
+  address: "1st Floor, House No. C-39, Sector 20, Noida - 201301",
   stateCode: "27", // Maharashtra
   gstin: "27AAPCU9603R1ZV",
   letterheadConfig: {

@@ -8,6 +8,7 @@ import Link from "next/link";
 import { PrintoutEngine, type MockPrintData } from "./PrintoutEngine";
 import {
   DEFAULT_PRINT_CONFIGS,
+  normalizePrintConfig,
   type DefaultPrintConfig,
   type PrintTemplateType,
 } from "@/lib/print-defaults";
@@ -45,7 +46,7 @@ export function UniversalPrintModal({
         if (res.ok) {
           const json = await res.json();
           if (json.success && json.data) {
-            setConfig(json.data);
+            setConfig(normalizePrintConfig(activeTemplate, json.data));
             return;
           }
         }
