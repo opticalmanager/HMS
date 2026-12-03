@@ -70,11 +70,22 @@ interface AppointmentTypeOption {
   bufferAfterMinutes: number;
   practitionerRule: string;
   preferredDoctorId: string | null;
+  allowedBranchIds?: string[];
+  allowedDoctorIds?: string[];
+  isActive?: boolean;
   preRegMode: string;
   requiresReferral: boolean;
   requiresExistingPatient: boolean;
   allowExistingOrReferral: boolean;
   requiresDoctorApproval: boolean;
+}
+
+interface DoctorBranchAssignmentOption {
+  branchId: string;
+  assignmentMode: string;
+  minNoticeHours: number;
+  isActive?: boolean;
+  allowedAppointmentTypeCodes?: string[];
 }
 
 interface DoctorOption {
@@ -84,11 +95,65 @@ interface DoctorOption {
   specialty: string;
   consultationFee: string;
   minAdvanceNoticeHours: number;
-  branchAssignments?: Array<{
-    branchId: string;
-    assignmentMode: string;
-    minNoticeHours: number;
-  }>;
+  isActive?: boolean;
+  coveredAppointmentTypeCodes?: string[];
+  blockedAppointmentTypeCodes?: string[];
+  branchAssignments?: DoctorBranchAssignmentOption[];
+}
+
+function isClientPractitionerEligibleForType(params: {
+  appointmentType: AppointmentTypeOption;
+  doctor: DoctorOption;
+  assignment?: DoctorBranchAssignmentOption | null;
+  branchId?: string;
+}): boolean {
+  const { appointmentType, doctor, assignment, branchId } = params;
+  if (appointmentType.isActive === false || doctor.isActive === false) return false;
+
+  const allowedBranchIds = appointmentType.allowedBranchIds || [];
+  if (branchId && allowedBranchIds.length > 0 && !allowedBranchIds.includes(branchId)) {
+    return false;
+  }
+
+  const blockedCodes = doctor.blockedAppointmentTypeCodes || [];
+  if (blockedCodes.includes(appointmentType.code)) {
+    return false;
+  }
+
+  const coveredCodes = doctor.coveredAppointmentTypeCodes || [];
+  if (coveredCodes.length > 0 && !coveredCodes.includes(appointmentType.code)) {
+    return false;
+  }
+
+  if (branchId) {
+    if (!assignment || assignment.isActive === false || assignment.assignmentMode === "UNAVAILABLE") {
+      return false;
+    }
+    const branchAllowedCodes = assignment.allowedAppointmentTypeCodes || [];
+    if (branchAllowedCodes.length > 0 && !branchAllowedCodes.includes(appointmentType.code)) {
+      return false;
+    }
+  }
+
+  const allowedDocIds = appointmentType.allowedDoctorIds || [];
+  switch (appointmentType.practitionerRule) {
+    case "REQUIRED":
+      if (appointmentType.preferredDoctorId && doctor.id !== appointmentType.preferredDoctorId) {
+        return false;
+      }
+      if (allowedDocIds.length > 0 && !allowedDocIds.includes(doctor.id)) {
+        return false;
+      }
+      return true;
+    case "SPECIFIC_LIST":
+    case "PREFERRED":
+    case "ANY_AVAILABLE":
+    default:
+      if (allowedDocIds.length > 0 && !allowedDocIds.includes(doctor.id)) {
+        return false;
+      }
+      return true;
+  }
 }
 
 interface LiveSlot {
@@ -132,11 +197,23 @@ export function AppointmentBookingModal({
   const [branches, setBranches] = React.useState<BranchOption[]>([]);
   const [selectedBranchId, setSelectedBranchId] = React.useState<string>("");
 
-  const [appointmentTypes, setAppointmentTypes] = React.useState<AppointmentTypeOption[]>([]);
+  const [allAppointmentTypes, setAllAppointmentTypes] = React.useState<AppointmentTypeOption[]>([]);
   const [selectedTypeId, setSelectedTypeId] = React.useState<string>("");
 
-  const [realDoctors, setRealDoctors] = React.useState<DoctorOption[]>([]);
+  const [allDoctors, setAllDoctors] = React.useState<DoctorOption[]>([]);
+  const [contextLoaded, setContextLoaded] = React.useState(false);
   const [loadingDoctors, setLoadingDoctors] = React.useState(false);
+
+  const slotsCacheRef = React.useRef<
+    Map<
+      string,
+      {
+        slots: LiveSlot[];
+        unavailableReason: string | null;
+        recommendations: SlotRecommendation | null;
+      }
+    >
+  >(new Map());
 
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [bookingError, setBookingError] = React.useState<string | null>(null);
@@ -211,150 +288,250 @@ export function AppointmentBookingModal({
     fee: 500,
   });
 
-  // 1. Fetch active clinic branches when modal opens
+  // 1. Unified single-request modal bootstrap: branches + appointment types + doctors + initial live slots
   React.useEffect(() => {
     if (!open) return;
+    const controller = new AbortController();
     let active = true;
-    const run = async () => {
-      try {
-        setBookingError(null);
-        setErrorSuggestions([]);
-        setErrorAltBranches([]);
-        setWaitlistOpen(false);
-        setWaitlistSavedMsg(null);
-        setTypeSuggestionNote(null);
-        setSearchPatient("");
-        setDbPatientSuggestions([]);
-        setBookingChannel(
-          initialEnquiryTicket?.channel || (isQuickWalkIn ? "WALK_IN" : "WEB")
-        );
 
-        if (initialPatient) {
-          setSelectedPatient(initialPatient);
-          setPatientLookupInfo(null);
-          setPatientGender(initialPatient.gender || "male");
-          setPatientDob(initialPatient.dateOfBirth || "");
-          setPatientAge(initialPatient.age !== undefined ? String(initialPatient.age) : "");
-          setReferralSource(initialPatient.referralSource || "WALK_IN");
-          setReferringDoctorName(initialPatient.referringDoctorName || "");
-          setHasReferral(initialPatient.referralSource === "DOCTOR_REFERRAL");
-          setSpecialRequirements(initialPatient.specialRequirements || "");
-          setCommunicationConsent(initialPatient.communicationConsent ?? true);
-          setFormData((prev) => ({
-            ...prev,
-            fullName: initialPatient.fullName,
-            phone: (initialPatient.phone || "").replace(/\D/g, "").slice(-10),
-            uhid: initialPatient.uhid,
-            chiefComplaints: "",
-            appointmentDate: initialDate || prev.appointmentDate,
-          }));
-        } else if (initialEnquiryTicket) {
-          setSelectedPatient(null);
-          setPatientLookupInfo(null);
-          setPatientGender("male");
-          setPatientDob("");
-          setPatientAge("");
-          setReferralSource(initialEnquiryTicket.referralSource || "PHONE");
-          setReferringDoctorName(initialEnquiryTicket.referringDoctorName || "");
-          setHasReferral(initialEnquiryTicket.referralSource === "DOCTOR_REFERRAL");
-          setSpecialRequirements("");
-          setCommunicationConsent(true);
-          setFormData((prev) => ({
-            ...prev,
-            fullName: initialEnquiryTicket.patientName || "",
-            phone: initialEnquiryTicket.phone.replace(/\D/g, "").slice(-10),
-            uhid: "",
-            chiefComplaints: initialEnquiryTicket.chiefComplaint || "",
-            appointmentDate:
-              initialEnquiryTicket.preferredDate || initialDate || prev.appointmentDate,
-          }));
-        } else {
-          setSelectedPatient(null);
-          setPatientLookupInfo(null);
-          setPatientGender("male");
-          setPatientDob("");
-          setPatientAge("");
-          setReferralSource(isQuickWalkIn ? "WALK_IN" : "WALK_IN");
-          setReferringDoctorName("");
-          setHasReferral(false);
-          setSpecialRequirements("");
-          setCommunicationConsent(true);
-          setFormData((prev) => ({
-            ...prev,
-            fullName: "",
-            phone: "",
-            uhid: "",
-            doctorId: isQuickWalkIn ? "" : prev.doctorId,
-            chiefComplaints: "",
-            appointmentDate: initialDate || new Date().toISOString().split("T")[0],
-          }));
+    const targetDate =
+      initialEnquiryTicket?.preferredDate ||
+      initialDate ||
+      new Date().toISOString().split("T")[0];
+
+    const run = async () => {
+      slotsCacheRef.current.clear();
+      setContextLoaded(false);
+      setLoadingDoctors(true);
+      setLoadingSlots(true);
+      setLiveSlots([]);
+      setUnavailableReason(null);
+      setRecommendations(null);
+      setBookingError(null);
+      setErrorSuggestions([]);
+      setErrorAltBranches([]);
+      setWaitlistOpen(false);
+      setWaitlistSavedMsg(null);
+      setTypeSuggestionNote(null);
+      setSearchPatient("");
+      setDbPatientSuggestions([]);
+      setBookingChannel(
+        initialEnquiryTicket?.channel || (isQuickWalkIn ? "WALK_IN" : "WEB")
+      );
+
+      if (initialPatient) {
+        setSelectedPatient(initialPatient);
+        setPatientLookupInfo(null);
+        setPatientGender(initialPatient.gender || "male");
+        setPatientDob(initialPatient.dateOfBirth || "");
+        setPatientAge(initialPatient.age !== undefined ? String(initialPatient.age) : "");
+        setReferralSource(initialPatient.referralSource || "WALK_IN");
+        setReferringDoctorName(initialPatient.referringDoctorName || "");
+        setHasReferral(initialPatient.referralSource === "DOCTOR_REFERRAL");
+        setSpecialRequirements(initialPatient.specialRequirements || "");
+        setCommunicationConsent(initialPatient.communicationConsent ?? true);
+        setFormData((prev) => ({
+          ...prev,
+          fullName: initialPatient.fullName,
+          phone: (initialPatient.phone || "").replace(/\D/g, "").slice(-10),
+          uhid: initialPatient.uhid,
+          chiefComplaints: "",
+          appointmentDate: targetDate,
+          timeSlot: "",
+          selectedSlotStart: "",
+          selectedSlotEnd: "",
+        }));
+      } else if (initialEnquiryTicket) {
+        setSelectedPatient(null);
+        setPatientLookupInfo(null);
+        setPatientGender("male");
+        setPatientDob("");
+        setPatientAge("");
+        setReferralSource(initialEnquiryTicket.referralSource || "PHONE");
+        setReferringDoctorName(initialEnquiryTicket.referringDoctorName || "");
+        setHasReferral(initialEnquiryTicket.referralSource === "DOCTOR_REFERRAL");
+        setSpecialRequirements("");
+        setCommunicationConsent(true);
+        setFormData((prev) => ({
+          ...prev,
+          fullName: initialEnquiryTicket.patientName || "",
+          phone: initialEnquiryTicket.phone.replace(/\D/g, "").slice(-10),
+          uhid: "",
+          chiefComplaints: initialEnquiryTicket.chiefComplaint || "",
+          appointmentDate: targetDate,
+          timeSlot: "",
+          selectedSlotStart: "",
+          selectedSlotEnd: "",
+        }));
+      } else {
+        setSelectedPatient(null);
+        setPatientLookupInfo(null);
+        setPatientGender("male");
+        setPatientDob("");
+        setPatientAge("");
+        setReferralSource("WALK_IN");
+        setReferringDoctorName("");
+        setHasReferral(false);
+        setSpecialRequirements("");
+        setCommunicationConsent(true);
+        setFormData((prev) => ({
+          ...prev,
+          fullName: "",
+          phone: "",
+          uhid: "",
+          doctorId: isQuickWalkIn ? "" : prev.doctorId,
+          chiefComplaints: "",
+          appointmentDate: targetDate,
+          timeSlot: "",
+          selectedSlotStart: "",
+          selectedSlotEnd: "",
+        }));
+      }
+
+      try {
+        const params = new URLSearchParams({
+          date: targetDate,
+          isQuickWalkIn: isQuickWalkIn ? "true" : "false",
+        });
+        if (initialEnquiryTicket?.branchId) {
+          params.set("branchId", initialEnquiryTicket.branchId);
+        }
+        if (initialEnquiryTicket?.preferredAppointmentTypeId) {
+          params.set("appointmentTypeId", initialEnquiryTicket.preferredAppointmentTypeId);
         }
 
-        const res = await fetch("/api/crm/branches?activeOnly=true");
+        const res = await fetch(`/api/crm/appointments/booking-context?${params.toString()}`, {
+          signal: controller.signal,
+        });
         const data = await res.json();
         if (!active) return;
-        if (data.success && Array.isArray(data.branches) && data.branches.length > 0) {
-          setBranches(data.branches);
-          setSelectedBranchId((prev) => {
-            if (
-              initialEnquiryTicket?.branchId &&
-              data.branches.some((b: BranchOption) => b.id === initialEnquiryTicket.branchId)
-            ) {
-              return initialEnquiryTicket.branchId;
+
+        if (data.success) {
+          const loadedBranches: BranchOption[] = Array.isArray(data.branches) ? data.branches : [];
+          const loadedTypes: AppointmentTypeOption[] = Array.isArray(data.allAppointmentTypes)
+            ? data.allAppointmentTypes
+            : [];
+          const loadedDoctors: DoctorOption[] = Array.isArray(data.allDoctors)
+            ? data.allDoctors
+            : [];
+          const initBranchId: string = data.selectedBranchId || "";
+          const initTypeId: string = data.selectedTypeId || "";
+          const initDoctorId: string = data.selectedDoctorId || "";
+          const initSlots: LiveSlot[] = Array.isArray(data.slots) ? data.slots : [];
+          const initReason: string | null = data.unavailableReason || null;
+          const initRecs: SlotRecommendation | null = data.recommendations || null;
+
+          setBranches(loadedBranches);
+          setAllAppointmentTypes(loadedTypes);
+          setAllDoctors(loadedDoctors);
+          setSelectedBranchId(initBranchId);
+          setSelectedTypeId(initTypeId);
+          setLiveSlots(initSlots);
+          setUnavailableReason(initReason);
+          setRecommendations(initRecs);
+
+          const chosenType = loadedTypes.find((t) => t.id === initTypeId);
+          const chosenDoc = loadedDoctors.find((d) => d.id === initDoctorId);
+          const firstSlot = initSlots[0];
+
+          setFormData((prev) => ({
+            ...prev,
+            doctorId: initDoctorId,
+            doctorName: chosenDoc?.fullName || "",
+            department: chosenType?.name || chosenDoc?.specialty || "Optometry",
+            fee: chosenDoc?.consultationFee ? parseFloat(chosenDoc.consultationFee) : 500,
+            appointmentDate: targetDate,
+            timeSlot: firstSlot ? firstSlot.timeSlot : "",
+            selectedSlotStart: firstSlot ? firstSlot.slotStart : "",
+            selectedSlotEnd: firstSlot ? firstSlot.slotEnd : "",
+          }));
+
+          if (initDoctorId) {
+            const cacheKey = [initBranchId, initTypeId, initDoctorId, targetDate, ""].join("|");
+            slotsCacheRef.current.set(cacheKey, {
+              slots: initSlots,
+              unavailableReason: initReason,
+              recommendations: initRecs,
+            });
+          }
+          if (data.prefetchedSlotsByDoctor && typeof data.prefetchedSlotsByDoctor === "object") {
+            for (const [docId, entry] of Object.entries(
+              data.prefetchedSlotsByDoctor as Record<
+                string,
+                { slots: LiveSlot[]; unavailableReason: string | null }
+              >
+            )) {
+              const docCacheKey = [initBranchId, initTypeId, docId, targetDate, ""].join("|");
+              if (!slotsCacheRef.current.has(docCacheKey)) {
+                slotsCacheRef.current.set(docCacheKey, {
+                  slots: Array.isArray(entry.slots) ? entry.slots : [],
+                  unavailableReason: entry.unavailableReason || null,
+                  recommendations: null,
+                });
+              }
             }
-            if (prev && data.branches.some((b: BranchOption) => b.id === prev)) return prev;
-            const primary =
-              data.branches.find((b: BranchOption) => b.isPrimary) || data.branches[0];
-            return primary.id;
-          });
+          }
         }
-      } catch {
-        // ignore
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      } finally {
+        if (active) {
+          setLoadingDoctors(false);
+          setLoadingSlots(false);
+          setContextLoaded(true);
+        }
       }
     };
+
     void run();
     return () => {
       active = false;
+      controller.abort();
     };
   }, [open, initialPatient, initialDate, initialEnquiryTicket, isQuickWalkIn]);
 
-  // 2. Fetch appointment types filtered by branch
-  React.useEffect(() => {
-    if (!open) return;
-    let active = true;
-    const run = async () => {
-      try {
-        const qs = selectedBranchId
-          ? `?activeOnly=true&branchId=${selectedBranchId}`
-          : `?activeOnly=true`;
-        const res = await fetch(`/api/crm/appointment-types${qs}`);
-        const data = await res.json();
-        if (!active) return;
-        if (data.success && Array.isArray(data.appointmentTypes)) {
-          const list: AppointmentTypeOption[] = data.appointmentTypes;
-          setAppointmentTypes(list);
-          if (list.length > 0) {
-            setSelectedTypeId((prev) => {
-              if (isQuickWalkIn) {
-                const walkin = list.find((t) => t.code === "WALK_IN");
-                if (walkin) return walkin.id;
-              }
-              if (prev && list.some((t) => t.id === prev)) return prev;
-              return list[0].id;
-            });
-          } else {
-            setSelectedTypeId("");
-          }
+  const getEligibleTypesForBranch = React.useCallback(
+    (branchId: string, typesList = allAppointmentTypes) => {
+      if (!branchId) return typesList;
+      return typesList.filter((t) => {
+        const allowed = t.allowedBranchIds || [];
+        return allowed.length === 0 || allowed.includes(branchId);
+      });
+    },
+    [allAppointmentTypes]
+  );
+
+  const getEligibleDoctors = React.useCallback(
+    (branchId: string, typeObj: AppointmentTypeOption | null, docsList = allDoctors) => {
+      return docsList.filter((doc) => {
+        const assign = branchId
+          ? doc.branchAssignments?.find((a) => a.branchId === branchId) ?? null
+          : null;
+        if (
+          branchId &&
+          (!assign || assign.isActive === false || assign.assignmentMode === "UNAVAILABLE")
+        ) {
+          return false;
         }
-      } catch {
-        // ignore
-      }
-    };
-    void run();
-    return () => {
-      active = false;
-    };
-  }, [open, selectedBranchId, isQuickWalkIn]);
+        if (typeObj) {
+          return isClientPractitionerEligibleForType({
+            appointmentType: typeObj,
+            doctor: doc,
+            assignment: assign,
+            branchId: branchId || undefined,
+          });
+        }
+        return true;
+      });
+    },
+    [allDoctors]
+  );
+
+  // 2. Synchronously filter appointment types for the selected branch (0ms, no extra HTTP fetch)
+  const appointmentTypes = React.useMemo(
+    () => getEligibleTypesForBranch(selectedBranchId),
+    [getEligibleTypesForBranch, selectedBranchId]
+  );
 
   const selectedBranch = React.useMemo(
     () => branches.find((b) => b.id === selectedBranchId) || null,
@@ -362,68 +539,54 @@ export function AppointmentBookingModal({
   );
 
   const selectedType = React.useMemo(
-    () => appointmentTypes.find((t) => t.id === selectedTypeId) || null,
-    [appointmentTypes, selectedTypeId]
+    () =>
+      appointmentTypes.find((t) => t.id === selectedTypeId) ||
+      (isQuickWalkIn ? appointmentTypes.find((t) => t.code === "WALK_IN") : undefined) ||
+      appointmentTypes[0] ||
+      null,
+    [appointmentTypes, selectedTypeId, isQuickWalkIn]
+  );
+  const effectiveTypeId = selectedType?.id || "";
+
+  // 3. Synchronously filter eligible practitioners for branch + appointment type (0ms, no extra HTTP fetch)
+  const realDoctors = React.useMemo(
+    () => getEligibleDoctors(selectedBranchId, selectedType),
+    [getEligibleDoctors, selectedBranchId, selectedType]
   );
 
-  // 3. Fetch eligible practitioners for selected branch + appointment type
-  React.useEffect(() => {
-    if (!open) return;
-    let active = true;
-    const run = async () => {
-      setLoadingDoctors(true);
-      try {
-        const params = new URLSearchParams({ includeAssignments: "true" });
-        if (selectedBranchId) params.set("branchId", selectedBranchId);
-        if (selectedTypeId) params.set("appointmentTypeId", selectedTypeId);
+  const pickPreferredDoctor = React.useCallback(
+    (
+      eligible: DoctorOption[],
+      branchId: string,
+      typeObj: AppointmentTypeOption | null,
+      currentDoctorId?: string
+    ) => {
+      if (eligible.length === 0) return null;
+      const stillValid = currentDoctorId
+        ? eligible.find((d) => d.id === currentDoctorId)
+        : undefined;
+      if (stillValid) return stillValid;
+      const preferred = typeObj?.preferredDoctorId
+        ? eligible.find((d) => d.id === typeObj.preferredDoctorId)
+        : undefined;
+      const immediateDoc = isQuickWalkIn
+        ? eligible.find((d) => {
+            const assign = branchId
+              ? d.branchAssignments?.find((a) => a.branchId === branchId)
+              : undefined;
+            return Math.max(d.minAdvanceNoticeHours || 0, assign?.minNoticeHours || 0) === 0;
+          })
+        : undefined;
+      return preferred || immediateDoc || eligible[0];
+    },
+    [isQuickWalkIn]
+  );
 
-        const res = await fetch(`/api/crm/doctors?${params.toString()}`);
-        const data = await res.json();
-        if (!active) return;
-        if (data.success && Array.isArray(data.doctors)) {
-          const mapped: DoctorOption[] = data.doctors;
-          setRealDoctors(mapped);
-          if (mapped.length === 0) {
-            setFormData((prev) => ({ ...prev, doctorId: "", doctorName: "", department: "" }));
-          } else {
-            setFormData((prev) => {
-              const stillValid = mapped.find((d) => d.id === prev.doctorId);
-              if (stillValid) return prev;
-              const preferred = selectedType?.preferredDoctorId
-                ? mapped.find((d) => d.id === selectedType.preferredDoctorId)
-                : undefined;
-              const immediateDoc = isQuickWalkIn
-                ? mapped.find((d) => {
-                    const assign = selectedBranchId
-                      ? d.branchAssignments?.find((a) => a.branchId === selectedBranchId)
-                      : undefined;
-                    return Math.max(d.minAdvanceNoticeHours || 0, assign?.minNoticeHours || 0) === 0;
-                  })
-                : undefined;
-              const chosen = preferred || immediateDoc || mapped[0];
-              return {
-                ...prev,
-                doctorId: chosen.id,
-                doctorName: chosen.fullName,
-                department: selectedType?.name || chosen.specialty || "Optometry",
-                fee: chosen.consultationFee ? parseFloat(chosen.consultationFee) : 500,
-              };
-            });
-          }
-        } else {
-          setRealDoctors([]);
-        }
-      } catch {
-        if (active) setRealDoctors([]);
-      } finally {
-        if (active) setLoadingDoctors(false);
-      }
-    };
-    void run();
-    return () => {
-      active = false;
-    };
-  }, [open, selectedBranchId, selectedTypeId, selectedType, isQuickWalkIn]);
+  const effectiveDoctor = React.useMemo(
+    () => pickPreferredDoctor(realDoctors, selectedBranchId, selectedType, formData.doctorId),
+    [pickPreferredDoctor, realDoctors, selectedBranchId, selectedType, formData.doctorId]
+  );
+  const effectiveDoctorId = effectiveDoctor?.id || "";
 
   const doctors = React.useMemo(() => {
     return realDoctors.map((d) => {
@@ -442,67 +605,104 @@ export function AppointmentBookingModal({
     });
   }, [realDoctors, selectedBranchId]);
 
-  // 4. Query verified available slots from Phase 2 scheduling engine
+  // 4. Query verified available slots when user changes practitioner, date, branch, type, or duration
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !contextLoaded) return;
+
+    const controller = new AbortController();
     let active = true;
+
+    const applySlotResult = (payload: {
+      slots: LiveSlot[];
+      unavailableReason: string | null;
+      recommendations: SlotRecommendation | null;
+    }) => {
+      setLiveSlots(payload.slots);
+      setUnavailableReason(payload.unavailableReason);
+      setRecommendations(payload.recommendations);
+      if (payload.slots.length > 0) {
+        setFormData((prev) => {
+          const exists = payload.slots.find(
+            (s) => s.timeSlot === prev.timeSlot || s.localDisplay === prev.timeSlot
+          );
+          const pick = exists || payload.slots[0];
+          return {
+            ...prev,
+            timeSlot: pick.timeSlot,
+            selectedSlotStart: pick.slotStart,
+            selectedSlotEnd: pick.slotEnd,
+          };
+        });
+      } else {
+        setFormData((prev) => ({
+          ...prev,
+          timeSlot: "",
+          selectedSlotStart: "",
+          selectedSlotEnd: "",
+        }));
+      }
+    };
+
     const run = async () => {
-      if (!formData.doctorId || !formData.appointmentDate) {
+      if (!effectiveDoctorId || !formData.appointmentDate) {
         setLiveSlots([]);
         setUnavailableReason(null);
         setRecommendations(null);
+        setLoadingSlots(false);
         return;
       }
 
       const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-        formData.doctorId
+        effectiveDoctorId
       );
       if (!isUUID) return;
 
+      const overrideKey =
+        enableDurationOverride && overrideDurationMins >= 5 ? String(overrideDurationMins) : "";
+      const cacheKey = [
+        selectedBranchId,
+        effectiveTypeId,
+        effectiveDoctorId,
+        formData.appointmentDate,
+        overrideKey,
+      ].join("|");
+
+      const cached = slotsCacheRef.current.get(cacheKey);
+      if (cached) {
+        setLoadingSlots(false);
+        applySlotResult(cached);
+        return;
+      }
+
       const params = new URLSearchParams({
-        doctorId: formData.doctorId,
+        doctorId: effectiveDoctorId,
         date: formData.appointmentDate,
-        includeAlternatives: "true",
       });
       if (selectedBranchId) params.set("branchId", selectedBranchId);
-      if (selectedTypeId) params.set("appointmentTypeId", selectedTypeId);
-      if (enableDurationOverride && overrideDurationMins >= 5) {
-        params.set("durationOverrideMinutes", String(overrideDurationMins));
+      if (effectiveTypeId) params.set("appointmentTypeId", effectiveTypeId);
+      if (overrideKey) {
+        params.set("durationOverrideMinutes", overrideKey);
       }
 
       setLoadingSlots(true);
+      setUnavailableReason(null);
       try {
-        const res = await fetch(`/api/crm/appointments/slots?${params.toString()}`);
+        const res = await fetch(`/api/crm/appointments/slots?${params.toString()}`, {
+          signal: controller.signal,
+        });
         const data = await res.json();
         if (!active) return;
         if (data.success && Array.isArray(data.slots)) {
-          setLiveSlots(data.slots);
-          setUnavailableReason(data.unavailableReason || null);
-          setRecommendations(data.recommendations || null);
-          if (data.slots.length > 0) {
-            setFormData((prev) => {
-              const exists = data.slots.find(
-                (s: LiveSlot) =>
-                  s.timeSlot === prev.timeSlot || s.localDisplay === prev.timeSlot
-              );
-              const pick = exists || data.slots[0];
-              return {
-                ...prev,
-                timeSlot: pick.timeSlot,
-                selectedSlotStart: pick.slotStart,
-                selectedSlotEnd: pick.slotEnd,
-              };
-            });
-          } else {
-            setFormData((prev) => ({
-              ...prev,
-              timeSlot: "",
-              selectedSlotStart: "",
-              selectedSlotEnd: "",
-            }));
-          }
+          const entry = {
+            slots: data.slots as LiveSlot[],
+            unavailableReason: (data.unavailableReason || null) as string | null,
+            recommendations: (data.recommendations || null) as SlotRecommendation | null,
+          };
+          slotsCacheRef.current.set(cacheKey, entry);
+          applySlotResult(entry);
         }
-      } catch {
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
         if (active) {
           setLiveSlots([]);
           setUnavailableReason("Could not verify live slots.");
@@ -511,16 +711,19 @@ export function AppointmentBookingModal({
         if (active) setLoadingSlots(false);
       }
     };
+
     void run();
     return () => {
       active = false;
+      controller.abort();
     };
   }, [
     open,
-    formData.doctorId,
+    contextLoaded,
+    effectiveDoctorId,
     formData.appointmentDate,
     selectedBranchId,
-    selectedTypeId,
+    effectiveTypeId,
     enableDurationOverride,
     overrideDurationMins,
   ]);
@@ -725,8 +928,8 @@ export function AppointmentBookingModal({
         body: JSON.stringify({
           branchId: selectedBranchId,
           patientId,
-          appointmentTypeId: selectedTypeId || null,
-          preferredDoctorId: formData.doctorId || null,
+          appointmentTypeId: effectiveTypeId || null,
+          preferredDoctorId: effectiveDoctorId || null,
           preferredDateStart: formData.appointmentDate,
           preferredDateEnd: endDate,
           preferredTimeWindow: waitlistTimeWindow,
@@ -814,7 +1017,7 @@ export function AppointmentBookingModal({
       showValidationError("Please enter a valid 10-digit mobile number.");
       return;
     }
-    if (doctors.length === 0 || !formData.doctorId) {
+    if (doctors.length === 0 || !effectiveDoctorId) {
       showValidationError("No eligible practitioner is available for this branch and appointment type.");
       return;
     }
@@ -874,7 +1077,7 @@ export function AppointmentBookingModal({
         uhid = patData.patient?.uhid;
       }
 
-      const selectedDoc = doctors.find((d) => d.id === formData.doctorId) || doctors[0];
+      const selectedDoc = doctors.find((d) => d.id === effectiveDoctorId) || doctors[0];
       const isDocUUID =
         selectedDoc?.id &&
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedDoc.id);
@@ -890,7 +1093,7 @@ export function AppointmentBookingModal({
           patientId,
           doctorId: selectedDoc.id,
           branchId: selectedBranchId || null,
-          appointmentTypeId: selectedTypeId || null,
+          appointmentTypeId: effectiveTypeId || null,
           ...(enableDurationOverride
             ? {
                 durationMinutes: overrideDurationMins,
@@ -972,6 +1175,7 @@ export function AppointmentBookingModal({
       }
 
       clinicalStore.addAppointment(record);
+      slotsCacheRef.current.clear();
       if (onBookSuccess) onBookSuccess(record);
       onOpenChange(false);
       if (isQuickWalkIn) {
@@ -1121,7 +1325,44 @@ export function AppointmentBookingModal({
                   </label>
                   <select
                     value={selectedBranchId}
-                    onChange={(e) => setSelectedBranchId(e.target.value)}
+                    onChange={(e) => {
+                      const nextBranchId = e.target.value;
+                      const nextTypes = getEligibleTypesForBranch(nextBranchId);
+                      const typeStillValid = nextTypes.some((t) => t.id === effectiveTypeId);
+                      const nextType = typeStillValid
+                        ? nextTypes.find((t) => t.id === effectiveTypeId) || null
+                        : (isQuickWalkIn
+                            ? nextTypes.find((t) => t.code === "WALK_IN")
+                            : undefined) ||
+                          nextTypes[0] ||
+                          null;
+                      const nextDocs = getEligibleDoctors(nextBranchId, nextType);
+                      const nextDoc = pickPreferredDoctor(
+                        nextDocs,
+                        nextBranchId,
+                        nextType,
+                        effectiveDoctorId
+                      );
+
+                      setSelectedBranchId(nextBranchId);
+                      setSelectedTypeId(nextType?.id || "");
+                      if (nextType) {
+                        setOverrideDurationMins(
+                          nextType.durationMaxMinutes || nextType.durationMinutes || 30
+                        );
+                        setEnableDurationOverride(false);
+                        setOverrideReason("");
+                      }
+                      setFormData((prev) => ({
+                        ...prev,
+                        doctorId: nextDoc?.id || "",
+                        doctorName: nextDoc?.fullName || "",
+                        department: nextType?.name || nextDoc?.specialty || "Optometry",
+                        fee: nextDoc?.consultationFee
+                          ? parseFloat(nextDoc.consultationFee)
+                          : 500,
+                      }));
+                    }}
                     className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
                   >
                     {branches.map((b) => (
@@ -1141,11 +1382,19 @@ export function AppointmentBookingModal({
                     <span>2. Appointment Type</span>
                   </label>
                   <select
-                    value={selectedTypeId}
+                    value={effectiveTypeId}
                     onChange={(e) => {
                       const nextId = e.target.value;
+                      const nextType = appointmentTypes.find((t) => t.id === nextId) || null;
+                      const nextDocs = getEligibleDoctors(selectedBranchId, nextType);
+                      const nextDoc = pickPreferredDoctor(
+                        nextDocs,
+                        selectedBranchId,
+                        nextType,
+                        effectiveDoctorId
+                      );
+
                       setSelectedTypeId(nextId);
-                      const nextType = appointmentTypes.find((t) => t.id === nextId);
                       if (nextType) {
                         setOverrideDurationMins(
                           nextType.durationMaxMinutes || nextType.durationMinutes || 30
@@ -1153,6 +1402,15 @@ export function AppointmentBookingModal({
                         setEnableDurationOverride(false);
                         setOverrideReason("");
                       }
+                      setFormData((prev) => ({
+                        ...prev,
+                        doctorId: nextDoc?.id || "",
+                        doctorName: nextDoc?.fullName || "",
+                        department: nextType?.name || nextDoc?.specialty || "Optometry",
+                        fee: nextDoc?.consultationFee
+                          ? parseFloat(nextDoc.consultationFee)
+                          : 500,
+                      }));
                     }}
                     className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
                   >
@@ -1455,7 +1713,7 @@ export function AppointmentBookingModal({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {doctors.map((doc) => {
-                    const isSelected = formData.doctorId === doc.id;
+                    const isSelected = effectiveDoctorId === doc.id;
                     return (
                       <button
                         key={doc.id}
@@ -1596,7 +1854,16 @@ export function AppointmentBookingModal({
                 )}
               </div>
 
-              {liveSlots.length > 0 ? (
+              {loadingSlots ? (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2" aria-busy="true">
+                  {Array.from({ length: 8 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="h-8 rounded-lg bg-slate-100 border border-slate-200/80 animate-pulse"
+                    />
+                  ))}
+                </div>
+              ) : liveSlots.length > 0 ? (
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                   {liveSlots.map((slot) => {
                     const isSelected = formData.timeSlot === slot.timeSlot;

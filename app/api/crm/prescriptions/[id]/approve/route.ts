@@ -5,6 +5,7 @@ import {
   AlreadyApprovedError,
   PrescriptionNotFoundError,
 } from "@/services/domain/prescription-service";
+import { NotificationDomainService } from "@/services/domain/notification-service";
 
 export async function POST(
   request: NextRequest,
@@ -23,6 +24,13 @@ export async function POST(
         organizationId: clinicId,
         prescriptionId: id,
         approvedByUserId: user.id,
+      });
+
+      void NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: clinicId,
+        batchSize: 10,
+      }).catch((err) => {
+        console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
       });
 
       return NextResponse.json({

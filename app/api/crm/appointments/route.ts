@@ -8,6 +8,7 @@ import {
   AppointmentReferenceError,
   SchedulingRuleError,
 } from "@/services/domain/appointment-service";
+import { NotificationDomainService } from "@/services/domain/notification-service";
 
 import { bookingChannels, referralSources } from "@/lib/validations/intake-waitlist";
 
@@ -123,6 +124,14 @@ export async function POST(request: NextRequest) {
         userId: user.id,
         role,
         userEmail: user.email,
+      });
+
+      // Trigger non-blocking Hermes WhatsApp outbox dispatch after DB commit
+      void NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: clinicId,
+        batchSize: 10,
+      }).catch((err) => {
+        console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
       });
 
       return NextResponse.json(

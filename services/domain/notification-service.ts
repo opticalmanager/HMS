@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { eq, and, sql, inArray } from "drizzle-orm";
+import { eq, and, sql, inArray, desc } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { webhookOutbox, type WebhookOutboxEntity } from "@/db/schema/outbox";
 import { clinicProfiles } from "@/db/schema/clinic-profiles";
@@ -253,6 +253,77 @@ export class NotificationDomainService {
   }
 
   /**
+   * Lists recent outbox notification dispatches for a clinic organization.
+   */
+  static async listOutboxEvents(
+    organizationId: string,
+    limit = 50
+  ): Promise<WebhookOutboxEntity[]> {
+    const safeLimit = Math.max(1, Math.min(100, limit));
+    return db
+      .select()
+      .from(webhookOutbox)
+      .where(eq(webhookOutbox.organizationId, organizationId))
+      .orderBy(desc(webhookOutbox.createdAt))
+      .limit(safeLimit);
+  }
+
+  /**
+   * Fetches a single outbox row scoped to a clinic organization.
+   */
+  static async getOutboxEventById(
+    organizationId: string,
+    outboxId: string
+  ): Promise<WebhookOutboxEntity | null> {
+    const [row] = await db
+      .select()
+      .from(webhookOutbox)
+      .where(
+        and(eq(webhookOutbox.organizationId, organizationId), eq(webhookOutbox.id, outboxId))
+      )
+      .limit(1);
+    return row || null;
+  }
+
+  /**
+   * Resets a failed/pending outbox event for immediate retry and dispatches it to Hermes.
+   */
+  static async retryOutboxEvent(
+    organizationId: string,
+    outboxId: string
+  ): Promise<{ event: WebhookOutboxEntity | null; dispatch: DispatchOutboxResult }> {
+    const [existing] = await db
+      .update(webhookOutbox)
+      .set({
+        status: "PENDING",
+        attempts: 0,
+        nextRetryAt: new Date(),
+        lastError: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(eq(webhookOutbox.organizationId, organizationId), eq(webhookOutbox.id, outboxId))
+      )
+      .returning();
+
+    if (!existing) {
+      return {
+        event: null,
+        dispatch: { claimed: 0, sent: 0, failed: 0, skipped: 0, permanentFailed: 0 },
+      };
+    }
+
+    const dispatch = await this.dispatchPendingOutboxEvents({
+      organizationId,
+      outboxId: existing.id,
+      batchSize: 1,
+    });
+
+    const updated = await this.getOutboxEventById(organizationId, existing.id);
+    return { event: updated ?? existing, dispatch };
+  }
+
+  /**
    * Dispatches pending outbox events using a 2-phase claim pattern:
    * Phase 1: Claims due rows (FOR UPDATE SKIP LOCKED) and sets status to 'PROCESSING' in a fast transaction.
    * Phase 2: Performs HTTP delivery outside transaction with a strict 10s AbortController timeout.
@@ -261,6 +332,7 @@ export class NotificationDomainService {
     batchSize?: number;
     fetchFn?: typeof fetch;
     organizationId?: string;
+    outboxId?: string;
   } = {}): Promise<DispatchOutboxResult> {
     const batchSize = Math.max(1, Math.min(100, options.batchSize || 20));
     const activeFetch = options.fetchFn || fetch;
@@ -269,6 +341,9 @@ export class NotificationDomainService {
     const claimedRows = await db.transaction(async (tx) => {
       const orgFilter = options.organizationId
         ? sql`AND organization_id = ${options.organizationId}::uuid`
+        : sql``;
+      const idFilter = options.outboxId
+        ? sql`AND id = ${options.outboxId}::uuid`
         : sql``;
       const candidates = await tx.execute<WebhookOutboxEntity>(sql`
         SELECT
@@ -290,6 +365,7 @@ export class NotificationDomainService {
             OR (status = 'PROCESSING' AND updated_at < NOW() - INTERVAL '5 minutes'))
           AND attempts < max_attempts
           ${orgFilter}
+          ${idFilter}
         ORDER BY created_at ASC
         LIMIT ${batchSize}
         FOR UPDATE SKIP LOCKED

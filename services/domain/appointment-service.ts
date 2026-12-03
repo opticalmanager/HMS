@@ -272,20 +272,33 @@ export function parseTimeString(timeStr: string): { hour: number; minute: number
   return { hour, minute };
 }
 
+const utcOffsetFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const localTimeDisplayFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const weekdayFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getUtcOffsetFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = utcOffsetFormatterCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    utcOffsetFormatterCache.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
 export function localToUtc(dateStr: string, timeStr: string, timeZone: string): Date {
   const [y, m, d] = dateStr.split("-").map(Number);
   const { hour: hh, minute: mm } = parseTimeString(timeStr);
   const naiveUtc = new Date(Date.UTC(y, m - 1, d, hh, mm, 0));
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
+  const formatter = getUtcOffsetFormatter(timeZone);
   const parts = formatter.formatToParts(naiveUtc);
   const getPart = (type: string) => parts.find((p) => p.type === type)?.value;
   const localYear = Number(getPart("year"));
@@ -301,17 +314,27 @@ export function localToUtc(dateStr: string, timeStr: string, timeZone: string): 
 }
 
 export function formatLocalDisplay(date: Date, timeZone: string): string {
-  return date.toLocaleTimeString("en-US", {
-    timeZone,
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  });
+  let fmt = localTimeDisplayFormatterCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+    localTimeDisplayFormatterCache.set(timeZone, fmt);
+  }
+  return fmt.format(date);
 }
 
 export function getDayOfWeekInTimezone(dateStr: string, timeZone: string): number {
   const dt = localToUtc(dateStr, "12:00", timeZone);
-  const weekdayStr = dt.toLocaleDateString("en-US", { timeZone, weekday: "short" });
+  let fmt = weekdayFormatterCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" });
+    weekdayFormatterCache.set(timeZone, fmt);
+  }
+  const weekdayStr = fmt.format(dt);
   const map: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
   return map[weekdayStr] ?? dt.getUTCDay();
 }
@@ -507,91 +530,92 @@ export class AppointmentDomainService {
    * - minAdvanceNoticeHours (e.g. 48h notice for Dr. Rajeev)
    * - doctor_slot_blocks & active appointments overlap exclusion
    */
-  static async getAvailableSlotsWithContext(options: {
+  static resolveDayScheduleAndContext(params: {
     organizationId: string;
-    doctorId: string;
-    date: string | Date;
+    dateStr: string;
+    docRow: Pick<
+      typeof doctors.$inferSelect,
+      | "id"
+      | "fullName"
+      | "isActive"
+      | "minAdvanceNoticeHours"
+      | "blockedAppointmentTypeCodes"
+      | "coveredAppointmentTypeCodes"
+    > | null;
+    clinicTimeZone: string;
     branchId?: string | null;
+    branchRow: typeof branches.$inferSelect | null;
+    holiday: typeof clinicHolidays.$inferSelect | null;
+    docAssignments: (typeof doctorBranchAssignments.$inferSelect)[];
     appointmentTypeId?: string | null;
+    appointmentTypeRow: AppointmentTypeEntity | null;
+    allDoctorSchedules: (typeof doctorSchedules.$inferSelect)[];
+    branchCalendars: (typeof monthlyVisitCalendars.$inferSelect)[];
     durationOverrideMinutes?: number | null;
-    maxSlots?: number;
-    filterPastSlots?: boolean;
-    enforceAdvanceNotice?: boolean;
-    now?: Date;
-  }): Promise<AvailableSlotsContextResult> {
-    const { organizationId, doctorId, branchId, appointmentTypeId } = options;
-    const maxSlots = Math.max(1, Math.min(50, options.maxSlots ?? 12));
-    const filterPast = options.filterPastSlots ?? false;
-    const enforceAdvanceNotice = options.enforceAdvanceNotice ?? true;
-    const now = options.now ?? new Date();
-    const nowMs = now.getTime();
-
-    // Normalize date to YYYY-MM-DD string
-    let dateStr: string;
-    if (options.date instanceof Date) {
-      dateStr = options.date.toISOString().split("T")[0];
-    } else {
-      dateStr = String(options.date).trim();
-    }
-
-    if (!isValidCalendarDate(dateStr)) {
-      return {
-        slots: [],
-        unavailableCode: "INVALID_DATE",
-        unavailableReason: "Invalid calendar date.",
-        effectiveDurationMinutes: 15,
-        bufferMinutes: 0,
-        minAdvanceNoticeHours: 0,
-      };
-    }
-
-    // 1. Verify active doctor
-    const [docRow] = await db
-      .select()
-      .from(doctors)
-      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
-      .limit(1);
+    now: Date;
+  }):
+    | { unavailable: AvailableSlotsContextResult }
+    | {
+        ready: {
+          docFullName: string;
+          timeZone: string;
+          scheduleList: (typeof doctorSchedules.$inferSelect)[];
+          effectiveDurationMinutes: number;
+          bufferMinutes: number;
+          effectiveMinNoticeHours: number;
+          advanceBookingWindowDays?: number;
+          hasDurationOrType: boolean;
+          dayStartUtc: Date;
+          dayEndUtc: Date;
+        };
+      } {
+    const {
+      organizationId,
+      dateStr,
+      docRow,
+      clinicTimeZone,
+      branchId,
+      branchRow,
+      holiday,
+      docAssignments,
+      appointmentTypeId,
+      appointmentTypeRow,
+      allDoctorSchedules,
+      branchCalendars,
+      durationOverrideMinutes,
+      now,
+    } = params;
 
     if (!docRow || !docRow.isActive) {
       return {
-        slots: [],
-        unavailableCode: "DOCTOR_UNAVAILABLE",
-        unavailableReason: "Practitioner is inactive or unavailable.",
-        effectiveDurationMinutes: 15,
-        bufferMinutes: 0,
-        minAdvanceNoticeHours: 0,
+        unavailable: {
+          slots: [],
+          unavailableCode: "DOCTOR_UNAVAILABLE",
+          unavailableReason: "Practitioner is inactive or unavailable.",
+          effectiveDurationMinutes: 15,
+          bufferMinutes: 0,
+          minAdvanceNoticeHours: 0,
+        },
       };
     }
 
-    // 2. Fetch clinic timezone
-    const [profile] = await db
-      .select({ timezone: clinicProfiles.timezone })
-      .from(clinicProfiles)
-      .where(eq(clinicProfiles.organizationId, organizationId))
-      .limit(1);
-
-    let timeZone = profile?.timezone || "Asia/Kolkata";
+    let timeZone = clinicTimeZone || "Asia/Kolkata";
     let branchAssignmentMode: string | null = null;
     let isOutstationBranch = false;
     let branchAssign: typeof doctorBranchAssignments.$inferSelect | null = null;
     let advanceBookingWindowDays: number | undefined = undefined;
 
-    // 3. Branch validation, holiday check, operating hours & advance window
     if (branchId) {
-      const [branchRow] = await db
-        .select()
-        .from(branches)
-        .where(and(eq(branches.organizationId, organizationId), eq(branches.id, branchId)))
-        .limit(1);
-
       if (!branchRow || !branchRow.isActive) {
         return {
-          slots: [],
-          unavailableCode: "BRANCH_UNAVAILABLE",
-          unavailableReason: "Selected branch is inactive or unavailable.",
-          effectiveDurationMinutes: 15,
-          bufferMinutes: 0,
-          minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
+          unavailable: {
+            slots: [],
+            unavailableCode: "BRANCH_UNAVAILABLE",
+            unavailableReason: "Selected branch is inactive or unavailable.",
+            effectiveDurationMinutes: 15,
+            bufferMinutes: 0,
+            minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
+          },
         };
       }
 
@@ -601,29 +625,17 @@ export class AppointmentDomainService {
         timeZone = branchRow.timezone;
       }
 
-      // Check holidays & closures (branch-specific or clinic-wide national holidays)
-      const [holiday] = await db
-        .select()
-        .from(clinicHolidays)
-        .where(
-          and(
-            eq(clinicHolidays.organizationId, organizationId),
-            eq(clinicHolidays.holidayDate, dateStr),
-            eq(clinicHolidays.isActive, true),
-            or(eq(clinicHolidays.branchId, branchId), isNull(clinicHolidays.branchId))!
-          )
-        )
-        .limit(1);
-
       if (holiday) {
         return {
-          slots: [],
-          unavailableCode: "HOLIDAY_CLOSED",
-          unavailableReason: `${branchRow.name} is closed on ${dateStr} (${holiday.name}).`,
-          effectiveDurationMinutes: 15,
-          bufferMinutes: 0,
-          minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
-          advanceBookingWindowDays,
+          unavailable: {
+            slots: [],
+            unavailableCode: "HOLIDAY_CLOSED",
+            unavailableReason: `${branchRow.name} is closed on ${dateStr} (${holiday.name}).`,
+            effectiveDurationMinutes: 15,
+            bufferMinutes: 0,
+            minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
+            advanceBookingWindowDays,
+          },
         };
       }
 
@@ -632,124 +644,94 @@ export class AppointmentDomainService {
       const dayHours = (branchRow.operatingHoursJson as OperatingHoursMap | null)?.[dayKey];
       if (dayHours && dayHours.enabled === false) {
         return {
-          slots: [],
-          unavailableCode: "BRANCH_CLOSED_DAY",
-          unavailableReason: `${branchRow.name} is closed on ${dayKey}s.`,
-          effectiveDurationMinutes: 15,
-          bufferMinutes: 0,
-          minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
-          advanceBookingWindowDays,
+          unavailable: {
+            slots: [],
+            unavailableCode: "BRANCH_CLOSED_DAY",
+            unavailableReason: `${branchRow.name} is closed on ${dayKey}s.`,
+            effectiveDurationMinutes: 15,
+            bufferMinutes: 0,
+            minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
+            advanceBookingWindowDays,
+          },
         };
       }
 
-      // Enforce branch advance booking window (e.g. 21 days for Patna/Jamshedpur outstation)
       const todayLocalStr = getLocalDateString(timeZone, now);
       const daysAhead = diffCalendarDays(todayLocalStr, dateStr);
       if (daysAhead > branchRow.advanceBookingWindowDays) {
         return {
-          slots: [],
-          unavailableCode: "BOOKING_WINDOW_EXCEEDED",
-          unavailableReason: `Bookings at ${branchRow.name} open ${branchRow.advanceBookingWindowDays} days in advance (${dateStr} is ${daysAhead} days ahead).`,
-          effectiveDurationMinutes: 15,
-          bufferMinutes: 0,
-          minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
-          advanceBookingWindowDays,
+          unavailable: {
+            slots: [],
+            unavailableCode: "BOOKING_WINDOW_EXCEEDED",
+            unavailableReason: `Bookings at ${branchRow.name} open ${branchRow.advanceBookingWindowDays} days in advance (${dateStr} is ${daysAhead} days ahead).`,
+            effectiveDurationMinutes: 15,
+            bufferMinutes: 0,
+            minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
+            advanceBookingWindowDays,
+          },
         };
       }
-
-      // Enforce doctor_branch_assignments eligibility
-      const docAssignments = await db
-        .select()
-        .from(doctorBranchAssignments)
-        .where(
-          and(
-            eq(doctorBranchAssignments.organizationId, organizationId),
-            eq(doctorBranchAssignments.doctorId, doctorId)
-          )
-        );
 
       const foundAssign = docAssignments.find((a) => a.branchId === branchId) || null;
       branchAssign = foundAssign;
       if (foundAssign) {
         if (!foundAssign.isActive || foundAssign.assignmentMode === "UNAVAILABLE") {
           return {
-            slots: [],
-            unavailableCode: "DOCTOR_UNAVAILABLE_AT_BRANCH",
-            unavailableReason: `${docRow.fullName} is not available at ${branchRow.name}.`,
-            effectiveDurationMinutes: 15,
-            bufferMinutes: 0,
-            minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
-            advanceBookingWindowDays,
+            unavailable: {
+              slots: [],
+              unavailableCode: "DOCTOR_UNAVAILABLE_AT_BRANCH",
+              unavailableReason: `${docRow.fullName} is not available at ${branchRow.name}.`,
+              effectiveDurationMinutes: 15,
+              bufferMinutes: 0,
+              minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
+              advanceBookingWindowDays,
+            },
           };
         }
         branchAssignmentMode = foundAssign.assignmentMode;
       } else if (docAssignments.length > 0) {
         return {
-          slots: [],
-          unavailableCode: "DOCTOR_NOT_ASSIGNED_TO_BRANCH",
-          unavailableReason: `${docRow.fullName} is not assigned to ${branchRow.name}.`,
-          effectiveDurationMinutes: 15,
-          bufferMinutes: 0,
-          minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
-          advanceBookingWindowDays,
+          unavailable: {
+            slots: [],
+            unavailableCode: "DOCTOR_NOT_ASSIGNED_TO_BRANCH",
+            unavailableReason: `${docRow.fullName} is not assigned to ${branchRow.name}.`,
+            effectiveDurationMinutes: 15,
+            bufferMinutes: 0,
+            minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
+            advanceBookingWindowDays,
+          },
         };
       }
-    } else {
-      // Even without branchId, enforce clinic-wide national holidays
-      const [globalHoliday] = await db
-        .select()
-        .from(clinicHolidays)
-        .where(
-          and(
-            eq(clinicHolidays.organizationId, organizationId),
-            eq(clinicHolidays.holidayDate, dateStr),
-            eq(clinicHolidays.isActive, true),
-            isNull(clinicHolidays.branchId)
-          )
-        )
-        .limit(1);
-
-      if (globalHoliday) {
-        return {
+    } else if (holiday) {
+      return {
+        unavailable: {
           slots: [],
           unavailableCode: "HOLIDAY_CLOSED",
-          unavailableReason: `Clinic closed on ${dateStr} (${globalHoliday.name}).`,
+          unavailableReason: `Clinic closed on ${dateStr} (${holiday.name}).`,
           effectiveDurationMinutes: 15,
           bufferMinutes: 0,
           minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
-        };
-      }
+        },
+      };
     }
 
-    // 4. AppointmentType eligibility, duration & buffer resolution
-    let appointmentTypeRow: AppointmentTypeEntity | null = null;
     if (appointmentTypeId) {
-      const [at] = await db
-        .select()
-        .from(appointmentTypes)
-        .where(
-          and(
-            eq(appointmentTypes.organizationId, organizationId),
-            eq(appointmentTypes.id, appointmentTypeId),
-            eq(appointmentTypes.isActive, true)
-          )
-        )
-        .limit(1);
-
-      if (!at) {
+      if (!appointmentTypeRow) {
         return {
-          slots: [],
-          unavailableCode: "APPOINTMENT_TYPE_UNAVAILABLE",
-          unavailableReason: "Selected appointment type is inactive or unavailable.",
-          effectiveDurationMinutes: 15,
-          bufferMinutes: 0,
-          minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
-          advanceBookingWindowDays,
+          unavailable: {
+            slots: [],
+            unavailableCode: "APPOINTMENT_TYPE_UNAVAILABLE",
+            unavailableReason: "Selected appointment type is inactive or unavailable.",
+            effectiveDurationMinutes: 15,
+            bufferMinutes: 0,
+            minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
+            advanceBookingWindowDays,
+          },
         };
       }
 
       const eligible = isPractitionerEligibleForType({
-        appointmentType: at,
+        appointmentType: appointmentTypeRow,
         doctor: docRow,
         assignment: branchAssign,
         branchId: branchId ?? undefined,
@@ -757,21 +739,21 @@ export class AppointmentDomainService {
 
       if (!eligible) {
         return {
-          slots: [],
-          unavailableCode: "PRACTITIONER_NOT_ELIGIBLE",
-          unavailableReason: `${docRow.fullName} is not eligible for ${at.name} at this branch.`,
-          effectiveDurationMinutes: at.durationMinutes,
-          bufferMinutes: at.bufferAfterMinutes,
-          minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
-          advanceBookingWindowDays,
+          unavailable: {
+            slots: [],
+            unavailableCode: "PRACTITIONER_NOT_ELIGIBLE",
+            unavailableReason: `${docRow.fullName} is not eligible for ${appointmentTypeRow.name} at this branch.`,
+            effectiveDurationMinutes: appointmentTypeRow.durationMinutes,
+            bufferMinutes: appointmentTypeRow.bufferAfterMinutes,
+            minAdvanceNoticeHours: docRow.minAdvanceNoticeHours || 0,
+            advanceBookingWindowDays,
+          },
         };
       }
-
-      appointmentTypeRow = at;
     }
 
     const effectiveDurationMinutes =
-      options.durationOverrideMinutes ??
+      durationOverrideMinutes ??
       appointmentTypeRow?.durationMinutes ??
       15;
     const bufferMinutes = appointmentTypeRow?.bufferAfterMinutes ?? 0;
@@ -780,21 +762,7 @@ export class AppointmentDomainService {
       branchAssign?.minNoticeHours || 0
     );
 
-    // 5. Determine day of week & query recurring schedules + monthly visit calendars
     const dayOfWeek = getDayOfWeekInTimezone(dateStr, timeZone);
-
-    const allDoctorSchedules = await db
-      .select()
-      .from(doctorSchedules)
-      .where(
-        and(
-          eq(doctorSchedules.organizationId, organizationId),
-          eq(doctorSchedules.doctorId, doctorId),
-          eq(doctorSchedules.isActive, true)
-        )
-      )
-      .orderBy(doctorSchedules.startTime);
-
     let scheduleList = allDoctorSchedules;
 
     if (branchId) {
@@ -808,31 +776,20 @@ export class AppointmentDomainService {
       const hasAnyBranchScopedSchedules = allDoctorSchedules.some(
         (s) => s.branchId !== null
       );
-
-      // Query monthly visit calendars for this practitioner + branch
-      const branchCalendars = await db
-        .select()
-        .from(monthlyVisitCalendars)
-        .where(
-          and(
-            eq(monthlyVisitCalendars.organizationId, organizationId),
-            eq(monthlyVisitCalendars.doctorId, doctorId),
-            eq(monthlyVisitCalendars.branchId, branchId)
-          )
-        );
       const monthCal = branchCalendars.find((c) => c.calendarMonth === calendarMonth);
 
       if (isOutstationBranch || branchAssignmentMode === "OUTSTATION") {
-        // Outstation strictly requires a PUBLISHED monthly_visit_calendars entry for this date
         if (!monthCal || monthCal.status !== "PUBLISHED") {
           return {
-            slots: [],
-            unavailableCode: "CALENDAR_NOT_PUBLISHED",
-            unavailableReason: `Outstation visit calendar for ${calendarMonth} is not published yet.`,
-            effectiveDurationMinutes,
-            bufferMinutes,
-            minAdvanceNoticeHours: effectiveMinNoticeHours,
-            advanceBookingWindowDays,
+            unavailable: {
+              slots: [],
+              unavailableCode: "CALENDAR_NOT_PUBLISHED",
+              unavailableReason: `Outstation visit calendar for ${calendarMonth} is not published yet.`,
+              effectiveDurationMinutes,
+              bufferMinutes,
+              minAdvanceNoticeHours: effectiveMinNoticeHours,
+              advanceBookingWindowDays,
+            },
           };
         }
         const activeEntry = (monthCal.visitDatesJson || []).find(
@@ -840,20 +797,22 @@ export class AppointmentDomainService {
         );
         if (!activeEntry) {
           return {
-            slots: [],
-            unavailableCode: "NO_VISIT_ON_DATE",
-            unavailableReason: `${docRow.fullName} does not have an active outstation visit on ${dateStr}.`,
-            effectiveDurationMinutes,
-            bufferMinutes,
-            minAdvanceNoticeHours: effectiveMinNoticeHours,
-            advanceBookingWindowDays,
+            unavailable: {
+              slots: [],
+              unavailableCode: "NO_VISIT_ON_DATE",
+              unavailableReason: `${docRow.fullName} does not have an active outstation visit on ${dateStr}.`,
+              effectiveDurationMinutes,
+              bufferMinutes,
+              minAdvanceNoticeHours: effectiveMinNoticeHours,
+              advanceBookingWindowDays,
+            },
           };
         }
         scheduleList = [
           {
             id: `mvc-${monthCal.id}-${dateStr}`,
             organizationId,
-            doctorId,
+            doctorId: docRow.id,
             branchId,
             dayOfWeek,
             startTime: activeEntry.startTime || "09:30",
@@ -868,13 +827,15 @@ export class AppointmentDomainService {
         if (monthCal) {
           if (monthCal.status !== "PUBLISHED") {
             return {
-              slots: [],
-              unavailableCode: "CALENDAR_NOT_PUBLISHED",
-              unavailableReason: `Visit calendar for ${calendarMonth} is not published yet.`,
-              effectiveDurationMinutes,
-              bufferMinutes,
-              minAdvanceNoticeHours: effectiveMinNoticeHours,
-              advanceBookingWindowDays,
+              unavailable: {
+                slots: [],
+                unavailableCode: "CALENDAR_NOT_PUBLISHED",
+                unavailableReason: `Visit calendar for ${calendarMonth} is not published yet.`,
+                effectiveDurationMinutes,
+                bufferMinutes,
+                minAdvanceNoticeHours: effectiveMinNoticeHours,
+                advanceBookingWindowDays,
+              },
             };
           }
           const activeEntry = (monthCal.visitDatesJson || []).find(
@@ -882,13 +843,15 @@ export class AppointmentDomainService {
           );
           if (!activeEntry) {
             return {
-              slots: [],
-              unavailableCode: "NO_VISIT_ON_DATE",
-              unavailableReason: `${docRow.fullName} is not scheduled to visit on ${dateStr}.`,
-              effectiveDurationMinutes,
-              bufferMinutes,
-              minAdvanceNoticeHours: effectiveMinNoticeHours,
-              advanceBookingWindowDays,
+              unavailable: {
+                slots: [],
+                unavailableCode: "NO_VISIT_ON_DATE",
+                unavailableReason: `${docRow.fullName} is not scheduled to visit on ${dateStr}.`,
+                effectiveDurationMinutes,
+                bufferMinutes,
+                minAdvanceNoticeHours: effectiveMinNoticeHours,
+                advanceBookingWindowDays,
+              },
             };
           }
           scheduleList =
@@ -897,7 +860,7 @@ export class AppointmentDomainService {
                   {
                     id: `mvc-${monthCal.id}-${dateStr}`,
                     organizationId,
-                    doctorId,
+                    doctorId: docRow.id,
                     branchId,
                     dayOfWeek,
                     startTime: activeEntry.startTime,
@@ -910,22 +873,21 @@ export class AppointmentDomainService {
                 ]
               : branchDaySchedules;
         } else if (branchCalendars.length > 0) {
-          // Monthly calendars are managed for this doctor+branch, and this month is not published yet
           return {
-            slots: [],
-            unavailableCode: "CALENDAR_NOT_PUBLISHED",
-            unavailableReason: `Scheduled visit calendar for ${calendarMonth} has not been published yet.`,
-            effectiveDurationMinutes,
-            bufferMinutes,
-            minAdvanceNoticeHours: effectiveMinNoticeHours,
-            advanceBookingWindowDays,
+            unavailable: {
+              slots: [],
+              unavailableCode: "CALENDAR_NOT_PUBLISHED",
+              unavailableReason: `Scheduled visit calendar for ${calendarMonth} has not been published yet.`,
+              effectiveDurationMinutes,
+              bufferMinutes,
+              minAdvanceNoticeHours: effectiveMinNoticeHours,
+              advanceBookingWindowDays,
+            },
           };
         } else {
-          // No monthly calendars configured yet -> strictly explicit branch schedules only (never default shifts)
           scheduleList = branchDaySchedules;
         }
       } else if (branchAssignmentMode === "ON_DEMAND") {
-        // ON_DEMAND: only published calendar entry or explicit branch-scoped schedule (never default shifts)
         if (monthCal && monthCal.status === "PUBLISHED") {
           const activeEntry = (monthCal.visitDatesJson || []).find(
             (d) => d.date === dateStr && d.status === "ACTIVE"
@@ -935,7 +897,7 @@ export class AppointmentDomainService {
               {
                 id: `mvc-${monthCal.id}-${dateStr}`,
                 organizationId,
-                doctorId,
+                doctorId: docRow.id,
                 branchId,
                 dayOfWeek,
                 startTime: activeEntry.startTime || "09:30",
@@ -953,7 +915,6 @@ export class AppointmentDomainService {
           scheduleList = branchDaySchedules;
         }
       } else {
-        // PRIMARY / ROSTERED_SUPPORT / unmatrixed
         if (branchDaySchedules.length > 0) {
           scheduleList = branchDaySchedules;
         } else if (!hasBranchSpecificSchedulesForBranch && !hasAnyBranchScopedSchedules) {
@@ -969,7 +930,6 @@ export class AppointmentDomainService {
     }
 
     if (scheduleList.length === 0) {
-      // Never leak hardcoded default shifts for OUTSTATION, SCHEDULED_VISITS, ON_DEMAND, or ROSTERED_SUPPORT
       const allowDefaultClinicShifts =
         allDoctorSchedules.length === 0 &&
         !isOutstationBranch &&
@@ -983,7 +943,7 @@ export class AppointmentDomainService {
           {
             id: "default-morn",
             organizationId,
-            doctorId,
+            doctorId: docRow.id,
             branchId: branchId || null,
             dayOfWeek,
             startTime: "09:30",
@@ -996,7 +956,7 @@ export class AppointmentDomainService {
           {
             id: "default-eve",
             organizationId,
-            doctorId,
+            doctorId: docRow.id,
             branchId: branchId || null,
             dayOfWeek,
             startTime: "16:00",
@@ -1009,80 +969,92 @@ export class AppointmentDomainService {
         ];
       } else {
         return {
-          slots: [],
-          unavailableCode: "NO_SCHEDULE_FOR_DATE",
-          unavailableReason: `${docRow.fullName} has no scheduled shift on ${dateStr}.`,
-          effectiveDurationMinutes,
-          bufferMinutes,
-          minAdvanceNoticeHours: effectiveMinNoticeHours,
-          advanceBookingWindowDays,
+          unavailable: {
+            slots: [],
+            unavailableCode: "NO_SCHEDULE_FOR_DATE",
+            unavailableReason: `${docRow.fullName} has no scheduled shift on ${dateStr}.`,
+            effectiveDurationMinutes,
+            bufferMinutes,
+            minAdvanceNoticeHours: effectiveMinNoticeHours,
+            advanceBookingWindowDays,
+          },
         };
       }
     }
 
-    // Compute start and end of the full day in UTC to query blocks & active bookings
     const dayStartUtc = localToUtc(dateStr, "00:00", timeZone);
     const dayEndUtc = new Date(dayStartUtc.getTime() + 24 * 60 * 60 * 1000);
 
-    // 6. Query overlapping doctor slot blocks on that date (branch-specific or global null branchId)
-    const blockConditions = [
-      eq(doctorSlotBlocks.organizationId, organizationId),
-      eq(doctorSlotBlocks.doctorId, doctorId),
-      lt(doctorSlotBlocks.startAt, dayEndUtc),
-      gt(doctorSlotBlocks.endAt, dayStartUtc),
-    ];
-    if (branchId) {
-      blockConditions.push(
-        or(eq(doctorSlotBlocks.branchId, branchId), isNull(doctorSlotBlocks.branchId))!
-      );
-    }
+    return {
+      ready: {
+        docFullName: docRow.fullName,
+        timeZone,
+        scheduleList,
+        effectiveDurationMinutes,
+        bufferMinutes,
+        effectiveMinNoticeHours,
+        advanceBookingWindowDays,
+        hasDurationOrType: Boolean(appointmentTypeRow || durationOverrideMinutes),
+        dayStartUtc,
+        dayEndUtc,
+      },
+    };
+  }
 
-    const slotBlocks = await db
-      .select()
-      .from(doctorSlotBlocks)
-      .where(and(...blockConditions));
-
-    // 7. Query active appointments for that doctor on that date (across all branches!)
-    const activeAppointments = await db
-      .select({
-        id: appointments.id,
-        appointmentDate: appointments.appointmentDate,
-        timeSlot: appointments.timeSlot,
-        slotStart: appointments.slotStart,
-        slotEnd: appointments.slotEnd,
-        durationMinutes: appointments.durationMinutes,
-        bufferMinutes: appointments.bufferMinutes,
-      })
-      .from(appointments)
-      .where(
-        and(
-          eq(appointments.organizationId, organizationId),
-          eq(appointments.doctorId, doctorId),
-          inArray(appointments.status, [
-            "pending_approval",
-            "scheduled",
-            "arrived",
-            "in_consultation",
-          ]),
-          or(
-            eq(appointments.appointmentDate, dateStr),
-            and(
-              lt(appointments.slotStart, dayEndUtc),
-              gt(appointments.slotEnd, dayStartUtc)
-            )
-          )
-        )
-      );
+  static evaluateSlotsAgainstOccupancy(params: {
+    ready: {
+      docFullName: string;
+      timeZone: string;
+      scheduleList: (typeof doctorSchedules.$inferSelect)[];
+      effectiveDurationMinutes: number;
+      bufferMinutes: number;
+      effectiveMinNoticeHours: number;
+      advanceBookingWindowDays?: number;
+      hasDurationOrType: boolean;
+    };
+    dateStr: string;
+    slotBlocks: Array<{ branchId: string | null; startAt: Date; endAt: Date }>;
+    activeAppointments: Array<{
+      id: string;
+      appointmentDate: string;
+      timeSlot: string;
+      slotStart: Date | null;
+      slotEnd: Date | null;
+      durationMinutes: number | null;
+      bufferMinutes: number;
+    }>;
+    maxSlots: number;
+    filterPast: boolean;
+    enforceAdvanceNotice: boolean;
+    nowMs: number;
+  }): AvailableSlotsContextResult {
+    const {
+      ready,
+      dateStr,
+      slotBlocks,
+      activeAppointments,
+      maxSlots,
+      filterPast,
+      enforceAdvanceNotice,
+      nowMs,
+    } = params;
+    const {
+      docFullName,
+      timeZone,
+      scheduleList,
+      effectiveDurationMinutes,
+      bufferMinutes,
+      effectiveMinNoticeHours,
+      advanceBookingWindowDays,
+      hasDurationOrType,
+    } = ready;
 
     const availableSlots: AvailableSlot[] = [];
     let filteredByNoticeCount = 0;
 
     for (const sched of scheduleList) {
       const stepMins = sched.slotDurationMins || 15;
-      const requiredDurationMins =
-        appointmentTypeRow || options.durationOverrideMinutes
-          ? effectiveDurationMinutes
-          : stepMins;
+      const requiredDurationMins = hasDurationOrType ? effectiveDurationMinutes : stepMins;
       const totalOccupiedMins = requiredDurationMins + bufferMinutes;
 
       const startMins = parseMinutes(sched.startTime);
@@ -1097,12 +1069,10 @@ export class AppointmentDomainService {
         const slotStart = localToUtc(dateStr, slotTimeStr, timeZone);
         const slotEnd = new Date(slotStart.getTime() + totalOccupiedMins * 60 * 1000);
 
-        // Optional filter for past slots
         if (filterPast && slotStart.getTime() <= nowMs) {
           continue;
         }
 
-        // Enforce min advance notice hours (e.g. 48h notice for Dr. Rajeev)
         if (
           enforceAdvanceNotice &&
           effectiveMinNoticeHours > 0 &&
@@ -1112,13 +1082,11 @@ export class AppointmentDomainService {
           continue;
         }
 
-        // Check if overlaps any slot block
         const isBlocked = slotBlocks.some((b) => b.startAt < slotEnd && b.endAt > slotStart);
         if (isBlocked) {
           continue;
         }
 
-        // Check if overlaps any active appointment (contiguous occupancy check)
         const isBooked = activeAppointments.some((apt) => {
           if (apt.slotStart && apt.slotEnd) {
             return apt.slotStart < slotEnd && apt.slotEnd > slotStart;
@@ -1160,7 +1128,7 @@ export class AppointmentDomainService {
       return {
         slots: [],
         unavailableCode: "ADVANCE_NOTICE_REQUIRED",
-        unavailableReason: `${docRow.fullName} requires at least ${effectiveMinNoticeHours} hours advance notice.`,
+        unavailableReason: `${docFullName} requires at least ${effectiveMinNoticeHours} hours advance notice.`,
         effectiveDurationMinutes,
         bufferMinutes,
         minAdvanceNoticeHours: effectiveMinNoticeHours,
@@ -1175,6 +1143,235 @@ export class AppointmentDomainService {
       minAdvanceNoticeHours: effectiveMinNoticeHours,
       advanceBookingWindowDays,
     };
+  }
+
+  static async getAvailableSlotsWithContext(options: {
+    organizationId: string;
+    doctorId: string;
+    date: string | Date;
+    branchId?: string | null;
+    appointmentTypeId?: string | null;
+    durationOverrideMinutes?: number | null;
+    maxSlots?: number;
+    filterPastSlots?: boolean;
+    enforceAdvanceNotice?: boolean;
+    now?: Date;
+  }): Promise<AvailableSlotsContextResult> {
+    const { organizationId, doctorId, branchId, appointmentTypeId } = options;
+    const maxSlots = Math.max(1, Math.min(50, options.maxSlots ?? 12));
+    const filterPast = options.filterPastSlots ?? false;
+    const enforceAdvanceNotice = options.enforceAdvanceNotice ?? true;
+    const now = options.now ?? new Date();
+    const nowMs = now.getTime();
+
+    // Normalize date to YYYY-MM-DD string
+    let dateStr: string;
+    if (options.date instanceof Date) {
+      dateStr = options.date.toISOString().split("T")[0];
+    } else {
+      dateStr = String(options.date).trim();
+    }
+
+    if (!isValidCalendarDate(dateStr)) {
+      return {
+        slots: [],
+        unavailableCode: "INVALID_DATE",
+        unavailableReason: "Invalid calendar date.",
+        effectiveDurationMinutes: 15,
+        bufferMinutes: 0,
+        minAdvanceNoticeHours: 0,
+      };
+    }
+
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const utcMidnightMs = Date.UTC(y, m - 1, d, 0, 0, 0);
+    const wideStartUtc = new Date(utcMidnightMs - 14 * 3_600_000);
+    const wideEndUtc = new Date(utcMidnightMs + 38 * 3_600_000);
+
+    const blockConditions = [
+      eq(doctorSlotBlocks.organizationId, organizationId),
+      eq(doctorSlotBlocks.doctorId, doctorId),
+      lt(doctorSlotBlocks.startAt, wideEndUtc),
+      gt(doctorSlotBlocks.endAt, wideStartUtc),
+    ];
+    if (branchId) {
+      blockConditions.push(
+        or(eq(doctorSlotBlocks.branchId, branchId), isNull(doctorSlotBlocks.branchId))!
+      );
+    }
+
+    // Single parallel DB batch (1 network RTT instead of 2 sequential batches / 10 sequential queries)
+    const [
+      docRows,
+      profileRows,
+      branchRows,
+      holidayRows,
+      docAssignments,
+      appointmentTypeRows,
+      allDoctorSchedules,
+      branchCalendars,
+      wideSlotBlocks,
+      activeAppointments,
+    ] = await Promise.all([
+      db
+        .select()
+        .from(doctors)
+        .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
+        .limit(1),
+      db
+        .select({ timezone: clinicProfiles.timezone })
+        .from(clinicProfiles)
+        .where(eq(clinicProfiles.organizationId, organizationId))
+        .limit(1),
+      branchId
+        ? db
+            .select()
+            .from(branches)
+            .where(and(eq(branches.organizationId, organizationId), eq(branches.id, branchId)))
+            .limit(1)
+        : Promise.resolve([]),
+      branchId
+        ? db
+            .select()
+            .from(clinicHolidays)
+            .where(
+              and(
+                eq(clinicHolidays.organizationId, organizationId),
+                eq(clinicHolidays.holidayDate, dateStr),
+                eq(clinicHolidays.isActive, true),
+                or(eq(clinicHolidays.branchId, branchId), isNull(clinicHolidays.branchId))!
+              )
+            )
+            .limit(1)
+        : db
+            .select()
+            .from(clinicHolidays)
+            .where(
+              and(
+                eq(clinicHolidays.organizationId, organizationId),
+                eq(clinicHolidays.holidayDate, dateStr),
+                eq(clinicHolidays.isActive, true),
+                isNull(clinicHolidays.branchId)
+              )
+            )
+            .limit(1),
+      branchId
+        ? db
+            .select()
+            .from(doctorBranchAssignments)
+            .where(
+              and(
+                eq(doctorBranchAssignments.organizationId, organizationId),
+                eq(doctorBranchAssignments.doctorId, doctorId)
+              )
+            )
+        : Promise.resolve([]),
+      appointmentTypeId
+        ? db
+            .select()
+            .from(appointmentTypes)
+            .where(
+              and(
+                eq(appointmentTypes.organizationId, organizationId),
+                eq(appointmentTypes.id, appointmentTypeId),
+                eq(appointmentTypes.isActive, true)
+              )
+            )
+            .limit(1)
+        : Promise.resolve([]),
+      db
+        .select()
+        .from(doctorSchedules)
+        .where(
+          and(
+            eq(doctorSchedules.organizationId, organizationId),
+            eq(doctorSchedules.doctorId, doctorId),
+            eq(doctorSchedules.isActive, true)
+          )
+        )
+        .orderBy(doctorSchedules.startTime),
+      branchId
+        ? db
+            .select()
+            .from(monthlyVisitCalendars)
+            .where(
+              and(
+                eq(monthlyVisitCalendars.organizationId, organizationId),
+                eq(monthlyVisitCalendars.doctorId, doctorId),
+                eq(monthlyVisitCalendars.branchId, branchId)
+              )
+            )
+        : Promise.resolve([]),
+      db.select().from(doctorSlotBlocks).where(and(...blockConditions)),
+      db
+        .select({
+          id: appointments.id,
+          appointmentDate: appointments.appointmentDate,
+          timeSlot: appointments.timeSlot,
+          slotStart: appointments.slotStart,
+          slotEnd: appointments.slotEnd,
+          durationMinutes: appointments.durationMinutes,
+          bufferMinutes: appointments.bufferMinutes,
+        })
+        .from(appointments)
+        .where(
+          and(
+            eq(appointments.organizationId, organizationId),
+            eq(appointments.doctorId, doctorId),
+            inArray(appointments.status, [
+              "pending_approval",
+              "scheduled",
+              "arrived",
+              "in_consultation",
+            ]),
+            or(
+              eq(appointments.appointmentDate, dateStr),
+              and(
+                lt(appointments.slotStart, wideEndUtc),
+                gt(appointments.slotEnd, wideStartUtc)
+              )
+            )
+          )
+        ),
+    ]);
+
+    const resolution = this.resolveDayScheduleAndContext({
+      organizationId,
+      dateStr,
+      docRow: docRows[0] ?? null,
+      clinicTimeZone: profileRows[0]?.timezone || "Asia/Kolkata",
+      branchId,
+      branchRow: branchRows[0] ?? null,
+      holiday: holidayRows[0] ?? null,
+      docAssignments,
+      appointmentTypeId,
+      appointmentTypeRow: appointmentTypeRows[0] ?? null,
+      allDoctorSchedules,
+      branchCalendars,
+      durationOverrideMinutes: options.durationOverrideMinutes,
+      now,
+    });
+
+    if ("unavailable" in resolution) {
+      return resolution.unavailable;
+    }
+
+    const { ready } = resolution;
+    const { dayStartUtc, dayEndUtc } = ready;
+    const slotBlocks = wideSlotBlocks.filter(
+      (b) => b.startAt < dayEndUtc && b.endAt > dayStartUtc
+    );
+
+    return this.evaluateSlotsAgainstOccupancy({
+      ready,
+      dateStr,
+      slotBlocks,
+      activeAppointments,
+      maxSlots,
+      filterPast,
+      enforceAdvanceNotice,
+      nowMs,
+    });
   }
 
   static async getAvailableSlots(options: {
@@ -1195,6 +1392,7 @@ export class AppointmentDomainService {
 
   /**
    * Computes next 3 open slots at the branch and alternate branch availability when a slot/date is blocked or unavailable.
+   * Batches all metadata and 14-day / alternate-branch occupancy queries into 2 parallel DB round-trips.
    */
   static async getSchedulingRecommendations(options: {
     organizationId: string;
@@ -1208,6 +1406,7 @@ export class AppointmentDomainService {
     const { organizationId, doctorId, date, branchId, appointmentTypeId, durationOverrideMinutes } =
       options;
     const now = options.now ?? new Date();
+    const nowMs = now.getTime();
     const nextBranchSlots: SchedulingRecommendations["nextBranchSlots"] = [];
     const alternateBranches: AlternateBranchRecommendation[] = [];
 
@@ -1215,76 +1414,76 @@ export class AppointmentDomainService {
       return { nextBranchSlots, alternateBranches };
     }
 
-    const [requestedDoc] = await db
-      .select()
-      .from(doctors)
-      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
-      .limit(1);
-
-    // 1. Check same branch across next 14 days (starting from requested date)
-    if (branchId) {
-      const [branch] = await db
+    // Batch 1: fetch clinic profile, active branches, active doctors, assignments & appointmentType in parallel
+    const [profileRows, allBranches, allDocs, allAssigns, typeRows] = await Promise.all([
+      db
+        .select({ timezone: clinicProfiles.timezone })
+        .from(clinicProfiles)
+        .where(eq(clinicProfiles.organizationId, organizationId))
+        .limit(1),
+      db
         .select()
         .from(branches)
-        .where(and(eq(branches.organizationId, organizationId), eq(branches.id, branchId)))
-        .limit(1);
+        .where(and(eq(branches.organizationId, organizationId), eq(branches.isActive, true)))
+        .orderBy(asc(branches.createdAt)),
+      db
+        .select()
+        .from(doctors)
+        .where(and(eq(doctors.organizationId, organizationId), eq(doctors.isActive, true))),
+      db
+        .select()
+        .from(doctorBranchAssignments)
+        .where(eq(doctorBranchAssignments.organizationId, organizationId)),
+      appointmentTypeId
+        ? db
+            .select()
+            .from(appointmentTypes)
+            .where(
+              and(
+                eq(appointmentTypes.organizationId, organizationId),
+                eq(appointmentTypes.id, appointmentTypeId),
+                eq(appointmentTypes.isActive, true)
+              )
+            )
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
 
-      if (branch && branch.isActive) {
-        const horizon = Math.min(branch.advanceBookingWindowDays || 14, 14);
+    const clinicTimeZone = profileRows[0]?.timezone || "Asia/Kolkata";
+    const typeRow = typeRows[0] ?? null;
+    const requestedDoc = allDocs.find((d) => d.id === doctorId) ?? null;
+    const requestedBranch = branchId ? allBranches.find((b) => b.id === branchId) ?? null : null;
+
+    // Determine candidate dates for same-branch lookahead (Loop 1)
+    const sameBranchCandidateDates: string[] = [];
+    if (requestedBranch && requestedDoc) {
+      const reqDocAssigns = allAssigns.filter((a) => a.doctorId === requestedDoc.id);
+      const reqAssign = reqDocAssigns.find((a) => a.branchId === requestedBranch.id) ?? null;
+      const canUseTypeHere =
+        !appointmentTypeId ||
+        (typeRow !== null &&
+          isPractitionerEligibleForType({
+            appointmentType: typeRow,
+            doctor: requestedDoc,
+            assignment: reqAssign,
+            branchId: requestedBranch.id,
+          }));
+      const assignActiveHere =
+        reqAssign
+          ? reqAssign.isActive && reqAssign.assignmentMode !== "UNAVAILABLE"
+          : reqDocAssigns.length === 0;
+
+      if (canUseTypeHere && assignActiveHere) {
+        const horizon = Math.min(requestedBranch.advanceBookingWindowDays || 14, 14);
         const [y, m, d] = date.split("-").map(Number);
-
-        for (let offset = 0; offset <= horizon && nextBranchSlots.length < 3; offset++) {
+        for (let offset = 0; offset <= horizon; offset++) {
           const dt = new Date(Date.UTC(y, m - 1, d + offset));
-          const candidateDate = dt.toISOString().split("T")[0];
-
-          const slots = await this.getAvailableSlots({
-            organizationId,
-            doctorId,
-            date: candidateDate,
-            branchId,
-            appointmentTypeId,
-            durationOverrideMinutes,
-            maxSlots: 3 - nextBranchSlots.length,
-            filterPastSlots: true,
-            now,
-          });
-
-          for (const slot of slots) {
-            if (nextBranchSlots.length >= 3) break;
-            nextBranchSlots.push({
-              date: candidateDate,
-              doctorId,
-              doctorName: requestedDoc?.fullName || "Practitioner",
-              slot,
-            });
-          }
+          sameBranchCandidateDates.push(dt.toISOString().split("T")[0]);
         }
       }
     }
 
-    // 2. Check alternate active branches (e.g. if Noida is closed/full, check Lajpat Nagar)
-    const allBranches = await db
-      .select()
-      .from(branches)
-      .where(and(eq(branches.organizationId, organizationId), eq(branches.isActive, true)))
-      .orderBy(asc(branches.createdAt));
-
-    let typeRow: AppointmentTypeEntity | null = null;
-    if (appointmentTypeId) {
-      const [at] = await db
-        .select()
-        .from(appointmentTypes)
-        .where(
-          and(
-            eq(appointmentTypes.organizationId, organizationId),
-            eq(appointmentTypes.id, appointmentTypeId),
-            eq(appointmentTypes.isActive, true)
-          )
-        )
-        .limit(1);
-      typeRow = at || null;
-    }
-
+    // Determine eligible (altBranch, cand) pairs for alternate-branch lookahead (Loop 2)
     const otherBranches = allBranches.filter((b) => {
       if (branchId && b.id === branchId) return false;
       if (typeRow && typeRow.allowedBranchIds.length > 0 && !typeRow.allowedBranchIds.includes(b.id)) {
@@ -1293,63 +1492,312 @@ export class AppointmentDomainService {
       return true;
     });
 
-    if (otherBranches.length > 0) {
-      const allDocs = await db
-        .select()
-        .from(doctors)
-        .where(and(eq(doctors.organizationId, organizationId), eq(doctors.isActive, true)));
-      const allAssigns = await db
-        .select()
-        .from(doctorBranchAssignments)
-        .where(eq(doctorBranchAssignments.organizationId, organizationId));
+    const candidateDocsOrdered = [
+      ...allDocs.filter((d) => d.id === doctorId),
+      ...allDocs.filter((d) => d.id !== doctorId),
+    ];
 
-      for (const altBranch of otherBranches) {
-        if (alternateBranches.length >= 2) break;
-        // Prefer requested doctor first, then other eligible practitioners
-        const candidateDocs = [
-          ...allDocs.filter((d) => d.id === doctorId),
-          ...allDocs.filter((d) => d.id !== doctorId),
-        ];
+    const altPairsByBranch = new Map<
+      string,
+      { branch: typeof branches.$inferSelect; candidates: (typeof doctors.$inferSelect)[] }
+    >();
+    const neededDocIdSet = new Set<string>();
+    if (sameBranchCandidateDates.length > 0 && requestedDoc) {
+      neededDocIdSet.add(requestedDoc.id);
+    }
 
-        for (const cand of candidateDocs) {
-          const assign =
-            allAssigns.find((a) => a.doctorId === cand.id && a.branchId === altBranch.id) || null;
-          if (typeRow) {
-            const ok = isPractitionerEligibleForType({
-              appointmentType: typeRow,
-              doctor: cand,
-              assignment: assign,
-              branchId: altBranch.id,
-            });
-            if (!ok) continue;
-          } else if (assign && (!assign.isActive || assign.assignmentMode === "UNAVAILABLE")) {
-            continue;
-          }
+    for (const altBranch of otherBranches) {
+      const altTz = altBranch.timezone || clinicTimeZone;
+      const altDow = getDayOfWeekInTimezone(date, altTz);
+      const altDayKey = OPERATING_HOUR_DAY_KEYS[altDow];
+      const altDayHours = (altBranch.operatingHoursJson as OperatingHoursMap | null)?.[altDayKey];
+      if (altDayHours && altDayHours.enabled === false) continue;
 
-          const altSlots = await this.getAvailableSlots({
-            organizationId,
-            doctorId: cand.id,
-            date,
+      const altTodayStr = getLocalDateString(altTz, now);
+      if (diffCalendarDays(altTodayStr, date) > altBranch.advanceBookingWindowDays) continue;
+
+      const validCands: (typeof doctors.$inferSelect)[] = [];
+      for (const cand of candidateDocsOrdered) {
+        const docAssigns = allAssigns.filter((a) => a.doctorId === cand.id);
+        const assign = docAssigns.find((a) => a.branchId === altBranch.id) || null;
+        if (appointmentTypeId && !typeRow) continue;
+        if (typeRow) {
+          const ok = isPractitionerEligibleForType({
+            appointmentType: typeRow,
+            doctor: cand,
+            assignment: assign,
             branchId: altBranch.id,
-            appointmentTypeId,
-            durationOverrideMinutes,
-            maxSlots: 3,
-            filterPastSlots: true,
-            now,
           });
+          if (!ok) continue;
+        } else if (assign && (!assign.isActive || assign.assignmentMode === "UNAVAILABLE")) {
+          continue;
+        } else if (!assign && docAssigns.length > 0) {
+          continue;
+        }
+        validCands.push(cand);
+        neededDocIdSet.add(cand.id);
+      }
+      if (validCands.length > 0) {
+        altPairsByBranch.set(altBranch.id, { branch: altBranch, candidates: validCands });
+      }
+    }
 
-          if (altSlots.length > 0) {
-            alternateBranches.push({
-              branchId: altBranch.id,
-              branchName: altBranch.name,
-              branchCode: altBranch.branchCode,
-              doctorId: cand.id,
-              doctorName: cand.fullName,
-              date,
-              slots: altSlots,
-            });
-            break;
-          }
+    const neededDocIds = Array.from(neededDocIdSet);
+    if (neededDocIds.length === 0) {
+      return { nextBranchSlots, alternateBranches };
+    }
+
+    const maxDate =
+      sameBranchCandidateDates.length > 0
+        ? sameBranchCandidateDates[sameBranchCandidateDates.length - 1]
+        : date;
+    const minUtc = new Date(localToUtc(date, "00:00", clinicTimeZone).getTime() - 24 * 3_600_000);
+    const maxUtc = new Date(localToUtc(maxDate, "00:00", clinicTimeZone).getTime() + 48 * 3_600_000);
+
+    // Batch 2: fetch all holidays, schedules, monthly calendars, slot blocks, and active appointments in 1 parallel RTT
+    const [allHolidays, allSchedules, allCalendars, allBlocks, allActiveAppointments] =
+      await Promise.all([
+        db
+          .select()
+          .from(clinicHolidays)
+          .where(
+            and(
+              eq(clinicHolidays.organizationId, organizationId),
+              eq(clinicHolidays.isActive, true),
+              gte(clinicHolidays.holidayDate, date),
+              lte(clinicHolidays.holidayDate, maxDate)
+            )
+          ),
+        db
+          .select()
+          .from(doctorSchedules)
+          .where(
+            and(
+              eq(doctorSchedules.organizationId, organizationId),
+              inArray(doctorSchedules.doctorId, neededDocIds),
+              eq(doctorSchedules.isActive, true)
+            )
+          )
+          .orderBy(doctorSchedules.startTime),
+        db
+          .select()
+          .from(monthlyVisitCalendars)
+          .where(
+            and(
+              eq(monthlyVisitCalendars.organizationId, organizationId),
+              inArray(monthlyVisitCalendars.doctorId, neededDocIds)
+            )
+          ),
+        db
+          .select()
+          .from(doctorSlotBlocks)
+          .where(
+            and(
+              eq(doctorSlotBlocks.organizationId, organizationId),
+              inArray(doctorSlotBlocks.doctorId, neededDocIds),
+              lt(doctorSlotBlocks.startAt, maxUtc),
+              gt(doctorSlotBlocks.endAt, minUtc)
+            )
+          ),
+        db
+          .select({
+            id: appointments.id,
+            doctorId: appointments.doctorId,
+            appointmentDate: appointments.appointmentDate,
+            timeSlot: appointments.timeSlot,
+            slotStart: appointments.slotStart,
+            slotEnd: appointments.slotEnd,
+            durationMinutes: appointments.durationMinutes,
+            bufferMinutes: appointments.bufferMinutes,
+          })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, organizationId),
+              inArray(appointments.doctorId, neededDocIds),
+              inArray(appointments.status, [
+                "pending_approval",
+                "scheduled",
+                "arrived",
+                "in_consultation",
+              ]),
+              or(
+                and(
+                  gte(appointments.appointmentDate, date),
+                  lte(appointments.appointmentDate, maxDate)
+                ),
+                and(
+                  lt(appointments.slotStart, maxUtc),
+                  gt(appointments.slotEnd, minUtc)
+                )
+              )
+            )
+          ),
+      ]);
+
+    // Index fetched rows by doctorId for O(1) lookup in memory
+    const assignsByDoc = new Map<string, (typeof doctorBranchAssignments.$inferSelect)[]>();
+    for (const a of allAssigns) {
+      const list = assignsByDoc.get(a.doctorId) ?? [];
+      list.push(a);
+      assignsByDoc.set(a.doctorId, list);
+    }
+    const schedulesByDoc = new Map<string, (typeof doctorSchedules.$inferSelect)[]>();
+    for (const s of allSchedules) {
+      const list = schedulesByDoc.get(s.doctorId) ?? [];
+      list.push(s);
+      schedulesByDoc.set(s.doctorId, list);
+    }
+    const calendarsByDocBranch = new Map<string, (typeof monthlyVisitCalendars.$inferSelect)[]>();
+    for (const c of allCalendars) {
+      const key = `${c.doctorId}:${c.branchId}`;
+      const list = calendarsByDocBranch.get(key) ?? [];
+      list.push(c);
+      calendarsByDocBranch.set(key, list);
+    }
+    const blocksByDoc = new Map<string, (typeof doctorSlotBlocks.$inferSelect)[]>();
+    for (const b of allBlocks) {
+      const list = blocksByDoc.get(b.doctorId) ?? [];
+      list.push(b);
+      blocksByDoc.set(b.doctorId, list);
+    }
+    const apptsByDoc = new Map<string, typeof allActiveAppointments>();
+    for (const apt of allActiveAppointments) {
+      const list = apptsByDoc.get(apt.doctorId) ?? [];
+      list.push(apt);
+      apptsByDoc.set(apt.doctorId, list);
+    }
+
+    // 1. Evaluate same branch across next 14 days in memory
+    if (requestedBranch && requestedDoc && sameBranchCandidateDates.length > 0) {
+      const docAssigns = assignsByDoc.get(requestedDoc.id) ?? [];
+      const docSchedules = schedulesByDoc.get(requestedDoc.id) ?? [];
+      const docBranchCals =
+        calendarsByDocBranch.get(`${requestedDoc.id}:${requestedBranch.id}`) ?? [];
+      const docBlocks = (blocksByDoc.get(requestedDoc.id) ?? []).filter(
+        (b) => b.branchId === requestedBranch.id || b.branchId === null
+      );
+      const docAppts = apptsByDoc.get(requestedDoc.id) ?? [];
+
+      for (const candidateDate of sameBranchCandidateDates) {
+        if (nextBranchSlots.length >= 3) break;
+
+        const holiday =
+          allHolidays.find(
+            (h) =>
+              h.holidayDate === candidateDate &&
+              (h.branchId === requestedBranch.id || h.branchId === null)
+          ) ?? null;
+
+        const res = this.resolveDayScheduleAndContext({
+          organizationId,
+          dateStr: candidateDate,
+          docRow: requestedDoc,
+          clinicTimeZone,
+          branchId: requestedBranch.id,
+          branchRow: requestedBranch,
+          holiday,
+          docAssignments: docAssigns,
+          appointmentTypeId,
+          appointmentTypeRow: typeRow,
+          allDoctorSchedules: docSchedules,
+          branchCalendars: docBranchCals,
+          durationOverrideMinutes,
+          now,
+        });
+
+        if ("unavailable" in res) continue;
+
+        const dayBlocks = docBlocks.filter(
+          (b) => b.startAt < res.ready.dayEndUtc && b.endAt > res.ready.dayStartUtc
+        );
+        const slotRes = this.evaluateSlotsAgainstOccupancy({
+          ready: res.ready,
+          dateStr: candidateDate,
+          slotBlocks: dayBlocks,
+          activeAppointments: docAppts,
+          maxSlots: 3 - nextBranchSlots.length,
+          filterPast: true,
+          enforceAdvanceNotice: true,
+          nowMs,
+        });
+
+        for (const slot of slotRes.slots) {
+          if (nextBranchSlots.length >= 3) break;
+          nextBranchSlots.push({
+            date: candidateDate,
+            doctorId,
+            doctorName: requestedDoc.fullName || "Practitioner",
+            slot,
+          });
+        }
+      }
+    }
+
+    // 2. Evaluate alternate active branches in memory
+    for (const altBranch of otherBranches) {
+      if (alternateBranches.length >= 2) break;
+      const entry = altPairsByBranch.get(altBranch.id);
+      if (!entry) continue;
+
+      const holiday =
+        allHolidays.find(
+          (h) => h.holidayDate === date && (h.branchId === altBranch.id || h.branchId === null)
+        ) ?? null;
+
+      for (const cand of entry.candidates) {
+        const docAssigns = assignsByDoc.get(cand.id) ?? [];
+        const docSchedules = schedulesByDoc.get(cand.id) ?? [];
+        const docBranchCals = calendarsByDocBranch.get(`${cand.id}:${altBranch.id}`) ?? [];
+        const docBlocks = (blocksByDoc.get(cand.id) ?? []).filter(
+          (b) => b.branchId === altBranch.id || b.branchId === null
+        );
+        const docAppts = apptsByDoc.get(cand.id) ?? [];
+
+        const res = this.resolveDayScheduleAndContext({
+          organizationId,
+          dateStr: date,
+          docRow: cand,
+          clinicTimeZone,
+          branchId: altBranch.id,
+          branchRow: altBranch,
+          holiday,
+          docAssignments: docAssigns,
+          appointmentTypeId,
+          appointmentTypeRow: typeRow,
+          allDoctorSchedules: docSchedules,
+          branchCalendars: docBranchCals,
+          durationOverrideMinutes,
+          now,
+        });
+
+        if ("unavailable" in res) continue;
+
+        const dayBlocks = docBlocks.filter(
+          (b) => b.startAt < res.ready.dayEndUtc && b.endAt > res.ready.dayStartUtc
+        );
+        const slotRes = this.evaluateSlotsAgainstOccupancy({
+          ready: res.ready,
+          dateStr: date,
+          slotBlocks: dayBlocks,
+          activeAppointments: docAppts,
+          maxSlots: 3,
+          filterPast: true,
+          enforceAdvanceNotice: true,
+          nowMs,
+        });
+
+        if (slotRes.slots.length > 0) {
+          alternateBranches.push({
+            branchId: altBranch.id,
+            branchName: altBranch.name,
+            branchCode: altBranch.branchCode,
+            doctorId: cand.id,
+            doctorName: cand.fullName,
+            date,
+            slots: slotRes.slots,
+          });
+          break;
         }
       }
     }

@@ -7,7 +7,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
 import { MessageSquare, CheckCheck, ExternalLink } from "lucide-react";
 import type { WhatsAppLogItem } from "@/services/clinical-store";
 
@@ -27,13 +26,14 @@ export function TemplatePreviewModal({
   const renderBubbleContent = () => {
     switch (message.templateName) {
       case "prescription_ready_v1":
+      case "prescription.approved":
         return (
           <div className="space-y-2 text-xs text-slate-800">
             <p className="font-semibold">Hello {message.patientName},</p>
             <p>
               Your digital clinical prescription for consultation{" "}
               <span className="font-mono font-bold text-blue-700">
-                {message.params?.consultationNumber || "OPD"}
+                {message.params?.consultationNumber || message.params?.prescriptionNumber || "OPD"}
               </span>{" "}
               with {message.params?.doctorName || "your consulting doctor"} is now ready.
             </p>
@@ -47,6 +47,7 @@ export function TemplatePreviewModal({
         );
 
       case "appointment_confirmation_v1":
+      case "appointment.confirmed":
         return (
           <div className="space-y-2 text-xs text-slate-800">
             <p className="font-semibold">Dear {message.patientName},</p>
@@ -55,21 +56,45 @@ export function TemplatePreviewModal({
             </p>
             <div className="p-2.5 rounded bg-white/80 border border-slate-200 font-mono space-y-1">
               <div>Doctor: {message.params?.doctorName || "Consultant"}</div>
-              <div>Date & Slot: {message.params?.dateTime || "Scheduled OPD Slot"}</div>
-              <div className="font-bold text-[#2563EB]">Token: #{message.params?.token || "—"}</div>
+              <div>Date & Slot: {message.params?.dateTime || message.params?.startTime || "Scheduled OPD Slot"}</div>
+              <div className="font-bold text-[#2563EB]">
+                Token: #{message.params?.token || message.params?.tokenNumber || "—"}
+              </div>
             </div>
             <p className="text-[11px] text-slate-500">Please arrive 15 minutes prior to your slot.</p>
           </div>
         );
 
+      case "appointment_reminder_2h":
+      case "appointment.reminder_2h":
+        return (
+          <div className="space-y-2 text-xs text-slate-800">
+            <p className="font-semibold">Hello {message.patientName},</p>
+            <p>
+              Reminder: your upcoming appointment is scheduled shortly
+              {message.params?.doctorName ? ` with ${message.params.doctorName}` : ""}.
+            </p>
+            <div className="p-2.5 rounded bg-white/80 border border-slate-200 font-mono space-y-1">
+              <div>Slot: {message.params?.dateTime || message.params?.startTime || "Upcoming Slot"}</div>
+              {message.params?.token ? (
+                <div className="font-bold text-[#2563EB]">Token: #{message.params.token}</div>
+              ) : null}
+            </div>
+          </div>
+        );
+
       case "bill_receipt_v1":
+      case "payment.received":
+      case "invoice.issued":
         return (
           <div className="space-y-2 text-xs text-slate-800">
             <p className="font-semibold">Payment Receipt Confirmation</p>
             <p>
               Thank you {message.patientName}. We have received your payment of{" "}
-              <span className="font-bold text-slate-900">{message.params?.amountPaid || "—"}</span> for{" "}
-              <span className="font-mono">{message.params?.invoiceNumber || "Invoice"}</span>.
+              <span className="font-bold text-slate-900">
+                {message.params?.amountPaid || message.params?.amount || "—"}
+              </span>{" "}
+              for <span className="font-mono">{message.params?.invoiceNumber || "Invoice"}</span>.
             </p>
             <div className="pt-2 border-t border-emerald-100 flex justify-center">
               <span className="inline-flex items-center gap-1.5 text-[#2563EB] font-bold text-xs py-1">
@@ -82,9 +107,9 @@ export function TemplatePreviewModal({
       default:
         return (
           <div className="space-y-2 text-xs text-slate-800">
-            <p className="font-semibold">Visual Eyez Notification</p>
-            <p>Template: {message.templateName}</p>
-            <pre className="p-2 rounded bg-white text-[10px] font-mono overflow-x-auto">
+            <p className="font-semibold">Visual Eyez Hermes Notification</p>
+            <p>Event / Template: {message.templateName}</p>
+            <pre className="p-2 rounded bg-white text-[10px] font-mono overflow-x-auto max-h-48">
               {JSON.stringify(message.params, null, 2)}
             </pre>
           </div>
@@ -98,7 +123,7 @@ export function TemplatePreviewModal({
         <DialogHeader className="p-4 border-b border-slate-200 bg-slate-50 flex flex-row items-center justify-between">
           <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <MessageSquare className="h-4 w-4 text-[#2563EB]" />
-            Meta WhatsApp Chat Bubble Preview
+            Hermes WhatsApp Message Preview
           </DialogTitle>
         </DialogHeader>
 
