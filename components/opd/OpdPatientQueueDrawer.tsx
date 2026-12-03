@@ -148,7 +148,7 @@ export function OpdPatientQueueDrawer({
             className="w-full h-7.5 appearance-none rounded-md border border-slate-200 bg-white px-2.5 pr-6 text-xs text-slate-800 font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500"
           >
             <option value="Visual Eyez">Visual Eyez (Lajpat Nagar)</option>
-            <option value="Apex Cardiology">Apex Cardiology Center</option>
+            <option value="Visual Eyez Optometry">Visual Eyez Optometry</option>
             <option value="Orthopedic Specialty">Orthopedic Specialty Wing</option>
           </select>
           <ChevronDown className="h-3.5 w-3.5 text-slate-400 absolute right-2 top-2 pointer-events-none" />

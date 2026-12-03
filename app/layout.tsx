@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Apex HMS & Clinical EMR",
+  title: "Visual Eyez HMS & Clinical EMR",
   description: "Enterprise Monolithic Hospital Management System with 12 Core Clinical Modules",
 };
 

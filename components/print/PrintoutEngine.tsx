@@ -2,6 +2,9 @@
 
 import * as React from "react";
 import type { PrintSettingsConfig, PrintTemplateType } from "@/db/schema/print-settings";
+import type { PrintTemplateCustomConfig } from "@/lib/print-defaults";
+import { DEFAULT_PRINT_CONFIGS, normalizePrintConfig } from "@/lib/print-defaults";
+import { EditableSampleVar, EditableText } from "@/components/print/InlineEditable";
 import { cn } from "@/lib/utils";
 
 export interface MockPrintData {
@@ -23,6 +26,8 @@ export interface MockPrintData {
   date?: string;
   time?: string;
   billNo?: string;
+  receiptNo?: string;
+  invoiceNo?: string;
   ipdNo?: string;
   bedNo?: string;
   ward?: string;
@@ -34,6 +39,7 @@ export interface MockPrintData {
     temp?: string;
     weight?: string;
     height?: string;
+    respRate?: string;
   };
   complaints?: string[];
   diagnosis?: string;
@@ -44,6 +50,7 @@ export interface MockPrintData {
     frequency?: string;
     duration?: string;
     instructions?: string;
+    quantity?: string;
   }>;
   investigations?: string[];
   advice?: string[];
@@ -55,122 +62,166 @@ export interface MockPrintData {
     qty: number;
     rate: number;
     discount: number;
+    tax?: number;
     amount: number;
+  }>;
+  vaccines?: Array<{
+    date: string;
+    name: string;
+    status: string;
+    ageGroup?: string;
+    brand?: string;
+    givenReason?: string;
+    givenDate?: string;
+    dueDate?: string;
+  }>;
+  labOrders?: Array<{
+    srNo: number;
+    reportType: string;
+    report: string;
+    note: string;
+    price: number;
   }>;
 }
 
 export const DEFAULT_MOCK_PRINT_DATA: MockPrintData = {
   clinicName: "Visual Eyez India: RE-Vision Optometry",
-  clinicTagline: "Advanced Eye Care & Microsurgery Center",
-  clinicAddress: "Plot C-36, Sector 20, Gautam Buddha Nagar, Noida, UP - 201301",
-  clinicPhone: "+91 98719 00034 / +91 92050 40505",
+  clinicTagline: "Complete Vision & Eye Care Solutions",
+  clinicAddress: "Complete Vision & Eye Care Solutions, Noida, Uttar Pradesh, India",
+  clinicPhone: "9205240505",
   clinicEmail: "care@visualeyez.in",
   doctorName: "Dr. John Snow",
-  doctorDegree: "MBBS, MS (Ophthalmology), FICO",
-  doctorSpecialty: "Senior Consultant Eye Surgeon & Physician",
-  doctorRegNo: "MCI-48291-DL",
-  uhid: "APX-2026-0042",
-  patientName: "Rahul Sharma (PIHA A A)",
-  age: 34,
-  gender: "Male",
-  phone: "+91 98719 00034",
-  address: "House 14B, Alpha-1, Greater Noida, UP",
-  date: new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }),
-  time: "11:30 AM",
-  billNo: "BILL/2026/0419",
-  ipdNo: "IPD/2026/0088",
-  bedNo: "Bed 204-A",
-  ward: "Executive Semi-Private Ward",
-  operatorName: "Pooja Verma (Billing Desk 1)",
+  doctorDegree: "MBBS",
+  doctorSpecialty: "Consultant Optometry & Ophthalmology",
+  doctorRegNo: "MBBSS-00000",
+  uhid: "CA-12",
+  patientName: "PIHA A A",
+  age: "26 DAY",
+  gender: "F",
+  phone: "9856478521",
+  address: "Lal Darwaja, Surat, Gujarat, India",
+  date: "02/12/2026",
+  time: "21:10:37",
+  billNo: "A-35",
+  receiptNo: "A-40",
+  invoiceNo: "J-109",
+  ipdNo: "IPD-123456",
+  bedNo: "General/B-1",
+  ward: "General Ward",
+  operatorName: "Dr. John Snow",
   vitals: {
-    bp: "122/80 mmHg",
-    pulse: "76 bpm",
+    bp: "120 / 80 Sitting",
+    pulse: "52",
     spo2: "99% on RA",
-    temp: "98.4 °F",
-    weight: "68.5 kg",
+    temp: "96 Axillary (Armpit)",
+    weight: "50 kg",
     height: "174 cm",
+    respRate: "52",
   },
-  complaints: [
-    "Blurred vision and eye strain while working on screens since 2 weeks",
-    "Occasional frontal headache in the evening",
-    "Mild watering and burning sensation in bilateral eyes",
-  ],
-  diagnosis: "Compound Myopic Astigmatism (OD: -1.25DS/-0.50DC x 90, OS: -1.00DS/-0.50DC x 85) with Computer Vision Syndrome",
+  complaints: ["Bodyache (Body Pain)", "Common Cold", "Fever"],
+  diagnosis: "Aerophobia | Angioneurotic edema",
   medicines: [
     {
-      name: "Systane Ultra Lubricant Eye Drops (Polyethylene Glycol)",
-      type: "Eye Drops",
-      dosage: "1 Drop",
-      frequency: "1 Drop - 4 Times Daily (Both Eyes)",
-      duration: "30 Days",
-      instructions: "Instill 1 drop in each eye. Discard bottle 30 days after opening.",
-    },
-    {
-      name: "Tab Bilashine 20mg (Bilastine)",
+      name: "TAB.Cyproheptadine",
       type: "Tablet",
-      dosage: "20 mg",
-      frequency: "0 - 0 - 1 (Once daily at bedtime)",
-      duration: "5 Days",
-      instructions: "Take 1 hour before dinner or 2 hours after food.",
+      dosage: "1-0-0",
+      frequency: "1-0-0",
+      duration: "",
+      instructions: "",
+      quantity: "2",
     },
     {
-      name: "Olopat Eye Drops 0.1% (Olopatadine)",
-      type: "Eye Drops",
-      dosage: "1 Drop",
-      frequency: "1 Drop - Twice daily (OD & OS)",
-      duration: "10 Days",
-      instructions: "Wait 10 minutes between instilling different eye drops.",
-    },
-    {
-      name: "Cap Macuvision Plus (Lutein, Zeaxanthin & Astaxanthin)",
-      type: "Capsule",
-      dosage: "1 Cap",
-      frequency: "1 - 0 - 0 (Once daily after breakfast)",
-      duration: "30 Days",
-      instructions: "Nutritional supplement for retinal macular wellness.",
+      name: "SYP.Dabur active antacid",
+      type: "Syrup",
+      dosage: "3-1-1",
+      frequency: "3-1-1",
+      duration: "2 Month",
+      instructions: "2 Month",
+      quantity: "---",
     },
   ],
   investigations: [
-    "Comprehensive Refraction & Slit Lamp Biomicroscopy",
-    "Non-Contact Tonometry (IOP: OD 14 mmHg, OS 15 mmHg)",
-    "Dilated Fundus Examination (90D Volk Lens - Both Eyes Normal)",
+    "VITAMIN B-12: Lorem ipsum dolor sit amet, consectetur adipiscing elit.",
   ],
   advice: [
     "Follow 20-20-20 rule: Every 20 mins, look at an object 20 feet away for 20 seconds",
-    "Use prescribed anti-reflective blue-filter spectacle lenses for VDU work",
-    "Ensure adequate ambient lighting and maintain 25 inches monitor distance",
-    "Avoid direct fan / air conditioner airflow onto face and eyes",
   ],
-  followUp: "Review after 30 days for spectacle power verification, or SOS if redness occurs.",
+  followUp: "02/12/2026",
   billingItems: [
-    { srNo: 1, description: "Senior Consultant Eye Examination & Refraction", hsn: "999312", qty: 1, rate: 800, discount: 0, amount: 800 },
-    { srNo: 2, description: "Slit Lamp Biomicroscopy & Dilated Fundus Exam", hsn: "999315", qty: 1, rate: 650, discount: 50, amount: 600 },
-    { srNo: 3, description: "Non-Contact Tonometry (Bilateral Intraocular Pressure)", hsn: "999315", qty: 1, rate: 350, discount: 50, amount: 300 },
-    { srNo: 4, description: "Corneal Pachymetry & Automated Keratometry", hsn: "999315", qty: 1, rate: 450, discount: 0, amount: 450 },
-    { srNo: 5, description: "Dry Eye Tear Breakup Time (TBUT) & Schirmer Test", hsn: "999312", qty: 1, rate: 250, discount: 50, amount: 200 },
+    { srNo: 1, description: "Consultation charges", hsn: "999312", qty: 1, rate: 100.0, discount: 0, tax: 0, amount: 100.0 },
+    { srNo: 2, description: "Other fees", hsn: "999315", qty: 1, rate: 200.0, discount: 5, tax: 0, amount: 195.0 },
+    { srNo: 3, description: "Administration fees", hsn: "999315", qty: 1, rate: 50.0, discount: 0, tax: 0, amount: 50.0 },
+  ],
+  vaccines: [
+    { date: "15/01/2024", name: "Brand A (BCG)", status: "Given", ageGroup: "Birth", brand: "-", givenReason: "Given By Other", givenDate: "02/12/2026", dueDate: "-" },
+    { date: "15/01/2024", name: "OPV", status: "Given", ageGroup: "10 Years+", brand: "-", givenReason: "-", givenDate: "-", dueDate: "-" },
+    { date: "20/02/2024", name: "Brand B (DPT)", status: "Due", ageGroup: "6 Months", brand: "-", givenReason: "-", givenDate: "-", dueDate: "02/12/2026" },
+    { date: "20/03/2024", name: "HIB 2", status: "Due", ageGroup: "10 Weeks", brand: "-", givenReason: "-", givenDate: "-", dueDate: "02/12/2026" },
+  ],
+  labOrders: [
+    { srNo: 1, reportType: "XRAY", report: "MANDBLE (AP)", note: "---", price: 130.0 },
+    { srNo: 2, reportType: "XRAY", report: "ABDOMEN", note: "---", price: 100.0 },
+    { srNo: 3, reportType: "XRAY", report: "KNEE JOINT (AP)", note: "---", price: 900.0 },
   ],
 };
 
-interface PrintoutEngineProps {
+export interface PrintoutEngineProps {
   templateType: PrintTemplateType;
   config: Partial<PrintSettingsConfig>;
   data?: Partial<MockPrintData>;
   zoom?: number;
   id?: string;
   className?: string;
+  editable?: boolean;
+  showVariables?: boolean;
+  activePage?: number | "all";
+  onEditableTextChange?: (key: string, value: string) => void;
+  onSampleValueChange?: (key: string, value: string) => void;
+  onFieldFocus?: (target: { kind: "text" | "sample"; key: string }) => void;
 }
 
 export function PrintoutEngine({
   templateType,
-  config,
+  config: rawConfig,
   data = {},
   zoom = 1,
   id = "printout-paper",
   className,
+  editable = false,
+  showVariables = false,
+  activePage = "all",
+  onEditableTextChange,
+  onSampleValueChange,
+  onFieldFocus,
 }: PrintoutEngineProps) {
-  const mergedData: MockPrintData = { ...DEFAULT_MOCK_PRINT_DATA, ...data };
+  const config = normalizePrintConfig(templateType, rawConfig);
+  const custom: PrintTemplateCustomConfig = config.customConfig || {};
+  const texts = custom.editableTexts || {};
+  const samples = custom.sampleValues || {};
+  const vf = config.visibleFields || {};
 
-  // Parse margins
+  const hasCustomData = Object.keys(data).length > 0;
+  const mergedData: MockPrintData = {
+    ...DEFAULT_MOCK_PRINT_DATA,
+    ...data,
+  };
+
+  // Helper to read editable text with fallback
+  const t = (key: string, fallback: string): string => {
+    return texts[key] !== undefined ? texts[key] : fallback;
+  };
+
+  // Helper to read sample variable value (prefers explicit runtime data when passed from modals)
+  const s = (key: string, fallback: string): string => {
+    if (hasCustomData) {
+      const runtimeVal = (data as Record<string, unknown>)[key];
+      if (runtimeVal !== undefined && runtimeVal !== null && String(runtimeVal) !== "") {
+        return String(runtimeVal);
+      }
+    }
+    return samples[key] !== undefined ? samples[key] : fallback;
+  };
+
   const marginTop = config.marginTop ? `${config.marginTop}in` : "0.25in";
   const marginBottom = config.marginBottom ? `${config.marginBottom}in` : "0.25in";
   const marginLeft = config.marginLeft ? `${config.marginLeft}in` : "0.25in";
@@ -178,7 +229,7 @@ export function PrintoutEngine({
 
   const fontSize = config.fontSize || 11;
   const lineSpacing = config.lineSpacing !== undefined ? config.lineSpacing : 3;
-  const fontFamily = config.fontFamily || "Inter";
+  const fontFamily = config.fontFamily || "Calibri";
   const pageSize = config.pageSize || "A4";
   const columnType = config.columnType || "single";
   const columnWidth = Math.min(Math.max(config.columnWidth || 50, 10), 90);
@@ -186,16 +237,18 @@ export function PrintoutEngine({
   const isThermal = templateType === "thermal_print" || pageSize === "3in";
   const isDouble = columnType === "double" && !isThermal;
 
-  // Billing Totals Calculations
-  const grossTotal = mergedData.billingItems?.reduce((acc, it) => acc + it.rate * it.qty, 0) ?? 2500;
-  const discountTotal = mergedData.billingItems?.reduce((acc, it) => acc + (it.discount || 0), 0) ?? 150;
-  const netTotal = mergedData.billingItems?.reduce((acc, it) => acc + it.amount, 0) ?? 2350;
+  const billingItems = mergedData.billingItems || DEFAULT_MOCK_PRINT_DATA.billingItems!;
+  const grossTotal = billingItems.reduce((acc, it) => acc + it.rate * it.qty, 0);
+  const discountTotal = billingItems.reduce((acc, it) => acc + (it.discount || 0), 0);
+  const netTotal = billingItems.reduce((acc, it) => acc + it.amount, 0);
 
-  // Paper Dimensions Style
-  const paperDimensionsStyle: React.CSSProperties = isThermal
+  const labOrders = mergedData.labOrders || DEFAULT_MOCK_PRINT_DATA.labOrders!;
+  const labTotalPrice = labOrders.reduce((acc, it) => acc + it.price, 0);
+
+  const pageDimensionStyle: React.CSSProperties = isThermal
     ? {
         width: "78mm",
-        minHeight: "140mm",
+        minHeight: "130mm",
         padding: `${marginTop} ${marginRight} ${marginBottom} ${marginLeft}`,
         fontSize: `${fontSize}pt`,
         lineHeight: `${fontSize + lineSpacing}pt`,
@@ -219,8 +272,1756 @@ export function PrintoutEngine({
         fontFamily,
       };
 
-  const leftWidthStyle: React.CSSProperties = isDouble ? { width: `${columnWidth}%` } : { width: "100%" };
-  const rightWidthStyle: React.CSSProperties = isDouble ? { width: `${100 - columnWidth}%` } : { width: "100%" };
+  const paperFrameClass = cn(
+    "bg-white text-slate-900 border border-slate-300 shadow-xl relative select-text print:border-none print:shadow-none print:m-0 flex flex-col justify-between",
+    custom.displayPageBorder && "ring-1 ring-inset ring-slate-800 border-slate-800",
+    isThermal
+      ? "print:w-[78mm] print:max-w-[78mm] print:mx-auto"
+      : "print:w-full print:max-w-none print:min-h-0",
+    className
+  );
+
+  // Interpolation map for template strings containing {{var}}
+  const varMap: Record<string, string> = {
+    patientName: s("patientName", mergedData.patientName || "PIHA A A"),
+    firstName: s("firstName", "PIHA"),
+    middleName: s("middleName", "A"),
+    lastName: s("lastName", "A"),
+    title: s("title", "MS."),
+    age: s("age", String(mergedData.age || "26 DAY")),
+    gender: s("gender", mergedData.gender || "F"),
+    dob: s("dob", "02/12/2026"),
+    uhid: s("uhid", mergedData.uhid || "CA-12"),
+    mobileNumber: s("phone", mergedData.phone || "9856478521"),
+    guardianName: s("guardianName", "Kamlesh Bhai"),
+    kinRelation: s("kinRelation", "Father"),
+    kinPhone: s("kinPhone", "8888888888"),
+    bloodGroup: s("bloodGroup", "A+"),
+    abhaNumber: s("abhaNumber", "91-4582-9012-3314"),
+    abhaAddress: s("abhaAddress", "piha.a@abdm"),
+    address: s("address", mergedData.address || "Lal Darwaja, Surat, Gujarat, India"),
+    city: s("city", "Surat"),
+    weight: s("weight", mergedData.vitals?.weight || "50 kg"),
+    appointmentNo: s("appointmentNo", "APT-1042"),
+    tokenNo: s("tokenNo", "TKN-012"),
+    date: s("date", mergedData.date || "02/12/2026"),
+    time: s("time", mergedData.time || "21:10:37"),
+    department: s("department", "OPD"),
+    referredBy: s("referredBy", "Dr. Dhiren Patel"),
+    shelterId: s("shelterId", "w-1"),
+    ipdNo: s("ipdNo", mergedData.ipdNo || "IPD-123456"),
+    ward: s("ward", mergedData.ward || "General Ward"),
+    bedNo: s("bedNo", mergedData.bedNo || "General/B-1"),
+    doctorName: s("doctorName", mergedData.doctorName || "Dr. John Snow"),
+    doctorDegree: s("doctorDegree", mergedData.doctorDegree || "MBBS"),
+    doctorSpeciality: s("doctorSpecialty", mergedData.doctorSpecialty || "Consultant"),
+    regNo: s("doctorRegNo", mergedData.doctorRegNo || "MBBSS-00000"),
+    payerName: s("payerName", "Healthray"),
+    insurance: s("insurance", "Reliance Health Insurance"),
+    billNumber: s("billNo", mergedData.billNo || "A-35"),
+    billAmount: s("billAmount", netTotal.toFixed(2)),
+    receiptNo: s("receiptNo", mergedData.receiptNo || "A-40"),
+    invoiceNo: s("invoiceNo", mergedData.invoiceNo || "J-109"),
+    receivedAmount: s("receivedAmount", "100"),
+    followUpDate: s("followUpDate", mergedData.followUp || "02/12/2026"),
+    followUpTime: s("followUpTime", ""),
+    followUpDoctor: s("followUpDoctor", "Dr. John Snow"),
+    operatorName: s("operatorName", mergedData.operatorName || "Dr. John Snow"),
+    clinicName: t("clinicName", mergedData.clinicName || "Visual Eyez India: RE-Vision Optometry"),
+    clinicAddress: t("clinicAddress", mergedData.clinicAddress || ""),
+    clinicPhone: t("clinicPhone", mergedData.clinicPhone || "9205240505"),
+  };
+
+  // Shared Standard Header (used by most A4/A5 clinical & billing templates)
+  const renderStandardHeader = (opts?: { showPinLine?: boolean; forceDoctorRight?: boolean }) => {
+    if (custom.reserveHeaderSpace) {
+      return (
+        <div
+          style={{ height: `${parseFloat(config.headerHeight || "1.25")}in` }}
+          className="border-b border-dashed border-slate-200 mb-3 flex items-center justify-center text-[8pt] text-slate-400"
+        >
+          {editable ? "Reserved Pre-Printed Header Space" : ""}
+        </div>
+      );
+    }
+    if (config.displayHeader === false) return null;
+
+    const showDoctorRight = opts?.forceDoctorRight ?? config.displayDoctorDetails;
+
+    return (
+      <header className="pb-2.5 mb-2.5 border-b border-slate-400">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            {config.includeLogo !== false && config.headerImageUrl !== null && (
+              <img
+                src={config.headerImageUrl || "/assets/print/clinic-logo.svg"}
+                alt="Clinic Logo"
+                style={{ height: `${Math.round(parseFloat(config.headerHeight || "1.25") * 44)}px` }}
+                className="object-contain shrink-0"
+              />
+            )}
+            <div className="space-y-0.5">
+              <div className="font-bold text-[13.5pt] leading-tight text-slate-950">
+                <EditableText
+                  textKey="clinicName"
+                  value={t("clinicName", mergedData.clinicName || "Visual Eyez India: RE-Vision Optometry")}
+                  editable={editable}
+                  onChange={onEditableTextChange}
+                  onFocusField={onFieldFocus}
+                />
+              </div>
+              <div className="text-[8.5pt] font-semibold text-slate-700 leading-snug max-w-md">
+                <EditableText
+                  textKey="clinicAddress"
+                  value={t("clinicAddress", mergedData.clinicAddress || "")}
+                  editable={editable}
+                  onChange={onEditableTextChange}
+                  onFocusField={onFieldFocus}
+                />
+              </div>
+              {opts?.showPinLine ? (
+                <div className="text-[8.5pt] font-bold text-slate-800">
+                  <EditableText
+                    textKey="clinicContactLine"
+                    value={t("clinicContactLine", "PIN: 201301 | CONTACT NO: 9205240505")}
+                    editable={editable}
+                    onChange={onEditableTextChange}
+                    onFocusField={onFieldFocus}
+                  />
+                </div>
+              ) : (
+                t("clinicPhone", mergedData.clinicPhone || "") && (
+                  <div className="text-[8.5pt] font-bold text-slate-800">
+                    <EditableText
+                      textKey="clinicPhone"
+                      value={t("clinicPhone", mergedData.clinicPhone || "9205240505")}
+                      editable={editable}
+                      onChange={onEditableTextChange}
+                      onFocusField={onFieldFocus}
+                    />
+                  </div>
+                )
+              )}
+            </div>
+          </div>
+
+          {showDoctorRight && (
+            <div className="text-right text-[8.5pt] leading-snug shrink-0">
+              <div className="font-bold text-slate-900">
+                <EditableSampleVar
+                  sampleKey="doctorName"
+                  variableToken="{{doctorName}}"
+                  value={s("doctorName", mergedData.doctorName || "Dr. John Snow")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </div>
+              <div className="font-semibold text-slate-800">
+                <EditableSampleVar
+                  sampleKey="doctorDegree"
+                  variableToken="{{doctorDegree}}"
+                  value={s("doctorDegree", mergedData.doctorDegree || "MBBS")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </div>
+              <div className="font-semibold text-slate-700">
+                Reg. No. :{" "}
+                <EditableSampleVar
+                  sampleKey="doctorRegNo"
+                  variableToken="{{regNo}}"
+                  value={s("doctorRegNo", mergedData.doctorRegNo || "MBBSS-00000")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </header>
+    );
+  };
+
+  // Build selected patient display details for OPD Treatment / IPD Treatment / Assessment / Lab Order
+  const renderPatientSummaryHeader = (defaultUhid: string, defaultTime: string) => {
+    const showName = vf.firstName !== false || vf.middleName !== false || vf.lastName !== false || vf.patientName !== false;
+    return (
+      <section className="mb-3 space-y-0.5 text-[9pt]">
+        <div className="flex items-baseline justify-between gap-2">
+          <div className="font-bold text-[10pt] text-slate-950">
+            {vf.title && (
+              <span className="mr-1">
+                <EditableSampleVar
+                  sampleKey="title"
+                  variableToken="{{title}}"
+                  value={s("title", "MS.")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </span>
+            )}
+            {showName && (
+              <EditableSampleVar
+                sampleKey="patientName"
+                variableToken="{{patientName}}"
+                value={s("patientName", mergedData.patientName || "PIHA A A")}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+            )}
+            {(vf.age !== false || vf.gender !== false) && (
+              <span className="ml-1.5">
+                ({" "}
+                {vf.age !== false && (
+                  <EditableSampleVar
+                    sampleKey="age"
+                    variableToken="{{age}}"
+                    value={s("age", String(mergedData.age || "26 DAY"))}
+                    editable={editable}
+                    showVariables={showVariables}
+                    onChange={onSampleValueChange}
+                    onFocusField={onFieldFocus}
+                  />
+                )}
+                {vf.age !== false && vf.gender !== false && " / "}
+                {vf.gender !== false && (
+                  <EditableSampleVar
+                    sampleKey="gender"
+                    variableToken="{{gender}}"
+                    value={s("gender", mergedData.gender || "F")}
+                    editable={editable}
+                    showVariables={showVariables}
+                    onChange={onSampleValueChange}
+                    onFocusField={onFieldFocus}
+                  />
+                )}
+                )
+              </span>
+            )}
+          </div>
+
+          {custom.displayAppointmentTime !== false && config.displayDateTime !== false && (
+            <div className="font-bold text-[9.5pt] text-slate-900 shrink-0">
+              <EditableSampleVar
+                sampleKey="time"
+                variableToken="{{time}}"
+                value={s("time", defaultTime)}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="text-[8.5pt] text-slate-700 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          {vf.uhid !== false && (
+            <span>
+              (
+              <EditableSampleVar
+                sampleKey="uhid"
+                variableToken="{{uhid}}"
+                value={s("uhid", defaultUhid)}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+              )
+            </span>
+          )}
+          {vf.phone !== false && (
+            <>
+              <span>|</span>
+              <EditableSampleVar
+                sampleKey="phone"
+                variableToken="{{mobileNumber}}"
+                value={s("phone", mergedData.phone || "9856478521")}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+            </>
+          )}
+          {(vf.dob !== false || custom.displayAppointmentDate) && (
+            <>
+              <span>|</span>
+              <EditableSampleVar
+                sampleKey="date"
+                variableToken="{{date}}"
+                value={s("date", mergedData.date || "02/12/2026")}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+            </>
+          )}
+          {vf.abhaNumber && (
+            <>
+              <span>| ABHA:</span>
+              <EditableSampleVar
+                sampleKey="abhaNumber"
+                variableToken="{{abhaNumber}}"
+                value={s("abhaNumber", "91-4582-9012-3314")}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+            </>
+          )}
+          {vf.abhaAddress && (
+            <>
+              <span>|</span>
+              <EditableSampleVar
+                sampleKey="abhaAddress"
+                variableToken="{{abhaAddress}}"
+                value={s("abhaAddress", "piha.a@abdm")}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+            </>
+          )}
+          {vf.tokenNo && (
+            <>
+              <span>| Token:</span>
+              <EditableSampleVar
+                sampleKey="tokenNo"
+                variableToken="{{tokenNo}}"
+                value={s("tokenNo", "TKN-012")}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+            </>
+          )}
+          {vf.appointmentNo && (
+            <>
+              <span>| Appt:</span>
+              <EditableSampleVar
+                sampleKey="appointmentNo"
+                variableToken="{{appointmentNo}}"
+                value={s("appointmentNo", "APT-1042")}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+            </>
+          )}
+          {vf.weight && templateType === "opd_treatment" && (
+            <>
+              <span>| Wt:</span>
+              <EditableSampleVar
+                sampleKey="weight"
+                variableToken="{{weight}}"
+                value={s("weight", "50 kg")}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+            </>
+          )}
+        </div>
+
+        {/* Extra optional grid when Display Patient Detail in Columns is checked */}
+        {config.displayPatientDetailsInColumns && templateType === "opd_treatment" && (
+          <div className="grid grid-cols-3 gap-x-4 gap-y-1 pt-1 text-[8pt] text-slate-700 border-t border-slate-200 mt-1">
+            {vf.guardianName && (
+              <div><span className="text-slate-500">Guardian: </span>{s("guardianName", "Kamlesh Bhai")}</div>
+            )}
+            {vf.address && (
+              <div><span className="text-slate-500">Address: </span>{s("address", "Lal Darwaja, Surat")}</div>
+            )}
+            {vf.city && (
+              <div><span className="text-slate-500">City: </span>{s("city", "Surat")}</div>
+            )}
+            {vf.referredBy && (
+              <div><span className="text-slate-500">Referred By: </span>{s("referredBy", "Dr. Dhiren Patel")}</div>
+            )}
+            {vf.payerName && (
+              <div><span className="text-slate-500">Payer: </span>{s("payerName", "Healthray")}</div>
+            )}
+            {vf.insurance && (
+              <div><span className="text-slate-500">Insurance: </span>{s("insurance", "Reliance Health")}</div>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  // Multi-branch footer for OPD Treatment
+  const renderOpdTreatmentFooter = () => {
+    if (config.displayFooter === false) return null;
+    const footerHeightIn = parseFloat(custom.footerImageHeight || "1.25");
+    return (
+      <footer className="mt-6 pt-3">
+        {config.displaySignature !== false && (
+          <div className="text-right mb-3 font-bold text-[9pt] text-slate-900">
+            <EditableText
+              textKey="signatoryName"
+              value={t("signatoryName", "Dr. Varun Raman")}
+              editable={editable}
+              onChange={onEditableTextChange}
+              onFocusField={onFieldFocus}
+            />
+          </div>
+        )}
+        {config.footerImageUrl !== null && (
+          <div className="border-t border-slate-300 pt-2">
+            <img
+              src={config.footerImageUrl || "/assets/print/clinic-footer-branches.svg"}
+              alt="Clinic Footer Branches"
+              style={{ maxHeight: `${Math.round(footerHeightIn * 76)}px` }}
+              className="w-full object-contain"
+            />
+          </div>
+        )}
+        {config.footerText && !config.footerImageUrl && (
+          <p className="text-right text-[7.5pt] text-slate-600 italic border-t border-slate-300 pt-2">
+            {config.footerText}
+          </p>
+        )}
+      </footer>
+    );
+  };
+
+  // ============================================================================
+  // TEMPLATE 1: OPD TREATMENT (PDF 6 & Screenshots 1-4)
+  // ============================================================================
+  const renderOpdTreatment = () => {
+    const sectionsMap: Record<string, React.ReactNode> = {
+      vaccine:
+        custom.displayVaccineStatus !== false && (
+          <div key="vaccine" className="space-y-1">
+            <h3 className="font-bold text-[9.5pt] text-slate-900">
+              <EditableText
+                textKey="vaccineTitle"
+                value={t("vaccineTitle", "Vaccine")}
+                editable={editable}
+                onChange={onEditableTextChange}
+                onFocusField={onFieldFocus}
+              />
+            </h3>
+            <table className="w-full text-[8.5pt] border-collapse">
+              <thead>
+                <tr className="text-left font-bold text-slate-900">
+                  <th className="py-0.5 w-24">Date</th>
+                  <th className="py-0.5">Vaccine Name</th>
+                  <th className="py-0.5 text-right w-20">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(mergedData.vaccines || DEFAULT_MOCK_PRINT_DATA.vaccines!).slice(0, 3).map((v, idx) => (
+                  <tr key={idx} className="text-slate-800">
+                    <td className="py-0.5">{v.date}</td>
+                    <td className={cn("py-0.5", idx !== 1 && "font-bold")}>{v.name}</td>
+                    <td className="py-0.5 text-right">{v.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ),
+      complaints: (
+        <div key="complaints" className="text-[9pt]">
+          <span className="font-bold text-slate-950 mr-1.5">
+            <EditableText
+              textKey="complaintsLabel"
+              value={t("complaintsLabel", "Complains:")}
+              editable={editable}
+              onChange={onEditableTextChange}
+              onFocusField={onFieldFocus}
+            />
+          </span>
+          <EditableSampleVar
+            sampleKey="complaints"
+            variableToken="{{complaints}}"
+            value={s("complaints", (mergedData.complaints || []).join(" | "))}
+            editable={editable}
+            showVariables={showVariables}
+            onChange={onSampleValueChange}
+            onFocusField={onFieldFocus}
+          />
+        </div>
+      ),
+      diagnosis: (
+        <div key="diagnosis" className="text-[9pt]">
+          <span className="font-bold text-slate-950 mr-1.5">
+            <EditableText
+              textKey="diagnosisLabel"
+              value={t("diagnosisLabel", "Diagnosis:")}
+              editable={editable}
+              onChange={onEditableTextChange}
+              onFocusField={onFieldFocus}
+            />
+          </span>
+          <EditableSampleVar
+            sampleKey="diagnosis"
+            variableToken="{{diagnosis}}"
+            value={s("diagnosis", mergedData.diagnosis || "Aerophobia | Angioneurotic edema")}
+            editable={editable}
+            showVariables={showVariables}
+            onChange={onSampleValueChange}
+            onFocusField={onFieldFocus}
+          />
+        </div>
+      ),
+      rx: (
+        <div key="rx" className="space-y-1">
+          <div className="font-bold text-[9.5pt] text-slate-950">
+            <EditableText
+              textKey="rxTitle"
+              value={t("rxTitle", "Rx")}
+              editable={editable}
+              onChange={onEditableTextChange}
+              onFocusField={onFieldFocus}
+            />
+          </div>
+          <table className="w-full border-collapse border border-slate-500 text-[8.5pt]">
+            <thead>
+              <tr className="border-b border-slate-500 font-bold text-slate-900">
+                <th className="p-1 text-left w-8">No</th>
+                <th className="p-1 text-left">Name</th>
+                <th className="p-1 text-left w-24">Dose</th>
+                <th className="p-1 text-left">Details</th>
+                {custom.displayRxTiming && <th className="p-1 text-left w-24">Timing</th>}
+                {custom.displayMedicineUnit && <th className="p-1 text-left w-16">Unit</th>}
+                <th className="p-1 text-left w-20">Quantity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(mergedData.medicines || DEFAULT_MOCK_PRINT_DATA.medicines!).map((m, idx) => (
+                <tr key={idx} className="border-b border-slate-300 last:border-b-0">
+                  <td className="p-1">{idx + 1}</td>
+                  <td className="p-1">{m.name}</td>
+                  <td className="p-1">{m.frequency || m.dosage}</td>
+                  <td className="p-1">{m.duration || m.instructions}</td>
+                  {custom.displayRxTiming && <td className="p-1">After Food</td>}
+                  {custom.displayMedicineUnit && <td className="p-1">{m.type || "Tab"}</td>}
+                  <td className="p-1">{m.quantity || "---"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ),
+      investigations: (
+        <div key="investigations" className="space-y-1 text-[9pt]">
+          <h4 className="font-bold text-[9.5pt] text-slate-950">
+            <EditableText
+              textKey="investigationsTitle"
+              value={t("investigationsTitle", "Investigation Test")}
+              editable={editable}
+              onChange={onEditableTextChange}
+              onFocusField={onFieldFocus}
+            />
+          </h4>
+          {custom.displayInvestigationHistoryTable ? (
+            <table className="w-full border-collapse border border-slate-400 text-[8.5pt]">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-400 font-bold">
+                  <th className="p-1 text-left">Test</th>
+                  <th className="p-1 text-left">Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="p-1 font-semibold">VITAMIN B-12</td>
+                  <td className="p-1">Lorem ipsum dolor sit amet, consectetur adipiscing elit.</td>
+                </tr>
+              </tbody>
+            </table>
+          ) : (
+            <div>
+              <EditableSampleVar
+                sampleKey="investigationLine"
+                variableToken="{{investigations}}"
+                value={s("investigationLine", (mergedData.investigations || [])[0] || "VITAMIN B-12: Lorem ipsum dolor sit amet, consectetur adipiscing elit.")}
+                editable={editable}
+                showVariables={showVariables}
+                onChange={onSampleValueChange}
+                onFocusField={onFieldFocus}
+              />
+            </div>
+          )}
+        </div>
+      ),
+      followUp: (
+        <div key="followUp" className="text-[9pt] pt-1">
+          <EditableText
+            textKey="followUpTemplate"
+            value={t("followUpTemplate", "Your next follow-up is on {{followUpDate}} at {{followUpTime}} with {{followUpDoctor}}.")}
+            editable={editable}
+            variables={varMap}
+            onChange={onEditableTextChange}
+            onFocusField={onFieldFocus}
+          />
+        </div>
+      ),
+      examination: (
+        <div key="examination" className="space-y-0.5 text-[9pt] pt-1">
+          <h4 className="font-bold text-[9.5pt] text-slate-950">
+            <EditableText
+              textKey="examinationTitle"
+              value={t("examinationTitle", "Examination")}
+              editable={editable}
+              onChange={onEditableTextChange}
+              onFocusField={onFieldFocus}
+            />
+          </h4>
+          <div>
+            <span className="font-bold">Systematic Examination : </span>
+            <EditableSampleVar
+              sampleKey="systematicExam"
+              variableToken="{{systematicExam}}"
+              value={s("systematicExam", "Chest auscultation - AEBE | Abdomen Inspection shape - Obese")}
+              editable={editable}
+              showVariables={showVariables}
+              onChange={onSampleValueChange}
+              onFocusField={onFieldFocus}
+            />
+          </div>
+          <div>
+            <span className="font-bold">General Examination : </span>
+            <EditableSampleVar
+              sampleKey="generalExam"
+              variableToken="{{generalExam}}"
+              value={s("generalExam", "Joint - Muscular wasting above joint | Nasal septum - Deviation | Skin eruption - Papules")}
+              editable={editable}
+              showVariables={showVariables}
+              onChange={onSampleValueChange}
+              onFocusField={onFieldFocus}
+            />
+          </div>
+        </div>
+      ),
+    };
+
+    const order = config.printOrder || DEFAULT_PRINT_CONFIGS.opd_treatment.printOrder;
+    const orderedNodes = order
+      .filter((key) => vf[key] !== false && sectionsMap[key])
+      .map((key) => sectionsMap[key]);
+
+    return (
+      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+        <div>
+          {renderStandardHeader()}
+          {renderPatientSummaryHeader("CA-12", "21:10:37")}
+          {isDouble ? (
+            <div className="flex gap-4 items-start">
+              <div style={{ width: `${columnWidth}%` }} className="space-y-3 pr-3 border-r border-slate-300 shrink-0">
+                {orderedNodes.slice(0, Math.ceil(orderedNodes.length / 2))}
+              </div>
+              <div style={{ width: `${100 - columnWidth}%` }} className="space-y-3 flex-1 min-w-0">
+                {orderedNodes.slice(Math.ceil(orderedNodes.length / 2))}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">{orderedNodes}</div>
+          )}
+        </div>
+        {renderOpdTreatmentFooter()}
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // TEMPLATE 2: OPD CASE PAPER (PDF 8 — Wide Banner + Vitals + Barcode)
+  // ============================================================================
+  const renderOpdCasePaper = () => {
+    const ageGenderVal = `${s("age", "26 Day")} / ${s("gender", "F")}`;
+    return (
+      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+        <div>
+          {/* Top Wide Banner Header */}
+          {custom.reserveHeaderSpace ? (
+            <div style={{ height: `${parseFloat(config.headerHeight || "1.25")}in` }} className="border-b border-dashed border-slate-300 mb-3" />
+          ) : (
+            config.displayHeader !== false && (
+              <header className="mb-3 pb-2 border-b-2 border-sky-700/60">
+                <div className="grid grid-cols-12 gap-4 items-center pb-2 border-b border-slate-300">
+                  <div className="col-span-7 space-y-1">
+                    <div className="text-[20pt] font-serif italic font-bold text-[#1e3a5f] leading-none">
+                      <EditableText
+                        textKey="bannerLeftTitle"
+                        value={t("bannerLeftTitle", "Rajeev Prasad")}
+                        editable={editable}
+                        onChange={onEditableTextChange}
+                        onFocusField={onFieldFocus}
+                      />
+                    </div>
+                    <div className="text-[8pt] font-bold text-[#2b4c7e]">
+                      <EditableText
+                        textKey="bannerLeftSubtitle"
+                        value={t("bannerLeftSubtitle", "MCOptom, M.Opt, FLVPEI (Low Vision), BHMS (BU)")}
+                        editable={editable}
+                        onChange={onEditableTextChange}
+                        onFocusField={onFieldFocus}
+                      />
+                    </div>
+                    <div className="bg-slate-100/90 border border-slate-200 px-2 py-1 text-[7.5pt] text-[#2b4c7e] leading-snug">
+                      <EditableText
+                        textKey="bannerLeftDesc"
+                        value={t(
+                          "bannerLeftDesc",
+                          "Consultant - Behavioral Optometry, Low Vision & Neuro Optometric Rehabilitation, Myopia Management, Specialty Contact Lens, Vision Therapy and Sports Vision"
+                        )}
+                        editable={editable}
+                        multiline
+                        rows={2}
+                        onChange={onEditableTextChange}
+                        onFocusField={onFieldFocus}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="col-span-5 text-center border-l border-slate-300 pl-4 space-y-1">
+                    {config.includeLogo !== false && (
+                      <div className="flex justify-center">
+                        <img
+                          src={config.headerImageUrl || "/assets/print/clinic-logo.svg"}
+                          alt="Clinic Logo"
+                          className="h-10 object-contain"
+                        />
+                      </div>
+                    )}
+                    <div className="text-[16pt] font-semibold tracking-wider text-slate-900 leading-none">
+                      <EditableText
+                        textKey="bannerRightTitle"
+                        value={t("bannerRightTitle", "VISUAL EYEZ")}
+                        editable={editable}
+                        onChange={onEditableTextChange}
+                        onFocusField={onFieldFocus}
+                      />
+                    </div>
+                    <div className="text-[6.5pt] tracking-widest text-slate-600 font-semibold">
+                      <EditableText
+                        textKey="bannerRightSubtitle"
+                        value={t("bannerRightSubtitle", "COMPLETE VISION & EYE CARE SOLUTIONS")}
+                        editable={editable}
+                        onChange={onEditableTextChange}
+                        onFocusField={onFieldFocus}
+                      />
+                    </div>
+                    <div className="text-[6.5pt] text-sky-700 font-semibold tracking-wide pt-0.5">
+                      <EditableText
+                        textKey="bannerRightTagline"
+                        value={t("bannerRightTagline", "CLEAR VISION  |  BRIGHTER TOMORROWS")}
+                        editable={editable}
+                        onChange={onEditableTextChange}
+                        onFocusField={onFieldFocus}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </header>
+            )
+          )}
+
+          {/* Patient Metadata Table */}
+          <div className="grid grid-cols-[140px_1fr] gap-y-2 text-[9pt] pb-3 border-b border-slate-500">
+            <div className="font-bold text-slate-900">Patient Name :</div>
+            <div>
+              <EditableSampleVar sampleKey="patientName" variableToken="{{patientName}}" value={s("patientName", "Mr. Rahul Pravin Sharma")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+
+            <div className="font-bold text-slate-900 leading-tight">Age/Gender/<br />Weight :</div>
+            <div className="self-center">
+              <EditableSampleVar sampleKey="age" variableToken="{{age}}/{{gender}}" value={ageGenderVal} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+
+            <div className="font-bold text-slate-900">UHID :</div>
+            <div>
+              <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "2741")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+
+            <div className="font-bold text-slate-900">DOB :</div>
+            <div>
+              <EditableSampleVar sampleKey="dob" variableToken="{{dob}}" value={s("dob", "02/12/2026")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+
+            <div className="font-bold text-slate-900">Address :</div>
+            <div>
+              <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", "Lal Darwaja, Surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+
+            <div className="font-bold text-slate-900">Referred By :</div>
+            <div>
+              <EditableSampleVar sampleKey="referredBy" variableToken="{{referredBy}}" value={s("referredBy", "Dr. Dhiren Patel")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+          </div>
+
+          {/* Vital Signs */}
+          {config.displayVitals !== false && (
+            <div className="pt-3 pb-4 space-y-1.5 text-[9pt]">
+              <div className="font-bold text-[10pt] text-slate-950">
+                <EditableText textKey="vitalsTitle" value={t("vitalsTitle", "Vital Signs:")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+              </div>
+              <div className={cn("text-[8.5pt] leading-relaxed", custom.displayVitalMultiLine ? "space-y-1" : "flex flex-wrap gap-x-4 gap-y-1")}>
+                <span><strong>Weight:-</strong> <EditableSampleVar sampleKey="weight" variableToken="{{weight}}" value={s("weight", "50 kg")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                <span><strong>Temperature(F):-</strong> <EditableSampleVar sampleKey="temperature" variableToken="{{temperature}}" value={s("temperature", "96 Axillary (Armpit)")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                <span><strong>Blood Pressure(mmHg):-</strong> <EditableSampleVar sampleKey="bp" variableToken="{{bp}}" value={s("bp", "120 / 80 Sitting")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                <span><strong>Pulse(Beats/min):-</strong> <EditableSampleVar sampleKey="pulse" variableToken="{{pulse}}" value={s("pulse", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                <span><strong>Resp. Rate(Breaths/min):-</strong> <EditableSampleVar sampleKey="respRate" variableToken="{{respRate}}" value={s("respRate", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+              </div>
+            </div>
+          )}
+
+          {/* Barcode */}
+          {config.displayBarcode !== false && (
+            <div className="pt-2">
+              <img src="/assets/print/barcode-sample.svg" alt="Patient Barcode" className="h-10 object-contain" />
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        {config.displayFooter !== false && (
+          <footer className="pt-4 flex items-end justify-between text-[8.5pt]">
+            <div>
+              <span className="font-bold">
+                <EditableText textKey="printedByPrefix" value={t("printedByPrefix", "Printed By:")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />{" "}
+              </span>
+              <EditableText textKey="printedByEntity" value={t("printedByEntity", "Visual Eyez")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />{" "}
+              <span>{s("date", "02/12/2026")} {s("time", "21:04:56")}</span>
+            </div>
+            {config.displaySignature !== false && (
+              <div className="text-right space-y-2 uppercase">
+                <div className="font-medium text-slate-900">
+                  <EditableText textKey="signatoryDoctor" value={t("signatoryDoctor", "DR. AKASH SALIYA")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                </div>
+                <div className="font-medium text-slate-900">
+                  <EditableText textKey="signatoryLabel" value={t("signatoryLabel", "AUTHORIZED SIGNATORY")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                </div>
+              </div>
+            )}
+          </footer>
+        )}
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // TEMPLATE 3: OPD CONSENT FORM (PDF 7)
+  // ============================================================================
+  const renderOpdConsentForm = () => {
+    return (
+      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+        <div>
+          {renderStandardHeader()}
+
+          <div className="text-center font-bold text-[13pt] text-slate-950 py-1.5 border-b border-slate-400 mb-2">
+            <EditableText
+              textKey="documentBannerTitle"
+              value={t("documentBannerTitle", "OPD Consent Form")}
+              editable={editable}
+              onChange={onEditableTextChange}
+              onFocusField={onFieldFocus}
+            />
+          </div>
+
+          <div className="flex items-baseline justify-between font-bold text-[9.5pt] text-slate-950 mb-1">
+            <div>
+              PATIENT NAME:{" "}
+              <EditableSampleVar sampleKey="patientName" variableToken="{{patientName}}" value={s("patientName", "MS. PIHA A A")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />{" "}
+              (GENDER: <EditableSampleVar sampleKey="age" variableToken="{{age}}" value={s("age", "26 DAY")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /> /{" "}
+              <EditableSampleVar sampleKey="gender" variableToken="{{gender}}" value={s("gender", "F")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />)
+            </div>
+            <div className="text-[8.5pt]">
+              {s("date", "02/12/2026")} {s("time", "21:05:14")}
+            </div>
+          </div>
+
+          <div className="space-y-1 text-[8.5pt] text-slate-800 pb-3 border-b border-slate-500">
+            <div>
+              (UHID: <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "PAA1")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />) | Mobile:{" "}
+              <EditableSampleVar sampleKey="phone" variableToken="{{mobileNumber}}" value={s("phone", "9856478521")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /> | DOB:{" "}
+              <EditableSampleVar sampleKey="dob" variableToken="{{dob}}" value={s("dob", "02/12/2026")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+            <div>Doctor Name: <EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "Dr. John Show")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            <div>Payer Name : <EditableSampleVar sampleKey="payerName" variableToken="{{payerName}}" value={s("payerName", "Healthray")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            <div>Address: <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", "Lal Darawaja- surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            <div>Referred By: <EditableSampleVar sampleKey="referredBy" variableToken="{{referredBy}}" value={s("referredBy", "Dr. Dhiren Patel")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            <div>Blood Group: <EditableSampleVar sampleKey="bloodGroup" variableToken="{{bloodGroup}}" value={s("bloodGroup", "A+")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            <div>Kin Name: <EditableSampleVar sampleKey="guardianName" variableToken="{{guardianName}}" value={s("guardianName", "Kamlesh Bhai")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            <div>Kin Relation: <EditableSampleVar sampleKey="kinRelation" variableToken="{{kinRelation}}" value={s("kinRelation", "Father")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            <div>Kin No: <EditableSampleVar sampleKey="kinPhone" variableToken="{{kinPhone}}" value={s("kinPhone", "8888888888")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            <div>Payer Type: <EditableSampleVar sampleKey="payerType" variableToken="{{payerType}}" value={s("payerType", "CASHLESS")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+          </div>
+
+          <div className="py-3 space-y-3">
+            <h3 className="text-center font-bold text-[12pt] text-slate-950">
+              <EditableText textKey="declarationHeading" value={t("declarationHeading", "Declaration")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+            </h3>
+            <div className="text-[8.5pt] leading-relaxed text-slate-800">
+              <EditableText
+                textKey="declarationParagraph1"
+                value={t(
+                  "declarationParagraph1",
+                  "Above Category has been opted by me and all expenses involved in the course of treatment during admission have been explained to me. We agree to make all the payments before discharge as per policy of the Hospital. In case I/we change from lower to higher category, I/We undertake to pay the changes as per higher category from the date of Admission. Also I shall be responsible for whatever money or valuables I bring to the hospital and keep the same entirely at my own risk. In Case, authorization for cashless service is not received from the medical insurance company/empanelled company/TPA sponsored on time, I/We hereby undertake to clear my dues before discharge."
+                )}
+                editable={editable}
+                multiline
+                rows={5}
+                variables={varMap}
+                onChange={onEditableTextChange}
+                onFocusField={onFieldFocus}
+              />
+            </div>
+            <div className="text-[8.5pt] leading-relaxed font-semibold text-slate-900">
+              <EditableText
+                textKey="declarationParagraph2"
+                value={t(
+                  "declarationParagraph2",
+                  "I/We hereby give consent to the hospital for carrying out treatment of my patient including medical examination, investigations, medical treatment, vaccination, and immunizations, to the use of medical information for research purpose and insurance coverage."
+                )}
+                editable={editable}
+                multiline
+                rows={3}
+                variables={varMap}
+                onChange={onEditableTextChange}
+                onFocusField={onFieldFocus}
+              />
+            </div>
+          </div>
+
+          {config.displaySignature !== false && (
+            <div className="pt-8 flex items-end justify-between text-[8.5pt]">
+              {config.patientKinSignature ? (
+                <div className="border-t border-slate-400 pt-1 w-44">Patient / Kin Signature</div>
+              ) : (
+                <div />
+              )}
+              <div className="text-right font-medium text-slate-800 uppercase">
+                <EditableText textKey="signatoryLabel" value={t("signatoryLabel", "AUTHORISED SIGNATORY")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // TEMPLATE 4: IPD DOCUMENT (PDF 5 — 2 Pages: IPD Case Paper + IPD Vaccination)
+  // ============================================================================
+  const renderIpdDocument = () => {
+    const showPage1 = activePage === "all" || activePage === 1;
+    const showPage2 = activePage === "all" || activePage === 2;
+
+    const narrativeItems = [
+      { key: "diagnosisText", labelKey: "diagnosisLabel", defaultLabel: "Diagnosis :", defaultText: "Mrs Smith presented to A&E with worsening shortness of breath and ankle swelling." },
+      { key: "symptomsText", labelKey: "symptomsLabel", defaultLabel: "Symptoms :", defaultText: "Blood tests revealed a raised BNP. An ECG showed evidence of left-ventricular hypertrophy and echocardiography revealed grossly impaired ventricular function (ejection fraction 35%). A chest X-ray demonstrated bilateral pleural effusions, with evidence of upper lobe diversion." },
+      { key: "clinicalHistoryText", labelKey: "clinicalHistoryLabel", defaultLabel: "Clinical History :", defaultText: "Mrs Smith was reviewed by the Cardiology team who confirmed a diagnosis of congestive heart failure. Diabetes: type 1, type 2, steroid-induced, gestational Myocardial infarction: NSTEMI, STEMI Pneumonia: bacterial, viral." },
+      { key: "investigationText", labelKey: "investigationLabel", defaultLabel: "Investigation :", defaultText: "Mrs Smith presented to A&E with worsening shortness of breath and ankle swelling." },
+      { key: "conditionOnDischargeText", labelKey: "conditionOnDischargeLabel", defaultLabel: "Condition On Discharge :", defaultText: "This section must include all operations or procedures that the patient underwent: date of procedure(s): the date the procedure(s) was/were performed procedure: the procedure performed (e.g. laparoscopic appendectomy)." },
+      { key: "adviceOnDischargeText", labelKey: "adviceOnDischargeLabel", defaultLabel: "Advice On Discharge :", defaultText: "Mrs Smith was reviewed by the Cardiology team who confirmed a diagnosis of congestive heart failure. Diabetes: type 1, type 2, steroid-induced, gestational Myocardial infarction: NSTEMI, STEMI Pneumonia: bacterial, viral." },
+      { key: "treatmentsText", labelKey: "treatmentsLabel", defaultLabel: "Treatments :", defaultText: "Mrs Smith presented to A&E with worsening shortness of breath and ankle swelling." },
+      { key: "notesText", labelKey: "notesLabel", defaultLabel: "Notes :", defaultText: "Blood tests revealed a raised BNP." },
+    ];
+
+    return (
+      <div className="space-y-6 print:space-y-0">
+        {showPage1 && (
+          <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+            <div className="space-y-2.5 text-[8.5pt]">
+              {config.displayHeader && renderStandardHeader()}
+
+              {/* Top 2-column Patient & IPD Grid */}
+              <div className="grid grid-cols-2 gap-x-6 gap-y-0.5 text-[8pt] pb-2 border-b border-slate-500">
+                <div className="space-y-0.5">
+                  <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">UHID:</span><EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "JP-2")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">FULL NAME:</span><EditableSampleVar sampleKey="patientName" variableToken="{{patientName}}" value={s("patientName", "MR JAIMIN R PRAJAPATI")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">GUARDIAN:</span><EditableSampleVar sampleKey="guardianName" variableToken="{{guardianName}}" value={s("guardianName", "RAMESH")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">DOA:</span><EditableSampleVar sampleKey="doa" variableToken="{{doa}}" value={s("doa", "02/12/2026 21:07:52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">REF BY:</span><EditableSampleVar sampleKey="referredBy" variableToken="{{referredBy}}" value={s("referredBy", "JAIMIN SHAH")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">ADDRESS:</span><EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", "VANZAVAD STREET NO 1, JUNAGADH, SURAT, GUJARAT, INDIA")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                </div>
+                <div className="space-y-0.5">
+                  <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">IPD No:</span><EditableSampleVar sampleKey="ipdNo" variableToken="{{ipdNo}}" value={s("ipdNo", "IPD-123456")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">AGE/GENDER:</span><span><EditableSampleVar sampleKey="age" variableToken="{{age}}" value={s("age", "10Y")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /> / <EditableSampleVar sampleKey="gender" variableToken="{{gender}}" value={s("gender", "MALE")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span></div>
+                  <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">WARD / BED NO:</span><EditableSampleVar sampleKey="wardBed" variableToken="{{wardBed}}" value={s("wardBed", "WARD / 123")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">DOCTOR NAME:</span><EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "AKASH")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">PAYER:</span><EditableSampleVar sampleKey="payerName" variableToken="{{payerName}}" value={s("payerName", "Ramesh Patel")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">INSURANCE:</span><EditableSampleVar sampleKey="insurance" variableToken="{{insurance}}" value={s("insurance", "Reliance Health Insurance")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">MOBILE NO:</span><EditableSampleVar sampleKey="phone" variableToken="{{mobileNumber}}" value={s("phone", "+91 7069151580")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                </div>
+              </div>
+
+              {/* Banner Title */}
+              <div className="text-center font-bold text-[9.5pt] py-1 border-b border-slate-500">
+                <EditableText textKey="documentBannerTitle" value={t("documentBannerTitle", "IPD CASE PAPER")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+              </div>
+
+              <div className="flex justify-between text-[8pt] pb-1.5 border-b border-slate-500">
+                <div><strong>FULL NAME:</strong> {s("patientName", "MR JAIMIN R PRAJAPATI")}</div>
+                <div><strong>IPD NO:</strong> {s("ipdShortNo", "IP-2")}</div>
+                <div><strong>UHID NO:</strong> {s("uhid", "JP-2")}</div>
+              </div>
+
+              {/* Narrative Clinical Sections */}
+              <div className="space-y-2 text-[8pt]">
+                {narrativeItems.map((item) => (
+                  <div key={item.key} className="space-y-0.5">
+                    <div className="font-bold text-slate-900">
+                      <EditableText textKey={item.labelKey} value={t(item.labelKey, item.defaultLabel)} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                    </div>
+                    <div className="pl-12 text-slate-800 leading-snug">
+                      <EditableSampleVar
+                        sampleKey={item.key}
+                        variableToken={`{{${item.key}}}`}
+                        value={s(item.key, item.defaultText)}
+                        editable={editable}
+                        showVariables={showVariables}
+                        onChange={onSampleValueChange}
+                        onFocusField={onFieldFocus}
+                        inputClassName="w-full"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Operation Details Table */}
+              <div className="pt-2 space-y-1">
+                <h4 className="font-bold text-[11pt] text-slate-950 border-t border-slate-500 pt-1.5">
+                  <EditableText textKey="operationDetailsTitle" value={t("operationDetailsTitle", "Operation Details")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                </h4>
+                <table className="w-full border-collapse border border-slate-400 text-[8pt]">
+                  <thead>
+                    <tr className="bg-slate-50 font-bold border-b border-slate-400">
+                      <th className="p-1.5 border-r border-slate-400 text-left w-24">Date of Operation</th>
+                      <th className="p-1.5 border-r border-slate-400 text-left">Name of Operation</th>
+                      <th className="p-1.5 border-r border-slate-400 text-left">Surgeon</th>
+                      <th className="p-1.5 border-r border-slate-400 text-left">Anaesthetist</th>
+                      <th className="p-1.5 text-left">Anaesthesia</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="p-1.5 border-r border-slate-400">02/12/2026<br />21:07:52</td>
+                      <td className="p-1.5 border-r border-slate-400">Heart Operation</td>
+                      <td className="p-1.5 border-r border-slate-400">K.T.Varma</td>
+                      <td className="p-1.5 border-r border-slate-400">Temp</td>
+                      <td className="p-1.5">Temp</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mediclaim Details Table */}
+              <div className="pt-2 space-y-1">
+                <h4 className="font-bold text-[11pt] text-slate-950 border-t border-slate-500 pt-1.5">
+                  <EditableText textKey="mediclaimDetailsTitle" value={t("mediclaimDetailsTitle", "Mediclaim Details")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                </h4>
+                <table className="w-full border-collapse border border-slate-400 text-[8pt]">
+                  <thead>
+                    <tr className="bg-slate-50 font-bold border-b border-slate-400">
+                      <th className="p-1.5 border-r border-slate-400 text-left">Organization Name</th>
+                      <th className="p-1.5 border-r border-slate-400 text-left">Insurance Name</th>
+                      <th className="p-1.5 border-r border-slate-400 text-left">Policy Number</th>
+                      <th className="p-1.5 border-r border-slate-400 text-left">PAYER Name</th>
+                      <th className="p-1.5 border-r border-slate-400 text-left">Claim Number</th>
+                      <th className="p-1.5 text-left">Mediclaim Card Number</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="p-1.5 border-r border-slate-400">LIC</td>
+                      <td className="p-1.5 border-r border-slate-400">Life Insurance</td>
+                      <td className="p-1.5 border-r border-slate-400">20156</td>
+                      <td className="p-1.5 border-r border-slate-400">Mukesh Vora</td>
+                      <td className="p-1.5 border-r border-slate-400">C-2015</td>
+                      <td className="p-1.5">MC-5864</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showPage2 && (
+          <div style={pageDimensionStyle} className={cn(paperFrameClass, "print:break-before-page")}>
+            <div className="space-y-3 text-[8.5pt]">
+              <div className="border-t border-slate-500 pt-2 text-center font-bold text-[9.5pt]">
+                <EditableText textKey="page2BannerTitle" value={t("page2BannerTitle", "IPD VACCINATION")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+              </div>
+
+              <div className="flex justify-between text-[8pt] py-1 border-y border-slate-500">
+                <div><strong>FULL NAME:</strong> {s("patientName", "MR JAIMIN R PRAJAPATI")}</div>
+                <div><strong>IPD NO:</strong> {s("ipdShortNo", "IP-2")}</div>
+                <div><strong>UHID NO:</strong> {s("uhid", "JP-2")}</div>
+              </div>
+
+              <table className="w-full border-collapse border border-slate-800 text-[8pt] text-center">
+                <thead>
+                  <tr className="font-bold border-b border-slate-800">
+                    <th className="p-1.5 border-r border-slate-800">Vaccine Name</th>
+                    <th className="p-1.5 border-r border-slate-800">Age Group</th>
+                    <th className="p-1.5 border-r border-slate-800">Brand</th>
+                    <th className="p-1.5 border-r border-slate-800">Given Reason</th>
+                    <th className="p-1.5 border-r border-slate-800">Given Date</th>
+                    <th className="p-1.5">Due Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(mergedData.vaccines || DEFAULT_MOCK_PRINT_DATA.vaccines!).map((v, idx) => (
+                    <tr key={idx} className="border-b border-slate-800 last:border-b-0">
+                      <td className="p-1.5 border-r border-slate-800">{v.name.includes("BCG") ? "BCG" : v.name.includes("DPT") ? "Influenza 2" : v.name === "OPV" ? "DT" : v.name}</td>
+                      <td className="p-1.5 border-r border-slate-800">{v.ageGroup || "-"}</td>
+                      <td className="p-1.5 border-r border-slate-800">{v.brand || "-"}</td>
+                      <td className="p-1.5 border-r border-slate-800">{v.givenReason || "-"}</td>
+                      <td className="p-1.5 border-r border-slate-800">{v.givenDate || "-"}</td>
+                      <td className="p-1.5">{v.dueDate || "-"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // TEMPLATE 5 & 6: IPD TREATMENT (PDF 4) & IPD INITIAL ASSESSMENT (PDF 3)
+  // ============================================================================
+  const renderIpdTwoColumnClinical = (isInitialAssessment: boolean) => {
+    const leftPct = columnType === "double" ? columnWidth : 32;
+    return (
+      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+        <div>
+          {renderStandardHeader({ forceDoctorRight: true })}
+
+          {isInitialAssessment && (
+            <div className="text-center font-bold text-[10.5pt] text-slate-950 pb-1.5 mb-2 border-b border-slate-400">
+              <EditableText
+                textKey="documentBannerTitle"
+                value={t("documentBannerTitle", "Initial Assessment")}
+                editable={editable}
+                onChange={onEditableTextChange}
+                onFocusField={onFieldFocus}
+              />
+            </div>
+          )}
+
+          {renderPatientSummaryHeader("PAA1", isInitialAssessment ? "21:08:31" : "21:08:13")}
+
+          {/* Admission / Address / Ward Grid */}
+          <div className="grid grid-cols-2 gap-6 text-[8.5pt] pb-3 border-b border-slate-400 mb-3">
+            <div className="space-y-1.5">
+              {!isInitialAssessment && (
+                <div className="grid grid-cols-[120px_1fr]">
+                  <span className="font-bold">
+                    <EditableText textKey="admittedLabel" value={t("admittedLabel", "Admitted Date & Time :")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                  </span>
+                  <EditableSampleVar sampleKey="admittedDateTime" variableToken="{{admittedDateTime}}" value={s("admittedDateTime", "02/12/2026 21:08:13")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                </div>
+              )}
+              <div className={cn(!isInitialAssessment && "pl-[120px]")}>
+                <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", "Second Floor, Lal Darwaja, Surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+              <div className={cn(!isInitialAssessment && "pl-[120px]")}>
+                <EditableSampleVar sampleKey="shelterId" variableToken="{{shelterId}}" value={s("shelterId", "w-1")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div><EditableSampleVar sampleKey="bedNo" variableToken="{{bedNo}}" value={s("bedNo", "General/B-1")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+              <div><EditableSampleVar sampleKey="ipdNo" variableToken="{{ipdNo}}" value={s("ipdNo", "123")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+              <div><EditableSampleVar sampleKey="ward" variableToken="{{ward}}" value={s("ward", "General Ward")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            </div>
+          </div>
+
+          {/* 2-Column Clinical Split */}
+          <div className="flex items-stretch gap-4">
+            {/* Left Column: Complaints, Vitals, Investigation, Diagnosis */}
+            <div style={{ width: `${leftPct}%` }} className="pr-3 border-r border-slate-500 space-y-3 text-[8.5pt] shrink-0">
+              <div>
+                <span className="font-bold">
+                  <EditableText textKey="complaintsLabel" value={t("complaintsLabel", "Complains of:")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />{" "}
+                </span>
+                <EditableSampleVar sampleKey="complaints" variableToken="{{complaints}}" value={s("complaints", "Bodyache (Body Pain) | Common Cold | Fever")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+
+              <div className="space-y-0.5">
+                <div className="font-bold text-[9.5pt]">
+                  <EditableText textKey="vitalsTitle" value={t("vitalsTitle", "Vital Signs")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                </div>
+                <div><strong>Weight:-</strong> <EditableSampleVar sampleKey="weight" variableToken="{{weight}}" value={s("weight", "50 kg")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                <div><strong>Temperature(F):-</strong> <EditableSampleVar sampleKey="temperature" variableToken="{{temperature}}" value={s("temperature", "96 Axillary (Armpit)")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                <div><strong>Blood Pressure(mmHg):-</strong> <EditableSampleVar sampleKey="bp" variableToken="{{bp}}" value={s("bp", "120 / 80 Sitting")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                <div><strong>Pulse(Beats/min):-</strong> <EditableSampleVar sampleKey="pulse" variableToken="{{pulse}}" value={s("pulse", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                <div><strong>Resp. Rate(Breaths/min):-</strong> <EditableSampleVar sampleKey="respRate" variableToken="{{respRate}}" value={s("respRate", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+              </div>
+
+              <div className="space-y-0.5">
+                <div className="font-bold text-[9.5pt]">
+                  <EditableText textKey="investigationsTitle" value={t("investigationsTitle", "Investigation Test")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                </div>
+                <EditableSampleVar sampleKey="investigationLine" variableToken="{{investigations}}" value={s("investigationLine", "VITAMIN B-12: Lorem ipsum dolor sit amet, consectetur adipiscing elit.")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+
+              <div>
+                <span className="font-bold">
+                  <EditableText textKey="diagnosisLabel" value={t("diagnosisLabel", "Diagnosis:")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />{" "}
+                </span>
+                <EditableSampleVar sampleKey="diagnosis" variableToken="{{diagnosis}}" value={s("diagnosis", "Aerophobia | Angioneurotic edema")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+            </div>
+
+            {/* Right Column: Rx List */}
+            <div className="flex-1 min-w-0 space-y-2.5 text-[8.5pt]">
+              <div className="font-bold text-[10pt]">
+                <EditableText textKey="rxTitle" value={t("rxTitle", "Rx")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+              </div>
+
+              {[1, 2].map((num) => (
+                <div key={num} className="space-y-1">
+                  <div className="flex justify-between font-bold text-slate-950">
+                    <span>{num}.vial.Dynaford 100 mg/500 mg Injection</span>
+                    <span>{t("qtyHeader", "QTY")}</span>
+                  </div>
+                  <div className="grid grid-cols-[90px_1fr_24px] gap-2 pl-2">
+                    <span>1-2.25-5.5-6</span>
+                    <span>after Noon - Flexon - Before Food - 4 - 7</span>
+                    <span className="text-right">3</span>
+                  </div>
+                  {num === 1 && (
+                    <div className="grid grid-cols-[90px_1fr_24px] gap-2 pl-2">
+                      <span>1-0-1</span>
+                      <span>10 a.m. - 12 p.m. - After Breakfast - On Wounds - STAT - BID - 2 Day(s)</span>
+                      <span className="text-right">3</span>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {config.displayFooter !== false && (
+            <div className="pt-8 text-right font-bold text-[9pt] text-slate-950">
+              <EditableText textKey="signatoryName" value={t("signatoryName", "Visual Eyez")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // TEMPLATE 7: LAB / PHARMACY ORDER (PDF 2)
+  // ============================================================================
+  const renderLabOrder = () => {
+    return (
+      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+        <div>
+          {renderStandardHeader({ forceDoctorRight: true })}
+          {renderPatientSummaryHeader("CA-12", "21:08:50")}
+
+          <div className="grid grid-cols-2 gap-6 text-[8.5pt] pb-3 border-b border-slate-400 mb-3">
+            <div className="space-y-1">
+              <div className="grid grid-cols-[120px_1fr]">
+                <span className="font-bold">
+                  <EditableText textKey="admittedLabel" value={t("admittedLabel", "Admitted Date & Time :")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                </span>
+                <EditableSampleVar sampleKey="admittedDateTime" variableToken="{{admittedDateTime}}" value={s("admittedDateTime", "02/12/2026 21:08:50")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+              <div className="pl-[120px]">
+                <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", "Second Floor, Lal Darwaja, Surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+              <div className="pl-[120px]">
+                <EditableSampleVar sampleKey="shelterId" variableToken="{{shelterId}}" value={s("shelterId", "w-1")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div><EditableSampleVar sampleKey="bedNo" variableToken="{{bedNo}}" value={s("bedNo", "General/B-1")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+              <div><EditableSampleVar sampleKey="ipdNo" variableToken="{{ipdNo}}" value={s("ipdNo", "IR-12")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+              <div><EditableSampleVar sampleKey="ward" variableToken="{{ward}}" value={s("ward", "General Ward")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            </div>
+          </div>
+
+          <h2 className="text-center font-bold text-[12pt] text-slate-950 my-3">
+            <EditableText textKey="documentBannerTitle" value={t("documentBannerTitle", "LAB/PHARMACY ORDER")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+          </h2>
+
+          <table className="w-full border-collapse border border-slate-500 text-[8.5pt]">
+            <thead>
+              <tr className="border-b border-slate-500 font-bold text-slate-900">
+                <th className="p-1.5 border-r border-slate-400 text-left w-10">NO</th>
+                <th className="p-1.5 border-r border-slate-400 text-left w-28">REPORT TYPE</th>
+                <th className="p-1.5 border-r border-slate-400 text-left">REPORT</th>
+                <th className="p-1.5 border-r border-slate-400 text-left w-28">NOTE</th>
+                <th className="p-1.5 text-right w-24">PRICE</th>
+              </tr>
+            </thead>
+            <tbody>
+              {labOrders.map((row) => (
+                <tr key={row.srNo} className="border-b border-slate-400">
+                  <td className="p-1.5 border-r border-slate-400">{row.srNo}</td>
+                  <td className="p-1.5 border-r border-slate-400">{row.reportType}</td>
+                  <td className="p-1.5 border-r border-slate-400">{row.report}</td>
+                  <td className="p-1.5 border-r border-slate-400">{row.note}</td>
+                  <td className="p-1.5 text-right">{row.price.toFixed(2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="flex justify-end mt-0.5 text-[8.5pt]">
+            <div className="w-64 bg-slate-100 border border-t-0 border-slate-400 flex justify-between px-2 py-1">
+              <span className="font-bold">
+                <EditableText textKey="totalPriceLabel" value={t("totalPriceLabel", "TOTAL PRICE")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+              </span>
+              <span>{labTotalPrice.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+            </div>
+          </div>
+
+          {config.displayFooter !== false && (
+            <div className="pt-4 space-y-1 text-[8.5pt] font-bold text-slate-950">
+              <div><EditableText textKey="preparedByTitle" value={t("preparedByTitle", "Prepared By")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} /></div>
+              <div><EditableText textKey="preparedByEntity" value={t("preparedByEntity", "Visual Eyez")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} /></div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // TEMPLATE 8, 9, 10: OPD BILL (PDF 1), OPD DEPOSIT (PDF 9), OPD RECEIPT (PDF 10)
+  // ============================================================================
+  const renderFinancialA4 = (kind: "bill" | "deposit" | "receipt") => {
+    const defaultBanner =
+      kind === "bill" ? "OPD BILL" : kind === "deposit" ? "OPD DEPOSIT PAYMENT" : "OPD RECEIPT";
+
+    return (
+      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+        <div className="space-y-3 text-[8.5pt]">
+          {renderStandardHeader({ showPinLine: true, forceDoctorRight: kind === "deposit" })}
+
+          {/* Shaded Banner Box */}
+          <div className="bg-slate-200/80 border border-slate-700 text-center font-bold text-[10.5pt] py-1.5 tracking-wide">
+            <EditableText
+              textKey="documentBannerTitle"
+              value={t("documentBannerTitle", defaultBanner)}
+              editable={editable}
+              onChange={onEditableTextChange}
+              onFocusField={onFieldFocus}
+            />
+          </div>
+
+          {/* Bordered 2-Column Metadata Box */}
+          <div className="grid grid-cols-12 border border-slate-700 text-[8.5pt]">
+            <div className="col-span-6 p-2 border-r border-slate-700 space-y-1">
+              <div className="grid grid-cols-[95px_1fr]">
+                <span className="font-bold">Patient Name :</span>
+                <EditableSampleVar sampleKey="patientName" variableToken="{{patientName}}" value={s("patientName", "Mr. Rahul Pravin Sharma")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+              <div className="grid grid-cols-[95px_1fr]">
+                <span className="font-bold">Age/Gender :</span>
+                <span>
+                  <EditableSampleVar sampleKey="age" variableToken="{{age}}" value={s("age", "26 Day")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /> /{" "}
+                  <EditableSampleVar sampleKey="gender" variableToken="{{gender}}" value={s("gender", "F")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                </span>
+              </div>
+              <div className="grid grid-cols-[95px_1fr]">
+                <span className="font-bold">UHID :</span>
+                <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "2741")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+              <div className="grid grid-cols-[95px_1fr]">
+                <span className="font-bold">{t("inAccOfLabel", "In Acc. Of :")}</span>
+                <span className="font-bold">
+                  <EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "Dr. Akash Saliya")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                </span>
+              </div>
+              <div className="grid grid-cols-[95px_1fr]">
+                <span className="font-bold">Address :</span>
+                <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", "Lal Darwaja, Surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+            </div>
+
+            <div className="col-span-6 p-2 space-y-1">
+              <div className="grid grid-cols-[95px_1fr]">
+                <span className="font-bold">
+                  {kind === "bill" ? t("billNoLabel", "Bill NO :") : t("receiptNoLabel", "Receipt No :")}
+                </span>
+                <EditableSampleVar
+                  sampleKey={kind === "bill" ? "billNo" : "receiptNo"}
+                  variableToken={kind === "bill" ? "{{billNumber}}" : "{{receiptNo}}"}
+                  value={s(kind === "bill" ? "billNo" : "receiptNo", kind === "bill" ? "A-35" : "A-40")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </div>
+              <div className="grid grid-cols-[95px_1fr]">
+                <span className="font-bold">
+                  {kind === "bill" ? t("billDateLabel", "Bill Date :") : t("receiptDateLabel", "Receipt Date :")}
+                </span>
+                <EditableSampleVar sampleKey="date" variableToken="{{date}}" value={s("date", "02/12/2026")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+              {kind !== "deposit" && (
+                <div className="grid grid-cols-[95px_1fr]">
+                  <span className="font-bold">{t("departmentLabel", "Department :")}</span>
+                  <EditableSampleVar sampleKey="department" variableToken="{{department}}" value={s("department", "OPD")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {kind === "receipt" && (
+            <div className="space-y-2 pt-1">
+              <div className="font-bold text-slate-900">
+                <EditableText
+                  textKey="receivedIntroTemplate"
+                  value={t("receivedIntroTemplate", "Received with thanks, amount of {{receivedAmount}} ₹. towards the following:")}
+                  editable={editable}
+                  variables={varMap}
+                  onChange={onEditableTextChange}
+                  onFocusField={onFieldFocus}
+                />
+              </div>
+              <div className="font-bold text-slate-900">
+                {t("invoicePrefix", "Invoice:")}{" "}
+                <EditableSampleVar sampleKey="invoiceNo" variableToken="{{invoiceNo}}" value={s("invoiceNo", "J-109")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+            </div>
+          )}
+
+          {/* Line Items Table */}
+          {kind === "deposit" ? (
+            <div>
+              <table className="w-full border-collapse border border-slate-700 text-[8.5pt]">
+                <thead>
+                  <tr className="border-b border-slate-700 font-bold">
+                    <th className="p-1.5 border-r border-slate-700 text-left">PARTICULARS</th>
+                    <th className="p-1.5 text-right w-28">AMOUNT(₹)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="p-1.5 border-r border-slate-700">
+                      DEPOSIT PAYMENT₹ ( <EditableSampleVar sampleKey="depositAmountWords" variableToken="{{amountInWords}}" value={s("depositAmountWords", "ONE HUNDRED ONLY")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />)<br />
+                      (By {s("depositBy", "John Snow")}) {s("date", "02/12/2026")} {s("time", "21:10:03")}
+                    </td>
+                    <td className="p-1.5 text-right font-bold align-top">
+                      <EditableSampleVar sampleKey="depositAmount" variableToken="{{billAmount}}" value={s("depositAmount", "100.00")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <div className="flex justify-end mt-1">
+                <div className="w-72 bg-slate-100 flex justify-between px-2 py-1 text-[8.5pt]">
+                  <span className="font-bold">{t("receivedAmountLabel", "RECEIVED AMOUNT(₹)")}</span>
+                  <span className="font-bold">{s("depositAmount", "100.00")}</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <table className="w-full border-collapse border border-slate-700 text-[8.5pt]">
+                <thead>
+                  <tr className="border-b border-slate-700 font-bold">
+                    <th className="p-1.5 border-r border-slate-700 text-left w-10">NO{kind === "bill" ? "." : ""}</th>
+                    <th className="p-1.5 border-r border-slate-700 text-left">{kind === "bill" ? "PARTICULAR" : "Particular"}</th>
+                    {config.displayHsnCode && <th className="p-1.5 border-r border-slate-700 text-center w-20">{config.hsnCodeLabel || "HSN"}</th>}
+                    <th className="p-1.5 border-r border-slate-700 text-right w-16">{kind === "bill" ? "UNIT" : "Unit"}</th>
+                    <th className="p-1.5 border-r border-slate-700 text-right w-24">{kind === "bill" ? "RATE(₹)" : "Rate(₹)"}</th>
+                    {kind === "receipt" && (
+                      <>
+                        <th className="p-1.5 border-r border-slate-700 text-right w-20">Discount(₹)</th>
+                        <th className="p-1.5 border-r border-slate-700 text-right w-16">Tax(₹)</th>
+                      </>
+                    )}
+                    <th className="p-1.5 text-right w-24">{kind === "bill" ? "AMOUNT(₹)" : "Amount(₹)"}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {billingItems.map((it) => (
+                    <tr key={it.srNo} className="border-b border-slate-400 last:border-b-0">
+                      <td className="p-1.5 border-r border-slate-700">{it.srNo}</td>
+                      <td className="p-1.5 border-r border-slate-700">{it.description}</td>
+                      {config.displayHsnCode && <td className="p-1.5 border-r border-slate-700 text-center font-mono text-[7.5pt]">{it.hsn}</td>}
+                      <td className="p-1.5 border-r border-slate-700 text-right">{it.qty}</td>
+                      <td className="p-1.5 border-r border-slate-700 text-right">
+                        {(kind === "bill" ? it.amount : it.rate).toFixed(2)}
+                      </td>
+                      {kind === "receipt" && (
+                        <>
+                          <td className="p-1.5 border-r border-slate-700 text-right">{it.discount || 0}</td>
+                          <td className="p-1.5 border-r border-slate-700 text-right">{it.tax || 0}</td>
+                        </>
+                      )}
+                      <td className="p-1.5 text-right">{it.amount.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="flex justify-end mt-1">
+                <div className="w-72 space-y-0.5 text-[8.5pt]">
+                  <div className="bg-slate-100 flex justify-between px-2 py-1">
+                    <span className="font-bold">{t("billedAmountLabel", "Billed Amount(₹)")}</span>
+                    <span>{netTotal.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between px-2 py-1">
+                    <span className="font-bold">{t("payableAmountLabel", "Total Payable Amount(₹)")}</span>
+                    <span>{netTotal.toFixed(2)}</span>
+                  </div>
+                  <div className="bg-slate-100 flex justify-between px-2 py-1">
+                    <span className="font-bold">{t("paidAmountLabel", "Paid Amount(₹)")}</span>
+                    <span>{netTotal.toFixed(2)}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Amount in Words / Payment Mode / For Clinic / Signatory */}
+          <div className="pt-2 space-y-3">
+            {kind !== "bill" && (
+              <div className="flex justify-between items-baseline">
+                <div>
+                  <span className="font-bold">{t("paymentModeLabel", "Payment Mode:")} </span>
+                  <EditableSampleVar sampleKey="paymentMode" variableToken="{{paymentMode}}" value={s("paymentMode", kind === "deposit" ? "Card" : "CASH")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                </div>
+                {kind === "deposit" && (
+                  <div>
+                    <EditableText textKey="forClinicText" value={t("forClinicText", "For, Visual eyez india: re-vision optometry")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-between items-baseline">
+              <div>
+                {kind !== "deposit" && (
+                  <EditableSampleVar
+                    sampleKey="amountInWords"
+                    variableToken="{{amountInWords}}"
+                    value={s("amountInWords", kind === "bill" ? "₹THREE HUNDRED FORTY FIVE ONLY" : "₹THREE HUNDRED FOURTY FIVE")}
+                    editable={editable}
+                    showVariables={showVariables}
+                    onChange={onSampleValueChange}
+                    onFocusField={onFieldFocus}
+                  />
+                )}
+              </div>
+              {kind !== "deposit" && (
+                <div className="text-right">
+                  <EditableText
+                    textKey="forClinicText"
+                    value={t("forClinicText", kind === "bill" ? "For, Visual eyez india: re-vision optometry" : "For, Visual Eyez India: RE-Vision Optometry")}
+                    editable={editable}
+                    onChange={onEditableTextChange}
+                    onFocusField={onFieldFocus}
+                  />
+                </div>
+              )}
+            </div>
+
+            {config.displaySignature !== false && (
+              <div className="text-right pt-6 font-medium text-slate-900">
+                <EditableText textKey="signatoryLabel" value={t("signatoryLabel", "AUTHORIZED SIGNATORY")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+              </div>
+            )}
+
+            {config.displayOperatorName !== false && (
+              <div className="text-[8.5pt]">
+                <span className="font-bold">{t("operatorLabel", "OPERATOR NAME:")} </span>
+                <EditableSampleVar sampleKey="operatorName" variableToken="{{operatorName}}" value={s("operatorName", "Dr. John Snow")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />{" "}
+                [ {s("date", "02/12/2026")} {s("time", kind === "bill" ? "21:09:13" : kind === "deposit" ? "21:10:03" : "21:09:47")} ]
+              </div>
+            )}
+
+            {config.displayBarcode !== false && kind !== "deposit" && (
+              <div className="pt-2">
+                <img src="/assets/print/barcode-sample.svg" alt="Bill Barcode" className="h-10 object-contain" />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // TEMPLATE 11: THERMAL PRINT (PDF 11 — 80mm Receipt)
+  // ============================================================================
+  const renderThermalBill = () => {
+    return (
+      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+        <div className="space-y-1.5 text-[8.5pt] font-sans">
+          <div className="text-center font-bold text-[12pt] border-b border-slate-800 pb-1">
+            <EditableText
+              textKey="documentBannerTitle"
+              value={t("documentBannerTitle", config.billHeader || "OPD BILL")}
+              editable={editable}
+              onChange={onEditableTextChange}
+              onFocusField={onFieldFocus}
+            />
+          </div>
+
+          <div className="space-y-0.5 border-b border-slate-800 pb-1.5 text-[8.5pt]">
+            <div className="grid grid-cols-[100px_1fr]">
+              <span className="font-bold">PATIENT NAME:</span>
+              <EditableSampleVar sampleKey="patientName" variableToken="{{patientName}}" value={s("patientName", "MR. RAHUL PRAVIN SHARMA")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+            <div className="grid grid-cols-[100px_1fr]">
+              <span className="font-bold">AGE/GENDER:</span>
+              <span>{s("age", "26 Day")} / {s("gender", "F")}</span>
+            </div>
+            <div className="grid grid-cols-[100px_1fr]">
+              <span className="font-bold">UHID:</span>
+              <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "2741")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+            <div className="grid grid-cols-[100px_1fr]">
+              <span className="font-bold">IN ACC. OF:</span>
+              <EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "Dr. Akash Saliya")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+            <div className="grid grid-cols-[100px_1fr]">
+              <span className="font-bold">BILL DATE:</span>
+              <EditableSampleVar sampleKey="date" variableToken="{{date}}" value={s("date", "02/12/2026")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+            <div className="grid grid-cols-[100px_1fr]">
+              <span className="font-bold">DEPARTMENT:</span>
+              <EditableSampleVar sampleKey="department" variableToken="{{department}}" value={s("department", "OPD")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+            <div className="grid grid-cols-[100px_1fr]">
+              <span className="font-bold">BILL NO:</span>
+              <EditableSampleVar sampleKey="billNo" variableToken="{{billNumber}}" value={s("billNo", "A-35")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+          </div>
+
+          <table className="w-full text-[8pt] border-collapse">
+            <thead>
+              <tr className="font-bold border-b border-slate-300">
+                <th className="py-1 text-left w-5">S.</th>
+                <th className="py-1 text-left">Item</th>
+                <th className="py-1 text-center w-8">Unit</th>
+                <th className="py-1 text-right w-12">Rate</th>
+                <th className="py-1 text-right w-10">Disc</th>
+                <th className="py-1 text-right w-14">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {billingItems.map((b) => (
+                <tr key={b.srNo} className="align-top">
+                  <td className="py-0.5">{b.srNo}</td>
+                  <td className="py-0.5">{b.description}</td>
+                  <td className="py-0.5 text-center">{b.qty}</td>
+                  <td className="py-0.5 text-right">{b.rate.toFixed(2)}</td>
+                  <td className="py-0.5 text-right">{(b.discount || 0).toFixed(2)}</td>
+                  <td className="py-0.5 text-right">{b.amount.toFixed(2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="space-y-0.5 text-[8pt] pt-1">
+            <div className="bg-slate-100 flex justify-between px-1.5 py-1">
+              <span className="font-bold">{t("billedAmountLabel", "Billed Amount(₹)")}</span>
+              <span>{netTotal.toFixed(2)}</span>
+            </div>
+            <div className="flex justify-between px-1.5 py-1">
+              <span className="font-bold">{t("totalDiscountLabel", "Total Discount(₹)")}</span>
+              <span>{s("totalDiscount", "100.00")}</span>
+            </div>
+            <div className="bg-slate-100 flex justify-between px-1.5 py-1">
+              <span className="font-bold">{t("totalTaxLabel", "Total Tax(₹)")}</span>
+              <span>{s("totalTax", "100.00")}</span>
+            </div>
+            <div className="flex justify-between px-1.5 py-1">
+              <span className="font-bold">{t("payableAmountLabel", "Total Payable Amount(₹)")}</span>
+              <span>{netTotal.toFixed(2)}</span>
+            </div>
+            <div className="bg-slate-100 flex justify-between px-1.5 py-1">
+              <span className="font-bold">{t("paidAmountLabel", "Paid Amount(₹)")}</span>
+              <span>{s("paidAmount", "45.00")}</span>
+            </div>
+            <div className="flex justify-between px-1.5 py-1">
+              <span className="font-bold">{t("netPayableLabel", "Net Payable(₹)")}</span>
+              <span>{s("netPayable", (grossTotal - discountTotal - 45 > 0 ? "300.00" : netTotal.toFixed(2)))}</span>
+            </div>
+          </div>
+
+          <div className="border-t border-dashed border-slate-400 pt-1.5 space-y-1 text-[8pt]">
+            <div>
+              <EditableSampleVar sampleKey="amountInWords" variableToken="{{amountInWords}}" value={s("amountInWords", "(₹) THREE HUNDRED FORTY FIVE ONLY")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            </div>
+            {config.displayOperatorName !== false && (
+              <div>
+                <span className="font-bold">{t("operatorLabel", "OPERATOR NAME:")} </span>
+                <EditableSampleVar sampleKey="operatorName" variableToken="{{operatorName}}" value={s("operatorName", "Dr. John Snow")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  let content: React.ReactNode;
+  switch (templateType) {
+    case "opd_treatment":
+      content = renderOpdTreatment();
+      break;
+    case "opd_case_paper":
+      content = renderOpdCasePaper();
+      break;
+    case "opd_consent_form":
+      content = renderOpdConsentForm();
+      break;
+    case "ipd_document":
+      content = renderIpdDocument();
+      break;
+    case "ipd_treatment":
+      content = renderIpdTwoColumnClinical(false);
+      break;
+    case "ipd_initial_assessment":
+      content = renderIpdTwoColumnClinical(true);
+      break;
+    case "lab_order":
+      content = renderLabOrder();
+      break;
+    case "opd_billing":
+      content = renderFinancialA4("bill");
+      break;
+    case "opd_deposit":
+      content = renderFinancialA4("deposit");
+      break;
+    case "opd_receipt":
+      content = renderFinancialA4("receipt");
+      break;
+    case "thermal_print":
+      content = renderThermalBill();
+      break;
+    default:
+      content = renderOpdTreatment();
+  }
 
   return (
     <div
@@ -231,774 +2032,7 @@ export function PrintoutEngine({
       }}
       className={cn("flex justify-center print:block print:transform-none", className)}
     >
-      <div
-        id={id}
-        style={paperDimensionsStyle}
-        className={cn(
-          "bg-white text-slate-900 border border-slate-300 shadow-xl relative select-text print:border-none print:shadow-none print:m-0",
-          isThermal
-            ? "font-mono print:w-[78mm] print:max-w-[78mm] print:mx-auto"
-            : "print:w-full print:max-w-none print:min-h-0",
-          className
-        )}
-      >
-        {/* ============================================================== */}
-        {/* HEADER SECTION                                                 */}
-        {/* ============================================================== */}
-        {config.displayHeader !== false && (
-          <header className="border-b-2 border-slate-900 pb-3 mb-3">
-            {isThermal ? (
-              // Thermal Compact Header
-              <div className="text-center space-y-1">
-                <div className="font-extrabold text-base uppercase tracking-wider">{mergedData.clinicName}</div>
-                <div className="text-[9pt] leading-tight text-slate-700">{mergedData.clinicAddress}</div>
-                <div className="text-[9pt] font-semibold">Ph: {mergedData.clinicPhone}</div>
-                {config.displayGstNumber !== false && (
-                  <div className="text-[8.5pt] text-slate-600">GSTIN: 07AAAAA0000A1Z5</div>
-                )}
-                <div className="border-t border-dashed border-slate-400 my-1.5 pt-1 font-bold uppercase tracking-wider text-[10pt]">
-                  {config.billHeader || "OPD Cash Receipt"}
-                </div>
-              </div>
-            ) : (
-              // Standard A4 / A5 Header
-              <div className="flex items-start justify-between gap-4">
-                {/* Left: Clinic Logo & Branding */}
-                <div className="flex items-center gap-3.5">
-                  {config.includeLogo !== false && (
-                    <img
-                      src={config.headerImageUrl || "/assets/print/clinic-logo.svg"}
-                      alt="Clinic Logo"
-                      style={{ height: `${(parseFloat(config.headerHeight || "1.25") * 38).toFixed(0)}px` }}
-                      className="object-contain"
-                    />
-                  )}
-                  <div>
-                    <h1 className="font-extrabold text-[15pt] leading-tight text-slate-950 uppercase tracking-tight">
-                      {mergedData.clinicName}
-                    </h1>
-                    <p className="text-[9pt] text-[#2563EB] font-semibold tracking-wide">
-                      {mergedData.clinicTagline}
-                    </p>
-                    <p className="text-[8pt] text-slate-600 mt-0.5 leading-snug max-w-sm">
-                      {mergedData.clinicAddress}
-                    </p>
-                    <p className="text-[8pt] text-slate-600 font-medium">
-                      Tel: {mergedData.clinicPhone} | Web: www.visualeyez.in
-                    </p>
-                  </div>
-                </div>
-
-                {/* Right: Doctor Credentials or Barcode */}
-                <div className="text-right flex flex-col items-end">
-                  {config.displayDoctorDetails !== false && (
-                    <div className="space-y-0.5">
-                      <div className="font-bold text-[12pt] text-slate-900 leading-tight">
-                        {mergedData.doctorName}
-                      </div>
-                      <div className="text-[8.5pt] font-semibold text-slate-700">
-                        {mergedData.doctorDegree}
-                      </div>
-                      <div className="text-[8.5pt] text-[#2563EB] font-medium">
-                        {mergedData.doctorSpecialty}
-                      </div>
-                      <div className="text-[7.5pt] text-slate-500 font-mono">
-                        Reg No: {mergedData.doctorRegNo}
-                      </div>
-                    </div>
-                  )}
-
-                  {config.displayBarcode !== false && (
-                    <div className="mt-2 flex flex-col items-end">
-                      <img
-                        src="/assets/print/barcode-sample.svg"
-                        alt="Barcode"
-                        className="h-8 object-contain"
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </header>
-        )}
-
-        {/* ============================================================== */}
-        {/* PATIENT DEMOGRAPHICS BAR                                       */}
-        {/* ============================================================== */}
-        <section
-          className={cn(
-            "border border-slate-300 rounded bg-slate-50/70 p-2 mb-3.5 text-[9pt]",
-            isThermal && "border-dashed border-x-0 bg-transparent p-1 mb-2 text-[8.5pt]"
-          )}
-        >
-          {isThermal ? (
-            // Thermal Patient Line Items
-            <div className="space-y-0.5 leading-tight">
-              <div className="flex justify-between">
-                <span>UHID: <strong>{mergedData.uhid}</strong></span>
-                <span>Date: {mergedData.date}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Pt: <strong>{mergedData.patientName}</strong></span>
-                <span>{mergedData.age}Y / {mergedData.gender}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Bill: {mergedData.billNo}</span>
-                <span>{mergedData.time}</span>
-              </div>
-              {config.displayOperatorName !== false && (
-                <div className="text-slate-600 text-[8pt]">Op: {mergedData.operatorName}</div>
-              )}
-            </div>
-          ) : (
-            // Standard A4 / A5 Grid
-            <div
-              className={cn(
-                "grid gap-x-4 gap-y-1.5",
-                config.displayPatientDetailsInColumns !== false ? "grid-cols-4" : "grid-cols-2"
-              )}
-            >
-              {config.visibleFields?.uhid !== false && (
-                <div>
-                  <span className="text-slate-500 text-[8pt] block uppercase font-medium">UHID / Patient ID</span>
-                  <span className="font-bold text-slate-900 font-mono">{mergedData.uhid}</span>
-                </div>
-              )}
-              {config.visibleFields?.patientName !== false && (
-                <div>
-                  <span className="text-slate-500 text-[8pt] block uppercase font-medium">Patient Name</span>
-                  <span className="font-bold text-slate-900">{mergedData.patientName}</span>
-                </div>
-              )}
-              {config.visibleFields?.age !== false && (
-                <div>
-                  <span className="text-slate-500 text-[8pt] block uppercase font-medium">Age / Gender</span>
-                  <span className="font-semibold text-slate-800">{mergedData.age} Years / {mergedData.gender}</span>
-                </div>
-              )}
-              {config.visibleFields?.phone !== false && (
-                <div>
-                  <span className="text-slate-500 text-[8pt] block uppercase font-medium">Phone / Contact</span>
-                  <span className="font-medium text-slate-800">{mergedData.phone}</span>
-                </div>
-              )}
-
-              {templateType.startsWith("ipd") && (
-                <>
-                  <div>
-                    <span className="text-slate-500 text-[8pt] block uppercase font-medium">IPD Admission No</span>
-                    <span className="font-bold text-slate-900 font-mono">{mergedData.ipdNo}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 text-[8pt] block uppercase font-medium">Ward & Bed</span>
-                    <span className="font-semibold text-slate-800">{mergedData.bedNo} ({mergedData.ward})</span>
-                  </div>
-                </>
-              )}
-
-              {templateType === "opd_billing" && (
-                <>
-                  <div>
-                    <span className="text-slate-500 text-[8pt] block uppercase font-medium">Invoice Number</span>
-                    <span className="font-bold text-slate-900 font-mono">{mergedData.billNo}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 text-[8pt] block uppercase font-medium">Billing Operator</span>
-                    <span className="font-semibold text-slate-800">{mergedData.operatorName}</span>
-                  </div>
-                </>
-              )}
-
-              {config.displayDateTime !== false && (
-                <div>
-                  <span className="text-slate-500 text-[8pt] block uppercase font-medium">Date & Time</span>
-                  <span className="font-medium text-slate-800">{mergedData.date} {mergedData.time}</span>
-                </div>
-              )}
-
-              {config.visibleFields?.address !== false && (
-                <div className="col-span-2">
-                  <span className="text-slate-500 text-[8pt] block uppercase font-medium">Address</span>
-                  <span className="text-slate-800 truncate block">{mergedData.address}</span>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* ============================================================== */}
-        {/* BODY CONTENT BY TEMPLATE TYPE                                  */}
-        {/* ============================================================== */}
-        <main className="space-y-4">
-          {/* ======================= OPD TREATMENT (PRESCRIPTION) ======================= */}
-          {templateType === "opd_treatment" && (
-            <div className={cn(isDouble ? "flex flex-col md:flex-row gap-4 items-start" : "space-y-4")}>
-              {/* Left Column (or Top in single column) */}
-              <div style={leftWidthStyle} className="space-y-3.5 shrink-0">
-                {/* Vitals Ribbon */}
-                {config.displayVitals !== false && config.visibleFields?.vitals !== false && mergedData.vitals && (
-                  <div className="border border-slate-200 rounded p-2 bg-slate-50 flex items-center justify-between text-[8.5pt]">
-                    <div><span className="text-slate-500">BP:</span> <strong>{mergedData.vitals.bp}</strong></div>
-                    <div><span className="text-slate-500">Pulse:</span> <strong>{mergedData.vitals.pulse}</strong></div>
-                    <div><span className="text-slate-500">SpO2:</span> <strong>{mergedData.vitals.spo2}</strong></div>
-                    <div><span className="text-slate-500">Temp:</span> <strong>{mergedData.vitals.temp}</strong></div>
-                    <div><span className="text-slate-500">Wt:</span> <strong>{mergedData.vitals.weight}</strong></div>
-                  </div>
-                )}
-
-                {/* Chief Complaints & Clinical Diagnosis */}
-                {(config.visibleFields?.complaints !== false || config.visibleFields?.diagnosis !== false) && (
-                  <div className="space-y-1.5">
-                    <h3 className="font-bold text-[9.5pt] uppercase tracking-wider text-slate-800 border-b border-slate-200 pb-0.5">
-                      Clinical Diagnosis & Presenting Complaints
-                    </h3>
-                    <div className="text-[9pt] space-y-1">
-                      {config.visibleFields?.diagnosis !== false && (
-                        <div className="font-semibold text-slate-950">
-                          <span className="text-slate-600 font-normal">Diagnosis: </span>
-                          {mergedData.diagnosis}
-                        </div>
-                      )}
-                      {config.visibleFields?.complaints !== false && (
-                        <ul className="list-disc list-inside text-slate-700 pl-1 space-y-0.5">
-                          {mergedData.complaints?.map((c, i) => (
-                            <li key={i}>{c}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Advice & Instructions */}
-                {config.visibleFields?.advice !== false && (
-                  <div className="space-y-1 border border-slate-200 rounded p-2.5 bg-slate-50/40">
-                    <h4 className="font-bold text-[8.5pt] uppercase tracking-wider text-slate-800">
-                      Advice & Lifestyle Instructions
-                    </h4>
-                    <ul className="list-disc list-inside text-slate-700 text-[8pt] space-y-0.5">
-                      {mergedData.advice?.map((adv, idx) => (
-                        <li key={idx}>{adv}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-
-              {/* Right Column (or Bottom in single column) */}
-              <div style={rightWidthStyle} className="space-y-3.5 flex-1 min-w-0">
-                {/* Rx Medicine Table */}
-                {config.visibleFields?.rx !== false && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-1.5 border-b border-slate-200 pb-0.5">
-                      <span className="font-black text-[13pt] text-[#2563EB] leading-none">℞</span>
-                      <h3 className="font-bold text-[9.5pt] uppercase tracking-wider text-slate-800">
-                        Prescribed Medications (Rx)
-                      </h3>
-                    </div>
-
-                    <table className="w-full text-left border-collapse border border-slate-300 text-[8.5pt]">
-                      <thead>
-                        <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-300">
-                          <th className="p-1.5 border-r border-slate-300 w-8 text-center">#</th>
-                          <th className="p-1.5 border-r border-slate-300">Medicine & Strength</th>
-                          <th className="p-1.5 border-r border-slate-300 w-32">Dosage Frequency</th>
-                          <th className="p-1.5 border-r border-slate-300 w-20 text-center">Duration</th>
-                          <th className="p-1.5">Instructions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {mergedData.medicines?.map((m, idx) => (
-                          <tr key={idx} className="border-b border-slate-200 hover:bg-slate-50/50">
-                            <td className="p-1.5 border-r border-slate-300 text-center font-semibold text-slate-600">
-                              {idx + 1}
-                            </td>
-                            <td className="p-1.5 border-r border-slate-300 font-bold text-slate-900">
-                              {m.name}
-                            </td>
-                            <td className="p-1.5 border-r border-slate-300 font-semibold text-[#2563EB]">
-                              {m.frequency}
-                            </td>
-                            <td className="p-1.5 border-r border-slate-300 text-center font-medium">
-                              {m.duration}
-                            </td>
-                            <td className="p-1.5 text-slate-600 text-[8pt]">
-                              {m.instructions}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {/* Diagnostic Investigations */}
-                {config.visibleFields?.investigations !== false && (
-                  <div className="space-y-1 border border-slate-200 rounded p-2.5 bg-slate-50/40">
-                    <h4 className="font-bold text-[8.5pt] uppercase tracking-wider text-slate-800">
-                      Investigations Requested
-                    </h4>
-                    <ul className="list-disc list-inside text-slate-700 text-[8pt] space-y-0.5">
-                      {mergedData.investigations?.map((inv, idx) => (
-                        <li key={idx}>{inv}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* Follow-up Note */}
-                {config.visibleFields?.followUp !== false && (
-                  <div className="border-l-2 border-[#2563EB] pl-2.5 text-[8.5pt] font-semibold text-slate-800">
-                    <span className="text-slate-600 font-normal">Next Consultation / Follow-Up: </span>
-                    {mergedData.followUp}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ======================= OPD CASE PAPER ======================= */}
-          {templateType === "opd_case_paper" && (
-            <div className={cn(isDouble ? "flex flex-col md:flex-row gap-4 items-start" : "space-y-3.5")}>
-              {/* Left Column */}
-              <div style={leftWidthStyle} className="space-y-3 shrink-0">
-                <div className="border border-slate-200 rounded p-3 space-y-2">
-                  <h3 className="font-bold text-[9.5pt] uppercase text-slate-800 border-b pb-1">
-                    Clinical Examination & Findings
-                  </h3>
-                  <div className="space-y-2 text-[8.5pt]">
-                    <div>
-                      <span className="font-semibold text-slate-700 block">General Examination:</span>
-                      <p className="text-slate-600">Patient conscious, oriented, afebrile, mild conjunctival congestion (+), pupillary reflexes brisk.</p>
-                    </div>
-                    <div>
-                      <span className="font-semibold text-slate-700 block">Slit Lamp Findings:</span>
-                      <p className="text-slate-600">Cornea clear, anterior chamber quiet, crystalline lens clear, IOP 14/15 mmHg.</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border border-slate-200 rounded p-3 space-y-1 text-[8.5pt]">
-                  <h4 className="font-bold uppercase text-slate-800">Past Medical History & Allergies</h4>
-                  <p className="text-slate-600">No known drug allergies reported. Mild seasonal rhinitis.</p>
-                </div>
-              </div>
-
-              {/* Right Column */}
-              <div style={rightWidthStyle} className="space-y-3 flex-1 min-w-0">
-                <div className="border border-slate-200 rounded p-3 space-y-2">
-                  <h3 className="font-bold text-[9.5pt] uppercase text-slate-800 border-b pb-1">
-                    Provisional Diagnosis & Impression
-                  </h3>
-                  <p className="font-bold text-[9pt] text-slate-900">{mergedData.diagnosis}</p>
-                  <p className="text-[8.5pt] text-slate-600">Advised corrective blue-filter glasses, ocular surface lubricants, and screen-time moderation.</p>
-                </div>
-
-                <div className="border border-slate-200 rounded p-3 space-y-2">
-                  <h3 className="font-bold text-[9.5pt] uppercase text-slate-800 border-b pb-1">
-                    Prescription Summary & Diagnostics
-                  </h3>
-                  <div className="space-y-2 text-[8.5pt]">
-                    <div>
-                      <span className="font-semibold block text-slate-700">Prescribed Rx:</span>
-                      <ul className="list-disc list-inside text-slate-600 space-y-0.5">
-                        {mergedData.medicines?.map((m, i) => (
-                          <li key={i}>{m.name} - {m.frequency}</li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div>
-                      <span className="font-semibold block text-slate-700">Investigations:</span>
-                      <ul className="list-disc list-inside text-slate-600 space-y-0.5">
-                        {mergedData.investigations?.map((inv, i) => (
-                          <li key={i}>{inv}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ======================= OPD CONSENT FORM ======================= */}
-          {templateType === "opd_consent_form" && (
-            <div className="space-y-3.5 text-[8.5pt] leading-relaxed">
-              <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-1.5">
-                <h3 className="font-bold text-[10pt] text-slate-900 uppercase">
-                  Patient Medical / Procedural Consent Declaration
-                </h3>
-                <p>
-                  I, <strong>{mergedData.patientName}</strong>, aged <strong>{mergedData.age}</strong> years, hereby voluntarily authorize and give my informed consent to <strong>{mergedData.doctorName}</strong> and their certified medical team at {mergedData.clinicName} to perform the recommended clinical consultation, diagnostic procedures, investigations, and therapeutic interventions.
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="font-bold text-[9pt] text-slate-800 uppercase">Risks, Benefits & Alternatives Explained:</h4>
-                <ol className="list-decimal list-inside space-y-1 text-slate-700 pl-1">
-                  <li>The clinical nature, purpose, potential benefits, and known foreseeable complications of the diagnostic and therapeutic interventions have been explained to me in a language that I completely comprehend.</li>
-                  <li>I acknowledge that no absolute guarantee or assurance has been given regarding the precise outcome or cure.</li>
-                  <li>I confirm that I have disclosed all relevant past medical conditions, allergic reactions, and current medications accurately.</li>
-                  <li>In the event of unforeseen complications during the procedure, I authorize the attending clinical team to perform such emergency medical procedures as are deemed clinically necessary.</li>
-                </ol>
-              </div>
-
-              {/* Kin / Relative Block */}
-              <div className="border border-slate-200 rounded p-2.5 bg-slate-50/50 space-y-1 text-[8pt]">
-                <div className="font-bold text-slate-800">Guardian / Next of Kin Declaration (if patient is minor or incapacitated):</div>
-                <div className="grid grid-cols-3 gap-2 pt-1 text-slate-700">
-                  <div>Kin Name: _____________________</div>
-                  <div>Relation: _____________________</div>
-                  <div>Contact No: _____________________</div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ======================= IPD DOCUMENT (DISCHARGE SUMMARY) ======================= */}
-          {templateType === "ipd_document" && (
-            <div className={cn(isDouble ? "flex flex-col md:flex-row gap-4 items-start" : "space-y-3 text-[8.5pt]")}>
-              <div style={leftWidthStyle} className="space-y-3 shrink-0">
-                <div className="border border-slate-200 rounded p-2.5 bg-slate-50 space-y-1.5">
-                  <div>
-                    <span className="font-semibold text-slate-600 block text-[8pt]">Admission Diagnosis:</span>
-                    <span className="font-bold text-slate-900 text-[8.5pt]">{mergedData.diagnosis}</span>
-                  </div>
-                  <div>
-                    <span className="font-semibold text-slate-600 block text-[8pt]">Discharge Condition:</span>
-                    <span className="font-bold text-emerald-700 text-[8.5pt]">Hemodynamically Stable & Normal Vision</span>
-                  </div>
-                </div>
-
-                <div className="space-y-1 text-[8.5pt]">
-                  <h4 className="font-bold text-[9pt] uppercase text-slate-800">Brief Hospital Course & Summary:</h4>
-                  <p className="text-slate-700 leading-normal">
-                    Patient admitted for day-care procedure on {mergedData.date}. Monitored post-procedure with vital signs stable. Fit for discharge on oral step-down therapy.
-                  </p>
-                </div>
-              </div>
-
-              <div style={rightWidthStyle} className="space-y-3 flex-1 min-w-0">
-                <div className="space-y-1 text-[8.5pt]">
-                  <h4 className="font-bold text-[9pt] uppercase text-slate-800">Discharge Medications (Oral Step-Down):</h4>
-                  <table className="w-full border-collapse border border-slate-300 text-[8pt]">
-                    <thead>
-                      <tr className="bg-slate-100 font-bold border-b border-slate-300">
-                        <th className="p-1 border-r text-center w-8">#</th>
-                        <th className="p-1 border-r">Medication</th>
-                        <th className="p-1 border-r w-28">Dosage</th>
-                        <th className="p-1 border-r w-20 text-center">Duration</th>
-                        <th className="p-1">Instructions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {mergedData.medicines?.map((m, i) => (
-                        <tr key={i} className="border-b border-slate-200">
-                          <td className="p-1 border-r text-center">{i + 1}</td>
-                          <td className="p-1 border-r font-semibold">{m.name}</td>
-                          <td className="p-1 border-r text-[#2563EB]">{m.frequency}</td>
-                          <td className="p-1 border-r text-center">{m.duration}</td>
-                          <td className="p-1 text-slate-600">{m.instructions}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ======================= IPD TREATMENT (MEDICATION CHART) ======================= */}
-          {templateType === "ipd_treatment" && (
-            <div className="space-y-3 text-[8pt]">
-              <div className="border border-slate-300 rounded overflow-hidden">
-                <table className="w-full text-left border-collapse text-[7.5pt]">
-                  <thead>
-                    <tr className="bg-slate-100 font-bold border-b border-slate-300 text-slate-800">
-                      <th className="p-1.5 border-r border-slate-300">Drug Name & Route</th>
-                      <th className="p-1.5 border-r border-slate-300 w-16 text-center">Dose</th>
-                      <th className="p-1.5 border-r border-slate-300 w-16 text-center">Frequency</th>
-                      <th className="p-1.5 border-r border-slate-300 w-14 text-center">08:00</th>
-                      <th className="p-1.5 border-r border-slate-300 w-14 text-center">14:00</th>
-                      <th className="p-1.5 border-r border-slate-300 w-14 text-center">20:00</th>
-                      <th className="p-1.5 border-r border-slate-300 w-14 text-center">02:00</th>
-                      <th className="p-1.5 text-center">Nurse Sign</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {mergedData.medicines?.map((med, idx) => (
-                      <tr key={idx} className="border-b border-slate-200">
-                        <td className="p-1.5 border-r border-slate-300 font-bold">{med.name} (Oral)</td>
-                        <td className="p-1.5 border-r border-slate-300 text-center">{med.dosage}</td>
-                        <td className="p-1.5 border-r border-slate-300 text-center">{med.frequency}</td>
-                        <td className="p-1.5 border-r border-slate-300 text-center text-emerald-700 font-bold">✓ Given</td>
-                        <td className="p-1.5 border-r border-slate-300 text-center text-emerald-700 font-bold">✓ Given</td>
-                        <td className="p-1.5 border-r border-slate-300 text-center text-slate-400">Due</td>
-                        <td className="p-1.5 border-r border-slate-300 text-center text-slate-400">-</td>
-                        <td className="p-1.5 text-center font-mono text-[7pt]">RN. Sneha</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* ======================= IPD INITIAL ASSESSMENT ======================= */}
-          {templateType === "ipd_initial_assessment" && (
-            <div className={cn(isDouble ? "flex flex-col md:flex-row gap-4 items-start" : "space-y-3 text-[8.5pt]")}>
-              <div style={leftWidthStyle} className="border border-slate-200 rounded p-2.5 space-y-1.5 shrink-0 text-[8.5pt]">
-                <h4 className="font-bold text-[9pt] uppercase text-slate-800 border-b pb-0.5">Nursing Triage Assessment</h4>
-                <div><span className="text-slate-500">Mode of Arrival:</span> Wheelchair / Ambulatory</div>
-                <div><span className="text-slate-500">Consciousness:</span> Alert & Oriented (GCS 15/15)</div>
-                <div><span className="text-slate-500">Pain Score (0-10):</span> 2/10 (Mild eye strain)</div>
-                <div><span className="text-slate-500">Known Allergies:</span> None reported</div>
-              </div>
-
-              <div style={rightWidthStyle} className="border border-slate-200 rounded p-2.5 space-y-1.5 flex-1 min-w-0 text-[8.5pt]">
-                <h4 className="font-bold text-[9pt] uppercase text-slate-800 border-b pb-0.5">Fall Risk & Pressure Ulcer Score</h4>
-                <div><span className="text-slate-500">Morse Fall Scale:</span> Low Risk (Score: 10)</div>
-                <div><span className="text-slate-500">Braden Scale:</span> 22 (No Risk)</div>
-                <div><span className="text-slate-500">Bowel / Bladder:</span> Intact & Continent</div>
-                <div><span className="text-slate-500">Dietary Needs:</span> Normal diet</div>
-              </div>
-            </div>
-          )}
-
-          {/* ======================= LAB / PHARMACY ORDER ======================= */}
-          {templateType === "lab_order" && (
-            <div className="space-y-3 text-[8.5pt]">
-              <div className="flex justify-between items-center bg-slate-50 p-2 border border-slate-200 rounded">
-                <div><span className="text-slate-600">Sample Priority:</span> <strong className="text-blue-700">ROUTINE</strong></div>
-                <div><span className="text-slate-600">Phlebotomist:</span> <strong>Ramesh Kumar</strong></div>
-                <div><span className="text-slate-600">Collection Date:</span> <strong>{mergedData.date}</strong></div>
-              </div>
-
-              <table className="w-full border-collapse border border-slate-300 text-[8.5pt]">
-                <thead>
-                  <tr className="bg-slate-100 font-bold border-b border-slate-300">
-                    <th className="p-1.5 border-r text-center w-8">#</th>
-                    <th className="p-1.5 border-r">Investigation / Test Name</th>
-                    <th className="p-1.5 border-r w-36">Sample Type & Container</th>
-                    <th className="p-1.5 border-r w-28 text-center">Turnaround Time</th>
-                    <th className="p-1.5 text-center w-24">Barcode ID</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {mergedData.investigations?.map((inv, idx) => (
-                    <tr key={idx} className="border-b border-slate-200">
-                      <td className="p-1.5 border-r text-center font-bold text-slate-600">{idx + 1}</td>
-                      <td className="p-1.5 border-r font-semibold text-slate-900">{inv}</td>
-                      <td className="p-1.5 border-r text-slate-600">Clinical Test Slip</td>
-                      <td className="p-1.5 border-r text-center">Same Day</td>
-                      <td className="p-1.5 text-center font-mono text-[7.5pt]">LAB-2026-{idx + 10}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {/* ======================= OPD BILLING (INVOICE) ======================= */}
-          {templateType === "opd_billing" && (
-            <div className="space-y-3 text-[8.5pt]">
-              <table className="w-full border-collapse border border-slate-300 text-[8.5pt]">
-                <thead>
-                  <tr className="bg-slate-100 font-bold border-b border-slate-300 text-slate-800">
-                    <th className="p-1.5 border-r text-center w-8">#</th>
-                    <th className="p-1.5 border-r">Service / Tariff Description</th>
-                    {config.displayHsnCode !== false && (
-                      <th className="p-1.5 border-r text-center w-20">{config.hsnCodeLabel || "HSN/SAC"}</th>
-                    )}
-                    <th className="p-1.5 border-r text-center w-12">Qty</th>
-                    <th className="p-1.5 border-r text-right w-20">Rate (₹)</th>
-                    <th className="p-1.5 border-r text-right w-16">Disc (₹)</th>
-                    <th className="p-1.5 text-right w-24">Amount (₹)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {mergedData.billingItems?.map((item) => (
-                    <tr key={item.srNo} className="border-b border-slate-200">
-                      <td className="p-1.5 border-r text-center text-slate-600">{item.srNo}</td>
-                      <td className="p-1.5 border-r font-semibold text-slate-900">{item.description}</td>
-                      {config.displayHsnCode !== false && (
-                        <td className="p-1.5 border-r text-center font-mono text-[7.5pt]">{item.hsn}</td>
-                      )}
-                      <td className="p-1.5 border-r text-center">{item.qty}</td>
-                      <td className="p-1.5 border-r text-right">{item.rate.toFixed(2)}</td>
-                      <td className="p-1.5 border-r text-right text-rose-600">
-                        {item.discount > 0 ? `-${item.discount.toFixed(2)}` : "0.00"}
-                      </td>
-                      <td className="p-1.5 text-right font-bold text-slate-900">{item.amount.toFixed(2)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              {/* Dynamic Invoice Totals Summary */}
-              <div className="flex justify-end">
-                <div className="w-64 border border-slate-200 rounded p-2.5 bg-slate-50 space-y-1 text-[8.5pt]">
-                  <div className="flex justify-between text-slate-600">
-                    <span>Gross Total:</span>
-                    <span>₹ {grossTotal.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between text-emerald-700 font-medium">
-                    <span>Discount:</span>
-                    <span>- ₹ {discountTotal.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>CGST (0% - Healthcare):</span>
-                    <span>₹ 0.00</span>
-                  </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>SGST (0% - Healthcare):</span>
-                    <span>₹ 0.00</span>
-                  </div>
-                  <div className="border-t border-slate-300 pt-1 flex justify-between font-extrabold text-[10pt] text-slate-900">
-                    <span>Net Payable:</span>
-                    <span className="text-[#2563EB]">₹ {netTotal.toFixed(2)}</span>
-                  </div>
-                  <div className="border-t border-slate-200 pt-1 text-[7.5pt] text-slate-500">
-                    Paid via UPI (Txn: UPI/64829104) • Received with Thanks
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ======================= THERMAL PRINT (POS 80mm) ======================= */}
-          {templateType === "thermal_print" && (
-            <div className="space-y-1.5 text-[8pt]">
-              <div className="border-b border-dashed border-slate-400 pb-1">
-                <div className="flex justify-between font-bold text-[8.5pt]">
-                  <span>Item</span>
-                  <span>Qty × Rate = Total</span>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                {mergedData.billingItems?.map((b) => (
-                  <div key={b.srNo} className="space-y-0.5">
-                    <div className="font-semibold truncate">{b.description}</div>
-                    <div className="flex justify-between text-[7.5pt] text-slate-700">
-                      <span>{b.qty} × ₹{b.rate}</span>
-                      <span>₹{b.amount.toFixed(2)}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="border-t border-dashed border-slate-400 pt-1 space-y-0.5 text-[8pt]">
-                <div className="flex justify-between">
-                  <span>Gross Total:</span>
-                  <span>₹ {grossTotal.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Discount:</span>
-                  <span>-₹ {discountTotal.toFixed(2)}</span>
-                </div>
-                <div className="border-t border-slate-900 pt-1 flex justify-between font-bold text-[9pt]">
-                  <span>NET PAID:</span>
-                  <span>₹ {netTotal.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between text-[7.5pt]">
-                  <span>Tendered: UPI / QR</span>
-                  <span>Status: SETTLED</span>
-                </div>
-              </div>
-
-              {config.displayBarcode !== false && (
-                <div className="pt-2 flex flex-col items-center">
-                  <img
-                    src="/assets/print/barcode-sample.svg"
-                    alt="Receipt Barcode"
-                    className="h-7 object-contain"
-                  />
-                </div>
-              )}
-            </div>
-          )}
-        </main>
-
-        {/* ============================================================== */}
-        {/* FOOTER & SIGNATURES SECTION                                   */}
-        {/* ============================================================== */}
-        {config.displayFooter !== false && (
-          <footer className="mt-6 pt-3 border-t border-slate-300">
-            {isThermal ? (
-              // Thermal Centered Footer
-              <div className="text-center text-[7.5pt] space-y-1 pt-1">
-                <div>{config.footerText || "Thank you for visiting Visual Eyez India. Get well soon!"}</div>
-                <div className="text-slate-500 font-mono">*** COMPUTER GENERATED POS RECEIPT ***</div>
-              </div>
-            ) : (
-              // Standard A4 / A5 Signatures & Footer Strip
-              <div className="space-y-4">
-                {/* Signatures Block */}
-                <div className="flex items-end justify-between px-2 pt-2">
-                  {/* Patient / Kin Signature (if enabled or consent form) */}
-                  {config.patientKinSignature && (
-                    <div className="text-left space-y-1">
-                      <div className="h-10 border-b border-dashed border-slate-400 w-44" />
-                      <div className="text-[8pt] font-semibold text-slate-700">
-                        Patient / Relative Signature
-                      </div>
-                      <div className="text-[7pt] text-slate-400">Date & Time Stamp</div>
-                    </div>
-                  )}
-
-                  {/* Stamp in Center */}
-                  <div className="opacity-80">
-                    <img
-                      src="/assets/print/clinic-stamp.svg"
-                      alt="Clinic Official Stamp"
-                      className="h-14 w-14 object-contain"
-                    />
-                  </div>
-
-                  {/* Doctor Signature Block */}
-                  {config.displaySignature !== false && (
-                    <div className="text-right space-y-1">
-                      <div className="flex justify-end">
-                        <img
-                          src="/assets/print/doctor-signature.svg"
-                          alt="Doctor Signature"
-                          className="h-10 object-contain"
-                        />
-                      </div>
-                      <div className="text-[8.5pt] font-bold text-slate-900 border-t border-slate-400 pt-0.5 min-w-44 text-center">
-                        {mergedData.doctorName}
-                      </div>
-                      <div className="text-[7.5pt] text-slate-500 text-center">
-                        Authorized Signatory ({mergedData.doctorRegNo})
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Multi-Branch Clinic Strip */}
-                {config.footerImageUrl !== null && (
-                  <div className="pt-2">
-                    <img
-                      src={config.footerImageUrl || "/assets/print/clinic-footer-branches.svg"}
-                      alt="Clinic Multi-Branch Footer"
-                      className="w-full object-contain"
-                    />
-                  </div>
-                )}
-
-                {/* Bottom Disclaimer */}
-                {config.footerText && !config.footerImageUrl && (
-                  <p className="text-center text-[7.5pt] text-slate-500 italic">
-                    {config.footerText}
-                  </p>
-                )}
-              </div>
-            )}
-          </footer>
-        )}
-      </div>
+      {content}
     </div>
   );
 }

@@ -80,7 +80,7 @@ export function PrintDayScheduleModal({
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="text-xl font-bold tracking-tight text-slate-900 uppercase">
-                  {store.settings.hospitalName || "Apex Multispeciality Hospital"}
+                  {store.settings.hospitalName || "Visual Eyez India"}
                 </h2>
                 <p className="text-xs text-slate-600">
                   {store.settings.address || "Main Healthcare Campus, New Delhi"} • Tel: {store.settings.phone || "+91 11 4903 8890"}
@@ -146,7 +146,7 @@ export function PrintDayScheduleModal({
 
           {/* Footer */}
           <div className="mt-8 pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-            <span>Generated from Apex HMS • Verified Medical Records</span>
+            <span>Generated from Visual Eyez HMS • Verified Medical Records</span>
             <span>Printed on: {new Date().toLocaleString()}</span>
           </div>
         </div>

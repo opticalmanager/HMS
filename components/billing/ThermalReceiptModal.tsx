@@ -13,6 +13,7 @@ import Link from "next/link";
 import { PrintoutEngine, type MockPrintData } from "@/components/print/PrintoutEngine";
 import {
   DEFAULT_PRINT_CONFIGS,
+  normalizePrintConfig,
   type DefaultPrintConfig,
   type PrintTemplateType,
 } from "@/lib/print-defaults";
@@ -44,7 +45,7 @@ export function ThermalReceiptModal({
         if (res.ok) {
           const json = await res.json();
           if (json.success && json.data) {
-            setConfig(json.data);
+            setConfig(normalizePrintConfig(templateType, json.data));
             return;
           }
         }

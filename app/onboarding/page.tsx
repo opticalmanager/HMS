@@ -11,8 +11,8 @@ import { authClient, organization } from "@/lib/auth-client";
 export default function OnboardingPage() {
   const router = useRouter();
 
-  const [clinicName, setClinicName] = React.useState("Apex Super Specialty Hospital");
-  const [clinicSlug, setClinicSlug] = React.useState("apex-hospital");
+  const [clinicName, setClinicName] = React.useState("Visual Eyez India");
+  const [clinicSlug, setClinicSlug] = React.useState("visual-eyez");
   const [loading, setLoading] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
@@ -106,7 +106,7 @@ export default function OnboardingPage() {
                 </label>
                 <div className="flex items-center">
                   <span className="h-9 px-2.5 flex items-center bg-slate-100 border border-r-0 border-slate-300 rounded-l-md text-[11px] text-slate-500 font-mono">
-                    apex.org/
+                    visualeyez.in/
                   </span>
                   <Input
                     type="text"

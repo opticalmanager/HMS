@@ -186,7 +186,7 @@ export function InvoiceBuilder({
   };
 
   // Dynamic UPI string
-  const upiQrString = `upi://pay?pa=apex@icici&pn=ApexHospital&am=${totals.grandTotal}&cu=INR&tn=InvoicePayment`;
+  const upiQrString = `upi://pay?pa=visualeyez@icici&pn=VisualEyez&am=${totals.grandTotal}&cu=INR&tn=InvoicePayment`;
 
   return (
     <div className="space-y-6">
@@ -509,7 +509,7 @@ export function InvoiceBuilder({
                     </span>
                   </div>
                   <Badge variant="outline" className="text-[10px] bg-white text-blue-700 font-mono">
-                    apex@icici
+                    visualeyez@icici
                   </Badge>
                 </div>
               )}
