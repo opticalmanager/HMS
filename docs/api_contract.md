@@ -243,7 +243,7 @@ static getSchedulingRecommendations(options: {
   now?: Date;
 }): Promise<SchedulingRecommendations>;
 
-// When input.enquiryTicketId is omitted, atomically creates and links a CONVERTED enquiry_tickets row in the same booking transaction (SOP Step 1).
+// Validates tenant-scoped enquiryTicketId/waitlistEntryId if supplied; when input.enquiryTicketId is omitted, atomically creates and links a CONVERTED enquiry_tickets row in the same booking transaction (SOP Step 1).
 static createAppointment(
   clinicId: string,
   input: CreateAppointmentInput,

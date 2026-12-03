@@ -17,7 +17,7 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
    - Zero client trust: `clinicId` is derived exclusively on the server from the verified session.
 3. **Role-Based Access Control**:
    - 5 Clinic Roles: `owner`, `admin`, `branch_incharge`, `doctor`, `receptionist`.
-   - 11 Domain Statements: `clinic`, `branch`, `appointmentType`, `team`, `patient`, `appointment`, `schedule`, `prescription`, `billing`, `knowledge`, `aiSettings`.
+   - 13 Domain Statements: `clinic`, `branch`, `appointmentType`, `team`, `patient`, `appointment`, `enquiry`, `waitlist`, `schedule`, `prescription`, `billing`, `knowledge`, `aiSettings`.
    - Granular RBAC enforcement blocking unauthorized branch/appointment-type configuration, schedule modifications, and master tariff alterations.
 4. **Staff Management & Onboarding**:
    - `/onboarding`: Interactive clinic organization creation and auto-activation.

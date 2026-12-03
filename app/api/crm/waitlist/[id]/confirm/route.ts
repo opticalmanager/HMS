@@ -7,6 +7,7 @@ import {
   SlotConflictError,
   SlotBlockedError,
   SchedulingRuleError,
+  AppointmentReferenceError,
 } from "@/services/domain/appointment-service";
 
 interface RouteContext {
@@ -79,6 +80,12 @@ export async function POST(request: NextRequest, context: RouteContext) {
         );
       }
       if (err instanceof SchedulingRuleError) {
+        return NextResponse.json(
+          { success: false, error: err.message, code: err.code },
+          { status: err.status }
+        );
+      }
+      if (err instanceof AppointmentReferenceError) {
         return NextResponse.json(
           { success: false, error: err.message, code: err.code },
           { status: err.status }

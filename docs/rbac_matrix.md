@@ -11,22 +11,22 @@ Better Auth manages clinic multi-tenancy (`1 Organization = 1 Clinic`) with cust
 
 ### 2. `admin` (Practice Manager / Clinic Operations)
 - **Authority**: Comprehensive clinic operations, multi-branch setup, team invitations, and billing management.
-- **Allowed Statements**: `organization:update`, `clinic:read/update`, `branch:read/manage`, `appointmentType:read/manage`, `team:*`, `patient:*`, `appointment:*`, `schedule:*`, `prescription:read/draft`, `billing:*`, `knowledge:*`, `aiSettings:*`.
+- **Allowed Statements**: `organization:update`, `clinic:read/update`, `branch:read/manage`, `appointmentType:read/manage`, `team:*`, `patient:*` (including `merge`), `appointment:read/create/update/cancel/override_duration`, `enquiry:*`, `waitlist:*`, `schedule:*`, `prescription:read/draft`, `billing:*`, `knowledge:*`, `aiSettings:*`.
 - **Strict Boundaries**: Cannot delete organization (`organization:delete`), cannot delete clinic (`clinic:delete`), and **CANNOT approve electronic prescriptions** (`prescription:approve`).
 
 ### 3. `branch_incharge` (Branch Operations & Load Supervisor)
-- **Authority**: Monitors daily branch load, resolves scheduling conflicts, manages practitioner branch rosters, approves slot duration overrides (`appointment:override_duration`), and configures branch/appointment type capacities.
-- **Allowed Statements**: `clinic:read`, `branch:read/manage`, `appointmentType:read/manage`, `team:read`, `patient:read/create/update`, `appointment:read/create/update/cancel/override_duration`, `schedule:read/manage_own/manage_all`, `prescription:read`, `billing:read/draft/issue`, `knowledge:read/manage`.
+- **Authority**: Monitors daily branch load, resolves scheduling conflicts, manages practitioner branch rosters, approves slot duration overrides (`appointment:override_duration`), merges duplicate patients (`patient:merge`), and configures branch/appointment type capacities.
+- **Allowed Statements**: `clinic:read`, `branch:read/manage`, `appointmentType:read/manage`, `team:read`, `patient:read/create/update/merge`, `appointment:read/create/update/cancel/override_duration`, `enquiry:*`, `waitlist:*`, `schedule:read/manage_own/manage_all`, `prescription:read`, `billing:read/draft/issue`, `knowledge:read/manage`.
 - **Strict Boundaries**: Cannot invite/remove team members or modify org roles (`team:invite/update_role/remove`), cannot void invoices (`billing:void`), **CANNOT create or approve prescriptions** (`prescription:draft/approve`), **CANNOT perform clinical doctor approval** (`appointment:approve`), cannot delete clinic/organization, and cannot alter global AI settings.
 
 ### 4. `doctor` (Consultant / Attending Clinician)
-- **Authority**: Outpatient consultations, clinical diagnoses, vital signs, prescription authorization, and explicit appointment approval (`appointment:approve` for own complex procedures like Custom Made Ocular Prosthesis).
-- **Allowed Statements**: `clinic:read`, `branch:read`, `appointmentType:read`, `patient:read/create/update`, `appointment:read/create/update/cancel/approve`, `schedule:read/manage_own`, `prescription:read/draft/approve`, `billing:read/draft`, `knowledge:read`.
+- **Authority**: Outpatient consultations, clinical diagnoses, vital signs, prescription authorization, and explicit appointment approval (`appointment:approve` for own complex procedures like Custom Made Ocular Prosthesis and Therapy/Rehab reschedule continuity).
+- **Allowed Statements**: `clinic:read`, `branch:read`, `appointmentType:read`, `patient:read/create/update`, `appointment:read/create/update/cancel/approve`, `enquiry:read`, `waitlist:read`, `schedule:read/manage_own`, `prescription:read/draft/approve`, `billing:read/draft`, `knowledge:read`.
 - **Strict Boundaries**: Cannot manage team members, cannot manage branches or appointment types, cannot delete clinic/organization, cannot issue final financial invoices (`billing:issue`), cannot void bills (`billing:void`), cannot modify global AI settings, cannot override supervised slot durations (`appointment:override_duration`), **CANNOT modify another doctor's schedule or slot blocks** (strictly restricted to `manage_own`).
 
 ### 5. `receptionist` (Front Desk / Cashier)
-- **Authority**: Patient registration, queue token generation, appointment booking, and bill receipt collection.
-- **Allowed Statements**: `clinic:read`, `branch:read`, `appointmentType:read`, `patient:read/create/update`, `appointment:read/create/update/cancel`, `schedule:read`, `billing:read/draft/issue`, `knowledge:read`.
+- **Authority**: Patient registration, omnichannel enquiry ticket intake, waitlist management, queue token generation, appointment booking, and bill receipt collection.
+- **Allowed Statements**: `clinic:read`, `branch:read`, `appointmentType:read`, `patient:read/create/update`, `appointment:read/create/update/cancel`, `enquiry:*`, `waitlist:*`, `schedule:read`, `billing:read/draft/issue`, `knowledge:read`.
 - **Strict Boundaries**: **CANNOT create or approve prescriptions** (`prescription:*`), cannot manage team members (`team:*`), **CANNOT manage branches or appointment types** (`branch:manage`, `appointmentType:manage`), **CANNOT create or modify doctor schedules, holidays, or slot blocks** (`schedule:manage_*` -> HTTP 403 Forbidden), **CANNOT approve doctor-gated appointments or override slot durations** (`appointment:approve`, `appointment:override_duration` -> HTTP 403 Forbidden), **CANNOT create or update service tariffs** (`billing:void` -> HTTP 403 Forbidden).
 
 ---

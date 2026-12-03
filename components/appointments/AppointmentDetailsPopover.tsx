@@ -288,7 +288,7 @@ export function AppointmentDetailsPopover({
         throw new Error(data.error || "Failed to complete consultation");
       }
       clinicalStore.updateAppointmentStatus(appointment.id, "completed");
-      if (onStatusTransition) onStatusTransition(appointment.id, "completed");
+      if (onApprovalChanged) onApprovalChanged();
       toast.success(
         data.followUpAppointment
           ? `Visit closed & follow-up pre-scheduled for ${data.followUpAppointment.appointmentDate} (${data.followUpAppointment.timeSlot})`

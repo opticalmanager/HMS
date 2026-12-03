@@ -218,6 +218,27 @@ export class WaitlistService {
       }
     }
 
+    const providedEnquiryTicketId = input.enquiryTicketId?.trim() || null;
+    if (providedEnquiryTicketId) {
+      const [ticketRow] = await db
+        .select({ id: enquiryTickets.id })
+        .from(enquiryTickets)
+        .where(
+          and(
+            eq(enquiryTickets.organizationId, clinicId),
+            eq(enquiryTickets.id, providedEnquiryTicketId)
+          )
+        )
+        .limit(1);
+      if (!ticketRow) {
+        throw new WaitlistDomainError(
+          "Selected enquiry ticket does not belong to this clinic.",
+          400,
+          "INVALID_ENQUIRY_TICKET"
+        );
+      }
+    }
+
     return await db.transaction(async (tx) => {
       const [entry] = await tx
         .insert(waitlistEntries)
@@ -840,6 +861,7 @@ export class WaitlistService {
       .update(waitlistEntries)
       .set({
         status: "CONFIRMED",
+        enquiryTicketId: entry.enquiryTicketId || appointment.enquiryTicketId || null,
         confirmedAppointmentId: appointment.id,
         confirmedAt: now,
         updatedAt: now,

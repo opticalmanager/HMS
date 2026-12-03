@@ -769,40 +769,6 @@ export class AppointmentDomainService {
       appointmentTypeRow = at;
     }
 
-    const providedEnquiryTicketId = input.enquiryTicketId?.trim() || null;
-    if (providedEnquiryTicketId) {
-      const [ticketRow] = await db
-        .select({ id: enquiryTickets.id })
-        .from(enquiryTickets)
-        .where(
-          and(
-            eq(enquiryTickets.organizationId, clinicId),
-            eq(enquiryTickets.id, providedEnquiryTicketId)
-          )
-        )
-        .limit(1);
-      if (!ticketRow) {
-        throw new AppointmentReferenceError("Selected enquiry ticket does not belong to this clinic.");
-      }
-    }
-
-    const providedWaitlistEntryId = input.waitlistEntryId?.trim() || null;
-    if (providedWaitlistEntryId) {
-      const [wlRow] = await db
-        .select({ id: waitlistEntries.id })
-        .from(waitlistEntries)
-        .where(
-          and(
-            eq(waitlistEntries.organizationId, clinicId),
-            eq(waitlistEntries.id, providedWaitlistEntryId)
-          )
-        )
-        .limit(1);
-      if (!wlRow) {
-        throw new AppointmentReferenceError("Selected waitlist entry does not belong to this clinic.");
-      }
-    }
-
     const effectiveDurationMinutes =
       options.durationOverrideMinutes ??
       appointmentTypeRow?.durationMinutes ??

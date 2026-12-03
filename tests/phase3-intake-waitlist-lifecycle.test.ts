@@ -22,6 +22,7 @@ import { AppointmentTypeService } from "../services/domain/appointment-type-serv
 import { ScheduleService } from "../services/domain/schedule-service";
 import {
   AppointmentDomainService,
+  AppointmentReferenceError,
   SchedulingRuleError,
   SlotConflictError,
 } from "../services/domain/appointment-service";
@@ -672,6 +673,44 @@ describe("Phase 3: Patient Intake, Referral Governance, Waitlist Auto-Cascade & 
       assert.strictEqual(updatedEnq.status, "CONVERTED");
       assert.strictEqual(updatedEnq.appointmentId, appointment.id);
 
+      // Cross-tenant / non-existent enquiryTicketId must be rejected with AppointmentReferenceError
+      const otherOrgEnq = await EnquiryService.createEnquiryTicket(orgBId, {
+        channel: "WALK_IN",
+        patientName: "Other Org Caller",
+        phone: "9810000039",
+        now: fixedNow,
+      });
+      await assert.rejects(
+        () =>
+          AppointmentDomainService.createAppointment(orgId, {
+            patientId: patRes.patient.id,
+            doctorId: sumonId,
+            branchId: noidaId,
+            appointmentTypeId: generalTypeId,
+            department: "General Eye Consultation",
+            appointmentDate: targetThu,
+            timeSlot: "12:00",
+            enquiryTicketId: otherOrgEnq.id,
+            now: fixedNow,
+          }),
+        (err: unknown) => err instanceof AppointmentReferenceError
+      );
+      await assert.rejects(
+        () =>
+          AppointmentDomainService.createAppointment(orgId, {
+            patientId: patRes.patient.id,
+            doctorId: sumonId,
+            branchId: noidaId,
+            appointmentTypeId: generalTypeId,
+            department: "General Eye Consultation",
+            appointmentDate: targetThu,
+            timeSlot: "12:00",
+            enquiryTicketId: crypto.randomUUID(),
+            now: fixedNow,
+          }),
+        (err: unknown) => err instanceof AppointmentReferenceError
+      );
+
       // Verify seeded Visual Eyez India org codes (SPECIALTY_CONTACT_LENS, GEN_EYE_CONSULT)
       const liveSeedMatches = await EnquiryService.suggestAppointmentType(
         "163cdcc5-667f-4845-94f5-e47c5b504eec",
@@ -789,6 +828,14 @@ describe("Phase 3: Patient Intake, Referral Governance, Waitlist Auto-Cascade & 
       assert.strictEqual(confirmed.appointment?.patientId, pWait2.patient.id);
       assert.strictEqual(confirmed.appointment?.timeSlot, "10:30");
       assert.strictEqual(confirmed.appointment?.status, "scheduled");
+      assert.ok(
+        confirmed.appointment?.enquiryTicketId,
+        "Waitlist confirmation without prior enquiryTicketId must auto-link a CONVERTED enquiry ticket"
+      );
+      assert.strictEqual(
+        confirmed.waitlistEntry.enquiryTicketId,
+        confirmed.appointment?.enquiryTicketId
+      );
     });
 
     it("rejects ineligible doctor+type waitlist entries, skips non-consented patients, and restores WAITING on concurrent slot conflict", async () => {
