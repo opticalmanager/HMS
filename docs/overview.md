@@ -21,7 +21,7 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
    - Granular RBAC enforcement blocking unauthorized branch/appointment-type configuration, schedule modifications, and master tariff alterations.
 4. **Staff Management & Onboarding**:
    - `/onboarding`: Interactive clinic organization creation and auto-activation.
-   - Interactive Clinic Switcher in `AppTopbar` to jump seamlessly across multiple memberships.
+   - Interactive `BranchSwitcher` in `AppTopbar` to jump seamlessly across clinic branches.
    - `/settings/team`: Owner/Admin team management panel with role promotion/demotion, member removals, invitation cancellation, and dev invitation link generation.
    - `/accept-invitation/[id]`: Dedicated staff invitation acceptance screen.
 5. **IDOR Hardening**: Compound entity queries on `/api/crm/appointments/[id]`, `/api/crm/patients/[id]`, and `/api/crm/schedules` preventing cross-tenant leakage.

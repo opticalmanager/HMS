@@ -8,9 +8,7 @@ import { db } from "../lib/drizzle";
 import {
   organizations,
   clinicProfiles,
-  doctors,
   patients,
-  appointments,
   webhookOutbox,
   agentAuditLog,
 } from "../db/schema";

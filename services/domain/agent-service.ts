@@ -4,7 +4,7 @@ import { db } from "@/lib/drizzle";
 import { appointments } from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
 import { branches, type OperatingHoursMap } from "@/db/schema/branches";
-import { doctors, doctorBranchAssignments } from "@/db/schema/doctors";
+import { doctorBranchAssignments } from "@/db/schema/doctors";
 import {
   doctorSchedules,
   doctorSlotBlocks,
