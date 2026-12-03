@@ -8,6 +8,7 @@ export type DocumentType =
   | "OPD"  // OPD Consultation: OPD-2026-000001
   | "IPD"  // IPD Admission: IPD-2026-000001
   | "INV"  // Invoice: INV-2026-000001
+  | "RCT"  // Payment Receipt: RCT-2026-000001
   | "RX"   // Prescription: RX-2026-000001
   | "LAB"  // Lab Diagnostic: LAB-2026-000001
   | "GRN"  // Goods Receipt Note: GRN-2026-000001

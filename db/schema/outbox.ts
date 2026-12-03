@@ -11,13 +11,16 @@ export const webhookOutbox = pgTable(
       .references(() => organizations.id, { onDelete: "cascade" }),
     eventType: text("event_type").notNull(),
     payloadJson: jsonb("payload_json").$type<Record<string, unknown>>().notNull(),
-    status: text("status", { enum: ["PENDING", "PROCESSING", "SENT", "FAILED"] })
+    status: text("status", {
+      enum: ["PENDING", "PROCESSING", "SENT", "FAILED", "FAILED_PERMANENT"],
+    })
       .default("PENDING")
       .notNull(),
     attempts: integer("attempts").default(0).notNull(),
     maxAttempts: integer("max_attempts").default(5).notNull(),
     nextRetryAt: timestamp("next_retry_at", { withTimezone: true }),
     lastError: text("last_error"),
+    externalMessageId: text("external_message_id"),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

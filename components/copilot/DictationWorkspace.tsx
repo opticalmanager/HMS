@@ -29,7 +29,7 @@ export interface DictationWorkspaceRef {
 
 export interface DictationWorkspaceProps {
   onDictateAudio: (audioBlob: Blob) => Promise<void>;
-  onDictateText: (text: string) => Promise<void>;
+  onDictateText: (text: string) => Promise<void | boolean>;
   isProcessing: boolean;
   statusMessage?: string;
   hasPatient?: boolean;
@@ -76,7 +76,6 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
   const [isRequestingPermission, setIsRequestingPermission] = React.useState(false);
   const [showPermissionHelp, setShowPermissionHelp] = React.useState(false);
   const [showPermissionSuccess, setShowPermissionSuccess] = React.useState(false);
-  const [noPatientWarning, setNoPatientWarning] = React.useState(false);
   const [audioVolume, setAudioVolume] = React.useState(0);
 
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
@@ -330,7 +329,6 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
       setShowPermissionHelp(false);
       setShowPermissionSuccess(true);
       setTimeout(() => setShowPermissionSuccess(false), 3000);
-      setNoPatientWarning(false);
     } catch (err: any) {
       const errName = err?.name || "";
       const errMsg = err?.message || "";
@@ -496,23 +494,12 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
       return;
     }
 
-    // Require patient selection before recording
-    if (!hasPatient) {
-      setNoPatientWarning(true);
-      return;
-    }
-
-    setNoPatientWarning(false);
     startRecording();
   };
 
   const handleTextSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!textInput.trim() || isProcessing) return;
-    if (!hasPatient) {
-      setNoPatientWarning(true);
-      return;
-    }
     await onDictateText(textInput.trim());
   };
 
@@ -533,12 +520,7 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
       startRecording: () => {
         setInternalExpanded(true);
         if (!isRecording) {
-          if (!hasPatient) {
-            setNoPatientWarning(true);
-          } else {
-            setNoPatientWarning(false);
-            startRecording();
-          }
+          startRecording();
         }
       },
       stopRecording: () => {
@@ -547,7 +529,7 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
       isRecording,
       expand: () => setInternalExpanded(true),
     }),
-    [isRecording, hasPatient, startRecording]
+    [isRecording, startRecording]
   );
 
   React.useEffect(() => {
@@ -613,9 +595,13 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
               <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
                 Clinical Voice Dictation
               </h2>
-              {hasPatient && patientName && (
+              {hasPatient && patientName ? (
                 <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                   Active: {patientName}
+                </span>
+              ) : (
+                <span className="text-[10px] font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
+                  Walk-in / Quick Dictation
                 </span>
               )}
             </div>
@@ -655,37 +641,16 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
               <span className="font-medium">
-                Microphone permission is enabled &amp; active! {hasPatient ? `Ready to dictate for ${patientName}.` : "Select a patient on the left to begin consultation dictation."}
+                Microphone permission is enabled &amp; active!{" "}
+                {hasPatient && patientName
+                  ? `Ready to dictate for ${patientName}.`
+                  : "Ready to dictate — patient details mentioned will auto-fill."}
               </span>
             </div>
             <button
               type="button"
               onClick={() => setShowPermissionSuccess(false)}
               className="text-emerald-700 hover:text-emerald-950 text-xs cursor-pointer p-0.5"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* =========================================================================
-            3. NO PATIENT WARNING BANNER (When doctor clicks mic without active patient)
-           ========================================================================= */}
-        {noPatientWarning && !hasPatient && (
-          <div className="mb-3.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start justify-between gap-2 shadow-2xs">
-            <div className="flex items-start gap-2">
-              <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold block">Patient Selection Required</span>
-                <span className="text-[11px] text-amber-800">
-                  Microphone is active! Please select a patient from today&apos;s queue on the left (or click <strong>&quot;+ Quick Register Walk-in&quot;</strong>) to attach this clinical consultation.
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setNoPatientWarning(false)}
-              className="text-amber-700 hover:text-amber-950 text-xs cursor-pointer p-0.5 shrink-0"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -797,7 +762,7 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
                 <div
                   className={cn(
                     "absolute -inset-2.5 rounded-full transition-all duration-300 blur-xs",
-                    micPermission === "granted" && hasPatient
+                    micPermission === "granted"
                       ? "bg-blue-500/15 group-hover:bg-blue-500/25 group-hover:scale-110"
                       : micPermission === "denied"
                       ? "bg-amber-500/15 group-hover:bg-amber-500/25"
@@ -813,15 +778,13 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
                     "relative h-16 w-16 rounded-full flex items-center justify-center text-white shadow-md transition-all duration-200 cursor-pointer",
                     micPermission === "denied"
                       ? "bg-amber-600 hover:bg-amber-700 hover:scale-105 active:scale-95 shadow-amber-500/25"
-                      : micPermission === "granted" && hasPatient
+                      : micPermission === "granted"
                       ? "bg-linear-to-b from-[#2563EB] to-[#1D4ED8] hover:from-blue-600 hover:to-blue-800 hover:scale-105 active:scale-95 shadow-blue-500/30"
                       : "bg-[#2563EB] hover:bg-blue-700 hover:scale-105 active:scale-95 shadow-blue-500/20"
                   )}
                   title={
                     micPermission !== "granted"
                       ? "Click to grant microphone permission"
-                      : !hasPatient
-                      ? "Click to test microphone or select a patient to dictate"
                       : "Click to start recording dictation"
                   }
                 >
@@ -850,12 +813,12 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
                     ? "Microphone access blocked — Click to unblock in browser"
                     : micPermission !== "granted"
                     ? "Click microphone to enable browser audio access"
-                    : hasPatient
+                    : hasPatient && patientName
                     ? `Click microphone to start dictating for ${patientName}`
-                    : "Click microphone to test audio (Select patient on left to dictate)"}
+                    : "Click microphone to start dictating (patient optional)"}
                 </span>
                 <span className="text-[11px] text-slate-400 block max-w-sm mx-auto">
-                  Speaks Hindi, English & medical shorthand (OD, BD, TDS, SOS)
+                  Speaks Hindi, English &amp; medical shorthand — auto-fills patient details only if mentioned
                 </span>
               </div>
 
@@ -969,13 +932,14 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
               className="w-full text-xs p-3 rounded-lg border border-slate-200 bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2563EB] font-sans"
               disabled={isProcessing}
             />
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               {!hasPatient ? (
-                <span className="text-[11px] text-amber-600 font-medium flex items-center gap-1">
-                  <AlertCircle className="h-3 w-3" />
-                  Select a patient on the left before extracting
+                <span className="text-[11px] text-slate-500 font-medium">
+                  Mention name/phone to auto-fill, or complete details after extraction.
                 </span>
-              ) : <span />}
+              ) : (
+                <span />
+              )}
               <Button
                 type="submit"
                 size="sm"

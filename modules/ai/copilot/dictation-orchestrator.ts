@@ -9,9 +9,10 @@ import { DOCTOR_DICTATION_PROMPT_V1 } from "../prompts";
 import {
   VisitExtractionSchema,
   type VisitExtraction,
-  type ExtractedMedicine,
+  type ExtractedPatientDetails,
   type ExtractedBillableItem,
 } from "@/lib/validations/clinical-ai";
+import { normalizePhoneE164 } from "@/lib/phone";
 import {
   PrescriptionDomainService,
   type GroundedPrescriptionItem,
@@ -34,7 +35,7 @@ export interface AllergyAlert {
 export interface DictateVisitOptions {
   organizationId: string;
   doctorId: string;
-  patientId: string;
+  patientId?: string | null;
   appointmentId?: string | null;
   actorUserId?: string | null;
   actorRole?: string | null;
@@ -45,8 +46,11 @@ export interface DictateVisitOptions {
 
 export interface DictationResult {
   extraction: VisitExtraction;
-  prescription: PrescriptionEntity;
-  invoice: InvoiceEntity;
+  patientDetails: ExtractedPatientDetails;
+  prescription: PrescriptionEntity | null;
+  invoice: InvoiceEntity | null;
+  draftInvoiceNotes: string | null;
+  requiresPatientBinding: boolean;
   allergyAlerts: AllergyAlert[];
   groundedMedicines: GroundedPrescriptionItem[];
   groundedBillableItems: GroundedInvoiceItem[];
@@ -140,7 +144,49 @@ export class DictationOrchestrator {
   }
 
   /**
+   * Sanitizes extracted patient demographics so unmentioned or placeholder values stay null.
+   */
+  static sanitizePatientDetails(raw?: ExtractedPatientDetails | null): ExtractedPatientDetails {
+    const cleanStr = (val?: string | null): string | null => {
+      if (!val || typeof val !== "string") return null;
+      const trimmed = val.trim();
+      if (!trimmed) return null;
+      const lower = trimmed.toLowerCase();
+      if (["null", "none", "n/a", "na", "unknown", "patient", "unspecified", "-"].includes(lower)) {
+        return null;
+      }
+      return trimmed;
+    };
+
+    const fullName = cleanStr(raw?.fullName);
+    const rawPhone = cleanStr(raw?.phone);
+    let phone: string | null = null;
+    if (rawPhone) {
+      const normalized = normalizePhoneE164(rawPhone);
+      if (normalized) {
+        phone = normalized;
+      } else {
+        const digits = rawPhone.replace(/\D/g, "");
+        phone = digits.length >= 7 ? digits : null;
+      }
+    }
+
+    const age =
+      typeof raw?.age === "number" && Number.isFinite(raw.age) && raw.age >= 0 && raw.age <= 120
+        ? Math.floor(raw.age)
+        : null;
+
+    const gender =
+      raw?.gender === "male" || raw?.gender === "female" || raw?.gender === "other"
+        ? raw.gender
+        : null;
+
+    return { fullName, phone, age, gender };
+  }
+
+  /**
    * Main entry point for voice & text consultation dictation.
+   * Supports both bound patient encounters and patient-less quick dictation.
    */
   async dictateVisit(options: DictateVisitOptions): Promise<DictationResult> {
     const {
@@ -155,15 +201,19 @@ export class DictationOrchestrator {
       mimeType,
     } = options;
 
-    // 1. Load patient to verify existence and retrieve recorded allergies
-    const [patient] = await db
-      .select()
-      .from(patients)
-      .where(and(eq(patients.organizationId, organizationId), eq(patients.id, patientId)))
-      .limit(1);
+    // 1. Load patient ONLY if patientId is provided
+    let patient: PatientEntity | null = null;
+    if (patientId) {
+      const [found] = await db
+        .select()
+        .from(patients)
+        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, patientId)))
+        .limit(1);
 
-    if (!patient) {
-      throw new Error(`Patient not found: ${patientId}`);
+      if (!found) {
+        throw new Error(`Patient not found: ${patientId}`);
+      }
+      patient = found;
     }
 
     // 2. Load doctor for fallback consultation fee
@@ -213,39 +263,9 @@ export class DictationOrchestrator {
       throw new Error("Either audioBase64 or text input is required for clinical dictation.");
     }
 
-    // 4. Grounding: Create Draft Prescription
-    const prescription = await PrescriptionDomainService.createDraftPrescription({
-      organizationId,
-      doctorId,
-      patientId,
-      appointmentId: appointmentId || null,
-      rawTranscript: extraction.transcript,
-      extraction,
-    });
+    const patientDetails = DictationOrchestrator.sanitizePatientDetails(extraction.patientDetails);
 
-    const groundedMedicines = (prescription.itemsJson || []) as GroundedPrescriptionItem[];
-
-    // 5. Deterministic Salt-Level Allergy Cross-Check
-    const patientAllergies = (patient.allergies as string[]) || [];
-    const allergyAlerts = DictationOrchestrator.checkAllergies(patientAllergies, groundedMedicines);
-
-    // If allergies triggered, update prescription items in DB with needsReview = true
-    if (allergyAlerts.length > 0) {
-      await db
-        .update(prescriptions)
-        .set({
-          itemsJson: groundedMedicines as any,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(prescriptions.organizationId, organizationId),
-            eq(prescriptions.id, prescription.id)
-          )
-        );
-    }
-
-    // 6. Grounding: Billable items with mandatory Consultation Tariff check
+    // 4. Prepare billable items with mandatory Consultation Tariff check
     const billableItems: ExtractedBillableItem[] = [...(extraction.billableItems || [])];
 
     const hasConsultationItem = billableItems.some((b) =>
@@ -253,7 +273,6 @@ export class DictationOrchestrator {
     );
 
     if (!hasConsultationItem) {
-      // Find consultation tariff in clinic catalog
       const [tariff] = await db
         .select()
         .from(serviceTariffs)
@@ -284,23 +303,79 @@ export class DictationOrchestrator {
       }
     }
 
-    // 7. Grounding: Create Draft Invoice
+    const draftInvoiceNotes = extraction.diagnosis
+      ? `OPD Visit - Provisional Diagnosis: ${extraction.diagnosis}`
+      : null;
+
+    // 5A. Unbound Mode (No patient selected yet): Ground items without creating orphan DB rows
+    if (!patient) {
+      const [groundedMedicines, groundedBillableItems] = await Promise.all([
+        PrescriptionDomainService.groundExtractionMedicines(organizationId, extraction.medicines),
+        BillingDomainService.groundBillableItems(organizationId, billableItems),
+      ]);
+
+      return {
+        extraction,
+        patientDetails,
+        prescription: null,
+        invoice: null,
+        draftInvoiceNotes,
+        requiresPatientBinding: true,
+        allergyAlerts: [],
+        groundedMedicines,
+        groundedBillableItems,
+      };
+    }
+
+    // 5B. Bound Mode: Persist DRAFT Prescription + Allergy Cross-Check + DRAFT Invoice
+    const prescription = await PrescriptionDomainService.createDraftPrescription({
+      organizationId,
+      doctorId,
+      patientId: patient.id,
+      appointmentId: appointmentId || null,
+      rawTranscript: extraction.transcript,
+      extraction,
+    });
+
+    const groundedMedicines = (prescription.itemsJson || []) as GroundedPrescriptionItem[];
+
+    const patientAllergies = (patient.allergies as string[]) || [];
+    const allergyAlerts = DictationOrchestrator.checkAllergies(patientAllergies, groundedMedicines);
+
+    if (allergyAlerts.length > 0) {
+      await db
+        .update(prescriptions)
+        .set({
+          itemsJson: groundedMedicines as any,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(prescriptions.organizationId, organizationId),
+            eq(prescriptions.id, prescription.id)
+          )
+        );
+    }
+
     const invoice = await BillingDomainService.createDraftInvoiceFromItems({
       organizationId,
-      patientId,
+      patientId: patient.id,
       appointmentId: appointmentId || null,
       items: billableItems,
       billerUserId: actorUserId,
       invoiceType: "opd",
-      notes: extraction.diagnosis ? `OPD Visit - Provisional Diagnosis: ${extraction.diagnosis}` : undefined,
+      notes: draftInvoiceNotes ?? undefined,
     });
 
     const groundedBillableItems = (invoice.items || []) as unknown as GroundedInvoiceItem[];
 
     return {
       extraction,
+      patientDetails,
       prescription,
       invoice,
+      draftInvoiceNotes,
+      requiresPatientBinding: false,
       allergyAlerts,
       groundedMedicines,
       groundedBillableItems,

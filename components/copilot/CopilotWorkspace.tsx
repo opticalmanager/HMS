@@ -11,6 +11,13 @@ import {
 } from "./DictationWorkspace";
 import { DraftPrescriptionCard } from "./DraftPrescriptionCard";
 import { DraftInvoiceCard } from "./DraftInvoiceCard";
+import {
+  PatientDraftDetailsCard,
+  validateDraftPatientForm,
+  type DraftPatientFormValue,
+  type AiExtractedPatientFlags,
+  type PatientDraftDetailsCardRef,
+} from "./PatientDraftDetailsCard";
 import { StickyActionBar } from "./StickyActionBar";
 import { RxPrintModal } from "./RxPrintModal";
 import { Button } from "@/components/ui/button";
@@ -106,7 +113,26 @@ export function CopilotWorkspace() {
   const [diagnosis, setDiagnosis] = React.useState("");
   const [followUpDays, setFollowUpDays] = React.useState<number | null>(3);
   const [prescriptionItems, setPrescriptionItems] = React.useState<GroundedPrescriptionItem[]>([]);
+  const [rawTranscript, setRawTranscript] = React.useState("");
   const [isApproved, setIsApproved] = React.useState(false);
+
+  // Unbound Walk-in Patient Draft State (when dictating without pre-selected patient)
+  const [draftPatientDetails, setDraftPatientDetails] = React.useState<DraftPatientFormValue>({
+    fullName: "",
+    phone: "",
+    gender: "",
+    age: "",
+  });
+  const [aiExtractedPatientFlags, setAiExtractedPatientFlags] =
+    React.useState<AiExtractedPatientFlags>({
+      fullName: false,
+      phone: false,
+      gender: false,
+      age: false,
+    });
+  const [showPatientValidationErrors, setShowPatientValidationErrors] = React.useState(false);
+  const [isBindingPatient, setIsBindingPatient] = React.useState(false);
+  const patientCardRef = React.useRef<PatientDraftDetailsCardRef | null>(null);
 
   // Billing Draft State
   const [invoiceId, setInvoiceId] = React.useState<string | undefined>(undefined);
@@ -208,8 +234,183 @@ export function CopilotWorkspace() {
     loadContext(initialPatientId, initialDoctorId);
   }, [loadContext, initialPatientId, initialDoctorId]);
 
+  const resolveEffectiveDoctorId = React.useCallback(() => {
+    if (selectedDoctorId && selectedDoctorId !== "all") {
+      return selectedDoctorId;
+    }
+    return doctors[0]?.id || "";
+  }, [selectedDoctorId, doctors]);
+
+  const resetDraftPatientForm = React.useCallback(() => {
+    setDraftPatientDetails({ fullName: "", phone: "", gender: "", age: "" });
+    setAiExtractedPatientFlags({ fullName: false, phone: false, gender: false, age: false });
+    setShowPatientValidationErrors(false);
+  }, []);
+
+  const applyDictationResponse = React.useCallback(
+    (data: any) => {
+      setPrescriptionId(data.prescription?.id || undefined);
+      setChiefComplaint(data.extraction?.chiefComplaint || "");
+      setDiagnosis(data.extraction?.diagnosis || "");
+      setFollowUpDays(data.extraction?.followUpDays ?? 3);
+      setPrescriptionItems(data.groundedMedicines || []);
+      setRawTranscript(data.extraction?.transcript || "");
+      setIsApproved(false);
+
+      setInvoiceId(data.invoice?.id || undefined);
+      setInvoiceNumber(data.invoice?.invoiceNumber || undefined);
+      setInvoiceItems(data.groundedBillableItems || []);
+      setInvoiceNotes(data.invoice?.notes ?? data.draftInvoiceNotes ?? "");
+
+      setAllergyAlerts(data.allergyAlerts || []);
+
+      if (!selectedPatient) {
+        const pd = data.patientDetails || data.extraction?.patientDetails || {};
+        setDraftPatientDetails({
+          fullName: pd.fullName || "",
+          phone: pd.phone || "",
+          gender: pd.gender === "male" || pd.gender === "female" || pd.gender === "other" ? pd.gender : "",
+          age: pd.age !== null && pd.age !== undefined ? String(pd.age) : "",
+        });
+        setAiExtractedPatientFlags({
+          fullName: Boolean(pd.fullName),
+          phone: Boolean(pd.phone),
+          gender: pd.gender === "male" || pd.gender === "female" || pd.gender === "other",
+          age: pd.age !== null && pd.age !== undefined,
+        });
+        setShowPatientValidationErrors(false);
+      }
+    },
+    [selectedPatient]
+  );
+
+  // Bind an unbound dictated draft to an existing patient or newly registered walk-in patient
+  const bindUnboundDraftToPatient = React.useCallback(
+    async (options?: { existingPatientId?: string; appointmentId?: string | null }) => {
+      const effectiveDoctorId = resolveEffectiveDoctorId();
+      if (!effectiveDoctorId) {
+        setToastNotification({
+          type: "warning",
+          message: "No active doctor profile available to save this consultation.",
+        });
+        return null;
+      }
+
+      if (!options?.existingPatientId) {
+        const validation = validateDraftPatientForm(draftPatientDetails);
+        if (!validation.isValid) {
+          setShowPatientValidationErrors(true);
+          patientCardRef.current?.focusFirstInvalid();
+          setToastNotification({
+            type: "warning",
+            message: "Please complete the required patient fields (*) before saving or approving.",
+          });
+          return null;
+        }
+      }
+
+      setIsBindingPatient(true);
+      try {
+        let followUpDate: string | null = null;
+        if (followUpDays && followUpDays > 0) {
+          const d = new Date();
+          d.setDate(d.getDate() + followUpDays);
+          followUpDate = d.toISOString();
+        }
+
+        const payload = {
+          doctorId: effectiveDoctorId,
+          existingPatientId: options?.existingPatientId || undefined,
+          patientDetails: options?.existingPatientId
+            ? undefined
+            : {
+                fullName: draftPatientDetails.fullName.trim(),
+                phone: draftPatientDetails.phone.trim(),
+                gender: draftPatientDetails.gender,
+                age: draftPatientDetails.age.trim() ? Number(draftPatientDetails.age) : null,
+              },
+          appointmentId:
+            options?.appointmentId !== undefined ? options.appointmentId : activeAppointmentId,
+          rawTranscript,
+          chiefComplaint: chiefComplaint || null,
+          diagnosis: diagnosis || null,
+          followUpDate,
+          prescriptionItems,
+          invoiceItems,
+          invoiceNotes: invoiceNotes || null,
+        };
+
+        const res = await fetch("/api/crm/copilot/bind-drafts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || "Failed to bind patient details to consultation draft");
+        }
+
+        setSelectedPatient(data.patient);
+        setPrescriptionId(data.prescription?.id || undefined);
+        setInvoiceId(data.invoice?.id || undefined);
+        setInvoiceNumber(data.invoice?.invoiceNumber || undefined);
+        setPrescriptionItems(data.groundedMedicines || prescriptionItems);
+        setInvoiceItems(data.groundedBillableItems || invoiceItems);
+        setAllergyAlerts(data.allergyAlerts || []);
+        setShowPatientValidationErrors(false);
+
+        loadContext(data.patient.id, selectedDoctorId, options?.appointmentId);
+
+        return {
+          patient: data.patient,
+          prescriptionId: data.prescription?.id as string | undefined,
+          invoiceId: data.invoice?.id as string | undefined,
+          allergyAlerts: (data.allergyAlerts || []) as AllergyAlert[],
+        };
+      } catch (err: any) {
+        setToastNotification({
+          type: "error",
+          message: err.message || "Could not save patient details.",
+        });
+        return null;
+      } finally {
+        setIsBindingPatient(false);
+      }
+    },
+    [
+      resolveEffectiveDoctorId,
+      draftPatientDetails,
+      followUpDays,
+      activeAppointmentId,
+      rawTranscript,
+      chiefComplaint,
+      diagnosis,
+      prescriptionItems,
+      invoiceItems,
+      invoiceNotes,
+      loadContext,
+      selectedDoctorId,
+    ]
+  );
+
   // Handle switching patient from queue or directory
-  const handleSelectPatient = (patientId: string, appointmentId?: string) => {
+  const handleSelectPatient = async (patientId: string, appointmentId?: string) => {
+    const hasUnboundDrafts = Boolean(
+      !selectedPatient &&
+        !prescriptionId &&
+        (prescriptionItems.length > 0 || invoiceItems.length > 0 || chiefComplaint || diagnosis)
+    );
+
+    if (patientId && hasUnboundDrafts) {
+      setActiveAppointmentId(appointmentId || null);
+      await bindUnboundDraftToPatient({
+        existingPatientId: patientId,
+        appointmentId: appointmentId || null,
+      });
+      return;
+    }
+
     setActiveAppointmentId(appointmentId || null);
     setPrescriptionItems([]);
     setInvoiceItems([]);
@@ -219,7 +420,9 @@ export function CopilotWorkspace() {
     setAllergyAlerts([]);
     setChiefComplaint("");
     setDiagnosis("");
+    setRawTranscript("");
     setIsApproved(false);
+    resetDraftPatientForm();
 
     if (!patientId) {
       setSelectedPatient(null);
@@ -228,12 +431,13 @@ export function CopilotWorkspace() {
     loadContext(patientId, selectedDoctorId, appointmentId);
   };
 
-  // Handle audio dictation
+  // Handle audio dictation (works with OR without a pre-selected patient)
   const handleDictateAudio = async (audioBlob: Blob) => {
-    if (!selectedPatient || !selectedDoctorId) {
+    const effectiveDoctorId = resolveEffectiveDoctorId();
+    if (!effectiveDoctorId) {
       setToastNotification({
         type: "warning",
-        message: "Please select an active patient and doctor before dictating.",
+        message: "No active doctor profile found in this clinic.",
       });
       return;
     }
@@ -247,15 +451,19 @@ export function CopilotWorkspace() {
       {
         id: crypto.randomUUID(),
         role: "user",
-        content: `🎙️ Voice Dictation recorded for ${selectedPatient.fullName}.`,
+        content: selectedPatient
+          ? `🎙️ Voice Dictation recorded for ${selectedPatient.fullName}.`
+          : `🎙️ Voice Dictation recorded (Walk-in / Quick Mode).`,
       },
     ]);
 
     try {
       const formData = new FormData();
       formData.append("audio", audioBlob, "dictation.webm");
-      formData.append("doctorId", selectedDoctorId);
-      formData.append("patientId", selectedPatient.id);
+      formData.append("doctorId", effectiveDoctorId);
+      if (selectedPatient?.id) {
+        formData.append("patientId", selectedPatient.id);
+      }
       if (activeAppointmentId) formData.append("appointmentId", activeAppointmentId);
 
       const res = await fetch("/api/crm/copilot/dictate", {
@@ -268,30 +476,22 @@ export function CopilotWorkspace() {
         throw new Error(data.error || "Dictation extraction failed");
       }
 
-      // Populate draft prescription
-      setPrescriptionId(data.prescription.id);
-      setChiefComplaint(data.extraction.chiefComplaint || "");
-      setDiagnosis(data.extraction.diagnosis || "");
-      setFollowUpDays(data.extraction.followUpDays || 3);
-      setPrescriptionItems(data.groundedMedicines || []);
-      setIsApproved(false);
+      applyDictationResponse(data);
 
-      // Populate draft invoice
-      setInvoiceId(data.invoice.id);
-      setInvoiceNumber(data.invoice.invoiceNumber);
-      setInvoiceItems(data.groundedBillableItems || []);
-      setInvoiceNotes(data.invoice.notes || "");
+      const rxCount = data.groundedMedicines?.length || 0;
+      const billSuffix = data.invoice?.invoiceNumber
+        ? ` and Draft Invoice #${data.invoice.invoiceNumber}`
+        : ` and ${data.groundedBillableItems?.length || 0} billable item(s)`;
+      const patientNote = data.requiresPatientBinding
+        ? " Fill or verify the required patient details (*) below before saving or approving."
+        : " Verify dosages and details below.";
 
-      // Populate allergy alerts
-      setAllergyAlerts(data.allergyAlerts || []);
-
-      // Assistant confirmation message
       setMessages((prev) => [
         ...prev,
         {
           id: crypto.randomUUID(),
           role: "assistant",
-          content: `✅ Voice consultation transcribed and grounded against master formulary. Generated Draft Prescription (${data.groundedMedicines?.length || 0} medications) and Draft Invoice #${data.invoice.invoiceNumber}. Verify dosages and details below.`,
+          content: `✅ Voice consultation transcribed and grounded against master formulary. Generated Draft Prescription (${rxCount} medications)${billSuffix}.${patientNote}`,
         },
       ]);
     } catch (err: any) {
@@ -305,14 +505,15 @@ export function CopilotWorkspace() {
     }
   };
 
-  // Handle text dictation
-  const handleDictateText = async (text: string) => {
-    if (!selectedPatient || !selectedDoctorId) {
+  // Handle text dictation (works with OR without a pre-selected patient)
+  const handleDictateText = async (text: string): Promise<boolean> => {
+    const effectiveDoctorId = resolveEffectiveDoctorId();
+    if (!effectiveDoctorId) {
       setToastNotification({
         type: "warning",
-        message: "Please select an active patient and doctor before extracting notes.",
+        message: "No active doctor profile found in this clinic.",
       });
-      return;
+      return false;
     }
 
     setIsDictating(true);
@@ -324,8 +525,8 @@ export function CopilotWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
-          doctorId: selectedDoctorId,
-          patientId: selectedPatient.id,
+          doctorId: effectiveDoctorId,
+          patientId: selectedPatient?.id || undefined,
           appointmentId: activeAppointmentId || undefined,
         }),
       });
@@ -335,24 +536,14 @@ export function CopilotWorkspace() {
         throw new Error(data.error || "Text dictation extraction failed");
       }
 
-      setPrescriptionId(data.prescription.id);
-      setChiefComplaint(data.extraction.chiefComplaint || "");
-      setDiagnosis(data.extraction.diagnosis || "");
-      setFollowUpDays(data.extraction.followUpDays || 3);
-      setPrescriptionItems(data.groundedMedicines || []);
-      setIsApproved(false);
-
-      setInvoiceId(data.invoice.id);
-      setInvoiceNumber(data.invoice.invoiceNumber);
-      setInvoiceItems(data.groundedBillableItems || []);
-      setInvoiceNotes(data.invoice.notes || "");
-
-      setAllergyAlerts(data.allergyAlerts || []);
+      applyDictationResponse(data);
+      return true;
     } catch (err: any) {
       setToastNotification({
         type: "error",
         message: `Dictation extraction failed: ${err.message}`,
       });
+      return false;
     } finally {
       setIsDictating(false);
       setDictationStatus("");
@@ -559,31 +750,28 @@ export function CopilotWorkspace() {
           content: `📝 Clinical Consultation Note:\n${text}`,
         },
       ]);
-      await handleDictateText(text);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: "assistant",
-          content: `✅ Analyzed clinical notes and grounded formulary against hospital master catalog. Generated Draft Prescription and OPD Invoice${
-            selectedPatient ? ` for ${selectedPatient.fullName}` : ""
-          }. Review the cards below before final approval.`,
-        },
-      ]);
+      const ok = await handleDictateText(text);
+      if (ok) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            content: `✅ Analyzed clinical notes and grounded formulary against hospital master catalog. Generated Draft Prescription and OPD Invoice${
+              selectedPatient
+                ? ` for ${selectedPatient.fullName}.`
+                : ". Complete or verify the required patient details (*) below before saving or approving."
+            }`,
+          },
+        ]);
+      }
     } else {
       await handleSendMessage(text);
     }
   };
 
-  // Handle loading sample visit note
+  // Handle loading sample visit note (works even without a pre-selected patient)
   const handleLoadSampleVisit = async () => {
-    if (!selectedPatient) {
-      setToastNotification({
-        type: "warning",
-        message: "Please select a patient from today's queue or clinic directory on the left before running sample consultation.",
-      });
-      return;
-    }
     setComposerText("");
     setMessages((prev) => [
       ...prev,
@@ -593,19 +781,34 @@ export function CopilotWorkspace() {
         content: `📝 Sample Hinglish Consultation Note:\n${SAMPLE_HINGLISH_NOTE}`,
       },
     ]);
-    await handleDictateText(SAMPLE_HINGLISH_NOTE);
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        content: `✅ Sample Hinglish consultation extracted. Grounded Tab Dolo 650, Tab Pantocid 40, Tab Augmentin 625, and CBC / Dengue NS1 tariffs. Review the draft cards below.`,
-      },
-    ]);
+    const ok = await handleDictateText(SAMPLE_HINGLISH_NOTE);
+    if (ok) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content: `✅ Sample Hinglish consultation extracted. Grounded Tab Dolo 650, Tab Pantocid 40, Tab Augmentin 625, and CBC / Dengue NS1 tariffs. Review the draft cards below.`,
+        },
+      ]);
+    }
   };
 
   // Handle saving drafts
   const handleSaveDraft = async () => {
+    if (!hasDrafts) return;
+
+    if (!prescriptionId && !invoiceId && !selectedPatient) {
+      const bound = await bindUnboundDraftToPatient();
+      if (bound) {
+        setToastNotification({
+          type: "success",
+          message: `Draft saved & linked to ${bound.patient.fullName} (${bound.patient.uhid}).`,
+        });
+      }
+      return;
+    }
+
     if (!prescriptionId && !invoiceId) return;
 
     setIsSaving(true);
@@ -640,6 +843,10 @@ export function CopilotWorkspace() {
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Failed to save drafts");
       }
+      setToastNotification({
+        type: "success",
+        message: "Clinical draft changes saved.",
+      });
     } catch (err: any) {
       setToastNotification({
         type: "error",
@@ -652,18 +859,44 @@ export function CopilotWorkspace() {
 
   // Handle clinical approval
   const handleApprove = async () => {
-    if (!prescriptionId) return;
+    if (!hasDrafts) return;
+
+    let targetPrescriptionId = prescriptionId;
+    let targetInvoiceId = invoiceId;
+
+    if (!targetPrescriptionId && !selectedPatient) {
+      const bound = await bindUnboundDraftToPatient();
+      if (!bound || !bound.prescriptionId) return;
+
+      // Safety Gate: Pause approval if binding to an existing patient surfaced allergy conflicts
+      if (bound.allergyAlerts.length > 0) {
+        setToastNotification({
+          type: "warning",
+          message:
+            "Patient linked & draft saved — CRITICAL ALLERGY ALERT detected! Review highlighted medications before approving.",
+        });
+        return;
+      }
+
+      targetPrescriptionId = bound.prescriptionId;
+      targetInvoiceId = bound.invoiceId;
+    }
+
+    if (!targetPrescriptionId) return;
 
     setIsApproving(true);
     try {
-      await handleSaveDraft();
+      // Save latest edits if already persisted
+      if (prescriptionId) {
+        await handleSaveDraft();
+      }
 
       const res = await fetch("/api/crm/copilot/approve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          prescriptionId,
-          invoiceId,
+          prescriptionId: targetPrescriptionId,
+          invoiceId: targetInvoiceId,
           issueInvoiceNow: !capabilities.isDoctorUser,
         }),
       });
@@ -695,17 +928,54 @@ export function CopilotWorkspace() {
     setInvoiceItems([]);
     setChiefComplaint("");
     setDiagnosis("");
+    setRawTranscript("");
     setAllergyAlerts([]);
     setMessages([]);
     setIsApproved(false);
     setComposerText("");
+    resetDraftPatientForm();
   };
 
-  const activeDoctorObj = doctors.find((d) => d.id === selectedDoctorId) || null;
+  const handleOpenPrintModal = () => {
+    if (!selectedPatient) {
+      const validation = validateDraftPatientForm(draftPatientDetails);
+      if (!validation.isValid) {
+        setShowPatientValidationErrors(true);
+        patientCardRef.current?.focusFirstInvalid();
+        setToastNotification({
+          type: "warning",
+          message: "Complete required patient details (*) before printing prescription.",
+        });
+        return;
+      }
+    }
+    setShowPrintModal(true);
+  };
+
+  const activeDoctorObj = doctors.find((d) => d.id === selectedDoctorId) || doctors[0] || null;
   const hasDrafts = Boolean(
-    prescriptionId || prescriptionItems.length > 0 || invoiceItems.length > 0
+    prescriptionId ||
+      prescriptionItems.length > 0 ||
+      invoiceItems.length > 0 ||
+      chiefComplaint.trim() ||
+      diagnosis.trim()
   );
   const hasEncounterStarted = hasDrafts || messages.length > 0 || isDictating;
+  const patientDraftValidation = React.useMemo(
+    () => validateDraftPatientForm(draftPatientDetails),
+    [draftPatientDetails]
+  );
+  const printablePatient = React.useMemo(() => {
+    if (selectedPatient) return selectedPatient;
+    if (!draftPatientDetails.fullName.trim()) return null;
+    return {
+      fullName: draftPatientDetails.fullName.trim(),
+      uhid: "DRAFT",
+      age: draftPatientDetails.age.trim() ? Number(draftPatientDetails.age) : null,
+      gender: draftPatientDetails.gender || "—",
+      phone: draftPatientDetails.phone.trim(),
+    };
+  }, [selectedPatient, draftPatientDetails]);
 
   return (
     <div className="flex flex-col lg:flex-row flex-1 h-full min-h-0 overflow-hidden bg-slate-100 w-full min-w-0">
@@ -755,11 +1025,22 @@ export function CopilotWorkspace() {
               </div>
               <div className="flex items-center gap-1.5">
                 <h1 className="text-xs font-bold text-slate-800">Doctor AI Copilot</h1>
-                {selectedPatient && (
+                {selectedPatient ? (
                   <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                     {selectedPatient.fullName} ({selectedPatient.uhid})
                   </span>
-                )}
+                ) : hasDrafts ? (
+                  <span
+                    className={cn(
+                      "text-[10px] font-semibold px-2 py-0.5 rounded-full border",
+                      patientDraftValidation.isValid
+                        ? "text-emerald-800 bg-emerald-50 border-emerald-200"
+                        : "text-amber-800 bg-amber-50 border-amber-200"
+                    )}
+                  >
+                    Walk-in Draft ({patientDraftValidation.isValid ? "Details Ready" : "Details Required"})
+                  </span>
+                ) : null}
               </div>
             </div>
           </div>
@@ -1089,9 +1370,24 @@ export function CopilotWorkspace() {
                 </div>
               )}
 
-              {/* Extracted Clinical Cards (Prescription & Invoice) with Tab Switcher */}
+              {/* Extracted Clinical Cards (Patient Details + Prescription + Invoice) */}
               {hasDrafts && (
                 <div className="space-y-3 pt-2 animate-in fade-in-50 slide-in-from-bottom-2 duration-300 ease-out">
+                  {/* Required Patient Identity Card when dictating without a pre-selected patient */}
+                  {!selectedPatient && (
+                    <PatientDraftDetailsCard
+                      ref={patientCardRef}
+                      value={draftPatientDetails}
+                      onChange={setDraftPatientDetails}
+                      aiExtractedFlags={aiExtractedPatientFlags}
+                      showErrors={showPatientValidationErrors}
+                      onLinkExistingPatient={async (patientId) => {
+                        await bindUnboundDraftToPatient({ existingPatientId: patientId });
+                      }}
+                      isBinding={isBindingPatient}
+                    />
+                  )}
+
                   {/* Draft Switcher Tabs */}
                   <div className="flex items-center justify-between bg-slate-100 p-1 rounded-xl border border-slate-200">
                     <div className="flex items-center gap-1">
@@ -1183,13 +1479,15 @@ export function CopilotWorkspace() {
               <StickyActionBar
                 onSaveDraft={handleSaveDraft}
                 onApprove={handleApprove}
-                onOpenPrint={() => setShowPrintModal(true)}
-                isSaving={isSaving}
-                isApproving={isApproving}
+                onOpenPrint={handleOpenPrintModal}
+                isSaving={isSaving || isBindingPatient}
+                isApproving={isApproving || isBindingPatient}
                 isApproved={isApproved}
                 canApprove={capabilities.canApprovePrescription}
                 isDoctorUser={capabilities.isDoctorUser}
                 hasDrafts={hasDrafts}
+                needsPatientDetails={!selectedPatient}
+                missingPatientFieldCount={patientDraftValidation.missingCount}
               />
             </div>
           )}
@@ -1320,7 +1618,7 @@ export function CopilotWorkspace() {
           items: prescriptionItems,
         }}
         doctor={activeDoctorObj}
-        patient={selectedPatient}
+        patient={printablePatient}
       />
     </div>
   );

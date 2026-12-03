@@ -15,6 +15,8 @@ interface StickyActionBarProps {
   canApprove: boolean;
   isDoctorUser: boolean;
   hasDrafts: boolean;
+  needsPatientDetails?: boolean;
+  missingPatientFieldCount?: number;
 }
 
 export function StickyActionBar({
@@ -27,6 +29,8 @@ export function StickyActionBar({
   canApprove,
   isDoctorUser,
   hasDrafts,
+  needsPatientDetails = false,
+  missingPatientFieldCount = 0,
 }: StickyActionBarProps) {
   return (
     <div className="sticky bottom-0 z-20 bg-white/90 backdrop-blur-md border-t border-slate-200/90 py-2.5 px-4 -mx-2 -mb-2 sm:-mx-6 sm:-mb-6 mt-6 flex flex-wrap items-center justify-between gap-3 shadow-md transition-all">
@@ -53,6 +57,8 @@ export function StickyActionBar({
         >
           {isApproved
             ? "Prescription APPROVED & LOCKED (Audit logged in webhook_outbox)"
+            : hasDrafts && needsPatientDetails && missingPatientFieldCount > 0
+            ? `Complete ${missingPatientFieldCount} required patient field(s) (*) above to Save or Approve`
             : hasDrafts
             ? "Unsaved clinical draft changes pending approval"
             : "Awaiting consultation dictation"}

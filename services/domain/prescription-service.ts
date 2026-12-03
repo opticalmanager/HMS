@@ -6,6 +6,11 @@ import {
   type PrescriptionEntity,
   type NewPrescriptionEntity,
 } from "@/db/schema/prescriptions";
+import { patients } from "@/db/schema/patients";
+import { doctors } from "@/db/schema/doctors";
+import { appointments } from "@/db/schema/appointments";
+import { branches } from "@/db/schema/branches";
+import { env } from "@/lib/env";
 import { fuzzyMatchMedicines } from "@/lib/fuzzy-search";
 import { enqueueWebhookEvent } from "./notification-service";
 import type { VisitExtraction } from "@/lib/validations/clinical-ai";
@@ -50,6 +55,8 @@ export interface CreateDraftPrescriptionInput {
   appointmentId?: string | null;
   rawTranscript?: string | null;
   extraction: VisitExtraction;
+  groundedItems?: GroundedPrescriptionItem[];
+  followUpDate?: Date | null;
 }
 
 export interface UpdateDraftPrescriptionInput {
@@ -116,20 +123,16 @@ export class PrescriptionDomainService {
   }
 
   /**
-   * Creates a draft prescription from structured visit extraction with deterministic grounding.
-   * Fuzzy matches extracted medicines against medicine_master.
+   * Grounds extracted medicine items against the clinic's medicine_master using pg_trgm fuzzy matching.
    * Sets needsReview: true if match score < 0.45 OR confidence < 0.75 OR missing dosage/duration.
-   * Always persists with status: "DRAFT" (HITL requirement - Law 4.1).
    */
-  static async createDraftPrescription(
-    input: CreateDraftPrescriptionInput
-  ): Promise<PrescriptionEntity> {
-    const { organizationId, doctorId, patientId, appointmentId, rawTranscript, extraction } = input;
-
-    // Ground each extracted medicine against catalog
+  static async groundExtractionMedicines(
+    organizationId: string,
+    medicines: VisitExtraction["medicines"]
+  ): Promise<GroundedPrescriptionItem[]> {
     const groundedItems: GroundedPrescriptionItem[] = [];
 
-    for (const item of extraction.medicines) {
+    for (const item of medicines) {
       const matches = await fuzzyMatchMedicines(organizationId, item.spokenName, 1);
       const topMatch = matches.length > 0 ? matches[0] : null;
       const matchScore = topMatch ? topMatch.score : 0;
@@ -157,8 +160,25 @@ export class PrescriptionDomainService {
       });
     }
 
-    let followUpDate: Date | null = null;
-    if (extraction.followUpDays && extraction.followUpDays > 0) {
+    return groundedItems;
+  }
+
+  /**
+   * Creates a draft prescription from structured visit extraction with deterministic grounding.
+   * Fuzzy matches extracted medicines against medicine_master.
+   * Sets needsReview: true if match score < 0.45 OR confidence < 0.75 OR missing dosage/duration.
+   * Always persists with status: "DRAFT" (HITL requirement - Law 4.1).
+   */
+  static async createDraftPrescription(
+    input: CreateDraftPrescriptionInput
+  ): Promise<PrescriptionEntity> {
+    const { organizationId, doctorId, patientId, appointmentId, rawTranscript, extraction } = input;
+
+    const groundedItems =
+      input.groundedItems ?? (await this.groundExtractionMedicines(organizationId, extraction.medicines));
+
+    let followUpDate: Date | null = input.followUpDate ?? null;
+    if (input.followUpDate === undefined && extraction.followUpDays && extraction.followUpDays > 0) {
       followUpDate = new Date(Date.now() + extraction.followUpDays * 24 * 60 * 60 * 1000);
     }
 
@@ -273,6 +293,73 @@ export class PrescriptionDomainService {
         throw new PrescriptionNotFoundError();
       }
 
+      const [patientRow] = await tx
+        .select({ fullName: patients.fullName, phoneE164: patients.phoneE164 })
+        .from(patients)
+        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, approved.patientId)))
+        .limit(1);
+
+      const [doctorRow] = await tx
+        .select({ fullName: doctors.fullName })
+        .from(doctors)
+        .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, approved.doctorId)))
+        .limit(1);
+
+      let aptBranchInfo: {
+        branchId: string | null;
+        branchName: string | null;
+        branchCode: string | null;
+        branchPhone: string | null;
+        appointmentDate: string | null;
+        timeSlot: string | null;
+        tokenNumber: number | null;
+      } = {
+        branchId: null,
+        branchName: null,
+        branchCode: null,
+        branchPhone: null,
+        appointmentDate: null,
+        timeSlot: null,
+        tokenNumber: null,
+      };
+
+      if (approved.appointmentId) {
+        const [aptRow] = await tx
+          .select({
+            branchId: appointments.branchId,
+            appointmentDate: appointments.appointmentDate,
+            timeSlot: appointments.timeSlot,
+            tokenNumber: appointments.tokenNumber,
+            branchName: branches.name,
+            branchCode: branches.branchCode,
+            branchPhone: branches.phone,
+          })
+          .from(appointments)
+          .leftJoin(branches, eq(appointments.branchId, branches.id))
+          .where(
+            and(
+              eq(appointments.organizationId, organizationId),
+              eq(appointments.id, approved.appointmentId)
+            )
+          )
+          .limit(1);
+
+        if (aptRow) {
+          aptBranchInfo = {
+            branchId: aptRow.branchId,
+            branchName: aptRow.branchName,
+            branchCode: aptRow.branchCode,
+            branchPhone: aptRow.branchPhone,
+            appointmentDate: aptRow.appointmentDate,
+            timeSlot: aptRow.timeSlot,
+            tokenNumber: aptRow.tokenNumber,
+          };
+        }
+      }
+
+      const appBaseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
+      const pdfUrl = `${appBaseUrl}/opd?prescriptionId=${approved.id}&print=1`;
+
       // Enqueue prescription.approved event into webhook_outbox inside same transaction
       await enqueueWebhookEvent(tx, {
         organizationId,
@@ -280,8 +367,19 @@ export class PrescriptionDomainService {
         payload: {
           prescriptionId: approved.id,
           doctorId: approved.doctorId,
+          doctorName: doctorRow?.fullName ?? null,
           patientId: approved.patientId,
+          patientName: patientRow?.fullName ?? null,
+          recipientPhone: patientRow?.phoneE164 ?? null,
           appointmentId: approved.appointmentId,
+          branchId: aptBranchInfo.branchId,
+          branchName: aptBranchInfo.branchName,
+          branchCode: aptBranchInfo.branchCode,
+          branchPhone: aptBranchInfo.branchPhone,
+          appointmentDate: aptBranchInfo.appointmentDate,
+          timeSlot: aptBranchInfo.timeSlot,
+          tokenNumber: aptBranchInfo.tokenNumber,
+          pdfUrl,
           approvedByUserId,
           approvedAt: approved.approvedAt ? approved.approvedAt.toISOString() : new Date().toISOString(),
           diagnosis: approved.diagnosis,

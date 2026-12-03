@@ -18,6 +18,7 @@ import { appointments } from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
 import { clinicProfiles } from "@/db/schema/clinic-profiles";
 import { enqueueWebhookEvent } from "./notification-service";
+import { env } from "@/lib/env";
 import type { z } from "zod";
 import type {
   createDoctorScheduleSchema,
@@ -374,7 +375,7 @@ export class ScheduleService {
     }
 
     const [doc] = await db
-      .select({ id: doctors.id })
+      .select({ id: doctors.id, fullName: doctors.fullName })
       .from(doctors)
       .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, input.doctorId)))
       .limit(1);
@@ -382,15 +383,27 @@ export class ScheduleService {
       throw new ScheduleValidationError("Doctor does not belong to this clinic.");
     }
 
+    let targetBranch: {
+      id: string;
+      name: string;
+      branchCode: string;
+      phone: string;
+    } | null = null;
     if (input.branchId) {
       const [br] = await db
-        .select({ id: branches.id })
+        .select({
+          id: branches.id,
+          name: branches.name,
+          branchCode: branches.branchCode,
+          phone: branches.phone,
+        })
         .from(branches)
         .where(and(eq(branches.organizationId, organizationId), eq(branches.id, input.branchId)))
         .limit(1);
       if (!br) {
         throw new ScheduleValidationError("Branch does not belong to this clinic.");
       }
+      targetBranch = br;
     }
 
     // 1. Query overlapping active appointments
@@ -410,6 +423,8 @@ export class ScheduleService {
         appointmentId: appointments.id,
         patientId: appointments.patientId,
         patientName: patients.fullName,
+        patientPhone: patients.phoneE164,
+        branchId: appointments.branchId,
         slotStart: appointments.slotStart,
         appointmentDate: appointments.appointmentDate,
         timeSlot: appointments.timeSlot,
@@ -420,7 +435,11 @@ export class ScheduleService {
 
     const conflicts: ConflictingAppointment[] = overlapping.map((row) => ({
       appointmentId: row.appointmentId,
+      patientId: row.patientId,
       patientName: row.patientName || "Unknown Patient",
+      patientPhone: row.patientPhone,
+      doctorId: input.doctorId,
+      branchId: row.branchId,
       slotStart: row.slotStart,
       appointmentDate: row.appointmentDate,
       timeSlot: row.timeSlot,
@@ -435,6 +454,9 @@ export class ScheduleService {
         conflicts,
       };
     }
+
+    const appBaseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
+    const bookingLink = `${appBaseUrl}/appointments`;
 
     // dryRun === false: execute insert and notification inside transaction
     return await db.transaction(async (tx) => {
@@ -453,15 +475,47 @@ export class ScheduleService {
         .returning();
 
       if (input.notifyAffectedPatients && conflicts.length > 0) {
+        const conflictBranchIds = Array.from(
+          new Set(conflicts.map((c) => c.branchId).filter((id): id is string => Boolean(id)))
+        );
+        const branchLookup = new Map<string, { name: string; branchCode: string; phone: string }>();
+        if (targetBranch) {
+          branchLookup.set(targetBranch.id, targetBranch);
+        } else if (conflictBranchIds.length > 0) {
+          const brRows = await tx
+            .select({
+              id: branches.id,
+              name: branches.name,
+              branchCode: branches.branchCode,
+              phone: branches.phone,
+            })
+            .from(branches)
+            .where(and(eq(branches.organizationId, organizationId), inArray(branches.id, conflictBranchIds)));
+          for (const br of brRows) {
+            branchLookup.set(br.id, br);
+          }
+        }
+
         for (const c of conflicts) {
+          const brInfo = c.branchId ? branchLookup.get(c.branchId) ?? targetBranch : targetBranch;
           await enqueueWebhookEvent(tx, {
             organizationId,
             eventType: "appointment.reschedule_needed",
             payload: {
               appointmentId: c.appointmentId,
-              doctorId: input.doctorId,
+              patientId: c.patientId ?? null,
               patientName: c.patientName,
+              recipientPhone: c.patientPhone ?? null,
+              doctorId: input.doctorId,
+              doctorName: doc.fullName,
+              branchId: c.branchId ?? input.branchId ?? null,
+              branchName: brInfo?.name ?? null,
+              branchCode: brInfo?.branchCode ?? null,
+              branchPhone: brInfo?.phone ?? null,
+              appointmentDate: c.appointmentDate ?? null,
+              timeSlot: c.timeSlot ?? null,
               slotStart: c.slotStart ? c.slotStart.toISOString() : null,
+              bookingLink,
               reason: input.reason || "Doctor unavailable",
             },
           });
@@ -1083,21 +1137,33 @@ export class ScheduleService {
         },
       });
 
+      const [doctorRow] = await tx
+        .select({ fullName: doctors.fullName })
+        .from(doctors)
+        .where(eq(doctors.id, existing.doctorId))
+        .limit(1);
+
+      const bookingLink = `${env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/appointments`;
+
       for (const apt of affected) {
         await enqueueWebhookEvent(tx, {
           organizationId,
           eventType: "appointment.reschedule_needed",
           payload: {
             appointmentId: apt.appointmentId,
-            patientId: apt.patientId,
+            patientId: apt.patientId ?? null,
             patientName: apt.patientName,
-            patientPhone: apt.patientPhone,
+            recipientPhone: apt.patientPhone ?? null,
             doctorId: existing.doctorId,
+            doctorName: doctorRow?.fullName ?? null,
             branchId: existing.branchId,
             branchName: currentBranch?.name ?? null,
-            appointmentDate: apt.appointmentDate,
-            timeSlot: apt.timeSlot,
+            branchCode: currentBranch?.branchCode ?? null,
+            branchPhone: currentBranch?.phone ?? null,
+            appointmentDate: apt.appointmentDate ?? null,
+            timeSlot: apt.timeSlot ?? null,
             slotStart: apt.slotStart ? apt.slotStart.toISOString() : null,
+            bookingLink,
             reason: `Outstation/Scheduled visit cancelled: ${input.reason.trim()}`,
             slaMinutes: 30,
             notifyByDeadlineAt,
@@ -1367,21 +1433,66 @@ export class ScheduleService {
           },
         });
 
+        const affBranchIds = Array.from(
+          new Set(
+            affectedAppointments.map((a) => a.branchId).filter((id): id is string => Boolean(id))
+          )
+        );
+        const affDoctorIds = Array.from(
+          new Set(
+            affectedAppointments.map((a) => a.doctorId).filter((id): id is string => Boolean(id))
+          )
+        );
+
+        const branchLookup = new Map<string, { name: string; branchCode: string; phone: string }>();
+        if (affBranchIds.length > 0) {
+          const brRows = await tx
+            .select({
+              id: branches.id,
+              name: branches.name,
+              branchCode: branches.branchCode,
+              phone: branches.phone,
+            })
+            .from(branches)
+            .where(and(eq(branches.organizationId, organizationId), inArray(branches.id, affBranchIds)));
+          for (const br of brRows) {
+            branchLookup.set(br.id, br);
+          }
+        }
+
+        const doctorLookup = new Map<string, string>();
+        if (affDoctorIds.length > 0) {
+          const docRows = await tx
+            .select({ id: doctors.id, fullName: doctors.fullName })
+            .from(doctors)
+            .where(and(eq(doctors.organizationId, organizationId), inArray(doctors.id, affDoctorIds)));
+          for (const d of docRows) {
+            doctorLookup.set(d.id, d.fullName);
+          }
+        }
+
+        const bookingLink = `${env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/appointments`;
+
         for (const apt of affectedAppointments) {
+          const brInfo = apt.branchId ? branchLookup.get(apt.branchId) : undefined;
           await enqueueWebhookEvent(tx, {
             organizationId,
             eventType: "appointment.reschedule_needed",
             payload: {
               appointmentId: apt.appointmentId,
-              patientId: apt.patientId,
+              patientId: apt.patientId ?? null,
               patientName: apt.patientName,
-              patientPhone: apt.patientPhone,
-              doctorId: apt.doctorId,
-              branchId: apt.branchId,
-              branchName,
-              appointmentDate: apt.appointmentDate,
-              timeSlot: apt.timeSlot,
+              recipientPhone: apt.patientPhone ?? null,
+              doctorId: apt.doctorId ?? null,
+              doctorName: apt.doctorId ? doctorLookup.get(apt.doctorId) ?? null : null,
+              branchId: apt.branchId ?? null,
+              branchName: brInfo?.name ?? branchName,
+              branchCode: brInfo?.branchCode ?? null,
+              branchPhone: brInfo?.phone ?? null,
+              appointmentDate: apt.appointmentDate ?? null,
+              timeSlot: apt.timeSlot ?? null,
               slotStart: apt.slotStart ? apt.slotStart.toISOString() : null,
+              bookingLink,
               reason: `${isEmergency ? "Emergency Branch Closure" : "Branch Holiday/Closure"}: ${created.name}`,
               slaMinutes: 30,
               notifyByDeadlineAt,

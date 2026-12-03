@@ -12,6 +12,7 @@ import { clinicProfiles } from "@/db/schema/clinic-profiles";
 import { enquiryTickets } from "@/db/schema/enquiry-tickets";
 import { isPractitionerEligibleForType } from "./appointment-type-service";
 import { enqueueWebhookEvent } from "./notification-service";
+import { env } from "@/lib/env";
 import type { ClinicRole } from "@/lib/auth-permissions";
 
 export class WaitlistDomainError extends Error {
@@ -910,15 +911,35 @@ export class WaitlistService {
 
     if (!expired) return null;
 
+    const [expPat] = await db
+      .select({ fullName: patients.fullName, phoneE164: patients.phoneE164 })
+      .from(patients)
+      .where(and(eq(patients.organizationId, clinicId), eq(patients.id, expired.patientId)))
+      .limit(1);
+
+    const [expBranch] = await db
+      .select({ name: branches.name, branchCode: branches.branchCode, phone: branches.phone })
+      .from(branches)
+      .where(and(eq(branches.organizationId, clinicId), eq(branches.id, expired.branchId)))
+      .limit(1);
+
+    const bookingLink = `${env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/appointments`;
+
     await enqueueWebhookEvent(db, {
       organizationId: clinicId,
       eventType: "waitlist.offer_expired",
       payload: {
         waitlistEntryId: expired.id,
         branchId: expired.branchId,
+        branchName: expBranch?.name ?? null,
+        branchCode: expBranch?.branchCode ?? null,
+        branchPhone: expBranch?.phone ?? null,
         patientId: expired.patientId,
+        patientName: expPat?.fullName ?? null,
+        recipientPhone: expPat?.phoneE164 ?? null,
         offeredAppointmentDate: expired.offeredAppointmentDate,
         offeredTimeSlot: expired.offeredTimeSlot,
+        bookingLink,
       },
     });
 
@@ -986,15 +1007,39 @@ export class WaitlistService {
       if (!marked) continue;
       expiredCount++;
 
+      const [expPat] = await db
+        .select({ fullName: patients.fullName, phoneE164: patients.phoneE164 })
+        .from(patients)
+        .where(
+          and(eq(patients.organizationId, marked.organizationId), eq(patients.id, marked.patientId))
+        )
+        .limit(1);
+
+      const [expBranch] = await db
+        .select({ name: branches.name, branchCode: branches.branchCode, phone: branches.phone })
+        .from(branches)
+        .where(
+          and(eq(branches.organizationId, marked.organizationId), eq(branches.id, marked.branchId))
+        )
+        .limit(1);
+
+      const bookingLink = `${env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/appointments`;
+
       await enqueueWebhookEvent(db, {
         organizationId: marked.organizationId,
         eventType: "waitlist.offer_expired",
         payload: {
           waitlistEntryId: marked.id,
           branchId: marked.branchId,
+          branchName: expBranch?.name ?? null,
+          branchCode: expBranch?.branchCode ?? null,
+          branchPhone: expBranch?.phone ?? null,
           patientId: marked.patientId,
+          patientName: expPat?.fullName ?? null,
+          recipientPhone: expPat?.phoneE164 ?? null,
           offeredAppointmentDate: marked.offeredAppointmentDate,
           offeredTimeSlot: marked.offeredTimeSlot,
+          bookingLink,
         },
       });
 

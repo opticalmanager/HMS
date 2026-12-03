@@ -3,6 +3,8 @@ import { LifecycleService } from "@/services/domain/lifecycle-service";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
 import { env } from "@/lib/env";
 
+export const maxDuration = 60;
+
 export async function POST(request: NextRequest) {
   try {
     const authHeader = request.headers.get("authorization");

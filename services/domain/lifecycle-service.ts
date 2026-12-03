@@ -8,6 +8,7 @@ import { doctors } from "@/db/schema/doctors";
 import { branches } from "@/db/schema/branches";
 import { enqueueWebhookEvent } from "./notification-service";
 import { WaitlistService } from "./waitlist-service";
+import { env } from "@/lib/env";
 
 export interface LifecycleSweepResult {
   preVisitFormsSent: number;
@@ -50,6 +51,9 @@ export class LifecycleService {
     const in2h = new Date(now.getTime() + 2 * 3_600_000);
     const minus15m = new Date(now.getTime() - 15 * 60_000);
 
+    const appBaseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
+    const bookingLink = `${appBaseUrl}/appointments`;
+
     // 1. Step 9: 24-Hr Pre-Visit Form
     const preVisitConds = [
       eq(appointments.status, "scheduled"),
@@ -65,10 +69,14 @@ export class LifecycleService {
         apt: appointments,
         patientName: patients.fullName,
         phoneE164: patients.phoneE164,
+        doctorName: doctors.fullName,
+        branchName: branches.name,
         branchCode: branches.branchCode,
+        branchPhone: branches.phone,
       })
       .from(appointments)
       .leftJoin(patients, eq(appointments.patientId, patients.id))
+      .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
       .leftJoin(branches, eq(appointments.branchId, branches.id))
       .where(and(...preVisitConds))
       .limit(100);
@@ -93,6 +101,8 @@ export class LifecycleService {
         .returning();
       if (!updated) continue;
 
+      const formLink = `${appBaseUrl}/appointments?preVisitAppointmentId=${row.apt.id}&token=${encodeURIComponent(token)}`;
+
       await enqueueWebhookEvent(db, {
         organizationId: row.apt.organizationId,
         eventType: "appointment.pre_visit_form_sent",
@@ -100,10 +110,17 @@ export class LifecycleService {
           appointmentId: row.apt.id,
           branchId: row.apt.branchId,
           branchCode: row.branchCode,
+          branchName: row.branchName,
+          branchPhone: row.branchPhone,
+          doctorId: row.apt.doctorId,
+          doctorName: row.doctorName,
           patientId: row.apt.patientId,
           patientName: row.patientName,
           recipientPhone: row.phoneE164,
+          appointmentDate: row.apt.appointmentDate,
+          timeSlot: row.apt.timeSlot,
           preVisitFormToken: token,
+          formLink,
           channels: ["WHATSAPP"],
         },
       });
@@ -129,7 +146,9 @@ export class LifecycleService {
         branchName: branches.name,
         branchCode: branches.branchCode,
         branchAddressLine1: branches.addressLine1,
+        branchAddressLine2: branches.addressLine2,
         branchCity: branches.city,
+        branchPincode: branches.pincode,
         branchPhone: branches.phone,
       })
       .from(appointments)
@@ -160,6 +179,9 @@ export class LifecycleService {
       const branchMapLink = branchAddress
         ? `https://maps.google.com/?q=${encodeURIComponent(branchAddress)}`
         : null;
+      const formLink = row.apt.preVisitFormToken
+        ? `${appBaseUrl}/appointments?preVisitAppointmentId=${row.apt.id}&token=${encodeURIComponent(row.apt.preVisitFormToken)}`
+        : null;
 
       await enqueueWebhookEvent(db, {
         organizationId: row.apt.organizationId,
@@ -169,9 +191,15 @@ export class LifecycleService {
           branchId: row.apt.branchId,
           branchCode: row.branchCode,
           branchName: row.branchName,
+          addressLine1: row.branchAddressLine1 ?? null,
+          addressLine2: row.branchAddressLine2 ?? null,
+          city: row.branchCity ?? null,
+          pincode: row.branchPincode ?? null,
           branchAddress: branchAddress || null,
           branchMapLink,
+          mapsLink: branchMapLink,
           branchContactPhone: row.branchPhone ?? null,
+          branchPhone: row.branchPhone ?? null,
           doctorId: row.apt.doctorId,
           doctorName: row.doctorName,
           patientId: row.apt.patientId,
@@ -179,6 +207,8 @@ export class LifecycleService {
           recipientPhone: row.phoneE164,
           appointmentDate: row.apt.appointmentDate,
           timeSlot: row.apt.timeSlot,
+          tokenNumber: row.apt.tokenNumber,
+          formLink,
           preVisitFormStatus: row.apt.preVisitFormStatus,
           preVisitChecklist: [
             "Carry previous spectacle/contact lens prescription & prior medical reports",
@@ -353,10 +383,13 @@ export class LifecycleService {
         apt: appointments,
         patientName: patients.fullName,
         phoneE164: patients.phoneE164,
+        doctorName: doctors.fullName,
+        branchName: branches.name,
         branchCode: branches.branchCode,
       })
       .from(appointments)
       .leftJoin(patients, eq(appointments.patientId, patients.id))
+      .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
       .leftJoin(branches, eq(appointments.branchId, branches.id))
       .where(and(...surveyConds))
       .limit(100);
@@ -378,6 +411,8 @@ export class LifecycleService {
         .returning();
       if (!updated) continue;
 
+      const feedbackLink = `${appBaseUrl}/appointments?feedbackAppointmentId=${row.apt.id}`;
+
       await enqueueWebhookEvent(db, {
         organizationId: row.apt.organizationId,
         eventType: "appointment.feedback_survey",
@@ -385,9 +420,15 @@ export class LifecycleService {
           appointmentId: row.apt.id,
           branchId: row.apt.branchId,
           branchCode: row.branchCode,
+          branchName: row.branchName,
+          doctorId: row.apt.doctorId,
+          doctorName: row.doctorName,
           patientId: row.apt.patientId,
           patientName: row.patientName,
           recipientPhone: row.phoneE164,
+          appointmentDate: row.apt.appointmentDate,
+          feedbackLink,
+          bookingLink,
           channels: ["WHATSAPP"],
         },
       });

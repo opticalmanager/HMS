@@ -28,6 +28,7 @@ import { auditLogs } from "@/db/schema/audit";
 import { clinicRoles, type ClinicRole } from "@/lib/auth-permissions";
 import { isPractitionerEligibleForType } from "./appointment-type-service";
 import { enqueueWebhookEvent } from "./notification-service";
+import { env } from "@/lib/env";
 import { WaitlistService } from "./waitlist-service";
 import {
   isValidCalendarDate,
@@ -2119,6 +2120,14 @@ export class AppointmentDomainService {
         const branchAddress = branchRow
           ? [branchRow.addressLine1, branchRow.city].filter(Boolean).join(", ") || null
           : null;
+        const appBaseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
+        const mapsLink = branchAddress
+          ? `https://maps.google.com/?q=${encodeURIComponent(branchAddress)}`
+          : null;
+        const formLink =
+          preVisitRequired && preVisitFormToken
+            ? `${appBaseUrl}/appointments?preVisitAppointmentId=${finalAppointment.id}&token=${encodeURIComponent(preVisitFormToken)}`
+            : null;
 
         // Step 8: Enqueue multi-channel confirmation (WhatsApp + SMS + Email simultaneously, SMS fallback)
         await enqueueWebhookEvent(tx, {
@@ -2133,9 +2142,17 @@ export class AppointmentDomainService {
             branchId: finalAppointment.branchId,
             branchCode: branchRow?.branchCode ?? null,
             branchName: branchRow?.name ?? null,
+            branchPhone: branchRow?.phone ?? null,
+            addressLine1: branchRow?.addressLine1 ?? null,
+            addressLine2: branchRow?.addressLine2 ?? null,
+            city: branchRow?.city ?? null,
+            pincode: branchRow?.pincode ?? null,
             branchAddress,
+            mapsLink,
+            formLink,
             appointmentTypeId: finalAppointment.appointmentTypeId,
             appointmentTypeName: appointmentTypeRow?.name ?? null,
+            department: finalAppointment.department,
             doctorId: finalAppointment.doctorId,
             doctorName: doctorRow.fullName,
             patientId: finalAppointment.patientId,
@@ -2143,6 +2160,7 @@ export class AppointmentDomainService {
             recipientPhone: patientRow.phoneE164,
             appointmentDate: finalAppointment.appointmentDate,
             timeSlot: finalAppointment.timeSlot,
+            tokenNumber: finalAppointment.tokenNumber,
             durationMinutes: finalAppointment.durationMinutes,
             bufferMinutes: finalAppointment.bufferMinutes,
             approvalStatus: finalAppointment.approvalStatus,

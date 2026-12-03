@@ -12,7 +12,7 @@ const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 Megabytes
 
 const jsonDictateSchema = z.object({
   doctorId: z.string().uuid("Invalid doctor UUID"),
-  patientId: z.string().uuid("Invalid patient UUID"),
+  patientId: z.string().uuid("Invalid patient UUID").optional().nullable(),
   appointmentId: z.string().uuid("Invalid appointment UUID").optional().nullable(),
   text: z.string().min(3, "Clinical text must be at least 3 characters"),
 });
@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
     const contentType = request.headers.get("content-type") || "";
 
     let doctorId: string;
-    let patientId: string;
+    let patientId: string | null = null;
     let appointmentId: string | null = null;
     let text: string | undefined;
     let audioBase64: string | undefined;
@@ -35,21 +35,30 @@ export async function POST(request: NextRequest) {
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
-      const rawDoctorId = formData.get("doctorId") as string;
-      const rawPatientId = formData.get("patientId") as string;
+      const rawDoctorId = formData.get("doctorId") as string | null;
+      const rawPatientId = formData.get("patientId") as string | null;
       const rawAppointmentId = formData.get("appointmentId") as string | null;
       const rawText = formData.get("text") as string | null;
       const audioFile = formData.get("audio") as File | null;
 
-      if (!rawDoctorId || !rawPatientId) {
+      if (!rawDoctorId || !z.string().uuid().safeParse(rawDoctorId).success) {
         return NextResponse.json(
-          { success: false, error: "doctorId and patientId are required fields" },
+          { success: false, error: "A valid doctorId is required" },
           { status: 400 }
         );
       }
 
+      if (rawPatientId && rawPatientId.trim() !== "") {
+        if (!z.string().uuid().safeParse(rawPatientId.trim()).success) {
+          return NextResponse.json(
+            { success: false, error: "Invalid patient UUID" },
+            { status: 400 }
+          );
+        }
+        patientId = rawPatientId.trim();
+      }
+
       doctorId = rawDoctorId;
-      patientId = rawPatientId;
       appointmentId = rawAppointmentId || null;
       text = rawText || undefined;
 
@@ -85,7 +94,7 @@ export async function POST(request: NextRequest) {
       }
 
       doctorId = parsed.data.doctorId;
-      patientId = parsed.data.patientId;
+      patientId = parsed.data.patientId || null;
       appointmentId = parsed.data.appointmentId || null;
       text = parsed.data.text;
     }

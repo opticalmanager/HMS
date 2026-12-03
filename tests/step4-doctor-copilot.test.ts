@@ -74,6 +74,7 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
     readonly name = "mock-copilot-provider";
     customMedicines?: any[];
     customBillable?: any[];
+    customPatientDetails?: any;
     customGenerateText?: (req: GenerateTextRequest) => string;
 
     async generateText(req: GenerateTextRequest): Promise<GenerateTextResponse> {
@@ -100,6 +101,7 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
     ): Promise<GenerateStructuredResponse<T>> {
       const data: any = {
         transcript: req.userPrompt,
+        patientDetails: this.customPatientDetails ?? null,
         chiefComplaint: "High grade fever 3 days with chills and headache",
         symptoms: ["fever", "headache", "body ache"],
         diagnosis: "Acute Viral Pyrexia",
@@ -728,5 +730,110 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       blockedThrown = true;
     }
     assert.strictEqual(blockedThrown, true, "Must throw AiPromptBlockedError on prompt injection");
+  });
+
+  // =========================================================================
+  // Test 10: Patient-less Dictation (with & without spoken patient details)
+  // =========================================================================
+  it("10. supports dictation without a selected patient, preserving empty fields when unmentioned and extracting when spoken", async () => {
+    const beforeRxCount = (
+      await db.select({ id: prescriptions.id }).from(prescriptions).where(eq(prescriptions.organizationId, testOrgId))
+    ).length;
+    const beforeInvCount = (
+      await db.select({ id: invoices.id }).from(invoices).where(eq(invoices.organizationId, testOrgId))
+    ).length;
+
+    // Case A: No patient details mentioned in dictation -> fields stay null, no orphan DB rows
+    mockProvider.customPatientDetails = {
+      fullName: null,
+      phone: null,
+      age: null,
+      gender: null,
+    };
+
+    const emptyDetailsRes = await dictationOrchestrator.dictateVisit({
+      organizationId: testOrgId,
+      doctorId: doctorAId,
+      patientId: null,
+      actorUserId: doctorAUserId,
+      actorRole: "doctor",
+      text: "High grade fever since 3 days. Prescribing Dolo 650 TDS and CBC.",
+    });
+
+    assert.strictEqual(emptyDetailsRes.requiresPatientBinding, true);
+    assert.strictEqual(emptyDetailsRes.prescription, null, "Must not persist prescription before patient details are bound");
+    assert.strictEqual(emptyDetailsRes.invoice, null, "Must not persist invoice before patient details are bound");
+    assert.strictEqual(emptyDetailsRes.patientDetails.fullName, null);
+    assert.strictEqual(emptyDetailsRes.patientDetails.phone, null);
+    assert.strictEqual(emptyDetailsRes.patientDetails.age, null);
+    assert.strictEqual(emptyDetailsRes.patientDetails.gender, null);
+    assert.ok(emptyDetailsRes.groundedMedicines.length >= 2, "Must still ground medicines against pg_trgm");
+    assert.ok(emptyDetailsRes.groundedBillableItems.length >= 2, "Must still ground tariffs & auto-add consultation");
+
+    const afterRxCount = (
+      await db.select({ id: prescriptions.id }).from(prescriptions).where(eq(prescriptions.organizationId, testOrgId))
+    ).length;
+    const afterInvCount = (
+      await db.select({ id: invoices.id }).from(invoices).where(eq(invoices.organizationId, testOrgId))
+    ).length;
+    assert.strictEqual(afterRxCount, beforeRxCount, "Unbound dictation must not insert orphan prescription rows");
+    assert.strictEqual(afterInvCount, beforeInvCount, "Unbound dictation must not insert orphan invoice rows");
+
+    // Case B: Patient name & phone included in dictation -> extracted & normalized
+    mockProvider.customPatientDetails = {
+      fullName: "Meena Verma",
+      phone: "9876543219",
+      age: 35,
+      gender: "female",
+    };
+
+    const spokenDetailsRes = await dictationOrchestrator.dictateVisit({
+      organizationId: testOrgId,
+      doctorId: doctorAId,
+      patientId: null,
+      actorUserId: doctorAUserId,
+      actorRole: "doctor",
+      text: "Patient Meena Verma, 35 female, phone 9876543219. Fever 3 days, Tab Dolo 650 TDS.",
+    });
+
+    assert.strictEqual(spokenDetailsRes.requiresPatientBinding, true);
+    assert.strictEqual(spokenDetailsRes.patientDetails.fullName, "Meena Verma");
+    assert.strictEqual(spokenDetailsRes.patientDetails.phone, "+919876543219");
+    assert.strictEqual(spokenDetailsRes.patientDetails.age, 35);
+    assert.strictEqual(spokenDetailsRes.patientDetails.gender, "female");
+
+    mockProvider.customPatientDetails = undefined;
+  });
+
+  // =========================================================================
+  // Test 11: Sanitization rejects placeholder patient details & allergy re-check on bind
+  // =========================================================================
+  it("11. sanitizes placeholder patient fields to null and detects allergies when binding unbound items to an allergic patient", () => {
+    const sanitized = DictationOrchestrator.sanitizePatientDetails({
+      fullName: "Unknown",
+      phone: "N/A",
+      age: null,
+      gender: null,
+    });
+    assert.strictEqual(sanitized.fullName, null);
+    assert.strictEqual(sanitized.phone, null);
+
+    const alerts = DictationOrchestrator.checkAllergies(["Penicillin"], [
+      {
+        spokenName: "Augmentin 625",
+        brandName: "Augmentin 625",
+        genericName: "Amoxicillin and Potassium Clavulanate",
+        medicineMasterId: sampleMedicineId,
+        strength: "625mg",
+        dosage: "1 tab",
+        frequency: "BD",
+        durationDays: 5,
+        confidence: 0.95,
+        matchScore: 0.9,
+        needsReview: false,
+      },
+    ]);
+    assert.strictEqual(alerts.length, 1);
+    assert.strictEqual(alerts[0].severity, "CRITICAL");
   });
 });

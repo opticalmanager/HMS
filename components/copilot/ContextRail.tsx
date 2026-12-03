@@ -234,7 +234,7 @@ export function ContextRail({
           </div>
         ) : (
           <div className="py-2 text-center text-slate-400 text-xs">
-            <p className="italic mb-2">Select a patient from today&apos;s queue or clinic directory below.</p>
+            <p className="italic mb-2">Dictate directly, or select a patient from today&apos;s queue below.</p>
             <Button
               type="button"
               variant="outline"

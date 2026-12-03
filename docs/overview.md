@@ -52,8 +52,8 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
    - `appointment-service.ts`: Timezone-aware open slot calculation (`Asia/Kolkata`), concurrency conflict fallback offering nearest open alternative slots (`suggestedSlots`), and transactional outbox write integration.
    - `schedule-service.ts`: 2-step doctor slot blocking workflow (`dryRun: true/false`) returning conflicting active appointments for clinician review before persisting block and triggering patient reschedule notices.
    - `prescription-service.ts`: Human-in-the-loop electronic prescriptions with deterministic medicine grounding via `pg_trgm` fuzzy search, automatic review flagging (`needsReview: true`), and immutable approval locks.
-   - `billing-service.ts`: Official service tariff enforcement (AI cannot hallucinate prices), deterministic GST calculation, and invoice state transitions (`DRAFT` → `ISSUED`).
-   - `notification-service.ts`: Transactional outbox engine with 2-phase worker claim (`FOR UPDATE SKIP LOCKED`), HMAC-SHA256 request signing, and exponential backoff retry scheduling.
+   - `billing-service.ts`: Official service tariff enforcement (AI cannot hallucinate prices), deterministic GST calculation, invoice state transitions (`DRAFT` → `ISSUED` → `PAID`), and atomic `recordPayment` receipting emitting `payment.received`.
+   - `notification-service.ts`: Transactional outbox engine with 2-phase worker claim (`FOR UPDATE SKIP LOCKED`), Hermes WhatsApp webhook envelope (`{ eventType, payload }`), exact-byte HMAC-SHA256 signing, `FAILED_PERMANENT` handling for `401`/`skipped: "no_phone"`, `externalMessageId` persistence, and exponential backoff retry scheduling preserving `X-CRM-Delivery-Id`.
 2. **Gemini-First, Provider-Agnostic AI Core (`modules/ai/`)**:
    - Google GenAI SDK integration (`@google/genai`) with dual-tier task routing: `TIER_FAST` (`gemini-3.5-flash-lite`) and `TIER_REASONING` (`gemini-3.5-flash`) with automatic rate-limit and transient error fallback.
    - Multimodal native audio dictation support (up to 10MB payload size guard).
@@ -70,9 +70,10 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
      - **Left Context Rail**: Searchable live OPD queue with status chips, clinician selector with automatic logged-in doctor profile linking, and selected patient clinical snapshot featuring an immediate red alert badge for confirmed allergies.
      - **Center Clinical Dictation Workspace**: High-density tactile voice recorder with animated Web Audio API waveform canvas, 3-minute safety limit countdown, Hinglish sample loader, and simultaneous side-by-side DRAFT Prescription and DRAFT Invoice review cards.
      - **Right Assistant Chat Rail**: Context-aware clinical chat assistant pre-loaded with OPD queue and selected patient context, streaming NDJSON tokens, tool progress indicators, and interactive action cards.
-2. **Native Voice & Multimodal Extraction Pipeline**:
+2. **Native Voice & Multimodal Extraction Pipeline (Bound & Walk-In Modes)**:
    - Multimodal Gemini audio transcription and structured extraction (`generateStructuredFromAudio`) or text dictation (`generateStructured`).
-   - Structured JSON schema enforcing symptoms, diagnoses (ICD-10 codes), medicines, investigations, advice, and billing services.
+   - Structured JSON schema enforcing symptoms, diagnoses (ICD-10 codes), medicines, investigations, advice, billing services, and optional spoken patient demographics (`patientDetails` — extracted only if mentioned, otherwise left blank).
+   - Works seamlessly with or without a pre-selected patient: unbound dictations ground drugs/tariffs immediately and present required patient fields (`Full Name *`, `Mobile Number *`, `Gender *`) in `PatientDraftDetailsCard` with live returning-patient lookup and atomic binding via `/api/crm/copilot/bind-drafts`.
 3. **Deterministic Salt-Level Allergy Safety Cross-Check**:
    - Cross-checks prescribed medications against patient allergy history across 3 levels: spoken drug name, catalog brand name, and pharmacological active ingredient (`generic_name`).
    - Standardized synonym matching groups (e.g., `penicillin` ↔ `amoxicillin`, `sulfa` ↔ `sulfamethoxazole`, `nsaid` ↔ `aspirin`/`ibuprofen`/`diclofenac`).

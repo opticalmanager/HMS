@@ -11,6 +11,7 @@ import { clinicProfiles } from "@/db/schema/clinic-profiles";
 import { normalizePhoneE164 } from "@/lib/phone";
 import { enqueueWebhookEvent } from "./notification-service";
 import { getLocalDateString } from "./schedule-service";
+import { env } from "@/lib/env";
 import type { ClinicRole } from "@/lib/auth-permissions";
 
 export interface SuggestedAppointmentTypeMatch {
@@ -595,6 +596,7 @@ export class EnquiryService {
             channel: ticket.channel,
             patientName: ticket.patientName,
             recipientPhone: ticket.phoneE164,
+            bookingLink: `${env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/appointments`,
             slaCallbackDueAt: slaCallbackDueAt?.toISOString() ?? null,
           },
         });

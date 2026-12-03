@@ -218,11 +218,12 @@ Transactional outbox decoupling database commits from synchronous third-party HT
 - `organizationId` (UUID, FK -> organizations.id, Indexed)
 - `eventType` (TEXT, NOT NULL)
 - `payloadJson` (JSONB, NOT NULL)
-- `status` (ENUM: `PENDING`, `PROCESSING`, `SENT`, `FAILED`, default: 'PENDING')
+- `status` (ENUM: `PENDING`, `PROCESSING`, `SENT`, `FAILED`, `FAILED_PERMANENT`, default: 'PENDING')
 - `attempts` (INTEGER, default: 0)
 - `maxAttempts` (INTEGER, default: 5)
 - `nextRetryAt` (TIMESTAMPTZ, nullable)
 - `lastError` (TEXT, nullable)
+- `externalMessageId` (TEXT, nullable; Hermes WhatsApp messageId)
 - `sentAt` (TIMESTAMPTZ, nullable)
 - `createdAt`, `updatedAt` (TIMESTAMPTZ)
 - **Partial Index**: `webhook_outbox_status_retry_idx` on (`status`, `next_retry_at`) WHERE `status IN ('PENDING', 'FAILED')`

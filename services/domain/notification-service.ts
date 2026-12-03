@@ -182,13 +182,17 @@ export interface DispatchOutboxResult {
   sent: number;
   failed: number;
   skipped: number;
+  permanentFailed: number;
 }
 
 /**
- * Computes HMAC-SHA256 hex digest for an outbox payload string.
+ * Computes HMAC-SHA256 hex digest over exact bytes/UTF-8 string.
  */
-export function generateOutboxSignature(payloadString: string, secretKey: string): string {
-  return crypto.createHmac("sha256", secretKey).update(payloadString, "utf8").digest("hex");
+export function generateOutboxSignature(
+  payload: string | Buffer | Uint8Array,
+  secretKey: string
+): string {
+  return crypto.createHmac("sha256", secretKey).update(payload).digest("hex");
 }
 
 /**
@@ -277,6 +281,7 @@ export class NotificationDomainService {
           max_attempts as "maxAttempts",
           next_retry_at as "nextRetryAt",
           last_error as "lastError",
+          external_message_id as "externalMessageId",
           sent_at as "sentAt",
           created_at as "createdAt",
           updated_at as "updatedAt"
@@ -308,12 +313,13 @@ export class NotificationDomainService {
     });
 
     if (claimedRows.length === 0) {
-      return { claimed: 0, sent: 0, failed: 0, skipped: 0 };
+      return { claimed: 0, sent: 0, failed: 0, skipped: 0, permanentFailed: 0 };
     }
 
     let sent = 0;
     let failed = 0;
     let skipped = 0;
+    let permanentFailed = 0;
 
     // Phase 2: Deliver HTTP requests outside of the DB transaction
     for (const row of claimedRows) {
@@ -353,8 +359,13 @@ export class NotificationDomainService {
           }
         }
 
-        const payloadStr = JSON.stringify(row.payloadJson);
-        const signature = generateOutboxSignature(payloadStr, apiKey);
+        // Serialize once into a byte buffer, sign exact bytes, and send that exact string
+        const rawBodyString = JSON.stringify({
+          eventType: row.eventType,
+          payload: row.payloadJson,
+        });
+        const rawBodyBytes = Buffer.from(rawBodyString, "utf8");
+        const signature = generateOutboxSignature(rawBodyBytes, apiKey);
 
         // Strict 10-second timeout guard
         const controller = new AbortController();
@@ -369,24 +380,76 @@ export class NotificationDomainService {
               "X-CRM-Event": row.eventType,
               "X-CRM-Delivery-Id": row.id,
             },
-            body: payloadStr,
+            body: rawBodyString,
             signal: controller.signal,
           });
 
           clearTimeout(timeoutId);
 
           if (res.ok) {
+            let responseJson: Record<string, unknown> | null = null;
+            if (typeof res.json === "function") {
+              try {
+                responseJson = (await res.json()) as Record<string, unknown>;
+              } catch {
+                responseJson = null;
+              }
+            }
+
+            if (responseJson?.skipped === "no_phone") {
+              await db
+                .update(webhookOutbox)
+                .set({
+                  status: "FAILED_PERMANENT",
+                  attempts: row.attempts + 1,
+                  nextRetryAt: null,
+                  lastError: "SKIPPED_NO_PHONE",
+                  updatedAt: new Date(),
+                })
+                .where(eq(webhookOutbox.id, row.id));
+
+              skipped++;
+              permanentFailed++;
+            } else {
+              const messageId =
+                typeof responseJson?.messageId === "string"
+                  ? responseJson.messageId
+                  : row.externalMessageId ?? null;
+
+              await db
+                .update(webhookOutbox)
+                .set({
+                  status: "SENT",
+                  sentAt: new Date(),
+                  externalMessageId: messageId,
+                  nextRetryAt: null,
+                  lastError: null,
+                  updatedAt: new Date(),
+                })
+                .where(eq(webhookOutbox.id, row.id));
+
+              sent++;
+            }
+          } else if (res.status === 401) {
             await db
               .update(webhookOutbox)
               .set({
-                status: "SENT",
-                sentAt: new Date(),
-                lastError: null,
+                status: "FAILED_PERMANENT",
+                attempts: row.attempts + 1,
+                nextRetryAt: null,
+                lastError: "HTTP 401: Hermes signature mismatch",
                 updatedAt: new Date(),
               })
               .where(eq(webhookOutbox.id, row.id));
 
-            sent++;
+            console.error("[HERMES_OUTBOX_SIGNATURE_MISMATCH]", {
+              organizationId: row.organizationId,
+              deliveryId: row.id,
+              eventType: row.eventType,
+            });
+
+            failed++;
+            permanentFailed++;
           } else {
             const nextAttempts = row.attempts + 1;
             const isExhausted = nextAttempts >= row.maxAttempts;
@@ -448,6 +511,7 @@ export class NotificationDomainService {
       sent,
       failed,
       skipped,
+      permanentFailed,
     };
   }
 }

@@ -57,6 +57,39 @@ export const ExtractedBillableItemSchema = z.object({
 export type ExtractedBillableItem = z.infer<typeof ExtractedBillableItemSchema>;
 
 /**
+ * Optional patient identity/demographics extracted ONLY when explicitly stated in dictation.
+ */
+export const ExtractedPatientDetailsSchema = z.object({
+  fullName: z
+    .string()
+    .nullable()
+    .describe(
+      "Patient full name ONLY if explicitly stated in the dictation, otherwise null. Never guess or invent a name."
+    ),
+  phone: z
+    .string()
+    .nullable()
+    .describe(
+      "Patient mobile/phone number ONLY if explicitly spoken or written in the dictation, otherwise null."
+    ),
+  age: z
+    .number()
+    .int()
+    .min(0)
+    .max(120)
+    .nullable()
+    .describe("Patient age in years ONLY if explicitly stated in the dictation, otherwise null."),
+  gender: z
+    .enum(["male", "female", "other"])
+    .nullable()
+    .describe(
+      "Patient gender ('male', 'female', or 'other') ONLY if explicitly stated in the dictation (e.g. '42M', 'female', 'ladki'), otherwise null."
+    ),
+});
+
+export type ExtractedPatientDetails = z.infer<typeof ExtractedPatientDetailsSchema>;
+
+/**
  * Gemini-friendly Structured Visit Extraction Schema.
  * Kept flat with clear .describe() hints to maximize native JSON output accuracy.
  */
@@ -64,6 +97,11 @@ export const VisitExtractionSchema = z.object({
   transcript: z
     .string()
     .describe("Cleaned verbatim transcript of the clinical consultation in English or Hinglish"),
+  patientDetails: ExtractedPatientDetailsSchema
+    .nullish()
+    .describe(
+      "Patient details (fullName, phone, age, gender) ONLY if explicitly stated in the dictation. Set each unmentioned field to null."
+    ),
   chiefComplaint: z
     .string()
     .nullable()

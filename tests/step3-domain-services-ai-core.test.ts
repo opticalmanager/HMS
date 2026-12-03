@@ -16,6 +16,7 @@ import {
   clinicProfiles,
   prescriptions,
   invoices,
+  payments,
   webhookOutbox,
   aiAuditLogs,
   user,
@@ -470,6 +471,8 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
       );
       assert.ok(targetEvent, "Must have enqueued reschedule_needed event for conflicting appointment");
       assert.strictEqual(targetEvent.payloadJson.patientName, "Aarav Sharma");
+      assert.strictEqual(targetEvent.payloadJson.recipientPhone, "+919876543211");
+      assert.strictEqual(targetEvent.payloadJson.doctorName, "Dr. Vikram Seth");
     });
 
     it("identifies overlapping appointment conflicts even when appointment slotEnd is null", async () => {
@@ -634,6 +637,13 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
       assert.ok(events.length >= 1);
       const latest = events[events.length - 1];
       assert.strictEqual(latest.payloadJson.prescriptionId, approved.id);
+      assert.strictEqual(latest.payloadJson.patientName, "Aarav Sharma");
+      assert.strictEqual(latest.payloadJson.recipientPhone, "+919876543211");
+      assert.strictEqual(latest.payloadJson.doctorName, "Dr. Vikram Seth");
+      assert.ok(
+        typeof latest.payloadJson.pdfUrl === "string" &&
+          latest.payloadJson.pdfUrl.includes(approved.id)
+      );
     });
 
     it("blocks editing an already-APPROVED prescription with 409 ALREADY_APPROVED", async () => {
@@ -711,6 +721,14 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
           )
         );
       assert.ok(outboxEvents.length >= 1);
+      const issuedEvent = outboxEvents[outboxEvents.length - 1];
+      assert.strictEqual(issuedEvent.payloadJson.invoiceNumber, issued.invoiceNumber);
+      assert.strictEqual(issuedEvent.payloadJson.patientName, "Aarav Sharma");
+      assert.strictEqual(issuedEvent.payloadJson.recipientPhone, "+919876543211");
+      assert.ok(
+        typeof issuedEvent.payloadJson.receiptUrl === "string" &&
+          issuedEvent.payloadJson.receiptUrl.includes(issued.id)
+      );
 
       // Attempting to edit issued invoice must fail
       await assert.rejects(
@@ -720,6 +738,49 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
           });
         },
         (err: unknown) => err instanceof CannotModifyIssuedInvoiceError
+      );
+    });
+
+    it("records invoice payment atomically and enqueues payment.received outbox event", async () => {
+      const result = await BillingDomainService.recordPayment({
+        organizationId: testOrgId,
+        invoiceId: createdInvoiceId,
+        amount: 958,
+        paymentMode: "upi",
+        transactionReference: "UPI-REF-20261203",
+        collectedByUserId: testDoctorUserId,
+      });
+
+      assert.strictEqual(result.payment.amount, "958.00");
+      assert.strictEqual(result.payment.paymentMode, "upi");
+      assert.strictEqual(result.invoice.status, "PAID");
+      assert.strictEqual(result.invoice.paymentStatus, "paid");
+      assert.strictEqual(result.invoice.balanceDue, "0.00");
+
+      const [storedPayment] = await db
+        .select()
+        .from(payments)
+        .where(eq(payments.id, result.payment.id));
+      assert.ok(storedPayment);
+
+      const paymentEvents = await db
+        .select()
+        .from(webhookOutbox)
+        .where(
+          and(
+            eq(webhookOutbox.organizationId, testOrgId),
+            eq(webhookOutbox.eventType, "payment.received")
+          )
+        );
+      assert.ok(paymentEvents.length >= 1);
+      const latest = paymentEvents[paymentEvents.length - 1];
+      assert.strictEqual(latest.payloadJson.patientName, "Aarav Sharma");
+      assert.strictEqual(latest.payloadJson.recipientPhone, "+919876543211");
+      assert.strictEqual(latest.payloadJson.amount, "958.00");
+      assert.strictEqual(latest.payloadJson.receiptNumber, result.payment.receiptNumber);
+      assert.ok(
+        typeof latest.payloadJson.receiptUrl === "string" &&
+          latest.payloadJson.receiptUrl.includes(result.invoice.id)
       );
     });
 
@@ -869,6 +930,168 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
       const diffMs = updated.nextRetryAt.getTime() - Date.now();
       assert.ok(diffMs > 60000 && diffMs <= 130000, "Retry must be scheduled ~2 mins in future");
       assert.ok(updated.lastError?.includes("500"));
+    });
+
+    it("enforces Hermes wire format, signature over exact bytes, messageId persistence, duplicate idempotency, skipped:no_phone & 401 permanent failure", async () => {
+      // A. Delivered (200 { ok: true, messageId }) + exact { eventType, payload } byte HMAC check
+      const deliveredEv = await NotificationDomainService.enqueueEvent({
+        organizationId: testOrgId,
+        eventType: "appointment.confirmed",
+        payload: { patientName: "Hermes Verify", recipientPhone: "+919876543210" },
+      });
+
+      const deliveredBodyCalls: Array<{ sig: string; deliveryId: string; rawBody: string }> = [];
+      await NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: testOrgId,
+        batchSize: 10,
+        fetchFn: (async (_url: string, init?: RequestInit) => {
+          const headers = (init?.headers as Record<string, string>) || {};
+          deliveredBodyCalls.push({
+            sig: headers["X-CRM-Signature"],
+            deliveryId: headers["X-CRM-Delivery-Id"],
+            rawBody: String(init?.body || ""),
+          });
+          if (headers["X-CRM-Delivery-Id"] === deliveredEv.id) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ ok: true, messageId: "3EB0HERMESMSG123" }),
+            } as Response;
+          }
+          return { ok: false, status: 502, statusText: "Bad Gateway" } as Response;
+        }) as typeof fetch,
+      });
+
+      const deliveredCall = deliveredBodyCalls.find((c) => c.deliveryId === deliveredEv.id);
+      assert.ok(deliveredCall);
+      const parsedBody = JSON.parse(deliveredCall.rawBody);
+      assert.strictEqual(parsedBody.eventType, "appointment.confirmed");
+      assert.strictEqual(parsedBody.payload.recipientPhone, "+919876543210");
+      assert.strictEqual(
+        deliveredCall.sig,
+        generateOutboxSignature(Buffer.from(deliveredCall.rawBody, "utf8"), "mock-secret-api-key")
+      );
+
+      const [deliveredRow] = await db
+        .select()
+        .from(webhookOutbox)
+        .where(eq(webhookOutbox.id, deliveredEv.id));
+      assert.strictEqual(deliveredRow.status, "SENT");
+      assert.strictEqual(deliveredRow.externalMessageId, "3EB0HERMESMSG123");
+
+      // B. Duplicate on retry (200 { ok: true, duplicate: true }) -> marks SENT cleanly
+      const dupEv = await NotificationDomainService.enqueueEvent({
+        organizationId: testOrgId,
+        eventType: "appointment.confirmed",
+        payload: { patientName: "Hermes Dup", recipientPhone: "+919876543210" },
+      });
+      await NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: testOrgId,
+        batchSize: 10,
+        fetchFn: (async () =>
+          ({
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, duplicate: true, messageId: "3EB0DUP999" }),
+          }) as Response) as typeof fetch,
+      });
+      const [dupRow] = await db.select().from(webhookOutbox).where(eq(webhookOutbox.id, dupEv.id));
+      assert.strictEqual(dupRow.status, "SENT");
+      assert.strictEqual(dupRow.externalMessageId, "3EB0DUP999");
+
+      // C. skipped: "no_phone" -> FAILED_PERMANENT (never retried)
+      const noPhoneEv = await NotificationDomainService.enqueueEvent({
+        organizationId: testOrgId,
+        eventType: "appointment.confirmed",
+        payload: { patientName: "Missing Phone" },
+      });
+      await NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: testOrgId,
+        batchSize: 10,
+        fetchFn: (async () =>
+          ({
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, skipped: "no_phone" }),
+          }) as Response) as typeof fetch,
+      });
+      const [noPhoneRow] = await db
+        .select()
+        .from(webhookOutbox)
+        .where(eq(webhookOutbox.id, noPhoneEv.id));
+      assert.strictEqual(noPhoneRow.status, "FAILED_PERMANENT");
+      assert.strictEqual(noPhoneRow.nextRetryAt, null);
+
+      // D. 401 Signature mismatch -> FAILED_PERMANENT (never retried)
+      const authErrEv = await NotificationDomainService.enqueueEvent({
+        organizationId: testOrgId,
+        eventType: "appointment.confirmed",
+        payload: { patientName: "Auth Err", recipientPhone: "+919876543210" },
+      });
+      await NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: testOrgId,
+        batchSize: 10,
+        fetchFn: (async () =>
+          ({
+            ok: false,
+            status: 401,
+            statusText: "Unauthorized",
+          }) as Response) as typeof fetch,
+      });
+      const [authErrRow] = await db
+        .select()
+        .from(webhookOutbox)
+        .where(eq(webhookOutbox.id, authErrEv.id));
+      assert.strictEqual(authErrRow.status, "FAILED_PERMANENT");
+      assert.strictEqual(authErrRow.nextRetryAt, null);
+
+      // E. 502 transient -> FAILED with retry backoff & preserves exact X-CRM-Delivery-Id across retry
+      const retryEv = await NotificationDomainService.enqueueEvent({
+        organizationId: testOrgId,
+        eventType: "appointment.confirmed",
+        payload: { patientName: "Retry Test", recipientPhone: "+919876543210" },
+      });
+      const retryIds: string[] = [];
+      await NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: testOrgId,
+        batchSize: 10,
+        fetchFn: (async (_u: string, init?: RequestInit) => {
+          retryIds.push(((init?.headers as Record<string, string>) || {})["X-CRM-Delivery-Id"]);
+          return { ok: false, status: 502, statusText: "Bad Gateway" } as Response;
+        }) as typeof fetch,
+      });
+      const [after502] = await db.select().from(webhookOutbox).where(eq(webhookOutbox.id, retryEv.id));
+      assert.strictEqual(after502.status, "FAILED");
+      assert.strictEqual(after502.attempts, 1);
+
+      // Simulate retry due now -> second attempt keeps identical X-CRM-Delivery-Id
+      await db
+        .update(webhookOutbox)
+        .set({ nextRetryAt: new Date(Date.now() - 1000) })
+        .where(eq(webhookOutbox.id, retryEv.id));
+
+      await NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: testOrgId,
+        batchSize: 10,
+        fetchFn: (async (_u: string, init?: RequestInit) => {
+          retryIds.push(((init?.headers as Record<string, string>) || {})["X-CRM-Delivery-Id"]);
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, messageId: "3EB0RETRYOK" }),
+          } as Response;
+        }) as typeof fetch,
+      });
+      assert.deepStrictEqual(
+        retryIds.filter((id) => id === retryEv.id),
+        [retryEv.id, retryEv.id]
+      );
+      const [afterRetry] = await db
+        .select()
+        .from(webhookOutbox)
+        .where(eq(webhookOutbox.id, retryEv.id));
+      assert.strictEqual(afterRetry.status, "SENT");
+      assert.strictEqual(afterRetry.externalMessageId, "3EB0RETRYOK");
     });
   });
 

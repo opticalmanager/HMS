@@ -340,6 +340,21 @@ static issueInvoice(input: {
   invoiceId: string;
 }): Promise<InvoiceEntity>;
 
+static listPayments(
+  organizationId: string,
+  invoiceId?: string
+): Promise<PaymentEntity[]>;
+
+static recordPayment(input: {
+  organizationId: string;
+  invoiceId: string;
+  amount: number;
+  paymentMode: "cash" | "upi" | "card" | "netbanking" | "insurance";
+  transactionReference?: string | null;
+  isAdvance?: boolean;
+  collectedByUserId?: string | null;
+}): Promise<{ payment: PaymentEntity; invoice: InvoiceEntity }>;
+
 static voidInvoice(input: {
   organizationId: string;
   invoiceId: string;
@@ -628,15 +643,21 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Response**: `{ success: true, count, invoices: [...] }`
 
 ### 22. `POST /api/crm/invoices/:id/issue`
-- **Purpose**: Finalize a DRAFT invoice to `"ISSUED"`, generate sequential invoice number, and enqueue `invoice.issued` outbox event.
+- **Purpose**: Finalize a DRAFT invoice to `"ISSUED"`, generate sequential invoice number, and enqueue `invoice.issued` outbox event (including `recipientPhone`, `patientName`, branch metadata, and `receiptUrl`).
 - **RBAC Requirement**: `{ billing: ["issue"] }`
 - **Response**: `{ success: true, invoice: {...} }` or HTTP 409 if not in DRAFT status.
 
+### 22b. `GET / POST /api/crm/invoices/:id/payments`
+- **Purpose**: List invoice payments (`GET`) or atomically record a cash/UPI/card/netbanking/insurance payment against an issued invoice (`POST`), updating `amountPaid`, `balanceDue`, `paymentStatus`, generating `RCT-*` receipt numbers, and enqueuing `payment.received` into `webhook_outbox`.
+- **RBAC Requirement**: `GET` `{ billing: ["read"] }`; `POST` `{ billing: ["issue"] }`
+- **Payload (`POST`)**: `{ amount, paymentMode, transactionReference?, isAdvance? }`
+- **Response (`POST`)**: HTTP 201 `{ success: true, payment: {...}, invoice: {...} }`
+
 ### 23. `POST /api/internal/outbox/dispatch`
-- **Purpose**: Trigger transactional outbox processor to claim and dispatch pending outbound events (appointment confirmed/cancelled, prescription approved, invoice issued) to clinic's configured WhatsApp/webhook endpoint with HMAC-SHA256 signature.
+- **Purpose**: Trigger transactional outbox processor (`maxDuration = 60`, safe batch clamp `1..40`) to claim pending outbound events (`status IN ('PENDING', 'FAILED')`) and deliver signed JSON envelopes (`{ eventType, payload }`) via HMAC-SHA256 (`X-CRM-Signature`, `X-CRM-Event`, `X-CRM-Delivery-Id` = `webhook_outbox.id`) to Hermes (`clinic_profiles.broadcast_webhook_url`). Marks `SENT` + stores `externalMessageId` on `200`, marks `FAILED_PERMANENT` on `200 skipped: "no_phone"` or `401` signature mismatch, and retries `502`/`5xx`/timeout with exponential backoff preserving identical `X-CRM-Delivery-Id`.
 - **Authorization**: Protected by Bearer token matching `INTERNAL_CRON_SECRET` or an authenticated `owner`/`admin` session.
-- **Query Params**: `limit?` (default 20, max 100)
-- **Response**: `{ success: true, processedCount, successCount, failureCount, skippedCount }`
+- **Query Params / Body**: `?batchSize=` or JSON `{ batchSize }` (default 40, capped at 40)
+- **Response**: `{ success: true, batchSize, result: { claimed, sent, failed, skipped, permanentFailed } }`
 
 ### 24. `GET /api/crm/copilot/context`
 - **Purpose**: Fetch complete clinical context for the Doctor AI Copilot workspace (today's OPD queue, clinic doctors, linked logged-in doctor profile, currently selected patient profile with allergies, and role capabilities).
@@ -645,10 +666,16 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Response**: `{ success: true, todayQueue: [...], doctors: [...], linkedDoctorId, selectedPatient: {...}, capabilities: {...} }`
 
 ### 25. `POST /api/crm/copilot/dictate`
-- **Purpose**: Ingest multimodal voice recording (`multipart/form-data`, audio <= 10MB) or raw clinical text transcript, run Gemini extraction, perform deterministic 3-level allergy cross-check, ground medicines against `medicine_master`, ground tariffs against `service_tariffs`, auto-suggest consultation tariff, and persist linked DRAFT prescription and DRAFT invoice.
+- **Purpose**: Ingest multimodal voice recording (`multipart/form-data`, audio <= 10MB) or raw clinical text transcript, run Gemini extraction (including optional `patientDetails` when explicitly spoken/written), perform deterministic `pg_trgm` grounding for medicines and service tariffs, and auto-suggest consultation tariff. When `patientId` is provided, also runs 3-level allergy cross-check and persists linked DRAFT prescription and DRAFT invoice; when `patientId` is omitted, returns grounded draft items + sanitized `patientDetails` (`null` for unmentioned fields) with `requiresPatientBinding: true` without creating orphan DB rows.
 - **RBAC Requirement**: `{ prescription: ["draft"] }`. If user role is `doctor`, strictly verifies doctor ownership (`doctorId` must match user's linked doctor profile).
-- **Payload**: FormData (`audioFile`, `mode="audio"`, `doctorId`, `patientId`, `appointmentId?`) OR JSON (`textTranscript`, `mode="text"`, `doctorId`, `patientId`, `appointmentId?`)
-- **Response**: HTTP 201 `{ success: true, extraction: {...}, prescription: {...}, invoice: {...}, allergyAlerts: [...] }`
+- **Payload**: FormData (`audio`, `doctorId`, `patientId?`, `appointmentId?`, `text?`) OR JSON (`text`, `doctorId`, `patientId?`, `appointmentId?`)
+- **Response**: `{ success: true, extraction: {...}, patientDetails: { fullName, phone, age, gender }, requiresPatientBinding: boolean, prescription: {...} | null, invoice: {...} | null, draftInvoiceNotes: string | null, groundedMedicines: [...], groundedBillableItems: [...], allergyAlerts: [...] }`
+
+### 25b. `POST /api/crm/copilot/bind-drafts`
+- **Purpose**: Bind an unbound Copilot dictation draft to either an existing clinic patient (`existingPatientId`) or a newly registered/deduplicated walk-in patient (`patientDetails` via `PatientDomainService.intakePatient`), persist the reviewed DRAFT prescription and DRAFT invoice, and run deterministic 3-level allergy cross-checks.
+- **RBAC Requirement**: `{ prescription: ["draft"], patient: ["create"] }`. If user role is `doctor`, verifies `doctorId` ownership.
+- **Payload**: `{ doctorId, existingPatientId?, patientDetails?: { fullName, phone, gender, age? }, appointmentId?, rawTranscript?, chiefComplaint?, diagnosis?, followUpDate?, prescriptionItems, invoiceItems, invoiceNotes? }`
+- **Response**: `{ success: true, patient: {...}, isNewPatient: boolean, prescription: {...}, invoice: {...} | null, allergyAlerts: [...], groundedMedicines: [...], groundedBillableItems: [...] }`
 
 ### 26. `PATCH /api/crm/copilot/drafts`
 - **Purpose**: Save clinician inline modifications to DRAFT prescription and/or DRAFT invoice before final sign-off.

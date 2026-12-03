@@ -3,6 +3,8 @@ import { NotificationDomainService } from "@/services/domain/notification-servic
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
 import { env } from "@/lib/env";
 
+export const maxDuration = 60;
+
 export async function POST(request: NextRequest) {
   try {
     const authHeader = request.headers.get("authorization");
@@ -39,16 +41,37 @@ export async function POST(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const batchSize = searchParams.get("batchSize")
+    let requestedBatchSize: number | null = searchParams.get("batchSize")
       ? parseInt(searchParams.get("batchSize")!, 10)
-      : 20;
+      : null;
+
+    if (requestedBatchSize === null || !Number.isFinite(requestedBatchSize)) {
+      try {
+        const text = await request.text();
+        if (text) {
+          const parsed = JSON.parse(text) as { batchSize?: unknown };
+          if (typeof parsed?.batchSize === "number" && Number.isFinite(parsed.batchSize)) {
+            requestedBatchSize = parsed.batchSize;
+          }
+        }
+      } catch {
+        // Ignore empty or non-JSON body
+      }
+    }
+
+    // Safe Vercel batch cap (40 rows * ~150ms ≈ 6s) combined with maxDuration = 60
+    const safeBatchSize =
+      requestedBatchSize && Number.isFinite(requestedBatchSize)
+        ? Math.max(1, Math.min(40, Math.floor(requestedBatchSize)))
+        : 40;
 
     const result = await NotificationDomainService.dispatchPendingOutboxEvents({
-      batchSize,
+      batchSize: safeBatchSize,
     });
 
     return NextResponse.json({
       success: true,
+      batchSize: safeBatchSize,
       result,
     });
   } catch (error) {

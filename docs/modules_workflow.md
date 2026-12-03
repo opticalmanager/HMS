@@ -188,7 +188,9 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
        - Gradient fill (`#2563EB` Royal Blue to `#60A5FA` Sky Blue) with soft glow.
        - Live Voice Activity RMS Meter with real-time status badge: green pulsating beacon for `Voice Detected (X%)` vs slate beacon for `Listening for doctor...`.
        - Secondary **Discard Note** button (`Trash2`) and primary **Done & Extract Record** button (`bg-[#2563EB]`).
-   - **Draft Records View Switcher & Clinical Safeguards**:
+   - **Draft Records View Switcher, Walk-In Patient Binding & Clinical Safeguards**:
+      - Supports immediate voice or text dictation **even when no patient is pre-selected**: patient details (`fullName`, `phone`, `gender`, `age`) are extracted only if explicitly spoken/written in the dictation and otherwise remain cleanly blank.
+      - Renders `PatientDraftDetailsCard.tsx` above the Prescription & Invoice draft cards whenever no patient is bound, enforcing required fields (`Full Name *`, `Mobile Number *` with E.164 normalization & live returning-patient lookup, `Gender *`), inline existing-patient linking, and Enter-as-Tab navigation before saving or approving via `POST /api/crm/copilot/bind-drafts`.
      - Draft record navigation strip with 1-click view tabs: `[ All Draft Records ]`, `[ 💊 Prescription Draft (N) ]`, `[ 🧾 OPD Invoice Draft (N) ]`.
      - Inline non-blocking toast notifications replacing intrusive browser `alert()` popups.
      - Inline **HITL Medical Safeguard Strip** (`ClinicalSafetyBanner.tsx`) keeping prescriptions and invoices strictly in `DRAFT` status until explicit doctor sign-off.
