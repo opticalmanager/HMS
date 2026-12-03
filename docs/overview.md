@@ -101,8 +101,8 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
 | **06** | **Billing & Invoicing** | Hospital cash counter & accounts | OPD/IPD invoice generation, advance deductions, Indian GST (CGST/SGST/IGST), 80mm thermal POS slips. |
 | **07** | **Pharmacy & Inventory** | Stock & medicine dispensing | Batch & lot number tracking, expiry date monitoring (<30d alerts), reorder triggers, GRN logs. |
 | **08** | **Diagnostic & Lab Services** | Pathology & Radiology | Service tariff master, test sample tracking, investigation requests, report publishing. |
-| **09** | **WhatsApp Patient Alerts** | Patient engagement & outreach | Official Meta WABA Cloud API v20+, encrypted API key storage, automated booking confirmations. |
-| **10** | **Staff & Doctor Directory** | Credentialing & HR | Medical Council registration numbers (MCI/MMC), qualifications, departments, shift schedules. |
+| **09** | **WhatsApp Patient Alerts & Doctor Agent** | Patient engagement & clinician MCP API | Hermes WhatsApp outbox notifications (`payment.received`, reminders, Rx/bills) and bearer-token Doctor Agent API (`/api/agent/*`, 60 req/min rate limit, `agent_audit_log`). |
+| **10** | **Staff & Doctor Directory** | Credentialing & WhatsApp Assistant | Practitioner branch matrix, exclusion guards, shift schedules, and WhatsApp Assistant phone/token controls (`/settings/practitioners`). |
 | **11** | **Reports & Analytics** | Executive & clinical intelligence | Daily patient footfall, department revenue splits, bed turnover, GST tax liabilities. |
 | **12** | **Audit Logs & Settings** | Governance & system config | Immutable HIPAA/DISHA PHI access audit trail, print letterhead setup, multi-branch control. |
 
