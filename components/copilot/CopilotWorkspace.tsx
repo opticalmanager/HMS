@@ -139,7 +139,7 @@ export function CopilotWorkspace() {
   const [invoiceNumber, setInvoiceNumber] = React.useState<string | undefined>(undefined);
   const [invoiceItems, setInvoiceItems] = React.useState<GroundedInvoiceItem[]>([]);
   const [invoiceNotes, setInvoiceNotes] = React.useState("");
-  const [draftViewTab, setDraftViewTab] = React.useState<"all" | "rx" | "bill">("all");
+  const [draftViewTab, setDraftViewTab] = React.useState<"patient" | "rx" | "bill">("rx");
 
   // Allergy Alerts
   const [allergyAlerts, setAllergyAlerts] = React.useState<AllergyAlert[]>([]);
@@ -266,12 +266,13 @@ export function CopilotWorkspace() {
 
       if (!selectedPatient) {
         const pd = data.patientDetails || data.extraction?.patientDetails || {};
-        setDraftPatientDetails({
+        const nextPatientForm: DraftPatientFormValue = {
           fullName: pd.fullName || "",
           phone: pd.phone || "",
           gender: pd.gender === "male" || pd.gender === "female" || pd.gender === "other" ? pd.gender : "",
           age: pd.age !== null && pd.age !== undefined ? String(pd.age) : "",
-        });
+        };
+        setDraftPatientDetails(nextPatientForm);
         setAiExtractedPatientFlags({
           fullName: Boolean(pd.fullName),
           phone: Boolean(pd.phone),
@@ -279,6 +280,10 @@ export function CopilotWorkspace() {
           age: pd.age !== null && pd.age !== undefined,
         });
         setShowPatientValidationErrors(false);
+        const validation = validateDraftPatientForm(nextPatientForm);
+        setDraftViewTab(validation.isValid ? "rx" : "patient");
+      } else {
+        setDraftViewTab("rx");
       }
     },
     [selectedPatient]
@@ -299,8 +304,11 @@ export function CopilotWorkspace() {
       if (!options?.existingPatientId) {
         const validation = validateDraftPatientForm(draftPatientDetails);
         if (!validation.isValid) {
+          setDraftViewTab("patient");
           setShowPatientValidationErrors(true);
-          patientCardRef.current?.focusFirstInvalid();
+          window.setTimeout(() => {
+            patientCardRef.current?.focusFirstInvalid();
+          }, 50);
           setToastNotification({
             type: "warning",
             message: "Please complete the required patient fields (*) before saving or approving.",
@@ -431,6 +439,13 @@ export function CopilotWorkspace() {
     loadContext(patientId, selectedDoctorId, appointmentId);
   };
 
+  const handleRecordingChange = React.useCallback((recording: boolean) => {
+    setIsRecordingState(recording);
+    if (recording) {
+      setIsRailOpen(false);
+    }
+  }, []);
+
   // Handle audio dictation (works with OR without a pre-selected patient)
   const handleDictateAudio = async (audioBlob: Blob) => {
     const effectiveDoctorId = resolveEffectiveDoctorId();
@@ -442,6 +457,7 @@ export function CopilotWorkspace() {
       return;
     }
 
+    setIsRailOpen(false);
     setIsDictating(true);
     setDictationStatus("Transcribing consultation audio & grounding clinical formulary...");
 
@@ -516,6 +532,7 @@ export function CopilotWorkspace() {
       return false;
     }
 
+    setIsRailOpen(false);
     setIsDictating(true);
     setDictationStatus("Analyzing clinical notes & matching formulary...");
 
@@ -940,8 +957,11 @@ export function CopilotWorkspace() {
     if (!selectedPatient) {
       const validation = validateDraftPatientForm(draftPatientDetails);
       if (!validation.isValid) {
+        setDraftViewTab("patient");
         setShowPatientValidationErrors(true);
-        patientCardRef.current?.focusFirstInvalid();
+        window.setTimeout(() => {
+          patientCardRef.current?.focusFirstInvalid();
+        }, 50);
         setToastNotification({
           type: "warning",
           message: "Complete required patient details (*) before printing prescription.",
@@ -1118,263 +1138,463 @@ export function CopilotWorkspace() {
           </div>
         )}
 
-        {/* Scrollable Encounter Stream */}
-        <div
-          className={cn(
-            "flex-1 overflow-x-hidden p-3 sm:p-4 min-w-0 max-w-full flex flex-col",
-            hasEncounterStarted ? "overflow-y-auto space-y-4" : "overflow-y-auto lg:overflow-y-hidden justify-center"
-          )}
-        >
-          {/* =========================================================================
-              1. HERO VIEW (Compact, non-scrolling clinical starting state)
-             ========================================================================= */}
-          {!hasEncounterStarted && (
-            <div className="max-w-2xl w-full mx-auto space-y-3 animate-in fade-in-50 duration-300">
-              {/* Central Mic & Recording Console */}
-              <div className="text-left">
-                <DictationWorkspace
-                  ref={dictationRef}
-                  onDictateAudio={handleDictateAudio}
-                  onDictateText={handleDictateText}
-                  isProcessing={isDictating}
-                  statusMessage={dictationStatus}
-                  hasPatient={!!selectedPatient}
-                  patientName={selectedPatient?.fullName}
-                  disabled={false}
-                  collapsed={false}
-                  onRecordingChange={setIsRecordingState}
-                />
-              </div>
+        {/* Main Split Body: Conversation/Dictation on Left, Clinical Drafts & Actions on Right */}
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+          {/* LEFT PANE: Hero / Voice Stream + Docked Composer */}
+          <div
+            className={cn(
+              "flex flex-col min-w-0 min-h-0 bg-white",
+              hasDrafts
+                ? "lg:w-[38%] xl:w-[36%] lg:shrink-0 lg:border-r lg:border-slate-200"
+                : "flex-1"
+            )}
+          >
+            <div
+              className={cn(
+                "flex-1 overflow-x-hidden p-3 sm:p-4 min-w-0 max-w-full flex flex-col",
+                hasEncounterStarted
+                  ? "lg:overflow-y-auto space-y-3"
+                  : "overflow-y-auto lg:overflow-y-hidden justify-center"
+              )}
+            >
+              {/* 1. HERO VIEW (Compact starting state) */}
+              {!hasEncounterStarted && (
+                <div className="max-w-2xl w-full mx-auto space-y-3 animate-in fade-in-50 duration-300">
+                  <div className="text-left">
+                    <DictationWorkspace
+                      ref={dictationRef}
+                      onDictateAudio={handleDictateAudio}
+                      onDictateText={handleDictateText}
+                      isProcessing={isDictating}
+                      statusMessage={dictationStatus}
+                      hasPatient={!!selectedPatient}
+                      patientName={selectedPatient?.fullName}
+                      disabled={false}
+                      collapsed={false}
+                      onRecordingChange={handleRecordingChange}
+                    />
+                  </div>
 
-              {/* Starter Prompt Chips */}
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
-                {STARTER_PROMPTS.map((chip, i) => {
-                  const Icon = chip.icon;
-                  return (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => {
-                        if (chip.query) {
-                          setComposerMode("chat");
-                          handleSendMessage(chip.query);
-                        }
-                      }}
-                      className={cn(
-                        "text-[11px] px-2.5 py-1 rounded-full border font-medium flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs hover:scale-102 active:scale-98",
-                        chip.color
-                      )}
-                    >
-                      <Icon className="h-3 w-3 shrink-0" />
-                      <span>{chip.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* =========================================================================
-              2. ACTIVE ENCOUNTER FEED (Hero collapses when consultation/chat starts)
-             ========================================================================= */}
-          {hasEncounterStarted && (
-            <div className="space-y-4 max-w-3xl mx-auto w-full min-w-0 animate-in fade-in-50 duration-300">
-              {/* HITL Medical Safeguard Strip */}
-              <ClinicalSafetyBanner allergyAlerts={allergyAlerts} />
-
-              {/* Live Voice Recording Console (Mounted with clean hidden/active state) */}
-              <div className={cn(isRecordingState || isDictating ? "block" : "hidden")}>
-                <DictationWorkspace
-                  ref={dictationRef}
-                  onDictateAudio={handleDictateAudio}
-                  onDictateText={handleDictateText}
-                  isProcessing={isDictating}
-                  statusMessage={dictationStatus}
-                  hasPatient={!!selectedPatient}
-                  patientName={selectedPatient?.fullName}
-                  disabled={false}
-                  collapsed={false}
-                  onRecordingChange={setIsRecordingState}
-                />
-              </div>
-
-              {/* Conversation Messages Thread */}
-              {messages.length > 0 && (
-                <div className="space-y-3 pt-1">
-                  {messages.map((msg) => {
-                    const isUser = msg.role === "user";
-                    return (
-                      <div
-                        key={msg.id}
-                        className={cn(
-                          "flex gap-2.5 max-w-[90%]",
-                          isUser ? "ml-auto flex-row-reverse" : "mr-auto"
-                        )}
-                      >
-                        <div
+                  {/* Starter Prompt Chips */}
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {STARTER_PROMPTS.map((chip, i) => {
+                      const Icon = chip.icon;
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => {
+                            if (chip.query) {
+                              setComposerMode("chat");
+                              handleSendMessage(chip.query);
+                            }
+                          }}
                           className={cn(
-                            "h-7 w-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 shadow-2xs",
-                            isUser ? "bg-[#2563EB] text-white" : "bg-slate-200 text-slate-700"
+                            "text-[11px] px-2.5 py-1 rounded-full border font-medium flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs hover:scale-102 active:scale-98",
+                            chip.color
                           )}
                         >
-                          {isUser ? <User className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
-                        </div>
+                          <Icon className="h-3 w-3 shrink-0" />
+                          <span>{chip.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-                        <div className="space-y-2 min-w-0">
+              {/* 2. ACTIVE CONVERSATION STREAM & LIVE WAVEFORM */}
+              {hasEncounterStarted && (
+                <div
+                  className={cn(
+                    "space-y-3 w-full min-w-0 animate-in fade-in-50 duration-300",
+                    !hasDrafts && "max-w-3xl mx-auto"
+                  )}
+                >
+                  {/* Live Voice Recording Console (Active only while recording or processing) */}
+                  <div className={cn(isRecordingState || isDictating ? "block" : "hidden")}>
+                    <DictationWorkspace
+                      ref={dictationRef}
+                      onDictateAudio={handleDictateAudio}
+                      onDictateText={handleDictateText}
+                      isProcessing={isDictating}
+                      statusMessage={dictationStatus}
+                      hasPatient={!!selectedPatient}
+                      patientName={selectedPatient?.fullName}
+                      disabled={false}
+                      collapsed={false}
+                      onRecordingChange={handleRecordingChange}
+                    />
+                  </div>
+
+                  {/* Conversation Messages Thread */}
+                  {messages.length > 0 && (
+                    <div className="space-y-2.5 pt-1">
+                      {messages.map((msg) => {
+                        const isUser = msg.role === "user";
+                        return (
                           <div
+                            key={msg.id}
                             className={cn(
-                              "p-3 rounded-xl leading-relaxed whitespace-pre-wrap break-words text-xs shadow-2xs",
-                              isUser
-                                ? "bg-[#2563EB] text-white rounded-tr-none font-medium"
-                                : "bg-white text-slate-800 border border-slate-200/80 rounded-tl-none font-sans"
+                              "flex gap-2 max-w-[92%]",
+                              isUser ? "ml-auto flex-row-reverse" : "mr-auto"
                             )}
                           >
-                            {msg.content}
-                            {isStreaming && !isUser && msg === messages[messages.length - 1] && (
-                              <span className="inline-block w-1.5 h-3.5 bg-[#2563EB] animate-pulse ml-0.5 align-middle" />
-                            )}
-                          </div>
-
-                          {/* Interactive Action Card (Slot Block / Followup) */}
-                          {msg.actionCard && (
-                            <div className="p-3 rounded-lg border-2 border-indigo-200 bg-indigo-50/40 text-xs shadow-xs space-y-2">
-                              {msg.actionCard.cardType === "BLOCK_SLOT" && (
-                                <div>
-                                  <div className="flex items-center gap-1.5 font-bold text-indigo-900 uppercase tracking-wide text-[10px] mb-1">
-                                    <AlertTriangle className="h-3.5 w-3.5 text-indigo-600" />
-                                    <span>Doctor Slot Block Confirmation (2-Step Check)</span>
-                                  </div>
-                                  <p className="text-slate-700">
-                                    <strong>Doctor:</strong>{" "}
-                                    {msg.actionCard.payload.doctorName || "Assigned Doctor"}
-                                    <br />
-                                    <strong>Time:</strong>{" "}
-                                    {new Date(msg.actionCard.payload.startAt).toLocaleTimeString([], {
-                                      hour: "2-digit",
-                                      minute: "2-digit",
-                                    })}{" "}
-                                    –{" "}
-                                    {new Date(msg.actionCard.payload.endAt).toLocaleTimeString([], {
-                                      hour: "2-digit",
-                                      minute: "2-digit",
-                                    })}
-                                    <br />
-                                    <strong>Conflicting Appointments:</strong>{" "}
-                                    <span className="font-bold text-rose-600">
-                                      {msg.actionCard.payload.conflictCount} patient(s)
-                                    </span>
-                                  </p>
-
-                                  {msg.actionCard.payload.conflicts?.length > 0 && (
-                                    <div className="mt-1.5 p-2 rounded bg-white border border-slate-200 text-[11px] max-h-24 overflow-y-auto">
-                                      <span className="font-semibold text-slate-700 block mb-1">
-                                        Affected Patients:
-                                      </span>
-                                      {msg.actionCard.payload.conflicts.map((c: any, i: number) => (
-                                        <div key={i} className="text-slate-600">
-                                          • {c.patientName} ({c.timeSlot || "Scheduled slot"})
-                                        </div>
-                                      ))}
-                                    </div>
-                                  )}
-
-                                  {msg.actionCard.payload.isConfirmed ? (
-                                    <div className="flex items-center gap-1.5 text-emerald-700 font-bold mt-2">
-                                      <CheckCircle2 className="h-4 w-4" />
-                                      <span>Slot Block Executed &amp; Reschedule Webhooks Enqueued</span>
-                                    </div>
-                                  ) : (
-                                    <div className="pt-1 flex justify-end">
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        onClick={() =>
-                                          handleConfirmAction(
-                                            msg.id,
-                                            "BLOCK_SLOT",
-                                            msg.actionCard!.payload
-                                          )
-                                        }
-                                        disabled={confirmingAction === msg.id}
-                                        className="h-7 text-xs bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
-                                      >
-                                        {confirmingAction === msg.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin mr-1" />
-                                        ) : null}
-                                        Confirm &amp; Block Slot Now
-                                      </Button>
-                                    </div>
-                                  )}
-                                </div>
+                            <div
+                              className={cn(
+                                "h-6 w-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 shadow-2xs",
+                                isUser ? "bg-[#2563EB] text-white" : "bg-slate-200 text-slate-700"
                               )}
+                            >
+                              {isUser ? <User className="h-3 w-3" /> : <Bot className="h-3 w-3" />}
+                            </div>
 
-                              {msg.actionCard.cardType === "BOOK_FOLLOWUP" && (
-                                <div>
-                                  <div className="flex items-center gap-1.5 font-bold text-indigo-900 uppercase tracking-wide text-[10px] mb-1">
-                                    <Calendar className="h-3.5 w-3.5 text-indigo-600" />
-                                    <span>Follow-Up Appointment Card</span>
-                                  </div>
-                                  <p className="text-slate-700">
-                                    <strong>Patient:</strong> {msg.actionCard.payload.patientName}
-                                    <br />
-                                    <strong>Doctor:</strong> {msg.actionCard.payload.doctorName}
-                                    <br />
-                                    <strong>Proposed Date &amp; Slot:</strong>{" "}
-                                    {msg.actionCard.payload.appointmentDate} at{" "}
-                                    {msg.actionCard.payload.timeSlot}
-                                  </p>
+                            <div className="space-y-2 min-w-0">
+                              <div
+                                className={cn(
+                                  "p-2.5 rounded-xl leading-relaxed whitespace-pre-wrap break-words text-xs shadow-2xs",
+                                  isUser
+                                    ? "bg-[#2563EB] text-white rounded-tr-none font-medium"
+                                    : "bg-slate-50 text-slate-800 border border-slate-200/80 rounded-tl-none font-sans"
+                                )}
+                              >
+                                {msg.content}
+                                {isStreaming && !isUser && msg === messages[messages.length - 1] && (
+                                  <span className="inline-block w-1.5 h-3.5 bg-[#2563EB] animate-pulse ml-0.5 align-middle" />
+                                )}
+                              </div>
 
-                                  {msg.actionCard.payload.isConfirmed ? (
-                                    <div className="flex items-center gap-1.5 text-emerald-700 font-bold mt-2">
-                                      <CheckCircle2 className="h-4 w-4" />
-                                      <span>Appointment Booked Successfully</span>
+                              {/* Interactive Action Card (Slot Block / Followup) */}
+                              {msg.actionCard && (
+                                <div className="p-3 rounded-lg border-2 border-indigo-200 bg-indigo-50/40 text-xs shadow-xs space-y-2">
+                                  {msg.actionCard.cardType === "BLOCK_SLOT" && (
+                                    <div>
+                                      <div className="flex items-center gap-1.5 font-bold text-indigo-900 uppercase tracking-wide text-[10px] mb-1">
+                                        <AlertTriangle className="h-3.5 w-3.5 text-indigo-600" />
+                                        <span>Doctor Slot Block Confirmation (2-Step Check)</span>
+                                      </div>
+                                      <p className="text-slate-700">
+                                        <strong>Doctor:</strong>{" "}
+                                        {msg.actionCard.payload.doctorName || "Assigned Doctor"}
+                                        <br />
+                                        <strong>Time:</strong>{" "}
+                                        {new Date(msg.actionCard.payload.startAt).toLocaleTimeString([], {
+                                          hour: "2-digit",
+                                          minute: "2-digit",
+                                        })}{" "}
+                                        –{" "}
+                                        {new Date(msg.actionCard.payload.endAt).toLocaleTimeString([], {
+                                          hour: "2-digit",
+                                          minute: "2-digit",
+                                        })}
+                                        <br />
+                                        <strong>Conflicting Appointments:</strong>{" "}
+                                        <span className="font-bold text-rose-600">
+                                          {msg.actionCard.payload.conflictCount} patient(s)
+                                        </span>
+                                      </p>
+
+                                      {msg.actionCard.payload.conflicts?.length > 0 && (
+                                        <div className="mt-1.5 p-2 rounded bg-white border border-slate-200 text-[11px] max-h-24 overflow-y-auto">
+                                          <span className="font-semibold text-slate-700 block mb-1">
+                                            Affected Patients:
+                                          </span>
+                                          {msg.actionCard.payload.conflicts.map((c: any, i: number) => (
+                                            <div key={i} className="text-slate-600">
+                                              • {c.patientName} ({c.timeSlot || "Scheduled slot"})
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+
+                                      {msg.actionCard.payload.isConfirmed ? (
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-bold mt-2">
+                                          <CheckCircle2 className="h-4 w-4" />
+                                          <span>Slot Block Executed &amp; Reschedule Webhooks Enqueued</span>
+                                        </div>
+                                      ) : (
+                                        <div className="pt-1 flex justify-end">
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() =>
+                                              handleConfirmAction(
+                                                msg.id,
+                                                "BLOCK_SLOT",
+                                                msg.actionCard!.payload
+                                              )
+                                            }
+                                            disabled={confirmingAction === msg.id}
+                                            className="h-7 text-xs bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                                          >
+                                            {confirmingAction === msg.id ? (
+                                              <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                                            ) : null}
+                                            Confirm &amp; Block Slot Now
+                                          </Button>
+                                        </div>
+                                      )}
                                     </div>
-                                  ) : (
-                                    <div className="pt-1 flex justify-end">
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        onClick={() =>
-                                          handleConfirmAction(
-                                            msg.id,
-                                            "BOOK_FOLLOWUP",
-                                            msg.actionCard!.payload
-                                          )
-                                        }
-                                        disabled={confirmingAction === msg.id}
-                                        className="h-7 text-xs bg-[#2563EB] hover:bg-blue-700 text-white cursor-pointer"
-                                      >
-                                        {confirmingAction === msg.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin mr-1" />
-                                        ) : null}
-                                        Confirm &amp; Book Follow-Up
-                                      </Button>
+                                  )}
+
+                                  {msg.actionCard.cardType === "BOOK_FOLLOWUP" && (
+                                    <div>
+                                      <div className="flex items-center gap-1.5 font-bold text-indigo-900 uppercase tracking-wide text-[10px] mb-1">
+                                        <Calendar className="h-3.5 w-3.5 text-indigo-600" />
+                                        <span>Follow-Up Appointment Card</span>
+                                      </div>
+                                      <p className="text-slate-700">
+                                        <strong>Patient:</strong> {msg.actionCard.payload.patientName}
+                                        <br />
+                                        <strong>Doctor:</strong> {msg.actionCard.payload.doctorName}
+                                        <br />
+                                        <strong>Proposed Date &amp; Slot:</strong>{" "}
+                                        {msg.actionCard.payload.appointmentDate} at{" "}
+                                        {msg.actionCard.payload.timeSlot}
+                                      </p>
+
+                                      {msg.actionCard.payload.isConfirmed ? (
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-bold mt-2">
+                                          <CheckCircle2 className="h-4 w-4" />
+                                          <span>Appointment Booked Successfully</span>
+                                        </div>
+                                      ) : (
+                                        <div className="pt-1 flex justify-end">
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() =>
+                                              handleConfirmAction(
+                                                msg.id,
+                                                "BOOK_FOLLOWUP",
+                                                msg.actionCard!.payload
+                                              )
+                                            }
+                                            disabled={confirmingAction === msg.id}
+                                            className="h-7 text-xs bg-[#2563EB] hover:bg-blue-700 text-white cursor-pointer"
+                                          >
+                                            {confirmingAction === msg.id ? (
+                                              <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                                            ) : null}
+                                            Confirm &amp; Book Follow-Up
+                                          </Button>
+                                        </div>
+                                      )}
                                     </div>
                                   )}
                                 </div>
                               )}
                             </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Streaming Status Indicator */}
+                  {chatStatusMessage && (
+                    <div className="flex items-center gap-2 text-slate-400 text-[11px] italic pl-8 animate-pulse">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span>{chatStatusMessage}</span>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* Streaming Status Indicator */}
-              {chatStatusMessage && (
-                <div className="flex items-center gap-2 text-slate-400 text-[11px] italic pl-10 animate-pulse">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>{chatStatusMessage}</span>
-                </div>
-              )}
+              <div ref={messagesEndRef} />
+            </div>
 
-              {/* Extracted Clinical Cards (Patient Details + Prescription + Invoice) */}
-              {hasDrafts && (
-                <div className="space-y-3 pt-2 animate-in fade-in-50 slide-in-from-bottom-2 duration-300 ease-out">
-                  {/* Required Patient Identity Card when dictating without a pre-selected patient */}
-                  {!selectedPatient && (
+            {/* Docked Bottom Composer Bar */}
+            <div className="border-t border-slate-200 bg-white p-2.5 sm:px-4 shrink-0">
+              <div className={cn("space-y-1.5", !hasDrafts && "max-w-3xl mx-auto")}>
+                <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
+                    <button
+                      type="button"
+                      onClick={() => setComposerMode("dictation")}
+                      className={cn(
+                        "px-2.5 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
+                        composerMode === "dictation"
+                          ? "bg-white text-[#2563EB] shadow-2xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      )}
+                    >
+                      <Mic className="h-3 w-3" />
+                      Dictation
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setComposerMode("chat")}
+                      className={cn(
+                        "px-2.5 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
+                        composerMode === "chat"
+                          ? "bg-white text-[#2563EB] shadow-2xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      )}
+                    >
+                      <Sparkles className="h-3 w-3 text-indigo-500" />
+                      Ask Copilot
+                    </button>
+                  </div>
+
+                  {selectedPatient && (
+                    <div className="text-[11px] text-slate-500 hidden sm:flex items-center gap-1 truncate">
+                      <span>Target:</span>
+                      <strong className="text-slate-700 truncate">{selectedPatient.fullName}</strong>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-end gap-2 bg-slate-50/80 border border-slate-200 rounded-xl p-1.5 focus-within:border-[#2563EB] focus-within:bg-white focus-within:ring-1 focus-within:ring-[#2563EB] transition-all">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsRailOpen(false);
+                      if (hasEncounterStarted) {
+                        setIsRecordingState(true);
+                      }
+                      dictationRef.current?.startRecording();
+                    }}
+                    disabled={isDictating}
+                    title="Start voice consultation dictation"
+                    className={cn(
+                      "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-95",
+                      isRecordingState
+                        ? "bg-rose-500 text-white animate-pulse"
+                        : "bg-blue-50 hover:bg-blue-100 text-[#2563EB]"
+                    )}
+                  >
+                    <Mic className="h-4 w-4" />
+                  </button>
+
+                  <textarea
+                    value={composerText}
+                    onChange={(e) => setComposerText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        handleComposerSubmit();
+                      }
+                    }}
+                    rows={1}
+                    placeholder={
+                      composerMode === "dictation"
+                        ? "Dictate or type clinical notes (e.g. 'Rajesh 42M, fever 3d, Tab Dolo 650 TDS')..."
+                        : "Ask Copilot (e.g. 'Who is next in queue?', 'Block schedule 2-4 PM today')..."
+                    }
+                    className="flex-1 bg-transparent border-0 resize-none text-xs leading-5 py-2 px-1 focus:outline-none max-h-32 min-h-[36px] overflow-hidden placeholder:text-slate-400 font-sans"
+                  />
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleComposerSubmit}
+                    disabled={!composerText.trim() || isStreaming || isDictating}
+                    className="h-9 px-3 bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold gap-1.5 rounded-lg shrink-0 cursor-pointer shadow-xs active:scale-95"
+                  >
+                    {isStreaming || isDictating ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : composerMode === "dictation" ? (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Extract</span>
+                      </>
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT PANE: Clinical Drafts (Patient Details, Rx, Bill) + Docked Right-Aligned Action Bar */}
+          {hasDrafts && (
+            <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-slate-50/70 animate-in fade-in-50 slide-in-from-right-2 duration-200">
+              {/* Draft Panel Header & Segmented Section Tabs (Patient Details | Prescription | Bill) */}
+              <div className="shrink-0 bg-white border-b border-slate-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 overflow-x-auto max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => setDraftViewTab("patient")}
+                    className={cn(
+                      "px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+                      draftViewTab === "patient"
+                        ? "bg-white text-[#2563EB] shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    <User className="h-3.5 w-3.5 shrink-0" />
+                    <span>Patient Details</span>
+                    {!selectedPatient && !patientDraftValidation.isValid ? (
+                      <span
+                        className={cn(
+                          "px-1.5 py-0.2 rounded-full text-[10px] font-bold",
+                          showPatientValidationErrors
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-amber-100 text-amber-800"
+                        )}
+                      >
+                        {patientDraftValidation.missingCount} req
+                      </span>
+                    ) : (
+                      <CheckCircle2 className="h-3 w-3 text-emerald-600 shrink-0" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDraftViewTab("rx")}
+                    className={cn(
+                      "px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+                      draftViewTab === "rx"
+                        ? "bg-white text-[#2563EB] shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    <Pill className="h-3.5 w-3.5 shrink-0" />
+                    <span>Prescription</span>
+                    <span className="px-1.5 py-0.2 rounded-full bg-slate-200/80 text-slate-700 text-[10px] font-bold">
+                      {prescriptionItems.length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDraftViewTab("bill")}
+                    className={cn(
+                      "px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+                      draftViewTab === "bill"
+                        ? "bg-white text-[#2563EB] shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    <Receipt className="h-3.5 w-3.5 shrink-0" />
+                    <span>Bill</span>
+                    <span className="px-1.5 py-0.2 rounded-full bg-slate-200/80 text-slate-700 text-[10px] font-bold">
+                      {invoiceItems.length}
+                    </span>
+                  </button>
+                </div>
+
+                <span
+                  className={cn(
+                    "font-semibold px-2 py-0.5 rounded-full text-[10px] border shrink-0",
+                    isApproved
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-slate-100 text-slate-700 border-slate-200"
+                  )}
+                >
+                  {isApproved ? "Approved" : "Draft Mode"}
+                </span>
+              </div>
+
+              {/* Scrollable Single-Section Tab Body */}
+              <div className="flex-1 lg:overflow-y-auto p-3 sm:p-4 space-y-3">
+                <ClinicalSafetyBanner allergyAlerts={allergyAlerts} />
+
+                {draftViewTab === "patient" && (
+                  !selectedPatient ? (
                     <PatientDraftDetailsCard
                       ref={patientCardRef}
                       value={draftPatientDetails}
@@ -1386,96 +1606,111 @@ export function CopilotWorkspace() {
                       }}
                       isBinding={isBindingPatient}
                     />
-                  )}
+                  ) : (
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                        <div className="flex items-center gap-2">
+                          <div className="h-8 w-8 rounded-lg bg-blue-50 text-[#2563EB] flex items-center justify-center">
+                            <User className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <h3 className="text-sm font-bold text-slate-900 leading-tight">
+                              {selectedPatient.fullName}
+                            </h3>
+                            <p className="text-[11px] font-mono text-slate-500">
+                              {selectedPatient.uhid}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Linked Patient Record
+                        </span>
+                      </div>
 
-                  {/* Draft Switcher Tabs */}
-                  <div className="flex items-center justify-between bg-slate-100 p-1 rounded-xl border border-slate-200">
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setDraftViewTab("all")}
-                        className={cn(
-                          "px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer",
-                          draftViewTab === "all"
-                            ? "bg-white text-slate-900 shadow-2xs"
-                            : "text-slate-600 hover:text-slate-900"
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                          <span className="text-[10px] font-semibold text-slate-400 uppercase block">
+                            Mobile
+                          </span>
+                          <span className="font-mono font-semibold text-slate-800">
+                            {selectedPatient.phone || "—"}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                          <span className="text-[10px] font-semibold text-slate-400 uppercase block">
+                            Gender
+                          </span>
+                          <span className="font-semibold text-slate-800 capitalize">
+                            {selectedPatient.gender || "—"}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                          <span className="text-[10px] font-semibold text-slate-400 uppercase block">
+                            Age
+                          </span>
+                          <span className="font-semibold text-slate-800">
+                            {selectedPatient.age != null ? `${selectedPatient.age} Yrs` : "—"}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                          <span className="text-[10px] font-semibold text-slate-400 uppercase block">
+                            Blood Group
+                          </span>
+                          <span className="font-semibold text-slate-800">
+                            {selectedPatient.bloodGroup || "—"}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="font-semibold text-slate-500">Allergies:</span>
+                        {Array.isArray(selectedPatient.allergies) && selectedPatient.allergies.length > 0 ? (
+                          selectedPatient.allergies.map((a: string, i: number) => (
+                            <span
+                              key={i}
+                              className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold"
+                            >
+                              {a}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-emerald-700 font-medium">No known drug allergies</span>
                         )}
-                      >
-                        All Drafts
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDraftViewTab("rx")}
-                        className={cn(
-                          "px-3 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
-                          draftViewTab === "rx"
-                            ? "bg-white text-[#2563EB] shadow-2xs"
-                            : "text-slate-600 hover:text-slate-900"
-                        )}
-                      >
-                        <Pill className="h-3.5 w-3.5" />
-                        Prescription ({prescriptionItems.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDraftViewTab("bill")}
-                        className={cn(
-                          "px-3 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
-                          draftViewTab === "bill"
-                            ? "bg-white text-[#2563EB] shadow-2xs"
-                            : "text-slate-600 hover:text-slate-900"
-                        )}
-                      >
-                        <Receipt className="h-3.5 w-3.5" />
-                        OPD Invoice ({invoiceItems.length})
-                      </button>
+                      </div>
                     </div>
+                  )
+                )}
 
-                    <div className="hidden sm:flex items-center gap-2 pr-2 text-[11px] text-slate-500">
-                      <span>Status:</span>
-                      <span
-                        className={cn(
-                          "font-semibold px-2 py-0.5 rounded-full text-[10px]",
-                          isApproved
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-amber-100 text-amber-800"
-                        )}
-                      >
-                        {isApproved ? "Approved & Finalized" : "Draft Pending Approval"}
-                      </span>
-                    </div>
-                  </div>
+                {draftViewTab === "rx" && (
+                  <DraftPrescriptionCard
+                    prescriptionId={prescriptionId}
+                    chiefComplaint={chiefComplaint}
+                    onChangeChiefComplaint={setChiefComplaint}
+                    diagnosis={diagnosis}
+                    onChangeDiagnosis={setDiagnosis}
+                    followUpDays={followUpDays}
+                    onChangeFollowUpDays={setFollowUpDays}
+                    items={prescriptionItems}
+                    onChangeItems={setPrescriptionItems}
+                    readOnly={isApproved}
+                  />
+                )}
 
-                  {(draftViewTab === "all" || draftViewTab === "rx") && (
-                    <DraftPrescriptionCard
-                      prescriptionId={prescriptionId}
-                      chiefComplaint={chiefComplaint}
-                      onChangeChiefComplaint={setChiefComplaint}
-                      diagnosis={diagnosis}
-                      onChangeDiagnosis={setDiagnosis}
-                      followUpDays={followUpDays}
-                      onChangeFollowUpDays={setFollowUpDays}
-                      items={prescriptionItems}
-                      onChangeItems={setPrescriptionItems}
-                      readOnly={isApproved}
-                    />
-                  )}
+                {draftViewTab === "bill" && (
+                  <DraftInvoiceCard
+                    invoiceId={invoiceId}
+                    invoiceNumber={invoiceNumber}
+                    items={invoiceItems}
+                    onChangeItems={setInvoiceItems}
+                    notes={invoiceNotes}
+                    onChangeNotes={setInvoiceNotes}
+                    readOnly={isApproved}
+                  />
+                )}
+              </div>
 
-                  {(draftViewTab === "all" || draftViewTab === "bill") && (
-                    <DraftInvoiceCard
-                      invoiceId={invoiceId}
-                      invoiceNumber={invoiceNumber}
-                      items={invoiceItems}
-                      onChangeItems={setInvoiceItems}
-                      notes={invoiceNotes}
-                      onChangeNotes={setInvoiceNotes}
-                      readOnly={isApproved}
-                    />
-                  )}
-                </div>
-              )}
-
-              {/* Sticky Action Bar */}
+              {/* Clean Non-Overlapping Right-Aligned Action Footer */}
               <StickyActionBar
                 onSaveDraft={handleSaveDraft}
                 onApprove={handleApprove}
@@ -1491,117 +1726,6 @@ export function CopilotWorkspace() {
               />
             </div>
           )}
-
-          <div ref={messagesEndRef} />
-        </div>
-
-        {/* =========================================================================
-            3. DOCKED BOTTOM COMPOSER BAR (Modern AI Copilot Architecture)
-           ========================================================================= */}
-        <div className="border-t border-slate-200 bg-white/95 backdrop-blur-sm p-3 sm:px-5 shrink-0">
-          <div className="max-w-3xl mx-auto space-y-2">
-            {/* Mode Selector Pill */}
-            <div className="flex items-center justify-between text-[11px]">
-              <div className="flex items-center gap-1.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
-                <button
-                  type="button"
-                  onClick={() => setComposerMode("dictation")}
-                  className={cn(
-                    "px-2.5 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
-                    composerMode === "dictation"
-                      ? "bg-white text-[#2563EB] shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  )}
-                >
-                  <Mic className="h-3 w-3" />
-                  Clinical Dictation
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setComposerMode("chat")}
-                  className={cn(
-                    "px-2.5 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
-                    composerMode === "chat"
-                      ? "bg-white text-[#2563EB] shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  )}
-                >
-                  <Sparkles className="h-3 w-3 text-indigo-500" />
-                  Ask Copilot
-                </button>
-              </div>
-
-              {selectedPatient && (
-                <div className="text-[11px] text-slate-500 hidden sm:flex items-center gap-1">
-                  <span>Target:</span>
-                  <strong className="text-slate-700">{selectedPatient.fullName}</strong>
-                </div>
-              )}
-            </div>
-
-            {/* Composer Input Area */}
-            <div className="flex items-end gap-2 bg-slate-50/80 border border-slate-200 rounded-xl p-1.5 focus-within:border-[#2563EB] focus-within:bg-white focus-within:ring-1 focus-within:ring-[#2563EB] transition-all">
-              {/* Mic trigger button */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (hasEncounterStarted) {
-                    setIsRecordingState(true);
-                  }
-                  dictationRef.current?.startRecording();
-                }}
-                disabled={isDictating}
-                title="Start voice consultation dictation"
-                className={cn(
-                  "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-95",
-                  isRecordingState
-                    ? "bg-rose-500 text-white animate-pulse"
-                    : "bg-blue-50 hover:bg-blue-100 text-[#2563EB]"
-                )}
-              >
-                <Mic className="h-4 w-4" />
-              </button>
-
-              {/* Auto-growing Textarea */}
-              <textarea
-                value={composerText}
-                onChange={(e) => setComposerText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    handleComposerSubmit();
-                  }
-                }}
-                rows={1}
-                placeholder={
-                  composerMode === "dictation"
-                    ? "Dictate or type clinical notes (e.g. 'Rajesh 42M, fever 3d, Tab Dolo 650 TDS')..."
-                    : "Ask Copilot (e.g. 'Who is next in queue?', 'Block schedule 2-4 PM today')..."
-                }
-                className="flex-1 bg-transparent border-0 resize-none text-xs leading-5 py-2 px-1 focus:outline-none max-h-32 min-h-[36px] overflow-hidden placeholder:text-slate-400 font-sans"
-              />
-
-              {/* Send / Extract Button */}
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleComposerSubmit}
-                disabled={!composerText.trim() || isStreaming || isDictating}
-                className="h-9 px-3.5 bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold gap-1.5 rounded-lg shrink-0 cursor-pointer shadow-xs active:scale-95"
-              >
-                {isStreaming || isDictating ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : composerMode === "dictation" ? (
-                  <>
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Extract Record</span>
-                  </>
-                ) : (
-                  <Send className="h-3.5 w-3.5" />
-                )}
-              </Button>
-            </div>
-          </div>
         </div>
       </div>
 

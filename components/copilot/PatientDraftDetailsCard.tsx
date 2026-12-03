@@ -262,7 +262,7 @@ export const PatientDraftDetailsCard = React.forwardRef<
               )}
             />
             <CardTitle className="text-xs font-bold text-slate-900 tracking-wide uppercase">
-              0. Patient Identity &amp; Required Details
+              Patient Details
             </CardTitle>
 
             {validation.isValid ? (
@@ -271,7 +271,7 @@ export const PatientDraftDetailsCard = React.forwardRef<
                 className="text-[10px] py-0 h-5 bg-emerald-100/80 text-emerald-800 border-emerald-300 gap-1 font-semibold"
               >
                 <CheckCircle2 className="h-3 w-3" />
-                Ready to Save / Approve
+                Ready
               </Badge>
             ) : (
               <Badge
@@ -284,7 +284,7 @@ export const PatientDraftDetailsCard = React.forwardRef<
                 )}
               >
                 <AlertCircle className="h-3 w-3" />
-                {validation.missingCount} Required Field{validation.missingCount > 1 ? "s" : ""} Needed
+                {validation.missingCount} Required
               </Badge>
             )}
           </div>

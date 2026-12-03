@@ -154,7 +154,7 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
    - **Zero-Tab Single Canvas Architecture**: Eliminates disjointed tab switching between voice dictation and chat, uniting voice consultation, streaming copilot intelligence, and draft approvals into a single unified clinical stream (ChatGPT / Gemini modern assistant architecture).
    - **Zero Horizontal Scrolling & Fluid POS Proportions**:
      - Strict `overflow-x-hidden w-full min-w-0` layout across root dashboard layout (`app/(dashboard)/layout.tsx`), encounter main containers, and tables.
-     - Collapsible **Patients & Queue Rail** via topbar toggle button (`[ 👥 Patients & Queue (N) ]`), allowing the doctor to expand the conversational workspace to 100% full-width on demand.
+      - Collapsible **Patients & Queue Rail** via topbar toggle button (`[ ?? Patients & Queue (N) ]`), which **automatically collapses when dictation starts** to maximize clinical workspace width and can be reopened anytime on demand.
      - Container widths optimized for 1280px–1366px clinical laptop displays and responsive down to mobile viewports without horizontal scrollbar fatigue.
    - **Sub-2.5s Streaming Copilot Latency & Fast Model Routing**:
      - Copilot turns and clinical summaries are routed to `AI_MODEL_FAST` (`gemini-3.5-flash-lite`), cutting Time-to-First-Token (TTFT) from 40–60s down to ~2.07s.
@@ -191,9 +191,9 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
    - **Draft Records View Switcher, Walk-In Patient Binding & Clinical Safeguards**:
       - Supports immediate voice or text dictation **even when no patient is pre-selected**: patient details (`fullName`, `phone`, `gender`, `age`) are extracted only if explicitly spoken/written in the dictation and otherwise remain cleanly blank.
       - Renders `PatientDraftDetailsCard.tsx` above the Prescription & Invoice draft cards whenever no patient is bound, enforcing required fields (`Full Name *`, `Mobile Number *` with E.164 normalization & live returning-patient lookup, `Gender *`), inline existing-patient linking, and Enter-as-Tab navigation before saving or approving via `POST /api/crm/copilot/bind-drafts`.
-     - Draft record navigation strip with 1-click view tabs: `[ All Draft Records ]`, `[ 💊 Prescription Draft (N) ]`, `[ 🧾 OPD Invoice Draft (N) ]`.
-     - Inline non-blocking toast notifications replacing intrusive browser `alert()` popups.
-     - Inline **HITL Medical Safeguard Strip** (`ClinicalSafetyBanner.tsx`) keeping prescriptions and invoices strictly in `DRAFT` status until explicit doctor sign-off.
+      - **2-Pane Right-Side Clinical Drafts & Sign-Off Panel**: When drafts are generated, `CopilotWorkspace` transitions into a clean side-by-side split (stream + composer on the left; `PatientDraftDetailsCard`, `DraftPrescriptionCard`, `DraftInvoiceCard`, and a non-overlapping right-aligned `StickyActionBar` footer on the right).
+      - Top segmented section tabs (`[ ?? Patient Details ]`, `[ ?? Prescription (N) ]`, `[ ?? Bill (N) ]`) switch cleanly between one focused view at a time instead of stacking all cards vertically.
+      - Critical **Drug Allergy Alert Banner** (`ClinicalSafetyBanner.tsx`) surfaced only when active drug-allergy conflicts exist, keeping prescriptions and invoices strictly in `DRAFT` status until explicit doctor sign-off.
      - Interactive `RxPrintModal.tsx` for clean A4 letterhead printing before or after sign-off.
      - **Sticky Action Bar** with role-aware buttons: Save Draft, Print/Preview Rx, and Finalize/Approve.
 

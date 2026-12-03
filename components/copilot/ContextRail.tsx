@@ -233,18 +233,8 @@ export function ContextRail({
             )}
           </div>
         ) : (
-          <div className="py-2 text-center text-slate-400 text-xs">
-            <p className="italic mb-2">Dictate directly, or select a patient from today&apos;s queue below.</p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setIsRegisterOpen(true)}
-              className="h-6 text-[11px] border-[#2563EB] text-[#2563EB] hover:bg-blue-50 gap-1 mx-auto cursor-pointer"
-            >
-              <UserPlus className="h-3 w-3" />
-              + Quick Register Walk-in
-            </Button>
+          <div className="py-1.5 text-slate-500 text-[11px] leading-relaxed">
+            Dictate directly anytime, or select a patient from the queue below.
           </div>
         )}
       </div>
@@ -265,16 +255,16 @@ export function ContextRail({
         </div>
       </div>
 
-      {/* 4. Section Strip with Count & Register Action */}
+        {/* 4. Section Strip with Count & Single Register Action */}
       <div className="flex items-center justify-between px-3 py-1.5 bg-slate-100/60 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
         <span>Today&apos;s OPD Queue ({queue.length})</span>
         <button
           type="button"
           onClick={() => setIsRegisterOpen(true)}
-          className="text-[#2563EB] hover:underline font-bold text-[10px] lowercase flex items-center gap-0.5 cursor-pointer"
+          className="text-[#2563EB] hover:underline font-bold text-[10px] flex items-center gap-1 cursor-pointer"
         >
           <UserPlus className="h-3 w-3" />
-          + new
+          Register
         </button>
       </div>
 
@@ -411,21 +401,9 @@ export function ContextRail({
                 </Button>
               </>
             ) : (
-              <>
-                <p className="text-slate-400 text-xs">
-                  {searchQuery ? "No matching patients in queue." : "No appointments for today."}
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setIsRegisterOpen(true)}
-                  className="h-7 text-xs border-[#2563EB] text-[#2563EB] hover:bg-blue-50 gap-1.5 mx-auto cursor-pointer"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  + Register Walk-in Patient
-                </Button>
-              </>
+              <p className="text-slate-400 text-xs">
+                {searchQuery ? "No matching patients in queue." : "No appointments scheduled for today."}
+              </p>
             )}
           </div>
         )}

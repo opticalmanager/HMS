@@ -969,7 +969,10 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
       assert.strictEqual(parsedBody.payload.recipientPhone, "+919876543210");
       assert.strictEqual(
         deliveredCall.sig,
-        generateOutboxSignature(Buffer.from(deliveredCall.rawBody, "utf8"), "mock-secret-api-key")
+        generateOutboxSignature(
+          Buffer.from(deliveredCall.rawBody, "utf8"),
+          "test_secret_api_key_12345"
+        )
       );
 
       const [deliveredRow] = await db

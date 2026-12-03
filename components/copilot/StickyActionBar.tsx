@@ -33,39 +33,41 @@ export function StickyActionBar({
   missingPatientFieldCount = 0,
 }: StickyActionBarProps) {
   return (
-    <div className="sticky bottom-0 z-20 bg-white/90 backdrop-blur-md border-t border-slate-200/90 py-2.5 px-4 -mx-2 -mb-2 sm:-mx-6 sm:-mb-6 mt-6 flex flex-wrap items-center justify-between gap-3 shadow-md transition-all">
-      <div className="flex items-center gap-2 text-xs">
+    <div className="shrink-0 bg-white border-t border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="flex items-center gap-2 text-xs min-w-0">
         <span
           className={cn(
-            "inline-block h-2 w-2 rounded-full",
+            "inline-block h-2 w-2 rounded-full shrink-0",
             isApproved
-              ? "bg-emerald-500 animate-pulse"
-              : hasDrafts
+              ? "bg-emerald-500"
+              : needsPatientDetails && missingPatientFieldCount > 0
               ? "bg-amber-500"
-              : "bg-slate-400"
+              : hasDrafts
+              ? "bg-[#2563EB]"
+              : "bg-slate-300"
           )}
         />
         <span
           className={cn(
-            "font-medium",
+            "font-medium truncate text-[11px]",
             isApproved
               ? "text-emerald-700 font-semibold"
-              : hasDrafts
+              : needsPatientDetails && missingPatientFieldCount > 0
               ? "text-amber-800"
-              : "text-slate-500"
+              : "text-slate-600"
           )}
         >
           {isApproved
-            ? "Prescription APPROVED & LOCKED (Audit logged in webhook_outbox)"
+            ? "Approved & Locked"
             : hasDrafts && needsPatientDetails && missingPatientFieldCount > 0
-            ? `Complete ${missingPatientFieldCount} required patient field(s) (*) above to Save or Approve`
+            ? `${missingPatientFieldCount} required patient field${missingPatientFieldCount > 1 ? "s" : ""} (*) missing`
             : hasDrafts
-            ? "Unsaved clinical draft changes pending approval"
-            : "Awaiting consultation dictation"}
+            ? "Draft ready for review"
+            : "Awaiting dictation"}
         </span>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 ml-auto shrink-0">
         {hasDrafts && (
           <Button
             type="button"
@@ -73,10 +75,10 @@ export function StickyActionBar({
             size="sm"
             onClick={onOpenPrint}
             disabled={isSaving || isApproving}
-            className="h-8 text-xs gap-1.5 border-slate-300 text-slate-700 hover:text-slate-900 active:scale-95 transition-all cursor-pointer"
+            className="h-8 px-2.5 text-xs gap-1.5 border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5 text-slate-500" />
-            Print / Preview Rx
+            <span>Print</span>
           </Button>
         )}
 
@@ -87,14 +89,14 @@ export function StickyActionBar({
             size="sm"
             onClick={onSaveDraft}
             disabled={isSaving || isApproving}
-            className="h-8 text-xs gap-1.5 border-slate-300 text-slate-700 hover:text-slate-900 active:scale-95 transition-all cursor-pointer"
+            className="h-8 px-2.5 text-xs gap-1.5 border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
           >
             {isSaving ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Save className="h-3.5 w-3.5 text-slate-500" />
             )}
-            Save Draft
+            <span>Save Draft</span>
           </Button>
         )}
 
@@ -102,10 +104,10 @@ export function StickyActionBar({
           <Button
             type="button"
             disabled
-            className="h-8 text-xs gap-1.5 bg-emerald-600 text-white font-semibold cursor-default"
+            className="h-8 px-3 text-xs gap-1.5 bg-emerald-600 text-white font-semibold cursor-default"
           >
             <Check className="h-3.5 w-3.5" />
-            Prescription Approved
+            <span>Approved</span>
           </Button>
         ) : (
           canApprove && (
@@ -113,24 +115,24 @@ export function StickyActionBar({
               type="button"
               onClick={onApprove}
               disabled={isSaving || isApproving || !hasDrafts}
-              className="h-8 px-4 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold shadow-xs transition-all cursor-pointer"
+              className="h-8 px-3.5 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold shadow-2xs transition-all cursor-pointer"
             >
               {isApproving ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Approving Clinical Record...
+                  <span>Approving...</span>
                 </>
               ) : isDoctorUser ? (
                 <>
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  Approve Prescription & Send Bill to Desk
-                  <ArrowRight className="h-3 w-3 ml-0.5" />
+                  <span>Approve &amp; Send to Desk</span>
+                  <ArrowRight className="h-3 w-3" />
                 </>
               ) : (
                 <>
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  Approve Prescription & Finalize Bill
-                  <ArrowRight className="h-3 w-3 ml-0.5" />
+                  <span>Approve &amp; Finalize</span>
+                  <ArrowRight className="h-3 w-3" />
                 </>
               )}
             </Button>

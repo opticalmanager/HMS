@@ -66,10 +66,10 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
 ## 5. Dedicated Doctor AI Copilot Workspace (Step 4 Completed)
 
 1. **Dedicated Clinical Cockpit (`/dashboard/copilot`)**:
-   - Docked 3-pane layout (`isDockedWorkspace: true` in AppShell layout):
-     - **Left Context Rail**: Searchable live OPD queue with status chips, clinician selector with automatic logged-in doctor profile linking, and selected patient clinical snapshot featuring an immediate red alert badge for confirmed allergies.
-     - **Center Clinical Dictation Workspace**: High-density tactile voice recorder with animated Web Audio API waveform canvas, 3-minute safety limit countdown, Hinglish sample loader, and simultaneous side-by-side DRAFT Prescription and DRAFT Invoice review cards.
-     - **Right Assistant Chat Rail**: Context-aware clinical chat assistant pre-loaded with OPD queue and selected patient context, streaming NDJSON tokens, tool progress indicators, and interactive action cards.
+   - Adaptive split layout (`isDockedWorkspace: true` in AppShell layout):
+     - **Collapsible Left Context Rail**: Searchable live OPD queue with status chips, clinician selector with automatic logged-in doctor profile linking, and selected patient clinical snapshot. Automatically collapses (`isRailOpen = false`) when dictation starts to maximize workspace width, and can be reopened with 1 click.
+     - **Left Consultation & Dictation Pane**: High-density voice recorder with animated Web Audio API waveform canvas, live transcript/chat stream, and docked bottom composer.
+     - **Right Clinical Drafts & Sign-Off Pane**: Appears cleanly beside the stream when drafts exist, housing `PatientDraftDetailsCard` (for walk-in/unbound dictations), `DraftPrescriptionCard`, `DraftInvoiceCard`, critical allergy alerts (`ClinicalSafetyBanner`), and a non-overlapping right-aligned footer (`StickyActionBar`).
 2. **Native Voice & Multimodal Extraction Pipeline (Bound & Walk-In Modes)**:
    - Multimodal Gemini audio transcription and structured extraction (`generateStructuredFromAudio`) or text dictation (`generateStructured`).
    - Structured JSON schema enforcing symptoms, diagnoses (ICD-10 codes), medicines, investigations, advice, billing services, and optional spoken patient demographics (`patientDetails` — extracted only if mentioned, otherwise left blank).
