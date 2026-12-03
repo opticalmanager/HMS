@@ -6,7 +6,7 @@ A production-grade, monolithic Hospital Management System (HMS) and Electronic M
 
 ## 🏥 12 Core Hospital Modules (Healthray Reference Architecture)
 
-1. **Reception & Token Board**: Live queue display, arrival tracking, token callouts with audio alerts.
+1. **Reception & Queue Flow**: Live OPD queue drawer, arrival tracking, token generation & slip printing.
 2. **Appointments & Scheduling**: Doctor slot management, multi-department booking, priority categorization.
 3. **OPD (Outpatient Department)**: Clinical consultation console, vitals recording, ICD-10 search, prescription (Rx) builder, lab investigation requests.
 4. **IPD (Inpatient Department)**: Ward & bed occupancy visualizer, admission processing, bed transfers, nursing charts, discharge summaries.
