@@ -142,14 +142,6 @@ export async function GET(request: NextRequest) {
           .limit(1);
         selectedPatient = p || null;
       }
-    } else if (todayQueue.length > 0 && todayQueue[0].patientId) {
-      // Default to first patient in queue if none explicitly selected
-      const [p] = await db
-        .select()
-        .from(patients)
-        .where(and(eq(patients.organizationId, clinicId), eq(patients.id, todayQueue[0].patientId)))
-        .limit(1);
-      selectedPatient = p || null;
     }
 
     // 6. Role Capabilities

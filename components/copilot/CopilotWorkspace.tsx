@@ -188,6 +188,11 @@ export function CopilotWorkspace() {
     }
   }, [messages, isStreaming, isDictating, chatStatusMessage]);
 
+  const activeAppointmentIdRef = React.useRef<string | null>(initialAppointmentId || null);
+  React.useEffect(() => {
+    activeAppointmentIdRef.current = activeAppointmentId;
+  }, [activeAppointmentId]);
+
   // Load clinic encounter context
   const loadContext = React.useCallback(
     async (patientId?: string, doctorId?: string, appointmentId?: string | null) => {
@@ -198,7 +203,7 @@ export function CopilotWorkspace() {
         if (patientId) params.set("patientId", patientId);
         if (doctorId) params.set("doctorId", doctorId);
         const effectiveAppointmentId =
-          appointmentId !== undefined ? appointmentId : activeAppointmentId;
+          appointmentId !== undefined ? appointmentId : activeAppointmentIdRef.current;
         if (effectiveAppointmentId) params.set("appointmentId", effectiveAppointmentId);
 
         const res = await fetch(`/api/crm/copilot/context?${params.toString()}`);
@@ -209,7 +214,11 @@ export function CopilotWorkspace() {
 
         setDoctors(data.doctors || []);
         setQueue(data.todayQueue || []);
-        if (data.selectedPatient) setSelectedPatient(data.selectedPatient);
+        if (patientId || effectiveAppointmentId) {
+          setSelectedPatient(data.selectedPatient || null);
+        } else {
+          setSelectedPatient(null);
+        }
         if (data.capabilities) setCapabilities(data.capabilities);
 
         // Resolve active doctor
@@ -227,12 +236,12 @@ export function CopilotWorkspace() {
         setIsLoadingContext(false);
       }
     },
-    [activeAppointmentId]
+    []
   );
 
   React.useEffect(() => {
-    loadContext(initialPatientId, initialDoctorId);
-  }, [loadContext, initialPatientId, initialDoctorId]);
+    loadContext(initialPatientId, initialDoctorId, initialAppointmentId || null);
+  }, [loadContext, initialPatientId, initialDoctorId, initialAppointmentId]);
 
   const resolveEffectiveDoctorId = React.useCallback(() => {
     if (selectedDoctorId && selectedDoctorId !== "all") {
@@ -419,7 +428,9 @@ export function CopilotWorkspace() {
       return;
     }
 
-    setActiveAppointmentId(appointmentId || null);
+    const nextAppointmentId = appointmentId || null;
+    activeAppointmentIdRef.current = nextAppointmentId;
+    setActiveAppointmentId(nextAppointmentId);
     setPrescriptionItems([]);
     setInvoiceItems([]);
     setPrescriptionId(undefined);
@@ -1006,7 +1017,7 @@ export function CopilotWorkspace() {
           selectedDoctorId={selectedDoctorId}
           onSelectDoctor={(docId) => {
             setSelectedDoctorId(docId);
-            loadContext(selectedPatient?.id, docId);
+            loadContext(selectedPatient?.id, docId, selectedPatient ? activeAppointmentId : null);
           }}
           queue={queue}
           selectedPatient={selectedPatient}

@@ -279,7 +279,12 @@ export function ContextRail({
             <button
               key={item.id}
               type="button"
-              onClick={() => onSelectPatient(item.patientId, item.id)}
+              onClick={() =>
+                isSelected
+                  ? onSelectPatient("", undefined)
+                  : onSelectPatient(item.patientId, item.id)
+              }
+              title={isSelected ? "Click to deselect patient" : `Select ${item.patientName}`}
               className={cn(
                 "w-full text-left p-2.5 rounded-lg transition-all duration-150 flex items-start gap-2 cursor-pointer mb-1 active:scale-[0.99]",
                 isSelected
@@ -347,7 +352,12 @@ export function ContextRail({
                 <button
                   key={patient.id}
                   type="button"
-                  onClick={() => onSelectPatient(patient.id, undefined)}
+                  onClick={() =>
+                    isSelected
+                      ? onSelectPatient("", undefined)
+                      : onSelectPatient(patient.id, undefined)
+                  }
+                  title={isSelected ? "Click to deselect patient" : `Select ${patient.fullName}`}
                   className={cn(
                     "w-full text-left p-2 rounded-lg transition-all duration-150 flex items-start gap-2 cursor-pointer mb-1 active:scale-[0.99]",
                     isSelected
