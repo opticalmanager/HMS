@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { eq, and, desc, asc, sql } from "drizzle-orm";
+import { eq, and, desc, asc, sql, gte, isNotNull, isNull, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import {
   doctors,
@@ -9,9 +9,13 @@ import {
   type DoctorBranchAssignmentEntity,
 } from "@/db/schema/doctors";
 import { branches } from "@/db/schema/branches";
+import { organizations } from "@/db/schema/organizations";
+import { clinicProfiles } from "@/db/schema/clinic-profiles";
+import { agentAuditLog } from "@/db/schema/audit";
 import { appointmentTypes } from "@/db/schema/appointment-types";
 import { isPractitionerEligibleForType } from "./appointment-type-service";
 import { normalizePhoneE164 } from "@/lib/phone";
+import { AgentRateLimitError } from "@/lib/agent-auth";
 import type { z } from "zod";
 import type {
   createDoctorSchema,
@@ -464,5 +468,160 @@ export class DoctorService {
       .returning();
 
     return deleted.length > 0;
+  }
+
+  /**
+   * Lists every active, agent-enabled doctor with a valid WhatsApp phone and token
+   * for Hermes self-provisioning, enforcing a 10 req/min/source rate limit and
+   * writing an immutable `agent_token_sync` audit entry.
+   */
+  static async syncDoctorAgentTokens(params: {
+    ipAddress: string | null;
+    rateLimitPerMinute?: number;
+  }): Promise<{
+    generatedAt: string;
+    doctors: Array<{
+      doctorId: string;
+      fullName: string;
+      whatsappPhone: string;
+      agentToken: string;
+      agentEnabled: boolean;
+      branchCode: string | null;
+      timezone: string;
+    }>;
+  }> {
+    const rateLimit = params.rateLimitPerMinute ?? 10;
+    const windowStart = new Date(Date.now() - 60_000);
+    const ipFilter = params.ipAddress
+      ? eq(agentAuditLog.ipAddress, params.ipAddress)
+      : isNull(agentAuditLog.ipAddress);
+
+    const [rateRes] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(agentAuditLog)
+      .where(
+        and(
+          eq(agentAuditLog.action, "agent_token_sync"),
+          gte(agentAuditLog.createdAt, windowStart),
+          ipFilter
+        )
+      );
+
+    if ((rateRes?.count ?? 0) >= rateLimit) {
+      throw new AgentRateLimitError(`Rate limit exceeded (${rateLimit} requests/minute).`);
+    }
+
+    const rows = await db
+      .select({
+        doctorId: doctors.id,
+        organizationId: doctors.organizationId,
+        fullName: doctors.fullName,
+        whatsappPhone: doctors.whatsappPhone,
+        agentToken: doctors.agentToken,
+        agentEnabled: doctors.agentEnabled,
+        primaryBranchId: doctors.primaryBranchId,
+        primaryBranchCode: branches.branchCode,
+        primaryBranchTimezone: branches.timezone,
+        clinicTimezone: clinicProfiles.timezone,
+      })
+      .from(doctors)
+      .innerJoin(organizations, eq(doctors.organizationId, organizations.id))
+      .leftJoin(clinicProfiles, eq(doctors.organizationId, clinicProfiles.organizationId))
+      .leftJoin(branches, eq(doctors.primaryBranchId, branches.id))
+      .where(
+        and(
+          eq(doctors.agentEnabled, true),
+          isNotNull(doctors.agentToken),
+          isNotNull(doctors.whatsappPhone),
+          eq(doctors.isActive, true),
+          eq(organizations.isActive, true)
+        )
+      )
+      .orderBy(asc(doctors.fullName), asc(doctors.id));
+
+    const missingPrimaryIds = rows
+      .filter((r) => !r.primaryBranchId)
+      .map((r) => r.doctorId);
+
+    const fallbackBranches = new Map<
+      string,
+      { branchCode: string | null; timezone: string | null }
+    >();
+
+    if (missingPrimaryIds.length > 0) {
+      const assigned = await db
+        .select({
+          doctorId: doctorBranchAssignments.doctorId,
+          branchCode: branches.branchCode,
+          timezone: branches.timezone,
+        })
+        .from(doctorBranchAssignments)
+        .innerJoin(branches, eq(doctorBranchAssignments.branchId, branches.id))
+        .where(
+          and(
+            inArray(doctorBranchAssignments.doctorId, missingPrimaryIds),
+            eq(doctorBranchAssignments.isActive, true)
+          )
+        )
+        .orderBy(asc(branches.createdAt));
+
+      for (const item of assigned) {
+        if (!fallbackBranches.has(item.doctorId)) {
+          fallbackBranches.set(item.doctorId, {
+            branchCode: item.branchCode,
+            timezone: item.timezone,
+          });
+        }
+      }
+    }
+
+    const issued: Array<{
+      doctorId: string;
+      fullName: string;
+      whatsappPhone: string;
+      agentToken: string;
+      agentEnabled: boolean;
+      branchCode: string | null;
+      timezone: string;
+    }> = [];
+    const orgIds = new Set<string>();
+
+    for (const row of rows) {
+      const digitsOnlyPhone = (row.whatsappPhone ?? "").replace(/\D/g, "");
+      if (!digitsOnlyPhone || !row.agentToken) continue;
+
+      const fallback = fallbackBranches.get(row.doctorId);
+      const branchCode = row.primaryBranchCode ?? fallback?.branchCode ?? null;
+      const timezone =
+        row.primaryBranchTimezone || fallback?.timezone || row.clinicTimezone || "Asia/Kolkata";
+
+      orgIds.add(row.organizationId);
+      issued.push({
+        doctorId: row.doctorId,
+        fullName: row.fullName,
+        whatsappPhone: digitsOnlyPhone,
+        agentToken: row.agentToken,
+        agentEnabled: row.agentEnabled,
+        branchCode,
+        timezone,
+      });
+    }
+
+    await db.insert(agentAuditLog).values({
+      organizationId: orgIds.size === 1 ? Array.from(orgIds)[0] : null,
+      doctorId: null,
+      action: "agent_token_sync",
+      payloadJson: { count: issued.length },
+      ipAddress: params.ipAddress,
+    });
+
+    for (const doc of issued) {
+      console.info(`[agent-token-sync] doctorId=${doc.doctorId} token issued`);
+    }
+
+    return {
+      generatedAt: new Date().toISOString(),
+      doctors: issued,
+    };
   }
 }

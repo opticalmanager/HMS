@@ -278,10 +278,10 @@ Universal patient master file with longitudinal clinical identifiers, age-band c
 - `allergies` (JSONB), `chronicConditions` (JSONB)
 
 ### 8b. `agent_audit_log` (`db/schema/audit.ts`)
-Rate-limiting & immutable write audit log for doctor-facing `/api/agent/*` operations.
-- `id` (UUID, PK), `organizationId` (UUID, FK -> organizations.id, ON DELETE CASCADE)
-- `doctorId` (UUID, FK -> doctors.id, ON DELETE CASCADE)
-- `action` (TEXT, NOT NULL; e.g. `GET_ME`, `CREATE_APPOINTMENT`, `CREATE_BLOCK`, `CANCEL_APPOINTMENT`)
+Rate-limiting & immutable write audit log for doctor-facing `/api/agent/*` operations and `/api/internal/doctor-agent-tokens` (`agent_token_sync`).
+- `id` (UUID, PK), `organizationId` (UUID, nullable FK -> organizations.id, ON DELETE CASCADE)
+- `doctorId` (UUID, nullable FK -> doctors.id, ON DELETE CASCADE — `NULL` for system-level `agent_token_sync` rows)
+- `action` (TEXT, NOT NULL; e.g. `GET_ME`, `CREATE_APPOINTMENT`, `CREATE_BLOCK`, `CANCEL_APPOINTMENT`, `agent_token_sync`)
 - `payloadJson` (JSONB, nullable), `ipAddress` (TEXT, nullable), `createdAt` (TIMESTAMPTZ, Indexed with `doctorId`)
 - `isFrequentRescheduler` (BOOLEAN, default: `false`), `rescheduleCount90d` (INTEGER, default: `0`), `frequentRescheduleFlaggedAt` (TIMESTAMPTZ, nullable)
 - `mergedIntoPatientId` (UUID, nullable; tombstone link after duplicate merge, indexed via `patients_org_merged_idx`)

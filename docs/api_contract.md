@@ -659,6 +659,11 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Query Params / Body**: `?batchSize=` or JSON `{ batchSize }` (default 40, capped at 40)
 - **Response**: `{ success: true, batchSize, result: { claimed, sent, failed, skipped, permanentFailed } }`
 
+### 23b. `GET / POST /api/crm/whatsapp/outbox`
+- **Purpose**: Powers the `/whatsapp` Hermes WhatsApp Gateway dashboard (`app/(dashboard)/whatsapp/page.tsx`). `GET` returns sanitized Hermes gateway configuration (`broadcastWebhookUrl`, `hasBroadcastApiKey`, `wabaId`, `isConfigured`), active branch WABA sender numbers, outbox status counts, and the latest `webhook_outbox` rows. `POST` supports `send_test` (enqueues + dispatches a signed webhook event via `NotificationDomainService`), `dispatch_pending` (sweeps pending clinic outbox items), and `retry` (re-dispatches a single `outboxId`).
+- **RBAC Requirement**: `GET` `{ clinic: ["read"] }`; `POST` `{ appointment: ["create"] }`.
+- **Payload (`POST`)**: `{ action: "send_test", recipientPhone, patientName, templateName, branchId?, doctorName? }` | `{ action: "dispatch_pending" }` | `{ action: "retry", outboxId }`
+
 ### 24. `GET /api/crm/copilot/context`
 - **Purpose**: Fetch complete clinical context for the Doctor AI Copilot workspace (today's OPD queue, clinic doctors, linked logged-in doctor profile, currently selected patient profile with allergies, and role capabilities).
 - **RBAC Requirement**: `{ prescription: ["draft"] }`. Allows doctor, admin, owner.
@@ -822,3 +827,9 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - `POST /api/agent/blocks` (`{ date, startTime, endTime, reason? }`) → rejects overlapping appointments (`409 slot_taken` with `conflicts`), inserts `WHATSAPP` slot block, returns `201 { ok: true, blockId, date, startTime, endTime }`.
 - `DELETE /api/agent/appointments/:id` (`{ reason? }`) → `403 out_of_scope` if owned by another doctor, `404 not_found` if nonexistent, cancels and emits `appointment.cancelled` (`200 { ok: true, cancelled }`).
 - `GET /api/agent/patients?q=` → clinic-scoped lookup capped at 10 results (`{ count, patients: [{ id, fullName, phone, lastVisit }] }`, zero clinical notes/diagnoses).
+
+### 45. `GET /api/internal/doctor-agent-tokens`
+- **Purpose**: Exposes all active, `agent_enabled = true` doctors that have both `agent_token` and `whatsapp_phone` configured, sorted by `full_name`, so Hermes can self-provision its phone → bearer token registry without manual token copying.
+- **Authorization**: `Authorization: Bearer <INTERNAL_CRON_SECRET>` (`401 { ok: false, error: "invalid_token" }` when missing or invalid).
+- **Security & Auditing**: Sets `Cache-Control: no-store`, enforces a **10 req/min/source** sliding-window rate limit (`429 rate_limited`) backed by `agent_audit_log`, logs only `doctorId` + `"token issued"` (never the token), and writes one `agent_audit_log` row per allowed call (`action: "agent_token_sync"`, `doctor_id: null`, `payload_json: { count }`, `ip_address` from `x-forwarded-for`).
+- **Response (`200`)**: `{ generatedAt, doctors: [{ doctorId, fullName, whatsappPhone, agentToken, agentEnabled, branchCode, timezone }] }` (returns `doctors: []` when none are enabled).

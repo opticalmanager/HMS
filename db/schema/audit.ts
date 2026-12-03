@@ -37,12 +37,12 @@ export const agentAuditLog = pgTable(
   "agent_audit_log",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    organizationId: uuid("organization_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "cascade" }),
-    doctorId: uuid("doctor_id")
-      .notNull()
-      .references(() => doctors.id, { onDelete: "cascade" }),
+    organizationId: uuid("organization_id").references(() => organizations.id, {
+      onDelete: "cascade",
+    }),
+    doctorId: uuid("doctor_id").references(() => doctors.id, {
+      onDelete: "cascade",
+    }),
     action: text("action").notNull(),
     payloadJson: jsonb("payload_json").$type<Record<string, unknown>>(),
     ipAddress: text("ip_address"),
