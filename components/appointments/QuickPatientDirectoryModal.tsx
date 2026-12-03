@@ -29,13 +29,11 @@ export function QuickPatientDirectoryModal({
   const store = useClinicalStore();
   const [search, setSearch] = React.useState("");
   const [dbPatients, setDbPatients] = React.useState<Patient[]>([]);
-  const [isLoading, setIsLoading] = React.useState(false);
 
   // Fetch real patients from PostgreSQL directory
   React.useEffect(() => {
     if (!open) return;
     let isCurrent = true;
-    setIsLoading(true);
 
     const timer = setTimeout(() => {
       const q = search.trim();
@@ -65,17 +63,22 @@ export function QuickPatientDirectoryModal({
                 pincode: p.pincode ?? undefined,
                 bloodGroup: p.bloodGroup ?? undefined,
                 abhaId: p.abhaId ?? undefined,
+                referralSource: p.referralSource ?? undefined,
+                referringDoctorName: p.referringDoctorName ?? undefined,
+                specialRequirements: p.specialRequirements ?? undefined,
+                communicationConsent:
+                  typeof p.communicationConsent === "boolean"
+                    ? p.communicationConsent
+                    : undefined,
                 allergies: Array.isArray(p.allergies) ? p.allergies : [],
                 chronicConditions: Array.isArray(p.chronicConditions) ? p.chronicConditions : [],
-                registeredAt: p.createdAt || new Date().toISOString(),
+                createdAt: p.createdAt || new Date().toISOString(),
+                updatedAt: p.updatedAt || new Date().toISOString(),
               }))
             );
           }
         })
-        .catch(() => {})
-        .finally(() => {
-          if (isCurrent) setIsLoading(false);
-        });
+        .catch(() => {});
     }, 200);
 
     return () => {

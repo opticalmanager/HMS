@@ -708,7 +708,7 @@ export function CopilotWorkspace() {
   const hasEncounterStarted = hasDrafts || messages.length > 0 || isDictating;
 
   return (
-    <div className="flex flex-col lg:flex-row h-full min-h-[calc(100vh-3.5rem)] overflow-hidden bg-slate-100 w-full min-w-0">
+    <div className="flex flex-col lg:flex-row flex-1 h-full min-h-0 overflow-hidden bg-slate-100 w-full min-w-0">
       {/* Left Rail: OPD Queue & Selected Patient Snapshot (Collapsible) */}
       {isRailOpen && (
         <ContextRail
@@ -838,29 +838,17 @@ export function CopilotWorkspace() {
         )}
 
         {/* Scrollable Encounter Stream */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-4 min-w-0 max-w-full">
+        <div
+          className={cn(
+            "flex-1 overflow-x-hidden p-3 sm:p-4 min-w-0 max-w-full flex flex-col",
+            hasEncounterStarted ? "overflow-y-auto space-y-4" : "overflow-y-auto lg:overflow-y-hidden justify-center"
+          )}
+        >
           {/* =========================================================================
-              1. HERO VIEW (Empty state before encounter starts)
+              1. HERO VIEW (Compact, non-scrolling clinical starting state)
              ========================================================================= */}
           {!hasEncounterStarted && (
-            <div className="max-w-2xl mx-auto py-6 sm:py-10 space-y-6 text-center animate-in fade-in-50 duration-300">
-              <div className="space-y-2">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200/80 text-[11px] font-semibold text-[#2563EB]">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Clinical AI Copilot
-                </div>
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                  Welcome,{" "}
-                  {activeDoctorObj?.fullName
-                    ? `Dr. ${activeDoctorObj.fullName.replace(/^(Dr\.?\s*)+/i, "")}`
-                    : "Doctor"}
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-500 max-w-lg mx-auto leading-relaxed">
-                  Start dictating a patient consultation in English or Hinglish, or ask questions
-                  about today&apos;s queue, doctor schedule, and medical records.
-                </p>
-              </div>
-
+            <div className="max-w-2xl w-full mx-auto space-y-3 animate-in fade-in-50 duration-300">
               {/* Central Mic & Recording Console */}
               <div className="text-left">
                 <DictationWorkspace
@@ -878,34 +866,29 @@ export function CopilotWorkspace() {
               </div>
 
               {/* Starter Prompt Chips */}
-              <div className="space-y-2 pt-2">
-                <span className="text-[11px] font-medium text-slate-400">
-                  Quick clinical &amp; scheduling actions:
-                </span>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {STARTER_PROMPTS.map((chip, i) => {
-                    const Icon = chip.icon;
-                    return (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => {
-                          if (chip.query) {
-                            setComposerMode("chat");
-                            handleSendMessage(chip.query);
-                          }
-                        }}
-                        className={cn(
-                          "text-xs px-3 py-1.5 rounded-full border font-medium flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs hover:scale-102 active:scale-98",
-                          chip.color
-                        )}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        <span>{chip.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {STARTER_PROMPTS.map((chip, i) => {
+                  const Icon = chip.icon;
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => {
+                        if (chip.query) {
+                          setComposerMode("chat");
+                          handleSendMessage(chip.query);
+                        }
+                      }}
+                      className={cn(
+                        "text-[11px] px-2.5 py-1 rounded-full border font-medium flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs hover:scale-102 active:scale-98",
+                        chip.color
+                      )}
+                    >
+                      <Icon className="h-3 w-3 shrink-0" />
+                      <span>{chip.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1294,10 +1277,10 @@ export function CopilotWorkspace() {
                 rows={1}
                 placeholder={
                   composerMode === "dictation"
-                    ? "Dictate or type clinical encounter notes (e.g. 'Patient Rajesh, 42M, fever 3 days, Tab Dolo 650 TDS...')"
-                    : "Ask Copilot anything (e.g. 'Who is next in queue?', 'Block schedule 2-4 PM today')..."
+                    ? "Dictate or type clinical notes (e.g. 'Rajesh 42M, fever 3d, Tab Dolo 650 TDS')..."
+                    : "Ask Copilot (e.g. 'Who is next in queue?', 'Block schedule 2-4 PM today')..."
                 }
-                className="flex-1 bg-transparent border-0 resize-none text-xs leading-relaxed py-2 px-1 focus:outline-none max-h-32 min-h-[36px] placeholder:text-slate-400 font-sans"
+                className="flex-1 bg-transparent border-0 resize-none text-xs leading-5 py-2 px-1 focus:outline-none max-h-32 min-h-[36px] overflow-hidden placeholder:text-slate-400 font-sans"
               />
 
               {/* Send / Extract Button */}

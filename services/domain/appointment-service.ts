@@ -1,7 +1,14 @@
 import "server-only";
+import crypto from "node:crypto";
 import { eq, and, or, desc, asc, lt, gt, lte, gte, sql, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
-import { appointments, type AppointmentEntity, type NewAppointmentEntity } from "@/db/schema/appointments";
+import {
+  appointments,
+  appointmentReschedules,
+  type AppointmentEntity,
+  type NewAppointmentEntity,
+  type PendingReschedulePayload,
+} from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
 import { doctors, doctorBranchAssignments } from "@/db/schema/doctors";
 import { branches, type OperatingHoursMap } from "@/db/schema/branches";
@@ -13,10 +20,14 @@ import {
   clinicHolidays,
 } from "@/db/schema/schedules";
 import { clinicProfiles } from "@/db/schema/clinic-profiles";
+import { enquiryTickets, type EnquiryTicketEntity } from "@/db/schema/enquiry-tickets";
+import { opdConsultations } from "@/db/schema/clinical";
+import { prescriptions } from "@/db/schema/prescriptions";
 import { auditLogs } from "@/db/schema/audit";
 import { clinicRoles, type ClinicRole } from "@/lib/auth-permissions";
 import { isPractitionerEligibleForType } from "./appointment-type-service";
 import { enqueueWebhookEvent } from "./notification-service";
+import { WaitlistService } from "./waitlist-service";
 import {
   isValidCalendarDate,
   getLocalDateString,
@@ -26,16 +37,24 @@ import {
 export interface AppointmentWithDetails extends AppointmentEntity {
   patientName?: string | null;
   patientPhone?: string | null;
+  patientPhoneE164?: string | null;
   patientUhid?: string | null;
   patientGender?: string | null;
   patientAge?: number | null;
+  patientAgeGroup?: string | null;
+  patientIsFrequentRescheduler?: boolean | null;
+  patientRescheduleCount90d?: number | null;
+  patientSpecialRequirements?: string | null;
   patientAllergies?: string[] | string | null;
   doctorName?: string | null;
   doctorSpecialty?: string | null;
   branchName?: string | null;
   branchCode?: string | null;
+  branchAddress?: string | null;
   appointmentTypeName?: string | null;
   appointmentTypeCode?: string | null;
+  appointmentTypeCategory?: string | null;
+  appointmentTypePreRegMode?: string | null;
   requiresDoctorApproval?: boolean | null;
 }
 
@@ -169,13 +188,22 @@ export interface CreateAppointmentInput {
   durationMinutes?: number | null;
   durationOverrideReason?: string | null;
   hasReferral?: boolean;
+  referralSource?: string | null;
+  referringDoctorName?: string | null;
+  referringClinicName?: string | null;
+  referralNotes?: string | null;
+  communicationConsent?: boolean;
   approveImmediately?: boolean;
+  enforceAdvanceNotice?: boolean;
   department: string;
   appointmentDate: string; // YYYY-MM-DD
   timeSlot: string; // HH:mm
   slotStart?: Date | string | null;
   slotEnd?: Date | string | null;
   source?: "WEB" | "WHATSAPP" | "VOICE_DOGRAH";
+  bookingChannel?: AppointmentEntity["bookingChannel"];
+  enquiryTicketId?: string | null;
+  waitlistEntryId?: string | null;
   idempotencyKey?: string | null;
   tokenNumber?: number;
   priority?: "normal" | "urgent" | "emergency";
@@ -192,6 +220,17 @@ export interface UpdateAppointmentInput {
   durationMinutes?: number | null;
   durationOverrideReason?: string | null;
   cancellationReason?: string | null;
+  isPatientInitiated?: boolean;
+  enforceTwoHourCutoff?: boolean;
+  requestApprovalIfNeeded?: boolean;
+  practitionerApproved?: boolean;
+  consultationNotes?: string | null;
+  diagnosisSummary?: string | null;
+  treatmentPlan?: string | null;
+  recommendedFollowUpDate?: string | null;
+  recommendedFollowUpTypeCode?: string | null;
+  arrivalRecordedAt?: Date | string | null;
+  now?: Date;
   status?:
     | "pending_approval"
     | "scheduled"
@@ -337,6 +376,10 @@ export class AppointmentDomainService {
         patientUhid: patients.uhid,
         patientGender: patients.gender,
         patientAge: patients.age,
+        patientAgeGroup: patients.ageGroup,
+        patientIsFrequentRescheduler: patients.isFrequentRescheduler,
+        patientRescheduleCount90d: patients.rescheduleCount90d,
+        patientSpecialRequirements: patients.specialRequirements,
         patientAllergies: patients.allergies,
         doctorName: doctors.fullName,
         doctorSpecialty: doctors.specialty,
@@ -344,6 +387,8 @@ export class AppointmentDomainService {
         branchCode: branches.branchCode,
         appointmentTypeName: appointmentTypes.name,
         appointmentTypeCode: appointmentTypes.code,
+        appointmentTypeCategory: appointmentTypes.category,
+        appointmentTypePreRegMode: appointmentTypes.preRegMode,
         requiresDoctorApproval: appointmentTypes.requiresDoctorApproval,
       })
       .from(appointments)
@@ -362,6 +407,10 @@ export class AppointmentDomainService {
       patientUhid: r.patientUhid,
       patientGender: r.patientGender,
       patientAge: r.patientAge,
+      patientAgeGroup: r.patientAgeGroup,
+      patientIsFrequentRescheduler: r.patientIsFrequentRescheduler,
+      patientRescheduleCount90d: r.patientRescheduleCount90d,
+      patientSpecialRequirements: r.patientSpecialRequirements,
       patientAllergies: r.patientAllergies,
       doctorName: r.doctorName,
       doctorSpecialty: r.doctorSpecialty,
@@ -369,6 +418,8 @@ export class AppointmentDomainService {
       branchCode: r.branchCode,
       appointmentTypeName: r.appointmentTypeName,
       appointmentTypeCode: r.appointmentTypeCode,
+      appointmentTypeCategory: r.appointmentTypeCategory,
+      appointmentTypePreRegMode: r.appointmentTypePreRegMode,
       requiresDoctorApproval: r.requiresDoctorApproval,
     }));
   }
@@ -385,16 +436,25 @@ export class AppointmentDomainService {
         appointment: appointments,
         patientName: patients.fullName,
         patientPhone: patients.phone,
+        patientPhoneE164: patients.phoneE164,
         patientUhid: patients.uhid,
         patientGender: patients.gender,
         patientAge: patients.age,
+        patientAgeGroup: patients.ageGroup,
+        patientIsFrequentRescheduler: patients.isFrequentRescheduler,
+        patientRescheduleCount90d: patients.rescheduleCount90d,
+        patientSpecialRequirements: patients.specialRequirements,
         patientAllergies: patients.allergies,
         doctorName: doctors.fullName,
         doctorSpecialty: doctors.specialty,
         branchName: branches.name,
         branchCode: branches.branchCode,
+        branchAddressLine1: branches.addressLine1,
+        branchCity: branches.city,
         appointmentTypeName: appointmentTypes.name,
         appointmentTypeCode: appointmentTypes.code,
+        appointmentTypeCategory: appointmentTypes.category,
+        appointmentTypePreRegMode: appointmentTypes.preRegMode,
         requiresDoctorApproval: appointmentTypes.requiresDoctorApproval,
       })
       .from(appointments)
@@ -406,20 +466,30 @@ export class AppointmentDomainService {
       .limit(1);
 
     if (!row) return null;
+    const branchAddress =
+      [row.branchAddressLine1, row.branchCity].filter(Boolean).join(", ") || null;
     return {
       ...row.appointment,
       patientName: row.patientName,
       patientPhone: row.patientPhone,
+      patientPhoneE164: row.patientPhoneE164,
       patientUhid: row.patientUhid,
       patientGender: row.patientGender,
       patientAge: row.patientAge,
+      patientAgeGroup: row.patientAgeGroup,
+      patientIsFrequentRescheduler: row.patientIsFrequentRescheduler,
+      patientRescheduleCount90d: row.patientRescheduleCount90d,
+      patientSpecialRequirements: row.patientSpecialRequirements,
       patientAllergies: row.patientAllergies,
       doctorName: row.doctorName,
       doctorSpecialty: row.doctorSpecialty,
       branchName: row.branchName,
       branchCode: row.branchCode,
+      branchAddress,
       appointmentTypeName: row.appointmentTypeName,
       appointmentTypeCode: row.appointmentTypeCode,
+      appointmentTypeCategory: row.appointmentTypeCategory,
+      appointmentTypePreRegMode: row.appointmentTypePreRegMode,
       requiresDoctorApproval: row.requiresDoctorApproval,
     };
   }
@@ -1320,13 +1390,49 @@ export class AppointmentDomainService {
 
     // 2. Verify patient & doctor belong to this clinic (IDOR prevention)
     const [patientRow] = await db
-      .select({ id: patients.id })
+      .select({
+        id: patients.id,
+        fullName: patients.fullName,
+        phone: patients.phone,
+        phoneE164: patients.phoneE164,
+        communicationConsent: patients.communicationConsent,
+        referralSource: patients.referralSource,
+        referringDoctorName: patients.referringDoctorName,
+      })
       .from(patients)
       .where(and(eq(patients.organizationId, clinicId), eq(patients.id, input.patientId)))
       .limit(1);
     if (!patientRow) {
       throw new AppointmentReferenceError("Selected patient does not belong to this clinic.");
     }
+
+    // SOP Page 6: Booking cannot be confirmed without communication consent if explicitly declined/missing
+    if (
+      input.communicationConsent === false ||
+      (input.communicationConsent !== true && patientRow.communicationConsent === false)
+    ) {
+      throw new SchedulingRuleError(
+        "WhatsApp/SMS/Email communication consent is required before confirming an appointment.",
+        400,
+        "COMMUNICATION_CONSENT_REQUIRED"
+      );
+    }
+
+    const resolvedReferralSource = input.referralSource ?? patientRow.referralSource ?? null;
+    const resolvedReferringDoctorName =
+      input.referringDoctorName?.trim() || patientRow.referringDoctorName?.trim() || null;
+
+    if (resolvedReferralSource === "DOCTOR_REFERRAL" && !resolvedReferringDoctorName) {
+      throw new SchedulingRuleError(
+        "Referring Doctor Name is mandatory when Referral Source is Doctor Referral.",
+        400,
+        "REFERRING_DOCTOR_REQUIRED"
+      );
+    }
+
+    const effectiveHasReferral = Boolean(
+      input.hasReferral || resolvedReferralSource === "DOCTOR_REFERRAL"
+    );
 
     const [doctorRow] = await db
       .select()
@@ -1502,7 +1608,7 @@ export class AppointmentDomainService {
         if (
           appointmentTypeRow.allowExistingOrReferral &&
           !hasPriorVisits &&
-          !input.hasReferral
+          !effectiveHasReferral
         ) {
           throw new SchedulingRuleError(
             `${appointmentTypeRow.name} requires either an existing patient record or a referral.`,
@@ -1512,7 +1618,7 @@ export class AppointmentDomainService {
         }
       }
 
-      if (appointmentTypeRow.requiresReferral && !input.hasReferral) {
+      if (appointmentTypeRow.requiresReferral && !effectiveHasReferral) {
         throw new SchedulingRuleError(
           `${appointmentTypeRow.name} requires a clinical referral.`,
           400,
@@ -1681,11 +1787,13 @@ export class AppointmentDomainService {
       }
 
       // Enforce minAdvanceNoticeHours (e.g. 48h for Dr. Rajeev)
+      const enforceNotice = input.enforceAdvanceNotice ?? true;
       const effectiveMinNoticeHours = Math.max(
         doctorRow.minAdvanceNoticeHours || 0,
         branchAssign?.minNoticeHours || 0
       );
       if (
+        enforceNotice &&
         effectiveMinNoticeHours > 0 &&
         parsedStart &&
         parsedStart.getTime() < nowMs + effectiveMinNoticeHours * 3_600_000
@@ -1799,6 +1907,18 @@ export class AppointmentDomainService {
           }
         }
 
+        const preVisitRequired = appointmentTypeRow?.preRegMode === "REQUIRED";
+        const preVisitFormStatus: AppointmentEntity["preVisitFormStatus"] = preVisitRequired
+          ? "PENDING"
+          : "NOT_REQUIRED";
+        const preVisitFormToken = preVisitRequired ? crypto.randomUUID() : null;
+        const confirmedAt = initialStatus === "scheduled" ? now : null;
+        const confirmationSentAt = initialStatus === "scheduled" ? now : null;
+        const confirmationChannelsJson =
+          initialStatus === "scheduled" ? ["WHATSAPP", "SMS", "EMAIL"] : [];
+        const resolvedBookingChannel = input.bookingChannel || input.source || "WEB";
+        const providedEnquiryTicketId = input.enquiryTicketId?.trim() || null;
+
         const [newAppointment] = await tx
           .insert(appointments)
           .values({
@@ -1815,6 +1935,9 @@ export class AppointmentDomainService {
             slotStart: parsedStart,
             slotEnd: parsedEnd,
             source: input.source || "WEB",
+            bookingChannel: resolvedBookingChannel,
+            enquiryTicketId: providedEnquiryTicketId,
+            waitlistEntryId: input.waitlistEntryId || null,
             idempotencyKey: input.idempotencyKey?.trim() || null,
             tokenNumber,
             priority: input.priority || "normal",
@@ -1828,8 +1951,111 @@ export class AppointmentDomainService {
             durationOverrideMinutes,
             durationOverrideByUserId,
             durationOverrideReason,
+            hasReferral: effectiveHasReferral,
+            referralSource: resolvedReferralSource,
+            referringDoctorName: resolvedReferringDoctorName,
+            referringClinicName: input.referringClinicName?.trim() || null,
+            referralNotes: input.referralNotes?.trim() || null,
+            communicationConsent: input.communicationConsent ?? true,
+            confirmedAt,
+            confirmationSentAt,
+            confirmationChannelsJson,
+            preVisitFormStatus,
+            preVisitFormToken,
           })
           .returning();
+
+        // SOP Step 1: Every enquiry/booking must have a linked CRM enquiry ticket (no bookings outside the system)
+        let finalAppointment = newAppointment;
+        if (providedEnquiryTicketId) {
+          await tx
+            .update(enquiryTickets)
+            .set({
+              status: "CONVERTED",
+              patientId: input.patientId,
+              appointmentId: newAppointment.id,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(enquiryTickets.organizationId, clinicId),
+                eq(enquiryTickets.id, providedEnquiryTicketId)
+              )
+            );
+        } else {
+          const validReferralSources: ReadonlySet<string> = new Set([
+            "WALK_IN",
+            "WHATSAPP",
+            "PHONE",
+            "WEBSITE",
+            "GOOGLE",
+            "JUSTDIAL",
+            "DOCTOR_REFERRAL",
+            "SOCIAL_MEDIA",
+          ]);
+          const enquiryReferralSource =
+            resolvedReferralSource && validReferralSources.has(resolvedReferralSource)
+              ? (resolvedReferralSource as EnquiryTicketEntity["referralSource"])
+              : null;
+          const enquiryChannel: EnquiryTicketEntity["channel"] =
+            resolvedBookingChannel === "WEB" ? "WALK_IN" : resolvedBookingChannel;
+
+          const [autoTicket] = await tx
+            .insert(enquiryTickets)
+            .values({
+              organizationId: clinicId,
+              branchId: input.branchId || null,
+              ticketNumber: `ENQ-${now.getUTCFullYear()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
+              channel: enquiryChannel,
+              patientId: input.patientId,
+              patientName: patientRow.fullName,
+              phone: patientRow.phone,
+              phoneE164: patientRow.phoneE164 || null,
+              preferredAppointmentTypeId: input.appointmentTypeId || null,
+              preferredDoctorId: input.doctorId,
+              preferredDate: input.appointmentDate,
+              chiefComplaint: input.chiefComplaints?.trim() || null,
+              referralSource: enquiryReferralSource,
+              referringDoctorName: resolvedReferringDoctorName,
+              status: "CONVERTED",
+              isAfterHours: false,
+              isMissedCall: false,
+              appointmentId: newAppointment.id,
+              waitlistEntryId: input.waitlistEntryId || null,
+              createdByUserId: actor?.userId || null,
+              notes: "Auto-created CRM enquiry ticket on direct booking (SOP Step 1).",
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning();
+
+          const [linkedAppt] = await tx
+            .update(appointments)
+            .set({
+              enquiryTicketId: autoTicket.id,
+              updatedAt: now,
+            })
+            .where(
+              and(eq(appointments.organizationId, clinicId), eq(appointments.id, newAppointment.id))
+            )
+            .returning();
+
+          if (linkedAppt) {
+            finalAppointment = linkedAppt;
+          }
+        }
+
+        // Persist explicit opt-in consent on patient master if previously false/unset
+        if (input.communicationConsent === true && patientRow.communicationConsent !== true) {
+          await tx
+            .update(patients)
+            .set({
+              communicationConsent: true,
+              communicationConsentAt: now,
+              updatedAt: now,
+            })
+            .where(and(eq(patients.organizationId, clinicId), eq(patients.id, input.patientId)));
+        }
 
         // Immutable audit trail for Branch Incharge slot duration overrides
         if (durationOverrideMinutes !== null && actor) {
@@ -1842,7 +2068,7 @@ export class AppointmentDomainService {
             action: "SLOT_DURATION_OVERRIDE",
             module: "appointments",
             entityType: "appointment",
-            entityId: newAppointment.id,
+            entityId: finalAppointment.id,
             oldData: {
               durationMinutes: appointmentTypeRow?.durationMinutes ?? null,
               bufferMinutes,
@@ -1856,7 +2082,11 @@ export class AppointmentDomainService {
           });
         }
 
-        // Enqueue outbox event inside same transaction
+        const branchAddress = branchRow
+          ? [branchRow.addressLine1, branchRow.city].filter(Boolean).join(", ") || null
+          : null;
+
+        // Step 8: Enqueue multi-channel confirmation (WhatsApp + SMS + Email simultaneously, SMS fallback)
         await enqueueWebhookEvent(tx, {
           organizationId: clinicId,
           eventType:
@@ -1864,23 +2094,39 @@ export class AppointmentDomainService {
               ? "appointment.pending_approval"
               : "appointment.confirmed",
           payload: {
-            appointmentId: newAppointment.id,
-            branchId: newAppointment.branchId,
-            appointmentTypeId: newAppointment.appointmentTypeId,
-            doctorId: newAppointment.doctorId,
-            patientId: newAppointment.patientId,
-            appointmentDate: newAppointment.appointmentDate,
-            timeSlot: newAppointment.timeSlot,
-            durationMinutes: newAppointment.durationMinutes,
-            bufferMinutes: newAppointment.bufferMinutes,
-            approvalStatus: newAppointment.approvalStatus,
-            slotStart: newAppointment.slotStart ? newAppointment.slotStart.toISOString() : null,
-            slotEnd: newAppointment.slotEnd ? newAppointment.slotEnd.toISOString() : null,
-            source: newAppointment.source,
+            appointmentId: finalAppointment.id,
+            enquiryTicketId: finalAppointment.enquiryTicketId,
+            branchId: finalAppointment.branchId,
+            branchCode: branchRow?.branchCode ?? null,
+            branchName: branchRow?.name ?? null,
+            branchAddress,
+            appointmentTypeId: finalAppointment.appointmentTypeId,
+            appointmentTypeName: appointmentTypeRow?.name ?? null,
+            doctorId: finalAppointment.doctorId,
+            doctorName: doctorRow.fullName,
+            patientId: finalAppointment.patientId,
+            patientName: patientRow.fullName,
+            recipientPhone: patientRow.phoneE164,
+            appointmentDate: finalAppointment.appointmentDate,
+            timeSlot: finalAppointment.timeSlot,
+            durationMinutes: finalAppointment.durationMinutes,
+            bufferMinutes: finalAppointment.bufferMinutes,
+            approvalStatus: finalAppointment.approvalStatus,
+            slotStart: finalAppointment.slotStart ? finalAppointment.slotStart.toISOString() : null,
+            slotEnd: finalAppointment.slotEnd ? finalAppointment.slotEnd.toISOString() : null,
+            source: finalAppointment.source,
+            bookingChannel: finalAppointment.bookingChannel,
+            channels: initialStatus === "scheduled" ? ["WHATSAPP", "SMS", "EMAIL"] : ["WHATSAPP"],
+            smsFallbackOnWhatsAppFailure: true,
+            preVisitFormRequired: preVisitRequired,
+            preVisitFormToken,
+            preVisitInstructions: preVisitRequired
+              ? "Please complete the digital pre-visit patient history form prior to your appointment."
+              : "Arrive 10 minutes before your scheduled slot.",
           },
         });
 
-        return { appointment: newAppointment, isDuplicate: false };
+        return { appointment: finalAppointment, isDuplicate: false };
       });
     } catch (err: any) {
       if (err instanceof SlotBlockedError) {
@@ -2102,6 +2348,11 @@ export class AppointmentDomainService {
           approvedByUserId: input.actor.userId,
           approvedAt: now,
           approvalNotes: input.notes?.trim() || null,
+          confirmedAt: isApprove ? now : existing.confirmedAt,
+          confirmationSentAt: isApprove ? now : existing.confirmationSentAt,
+          confirmationChannelsJson: isApprove
+            ? ["WHATSAPP", "SMS", "EMAIL"]
+            : existing.confirmationChannelsJson,
           cancellationReason: !isApprove
             ? input.reason?.trim() || input.notes?.trim() || "Rejected by practitioner"
             : existing.cancellationReason,
@@ -2135,18 +2386,116 @@ export class AppointmentDomainService {
         payload: {
           appointmentId: updated.id,
           doctorId: updated.doctorId,
+          doctorName: existing.doctorName ?? null,
           patientId: updated.patientId,
+          patientName: existing.patientName ?? null,
+          recipientPhone: existing.patientPhoneE164 ?? null,
           branchId: updated.branchId,
+          branchCode: existing.branchCode ?? null,
+          branchName: existing.branchName ?? null,
+          branchAddress: existing.branchAddress ?? null,
           appointmentDate: updated.appointmentDate,
           timeSlot: updated.timeSlot,
           approvalStatus: updated.approvalStatus,
+          channels: isApprove ? ["WHATSAPP", "SMS", "EMAIL"] : ["WHATSAPP"],
+          smsFallbackOnWhatsAppFailure: isApprove,
           notes: input.notes?.trim() || null,
           reason: input.reason?.trim() || null,
         },
       });
 
+      if (!isApprove && existing.branchId && existing.slotStart && existing.slotEnd) {
+        await WaitlistService.triggerCascadeForFreedSlot(tx, clinicId, {
+          branchId: existing.branchId,
+          doctorId: existing.doctorId,
+          appointmentDate: existing.appointmentDate,
+          timeSlot: existing.timeSlot,
+          slotStart: existing.slotStart,
+          slotEnd: existing.slotEnd,
+          freedFromAppointmentId: existing.id,
+          now,
+        });
+      }
+
       return updated;
     });
+  }
+
+  /**
+   * Helper: records a reschedule in appointment_reschedules and updates patient 90-day
+   * Frequent Reschedule tag (>= 3 reschedules in rolling 90 days per SOP Page 7).
+   */
+  private static async recordRescheduleAndUpdatePatientFlag(
+    tx: typeof db | any,
+    clinicId: string,
+    params: {
+      appointmentId: string;
+      patientId: string;
+      oldDate: string;
+      oldTimeSlot: string;
+      newDate: string;
+      newTimeSlot: string;
+      isLateReschedule: boolean;
+      requiresPractitionerApproval: boolean;
+      approvedByUserId?: string | null;
+      initiatedByUserId?: string | null;
+      reason?: string | null;
+      now: Date;
+    }
+  ): Promise<{ rescheduleCount90d: number; isFrequentRescheduler: boolean }> {
+    await tx.insert(appointmentReschedules).values({
+      organizationId: clinicId,
+      appointmentId: params.appointmentId,
+      patientId: params.patientId,
+      oldDate: params.oldDate,
+      oldTimeSlot: params.oldTimeSlot,
+      newDate: params.newDate,
+      newTimeSlot: params.newTimeSlot,
+      isLateReschedule: params.isLateReschedule,
+      requiresPractitionerApproval: params.requiresPractitionerApproval,
+      approvedByUserId: params.approvedByUserId ?? null,
+      initiatedByUserId: params.initiatedByUserId ?? null,
+      reason: params.reason ?? null,
+    });
+
+    const ninetyDaysAgo = new Date(params.now.getTime() - 90 * 24 * 60 * 60 * 1000);
+    const rows = await tx
+      .select({ id: appointmentReschedules.id })
+      .from(appointmentReschedules)
+      .where(
+        and(
+          eq(appointmentReschedules.organizationId, clinicId),
+          eq(appointmentReschedules.patientId, params.patientId),
+          gte(appointmentReschedules.createdAt, ninetyDaysAgo)
+        )
+      );
+
+    const count90d = rows.length;
+    const isFrequent = count90d >= 3;
+
+    const [pat] = await tx
+      .select({
+        isFrequentRescheduler: patients.isFrequentRescheduler,
+        frequentRescheduleFlaggedAt: patients.frequentRescheduleFlaggedAt,
+      })
+      .from(patients)
+      .where(and(eq(patients.organizationId, clinicId), eq(patients.id, params.patientId)))
+      .limit(1);
+
+    await tx
+      .update(patients)
+      .set({
+        rescheduleCount90d: count90d,
+        isFrequentRescheduler: isFrequent,
+        frequentRescheduleFlaggedAt:
+          isFrequent && !pat?.frequentRescheduleFlaggedAt
+            ? params.now
+            : pat?.frequentRescheduleFlaggedAt ?? null,
+        updatedAt: params.now,
+      })
+      .where(and(eq(patients.organizationId, clinicId), eq(patients.id, params.patientId)));
+
+    return { rescheduleCount90d: count90d, isFrequentRescheduler: isFrequent };
   }
 
   /**
@@ -2160,6 +2509,12 @@ export class AppointmentDomainService {
       timeSlot: string;
       slotStart?: Date | string | null;
       slotEnd?: Date | string | null;
+      isPatientInitiated?: boolean;
+      enforceTwoHourCutoff?: boolean;
+      requestApprovalIfNeeded?: boolean;
+      practitionerApproved?: boolean;
+      reason?: string | null;
+      now?: Date;
     },
     actor?: AppointmentActorContext
   ): Promise<AppointmentEntity | null> {
@@ -2171,14 +2526,439 @@ export class AppointmentDomainService {
         timeSlot: input.timeSlot,
         slotStart: input.slotStart,
         slotEnd: input.slotEnd,
+        isPatientInitiated: input.isPatientInitiated,
+        enforceTwoHourCutoff: input.enforceTwoHourCutoff,
+        requestApprovalIfNeeded: input.requestApprovalIfNeeded,
+        practitionerApproved: input.practitionerApproved,
+        cancellationReason: input.reason ?? undefined,
+        now: input.now,
       },
       actor
     );
   }
 
   /**
+   * Practitioner / Owner review for a pending Therapy or Rehabilitation reschedule request.
+   */
+  static async reviewRescheduleApproval(
+    clinicId: string,
+    appointmentId: string,
+    input: {
+      action: "APPROVE" | "REJECT";
+      notes?: string | null;
+      actor: AppointmentActorContext;
+      now?: Date;
+    }
+  ): Promise<AppointmentEntity | null> {
+    const canApprove =
+      clinicRoles[input.actor.role]?.authorize({ appointment: ["approve"] }).success === true;
+    if (!canApprove) {
+      throw new SchedulingRuleError(
+        "Insufficient permissions: only the treating practitioner or owner may approve Therapy/Rehab rescheduling.",
+        403,
+        "PRACTITIONER_RESCHEDULE_APPROVAL_REQUIRED"
+      );
+    }
+
+    const existing = await this.getAppointmentById(clinicId, appointmentId);
+    if (!existing) return null;
+
+    if (
+      existing.status === "cancelled" ||
+      existing.status === "completed" ||
+      existing.status === "no_show"
+    ) {
+      throw new SchedulingRuleError(
+        `Cannot review reschedule for an appointment in '${existing.status}' status.`,
+        409,
+        "INVALID_APPOINTMENT_STATUS"
+      );
+    }
+
+    if (
+      existing.rescheduleApprovalStatus !== "PENDING" ||
+      !existing.pendingRescheduleJson
+    ) {
+      throw new SchedulingRuleError(
+        "No pending reschedule request exists for this appointment.",
+        409,
+        "NO_PENDING_RESCHEDULE"
+      );
+    }
+
+    if (input.actor.role === "doctor") {
+      const [actorDoc] = await db
+        .select({ id: doctors.id })
+        .from(doctors)
+        .where(and(eq(doctors.organizationId, clinicId), eq(doctors.userId, input.actor.userId)))
+        .limit(1);
+      if (!actorDoc || actorDoc.id !== existing.doctorId) {
+        throw new SchedulingRuleError(
+          "Only the treating practitioner may approve or reject this therapy/rehab reschedule.",
+          403,
+          "PRACTITIONER_RESCHEDULE_APPROVAL_REQUIRED"
+        );
+      }
+    }
+
+    const now = input.now ?? new Date();
+    const pending = existing.pendingRescheduleJson;
+
+    if (input.action === "REJECT") {
+      return await db.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(appointments)
+          .set({
+            rescheduleApprovalStatus: "REJECTED",
+            pendingRescheduleJson: null,
+            rescheduleApprovedByUserId: input.actor.userId,
+            rescheduleApprovedAt: now,
+            updatedAt: now,
+          })
+          .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, appointmentId)))
+          .returning();
+
+        await tx.insert(auditLogs).values({
+          organizationId: clinicId,
+          branchId: existing.branchId || null,
+          actorUserId: input.actor.userId,
+          userEmail: input.actor.userEmail || "doctor@clinic.local",
+          userRole: input.actor.role,
+          action: "THERAPY_RESCHEDULE_REJECTED",
+          module: "appointments",
+          entityType: "appointment",
+          entityId: appointmentId,
+          newData: { pending, notes: input.notes?.trim() || null },
+        });
+
+        await enqueueWebhookEvent(tx, {
+          organizationId: clinicId,
+          eventType: "appointment.reschedule_rejected",
+          payload: {
+            appointmentId: updated.id,
+            patientId: updated.patientId,
+            patientName: existing.patientName ?? null,
+            recipientPhone: existing.patientPhoneE164 ?? null,
+            doctorId: updated.doctorId,
+            branchId: updated.branchId,
+            notes: input.notes?.trim() || null,
+          },
+        });
+
+        return updated;
+      });
+    }
+
+    // APPROVE: delegate to updateAppointment with practitionerApproved: true
+    return await this.updateAppointment(
+      clinicId,
+      appointmentId,
+      {
+        appointmentDate: pending.appointmentDate,
+        timeSlot: pending.timeSlot,
+        slotStart: pending.slotStart,
+        slotEnd: pending.slotEnd,
+        practitionerApproved: true,
+        cancellationReason: pending.reason ?? input.notes ?? undefined,
+        now,
+      },
+      input.actor
+    );
+  }
+
+  /**
+   * Step 9: Submit digital pre-visit patient history form.
+   */
+  static async submitPreVisitForm(
+    clinicId: string,
+    appointmentId: string,
+    input: {
+      token?: string | null;
+      data: Record<string, unknown>;
+      actor?: AppointmentActorContext;
+      now?: Date;
+    }
+  ): Promise<AppointmentEntity | null> {
+    const now = input.now ?? new Date();
+    const existing = await this.getAppointmentById(clinicId, appointmentId);
+    if (!existing) return null;
+
+    if (input.token && existing.preVisitFormToken && input.token !== existing.preVisitFormToken) {
+      throw new SchedulingRuleError("Invalid pre-visit form token.", 403, "INVALID_FORM_TOKEN");
+    }
+
+    return await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(appointments)
+        .set({
+          preVisitFormStatus: "SUBMITTED",
+          preVisitFormSubmittedAt: now,
+          preVisitFormDataJson: input.data,
+          updatedAt: now,
+        })
+        .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, appointmentId)))
+        .returning();
+
+      if (input.actor) {
+        await tx.insert(auditLogs).values({
+          organizationId: clinicId,
+          branchId: existing.branchId || null,
+          actorUserId: input.actor.userId,
+          userEmail: input.actor.userEmail || "staff@clinic.local",
+          userRole: input.actor.role,
+          action: "PRE_VISIT_FORM_SUBMITTED",
+          module: "appointments",
+          entityType: "appointment",
+          entityId: appointmentId,
+          newData: { preVisitFormStatus: "SUBMITTED" },
+        });
+      }
+
+      return updated || null;
+    });
+  }
+
+  /**
+   * Step 12: Reception check-in with <5 minute SLA tracking & practitioner CRM alert.
+   */
+  static async checkInAppointment(
+    clinicId: string,
+    appointmentId: string,
+    input: {
+      arrivalRecordedAt?: Date | string | null;
+      now?: Date;
+    } = {},
+    actor?: AppointmentActorContext
+  ): Promise<{
+    appointment: AppointmentEntity;
+    checkInWaitMinutes: number;
+    slaBreached: boolean;
+    frequentRescheduleAlert: boolean;
+  } | null> {
+    const now = input.now ?? new Date();
+    const arrivalAt = input.arrivalRecordedAt
+      ? input.arrivalRecordedAt instanceof Date
+        ? input.arrivalRecordedAt
+        : new Date(input.arrivalRecordedAt)
+      : now;
+
+    const existing = await this.getAppointmentById(clinicId, appointmentId);
+    if (!existing) return null;
+
+    if (existing.status === "pending_approval") {
+      throw new SchedulingRuleError(
+        "This appointment requires explicit practitioner approval before check-in.",
+        409,
+        "APPROVAL_REQUIRED"
+      );
+    }
+
+    const waitMins = Math.max(0, Math.round((now.getTime() - arrivalAt.getTime()) / 60_000));
+    const slaBreached = waitMins > 5;
+
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(appointments)
+        .set({
+          status: "arrived",
+          arrivalRecordedAt: arrivalAt,
+          checkInCompletedAt: now,
+          checkInWaitMinutes: waitMins,
+          updatedAt: now,
+        })
+        .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, appointmentId)))
+        .returning();
+
+      await enqueueWebhookEvent(tx, {
+        organizationId: clinicId,
+        eventType: "appointment.patient_arrived",
+        payload: {
+          appointmentId: row.id,
+          branchId: row.branchId,
+          doctorId: row.doctorId,
+          patientId: row.patientId,
+          tokenNumber: row.tokenNumber,
+          checkInWaitMinutes: waitMins,
+          slaBreached,
+        },
+      });
+
+      if (actor) {
+        await tx.insert(auditLogs).values({
+          organizationId: clinicId,
+          branchId: existing.branchId || null,
+          actorUserId: actor.userId,
+          userEmail: actor.userEmail || "reception@clinic.local",
+          userRole: actor.role,
+          action: "PATIENT_CHECKED_IN",
+          module: "appointments",
+          entityType: "appointment",
+          entityId: appointmentId,
+          newData: {
+            checkInWaitMinutes: waitMins,
+            slaBreached,
+            frequentRescheduleAlert: Boolean(existing.patientIsFrequentRescheduler),
+          },
+        });
+      }
+
+      return row;
+    });
+
+    return {
+      appointment: updated,
+      checkInWaitMinutes: waitMins,
+      slaBreached,
+      frequentRescheduleAlert: Boolean(existing.patientIsFrequentRescheduler),
+    };
+  }
+
+  /**
+   * Steps 13 & 14: Mandatory consultation notes closure, Thank You + Rx dispatch,
+   * 24-hour feedback survey scheduling, and optional follow-up auto-pre-scheduling.
+   */
+  static async completeConsultation(
+    clinicId: string,
+    appointmentId: string,
+    input: {
+      consultationNotes?: string | null;
+      diagnosisSummary?: string | null;
+      treatmentPlan?: string | null;
+      recommendedFollowUpDate?: string | null;
+      recommendedFollowUpTypeCode?: string | null;
+      autoScheduleFollowUp?: boolean;
+      now?: Date;
+    },
+    actor?: AppointmentActorContext
+  ): Promise<{
+    appointment: AppointmentEntity;
+    followUpAppointment: AppointmentEntity | null;
+  } | null> {
+    const now = input.now ?? new Date();
+    const existing = await this.getAppointmentById(clinicId, appointmentId);
+    if (!existing) return null;
+
+    const updated = await this.updateAppointment(
+      clinicId,
+      appointmentId,
+      {
+        status: "completed",
+        consultationNotes: input.consultationNotes,
+        diagnosisSummary: input.diagnosisSummary,
+        treatmentPlan: input.treatmentPlan,
+        recommendedFollowUpDate: input.recommendedFollowUpDate,
+        recommendedFollowUpTypeCode: input.recommendedFollowUpTypeCode,
+        now,
+      },
+      actor
+    );
+
+    if (!updated) return null;
+
+    let followUpAppointment: AppointmentEntity | null = null;
+    if (input.autoScheduleFollowUp && input.recommendedFollowUpDate) {
+      let followUpTypeId: string | null = existing.appointmentTypeId || null;
+      let followUpDepartment = existing.department;
+
+      // Resolve explicit or inferred follow-up appointment type (supporting both test & seeded Visual Eyez codes)
+      const requestedCode = input.recommendedFollowUpTypeCode?.trim();
+      const candidateCodes: string[] = [];
+      if (requestedCode) {
+        candidateCodes.push(requestedCode);
+        if (requestedCode === "FOLLOW_UP_VT") candidateCodes.push("FOLLOWUP_VT");
+        if (requestedCode === "FOLLOWUP_VT") candidateCodes.push("FOLLOW_UP_VT");
+        if (requestedCode === "FOLLOW_UP_CL_MYOPIA") candidateCodes.push("FOLLOWUP_CL_MYOPIA");
+        if (requestedCode === "FOLLOWUP_CL_MYOPIA") candidateCodes.push("FOLLOW_UP_CL_MYOPIA");
+      } else if (
+        existing.appointmentTypeCode === "MYOPIA_MGMT" ||
+        existing.appointmentTypeCode === "SPECIALTY_CONTACT_LENS" ||
+        existing.appointmentTypeCode === "SPECIALTY_CL"
+      ) {
+        candidateCodes.push("FOLLOWUP_CL_MYOPIA", "FOLLOW_UP_CL_MYOPIA");
+      } else if (
+        existing.appointmentTypeCategory === "THERAPY" ||
+        existing.appointmentTypeCode === "VISION_THERAPY" ||
+        existing.appointmentTypeCode === "AMBLYOPIA_THERAPY"
+      ) {
+        candidateCodes.push("FOLLOWUP_VT", "FOLLOW_UP_VT");
+      }
+
+      if (candidateCodes.length > 0) {
+        const matchingFollowUpTypes = await db
+          .select()
+          .from(appointmentTypes)
+          .where(
+            and(
+              eq(appointmentTypes.organizationId, clinicId),
+              inArray(appointmentTypes.code, candidateCodes),
+              eq(appointmentTypes.isActive, true)
+            )
+          );
+        const ft =
+          candidateCodes
+            .map((code) => matchingFollowUpTypes.find((row) => row.code === code))
+            .find(Boolean) ?? matchingFollowUpTypes[0];
+        if (ft) {
+          followUpTypeId = ft.id;
+          followUpDepartment = ft.name;
+        }
+      }
+
+      const openSlots = await this.getAvailableSlots({
+        organizationId: clinicId,
+        doctorId: existing.doctorId,
+        date: input.recommendedFollowUpDate,
+        branchId: existing.branchId,
+        appointmentTypeId: followUpTypeId,
+        maxSlots: 3,
+        filterPastSlots: true,
+        enforceAdvanceNotice: false,
+        now,
+      });
+
+      if (openSlots.length > 0) {
+        const chosen = openSlots[0];
+        const createdFollowUp = await this.createAppointment(
+          clinicId,
+          {
+            patientId: existing.patientId,
+            doctorId: existing.doctorId,
+            branchId: existing.branchId,
+            appointmentTypeId: followUpTypeId,
+            department: followUpDepartment,
+            appointmentDate: input.recommendedFollowUpDate,
+            timeSlot: chosen.timeSlot,
+            slotStart: chosen.slotStart,
+            slotEnd: chosen.slotEnd,
+            source: "WEB",
+            bookingChannel: existing.bookingChannel || "WEB",
+            idempotencyKey: `followup:${existing.id}:${input.recommendedFollowUpDate}`,
+            chiefComplaints: `Follow-up from ${existing.appointmentDate}`,
+            enforceAdvanceNotice: false,
+            now,
+          },
+          actor
+        );
+        followUpAppointment = createdFollowUp.appointment;
+
+        await db
+          .update(appointments)
+          .set({ followUpAppointmentId: followUpAppointment.id, updatedAt: now })
+          .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, updated.id)));
+      }
+    }
+
+    return {
+      appointment: updated,
+      followUpAppointment,
+    };
+  }
+
+  /**
    * Updates an existing appointment with IDOR protection, approval gating,
-   * duration override permission & audit trail, and transactional outbox.
+   * 2-hour late-reschedule cutoff, Therapy/Rehab continuity approval,
+   * mandatory consultation notes guard, duration override audit trail,
+   * waitlist auto-cascade on freed slots, and transactional outbox.
    */
   static async updateAppointment(
     clinicId: string,
@@ -2186,6 +2966,7 @@ export class AppointmentDomainService {
     input: UpdateAppointmentInput,
     actor?: AppointmentActorContext
   ): Promise<AppointmentEntity | null> {
+    const now = input.now ?? new Date();
     const isRescheduling = Boolean(input.appointmentDate || input.timeSlot || input.slotStart);
 
     // Fetch existing appointment to guarantee accurate tenant checks, doctor association, and slot recalculation
@@ -2208,8 +2989,135 @@ export class AppointmentDomainService {
       );
     }
 
+    const parsedInputSlotStart =
+      input.slotStart !== undefined && input.slotStart !== null
+        ? input.slotStart instanceof Date
+          ? input.slotStart
+          : new Date(input.slotStart)
+        : null;
+    const slotStartActuallyChanged =
+      parsedInputSlotStart !== null &&
+      (!existing.slotStart || parsedInputSlotStart.getTime() !== existing.slotStart.getTime());
+
+    const slotActuallyChanged =
+      isRescheduling &&
+      ((input.appointmentDate !== undefined && input.appointmentDate !== existing.appointmentDate) ||
+        (input.timeSlot !== undefined && input.timeSlot !== existing.timeSlot) ||
+        slotStartActuallyChanged);
+
+    // Step 13: Mandatory CRM consultation notes before closing appointment as 'completed'
+    if (input.status === "completed") {
+      const hasInlineNotes = Boolean(
+        input.consultationNotes?.trim() ||
+          input.diagnosisSummary?.trim() ||
+          input.treatmentPlan?.trim() ||
+          existing.consultationNotes?.trim() ||
+          existing.diagnosisSummary?.trim() ||
+          existing.treatmentPlan?.trim()
+      );
+      if (!hasInlineNotes) {
+        const [linkedConsult] = await db
+          .select({ id: opdConsultations.id })
+          .from(opdConsultations)
+          .where(
+            and(
+              eq(opdConsultations.organizationId, clinicId),
+              eq(opdConsultations.appointmentId, appointmentId)
+            )
+          )
+          .limit(1);
+        const [linkedRx] = await db
+          .select({ id: prescriptions.id })
+          .from(prescriptions)
+          .where(
+            and(
+              eq(prescriptions.organizationId, clinicId),
+              eq(prescriptions.appointmentId, appointmentId)
+            )
+          )
+          .limit(1);
+        if (!linkedConsult && !linkedRx) {
+          throw new SchedulingRuleError(
+            "CRM consultation notes, diagnosis, or treatment plan are mandatory before closing an appointment.",
+            400,
+            "CONSULTATION_NOTES_REQUIRED"
+          );
+        }
+      }
+    }
+
+    // SOP Page 7: Rescheduling within 2 hours of slotStart is treated as a late cancellation; slot released to waitlist immediately
+    if (
+      slotActuallyChanged &&
+      (input.isPatientInitiated || input.enforceTwoHourCutoff) &&
+      existing.slotStart &&
+      existing.slotStart.getTime() - now.getTime() < 2 * 60 * 60 * 1000
+    ) {
+      return await db.transaction(async (tx) => {
+        const [lateCancelled] = await tx
+          .update(appointments)
+          .set({
+            status: "cancelled",
+            isLateCancellation: true,
+            cancellationReason:
+              input.cancellationReason?.trim() ||
+              "Late reschedule (<2h before slot) treated as late cancellation",
+            updatedAt: now,
+          })
+          .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, appointmentId)))
+          .returning();
+
+        await this.recordRescheduleAndUpdatePatientFlag(tx, clinicId, {
+          appointmentId: existing.id,
+          patientId: existing.patientId,
+          oldDate: existing.appointmentDate,
+          oldTimeSlot: existing.timeSlot,
+          newDate: input.appointmentDate || existing.appointmentDate,
+          newTimeSlot: input.timeSlot || existing.timeSlot,
+          isLateReschedule: true,
+          requiresPractitionerApproval: false,
+          initiatedByUserId: actor?.userId || null,
+          reason: lateCancelled.cancellationReason,
+          now,
+        });
+
+        await enqueueWebhookEvent(tx, {
+          organizationId: clinicId,
+          eventType: "appointment.late_cancellation",
+          payload: {
+            appointmentId: lateCancelled.id,
+            branchId: lateCancelled.branchId,
+            branchCode: existing.branchCode ?? null,
+            branchName: existing.branchName ?? null,
+            doctorId: lateCancelled.doctorId,
+            patientId: lateCancelled.patientId,
+            patientName: existing.patientName ?? null,
+            recipientPhone: existing.patientPhoneE164 ?? null,
+            appointmentDate: lateCancelled.appointmentDate,
+            timeSlot: lateCancelled.timeSlot,
+            reason: lateCancelled.cancellationReason,
+          },
+        });
+
+        if (existing.branchId && existing.slotStart && existing.slotEnd) {
+          await WaitlistService.triggerCascadeForFreedSlot(tx, clinicId, {
+            branchId: existing.branchId,
+            doctorId: existing.doctorId,
+            appointmentDate: existing.appointmentDate,
+            timeSlot: existing.timeSlot,
+            slotStart: existing.slotStart,
+            slotEnd: existing.slotEnd,
+            freedFromAppointmentId: existing.id,
+            now,
+          });
+        }
+
+        return lateCancelled;
+      });
+    }
+
     const updateValues: Partial<NewAppointmentEntity> = {
-      updatedAt: new Date(),
+      updatedAt: now,
     };
 
     if (input.appointmentDate !== undefined) updateValues.appointmentDate = input.appointmentDate;
@@ -2219,8 +3127,48 @@ export class AppointmentDomainService {
     if (input.chiefComplaints !== undefined) updateValues.chiefComplaints = input.chiefComplaints;
     if (input.consultationFee !== undefined) updateValues.consultationFee = input.consultationFee;
     if (input.isPaid !== undefined) updateValues.isPaid = input.isPaid;
-    if (input.cancellationReason !== undefined) {
+    if (input.cancellationReason !== undefined && !slotActuallyChanged) {
       updateValues.cancellationReason = input.cancellationReason;
+    }
+    if (input.consultationNotes !== undefined) {
+      updateValues.consultationNotes = input.consultationNotes?.trim() || null;
+    }
+    if (input.diagnosisSummary !== undefined) {
+      updateValues.diagnosisSummary = input.diagnosisSummary?.trim() || null;
+    }
+    if (input.treatmentPlan !== undefined) {
+      updateValues.treatmentPlan = input.treatmentPlan?.trim() || null;
+    }
+    if (input.recommendedFollowUpDate !== undefined) {
+      updateValues.recommendedFollowUpDate = input.recommendedFollowUpDate || null;
+    }
+    if (input.recommendedFollowUpTypeCode !== undefined) {
+      updateValues.recommendedFollowUpTypeCode = input.recommendedFollowUpTypeCode || null;
+    }
+
+    if (input.status === "arrived" && existing.status !== "arrived") {
+      const arrivalAt = input.arrivalRecordedAt
+        ? input.arrivalRecordedAt instanceof Date
+          ? input.arrivalRecordedAt
+          : new Date(input.arrivalRecordedAt)
+        : now;
+      updateValues.arrivalRecordedAt = arrivalAt;
+      updateValues.checkInCompletedAt = now;
+      updateValues.checkInWaitMinutes = Math.max(
+        0,
+        Math.round((now.getTime() - arrivalAt.getTime()) / 60_000)
+      );
+    }
+
+    if (input.status === "completed" && existing.status !== "completed") {
+      updateValues.completedAt = now;
+      updateValues.thankYouSentAt = now;
+      updateValues.feedbackSurveyDueAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    }
+
+    if (input.status === "no_show" && existing.status !== "no_show") {
+      updateValues.noShowFlaggedAt = now;
+      updateValues.noShowOutreachSentAt = now;
     }
 
     // Handle duration override on update
@@ -2304,6 +3252,88 @@ export class AppointmentDomainService {
       updateValues.slotEnd = parsedEnd;
     }
 
+    // SOP Page 7: Therapy / Rehabilitation session rescheduling must be approved by treating practitioner
+    const requiresContinuityApproval =
+      slotActuallyChanged &&
+      (existing.appointmentTypeCategory === "THERAPY" ||
+        existing.appointmentTypeCategory === "REHABILITATION");
+
+    if (requiresContinuityApproval) {
+      let isPractitionerAuthorized = Boolean(
+        input.practitionerApproved &&
+          actor &&
+          clinicRoles[actor.role]?.authorize({ appointment: ["approve"] }).success
+      );
+
+      if (!isPractitionerAuthorized && actor) {
+        if (actor.role === "owner") {
+          isPractitionerAuthorized = true;
+        } else if (actor.role === "doctor") {
+          const [actorDoc] = await db
+            .select({ id: doctors.id })
+            .from(doctors)
+            .where(and(eq(doctors.organizationId, clinicId), eq(doctors.userId, actor.userId)))
+            .limit(1);
+          if (actorDoc && actorDoc.id === existing.doctorId) {
+            isPractitionerAuthorized = true;
+          }
+        }
+      }
+
+      if (!isPractitionerAuthorized) {
+        if (input.requestApprovalIfNeeded) {
+          const pendingPayload: PendingReschedulePayload = {
+            appointmentDate: targetDate,
+            timeSlot: targetTime,
+            slotStart: parsedStart ? parsedStart.toISOString() : null,
+            slotEnd: parsedEnd ? parsedEnd.toISOString() : null,
+            requestedByUserId: actor?.userId ?? null,
+            requestedAt: now.toISOString(),
+            reason: input.cancellationReason?.trim() || null,
+          };
+
+          return await db.transaction(async (tx) => {
+            const [pendingRow] = await tx
+              .update(appointments)
+              .set({
+                rescheduleApprovalStatus: "PENDING",
+                pendingRescheduleJson: pendingPayload,
+                updatedAt: now,
+              })
+              .where(
+                and(eq(appointments.organizationId, clinicId), eq(appointments.id, appointmentId))
+              )
+              .returning();
+
+            await enqueueWebhookEvent(tx, {
+              organizationId: clinicId,
+              eventType: "appointment.reschedule_approval_requested",
+              payload: {
+                appointmentId: pendingRow.id,
+                branchId: pendingRow.branchId,
+                doctorId: pendingRow.doctorId,
+                patientId: pendingRow.patientId,
+                pendingReschedule: pendingPayload,
+              },
+            });
+
+            return pendingRow;
+          });
+        }
+
+        throw new SchedulingRuleError(
+          "Therapy / Rehabilitation session rescheduling must be approved by the treating practitioner to protect treatment continuity.",
+          403,
+          "PRACTITIONER_RESCHEDULE_APPROVAL_REQUIRED"
+        );
+      }
+
+      updateValues.rescheduleApprovalStatus = "APPROVED";
+      updateValues.pendingRescheduleJson = null;
+      updateValues.rescheduleApprovedByUserId = actor?.userId ?? null;
+      updateValues.rescheduleApprovedAt = now;
+    }
+
     // Enforce branch scheduling rules if rescheduling a branch-scoped appointment
     if (isRescheduling && existing.branchId) {
       const slotCheck = await this.getAvailableSlotsWithContext({
@@ -2316,6 +3346,7 @@ export class AppointmentDomainService {
         maxSlots: 50,
         filterPastSlots: false,
         enforceAdvanceNotice: false,
+        now,
       });
       if (slotCheck.unavailableCode) {
         throw new SchedulingRuleError(
@@ -2385,6 +3416,10 @@ export class AppointmentDomainService {
           }
         }
 
+        if (slotActuallyChanged) {
+          updateValues.rescheduleCount = (existing.rescheduleCount || 0) + 1;
+        }
+
         const [updated] = await tx
           .update(appointments)
           .set(updateValues)
@@ -2410,21 +3445,158 @@ export class AppointmentDomainService {
           });
         }
 
-        if (updated && isRescheduling) {
+        if (updated && slotActuallyChanged) {
+          await this.recordRescheduleAndUpdatePatientFlag(tx, clinicId, {
+            appointmentId: updated.id,
+            patientId: updated.patientId,
+            oldDate: existing.appointmentDate,
+            oldTimeSlot: existing.timeSlot,
+            newDate: updated.appointmentDate,
+            newTimeSlot: updated.timeSlot,
+            isLateReschedule: false,
+            requiresPractitionerApproval: requiresContinuityApproval,
+            approvedByUserId: requiresContinuityApproval ? actor?.userId ?? null : null,
+            initiatedByUserId: actor?.userId ?? null,
+            reason: input.cancellationReason ?? null,
+            now,
+          });
+
           await enqueueWebhookEvent(tx, {
             organizationId: clinicId,
             eventType: "appointment.rescheduled",
             payload: {
               appointmentId: updated.id,
               doctorId: updated.doctorId,
+              doctorName: existing.doctorName ?? null,
               patientId: updated.patientId,
+              patientName: existing.patientName ?? null,
+              recipientPhone: existing.patientPhoneE164 ?? null,
               branchId: updated.branchId,
+              branchCode: existing.branchCode ?? null,
+              branchName: existing.branchName ?? null,
               appointmentDate: updated.appointmentDate,
               timeSlot: updated.timeSlot,
               slotStart: updated.slotStart ? updated.slotStart.toISOString() : null,
               slotEnd: updated.slotEnd ? updated.slotEnd.toISOString() : null,
+              channels: ["WHATSAPP", "SMS", "EMAIL"],
+              smsFallbackOnWhatsAppFailure: true,
             },
           });
+
+          // Release the old vacated slot to waitlist immediately
+          if (existing.branchId && existing.slotStart && existing.slotEnd) {
+            await WaitlistService.triggerCascadeForFreedSlot(tx, clinicId, {
+              branchId: existing.branchId,
+              doctorId: existing.doctorId,
+              appointmentDate: existing.appointmentDate,
+              timeSlot: existing.timeSlot,
+              slotStart: existing.slotStart,
+              slotEnd: existing.slotEnd,
+              freedFromAppointmentId: existing.id,
+              now,
+            });
+          }
+        }
+
+        if (updated && input.status === "arrived" && existing.status !== "arrived") {
+          await enqueueWebhookEvent(tx, {
+            organizationId: clinicId,
+            eventType: "appointment.patient_arrived",
+            payload: {
+              appointmentId: updated.id,
+              branchId: updated.branchId,
+              doctorId: updated.doctorId,
+              patientId: updated.patientId,
+              patientName: existing.patientName ?? null,
+              tokenNumber: updated.tokenNumber,
+              checkInWaitMinutes: updated.checkInWaitMinutes ?? 0,
+            },
+          });
+        }
+
+        if (updated && input.status === "completed" && existing.status !== "completed") {
+          await enqueueWebhookEvent(tx, {
+            organizationId: clinicId,
+            eventType: "appointment.post_visit_thank_you",
+            payload: {
+              appointmentId: updated.id,
+              branchId: updated.branchId,
+              branchCode: existing.branchCode ?? null,
+              branchName: existing.branchName ?? null,
+              doctorId: updated.doctorId,
+              patientId: updated.patientId,
+              patientName: existing.patientName ?? null,
+              recipientPhone: existing.patientPhoneE164 ?? null,
+              feedbackSurveyDueAt: updated.feedbackSurveyDueAt?.toISOString() ?? null,
+              channels: ["WHATSAPP"],
+            },
+          });
+        }
+
+        if (updated && input.status === "no_show" && existing.status !== "no_show") {
+          await enqueueWebhookEvent(tx, {
+            organizationId: clinicId,
+            eventType: "appointment.no_show_reschedule_offer",
+            payload: {
+              appointmentId: updated.id,
+              branchId: updated.branchId,
+              branchCode: existing.branchCode ?? null,
+              branchName: existing.branchName ?? null,
+              doctorId: updated.doctorId,
+              patientId: updated.patientId,
+              patientName: existing.patientName ?? null,
+              recipientPhone: existing.patientPhoneE164 ?? null,
+              appointmentDate: updated.appointmentDate,
+              timeSlot: updated.timeSlot,
+              channels: ["WHATSAPP"],
+            },
+          });
+
+          if (existing.branchId && existing.slotStart && existing.slotEnd) {
+            await WaitlistService.triggerCascadeForFreedSlot(tx, clinicId, {
+              branchId: existing.branchId,
+              doctorId: existing.doctorId,
+              appointmentDate: existing.appointmentDate,
+              timeSlot: existing.timeSlot,
+              slotStart: existing.slotStart,
+              slotEnd: existing.slotEnd,
+              freedFromAppointmentId: existing.id,
+              now,
+            });
+          }
+        }
+
+        if (updated && input.status === "cancelled" && existing.status !== "cancelled") {
+          await enqueueWebhookEvent(tx, {
+            organizationId: clinicId,
+            eventType: "appointment.cancelled",
+            payload: {
+              appointmentId: updated.id,
+              doctorId: updated.doctorId,
+              patientId: updated.patientId,
+              patientName: existing.patientName ?? null,
+              recipientPhone: existing.patientPhoneE164 ?? null,
+              branchId: updated.branchId,
+              branchCode: existing.branchCode ?? null,
+              branchName: existing.branchName ?? null,
+              appointmentDate: updated.appointmentDate,
+              timeSlot: updated.timeSlot,
+              reason: updated.cancellationReason,
+            },
+          });
+
+          if (existing.branchId && existing.slotStart && existing.slotEnd) {
+            await WaitlistService.triggerCascadeForFreedSlot(tx, clinicId, {
+              branchId: existing.branchId,
+              doctorId: existing.doctorId,
+              appointmentDate: existing.appointmentDate,
+              timeSlot: existing.timeSlot,
+              slotStart: existing.slotStart,
+              slotEnd: existing.slotEnd,
+              freedFromAppointmentId: existing.id,
+              now,
+            });
+          }
         }
 
         return updated || null;
@@ -2492,25 +3664,41 @@ export class AppointmentDomainService {
   }
 
   /**
-   * Cancels an appointment, instantly releasing the concurrency lock and enqueuing outbox event.
+   * Cancels an appointment, instantly releasing the concurrency lock,
+   * triggering waitlist auto-cascade (< 5 min SLA), and enqueuing outbox event.
    */
   static async cancelAppointment(
     clinicId: string,
     appointmentId: string,
-    reason?: string
+    reason?: string,
+    now = new Date()
   ): Promise<AppointmentEntity | null> {
     return await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(appointments)
+        .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, appointmentId)))
+        .limit(1);
+
+      if (!existing) return null;
+
       const [cancelled] = await tx
         .update(appointments)
         .set({
           status: "cancelled",
           cancellationReason: reason?.trim() || null,
-          updatedAt: new Date(),
+          updatedAt: now,
         })
         .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, appointmentId)))
         .returning();
 
-      if (cancelled) {
+      if (cancelled && existing.status !== "cancelled") {
+        const [pat] = await tx
+          .select({ fullName: patients.fullName, phoneE164: patients.phoneE164 })
+          .from(patients)
+          .where(and(eq(patients.organizationId, clinicId), eq(patients.id, cancelled.patientId)))
+          .limit(1);
+
         await enqueueWebhookEvent(tx, {
           organizationId: clinicId,
           eventType: "appointment.cancelled",
@@ -2518,12 +3706,31 @@ export class AppointmentDomainService {
             appointmentId: cancelled.id,
             doctorId: cancelled.doctorId,
             patientId: cancelled.patientId,
+            patientName: pat?.fullName ?? null,
+            recipientPhone: pat?.phoneE164 ?? null,
             branchId: cancelled.branchId,
             appointmentDate: cancelled.appointmentDate,
             timeSlot: cancelled.timeSlot,
             reason: cancelled.cancellationReason,
           },
         });
+
+        if (
+          existing.branchId &&
+          existing.slotStart &&
+          existing.slotEnd
+        ) {
+          await WaitlistService.triggerCascadeForFreedSlot(tx, clinicId, {
+            branchId: existing.branchId,
+            doctorId: existing.doctorId,
+            appointmentDate: existing.appointmentDate,
+            timeSlot: existing.timeSlot,
+            slotStart: existing.slotStart,
+            slotEnd: existing.slotEnd,
+            freedFromAppointmentId: existing.id,
+            now,
+          });
+        }
       }
 
       return cancelled || null;

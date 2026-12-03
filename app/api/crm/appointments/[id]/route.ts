@@ -16,6 +16,20 @@ const updateAppointmentSchema = z.object({
   durationMinutes: z.number().int().min(5).max(240).optional(),
   durationOverrideReason: z.string().trim().optional().nullable(),
   cancellationReason: z.string().trim().optional().nullable(),
+  isPatientInitiated: z.boolean().optional(),
+  enforceTwoHourCutoff: z.boolean().optional(),
+  requestApprovalIfNeeded: z.boolean().optional(),
+  practitionerApproved: z.boolean().optional(),
+  consultationNotes: z.string().trim().optional().nullable(),
+  diagnosisSummary: z.string().trim().optional().nullable(),
+  treatmentPlan: z.string().trim().optional().nullable(),
+  recommendedFollowUpDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD")
+    .optional()
+    .nullable(),
+  recommendedFollowUpTypeCode: z.string().trim().optional().nullable(),
+  arrivalRecordedAt: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
   status: z
     .enum([
       "pending_approval",

@@ -26,6 +26,8 @@ export * from "./outbox";
 export * from "./ai-audit";
 export * from "./print-settings";
 export * from "./appointment-types";
+export * from "./enquiry-tickets";
+export * from "./waitlist";
 
 import { relations } from "drizzle-orm";
 import { organizations } from "./organizations";
@@ -33,7 +35,7 @@ import { user, member, invitation } from "./auth";
 import { branches } from "./branches";
 import { profiles } from "./profiles";
 import { patients } from "./patients";
-import { appointments } from "./appointments";
+import { appointments, appointmentReschedules } from "./appointments";
 import { opdConsultations } from "./clinical";
 import { wards, beds, ipdAdmissions, nurseRounds } from "./ipd";
 import { invoices, payments } from "./billing";
@@ -56,6 +58,8 @@ import { webhookOutbox } from "./outbox";
 import { aiAuditLogs } from "./ai-audit";
 import { printSettings } from "./print-settings";
 import { appointmentTypes } from "./appointment-types";
+import { enquiryTickets } from "./enquiry-tickets";
+import { waitlistEntries } from "./waitlist";
 
 // Organization Relations
 export const organizationsRelations = relations(organizations, ({ one, many }) => ({
@@ -75,6 +79,8 @@ export const organizationsRelations = relations(organizations, ({ one, many }) =
   monthlyVisitCalendars: many(monthlyVisitCalendars),
   clinicHolidays: many(clinicHolidays),
   appointmentTypes: many(appointmentTypes),
+  enquiryTickets: many(enquiryTickets),
+  waitlistEntries: many(waitlistEntries),
   medicines: many(medicineMaster),
   serviceTariffs: many(serviceTariffs),
   prescriptions: many(prescriptions),
@@ -446,5 +452,71 @@ export const printSettingsRelations = relations(printSettings, ({ one }) => ({
   organization: one(organizations, {
     fields: [printSettings.organizationId],
     references: [organizations.id],
+  }),
+}));
+
+// Phase 3 Relations: Enquiry Tickets, Waitlist Entries & Appointment Reschedules
+export const enquiryTicketsRelations = relations(enquiryTickets, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [enquiryTickets.organizationId],
+    references: [organizations.id],
+  }),
+  branch: one(branches, {
+    fields: [enquiryTickets.branchId],
+    references: [branches.id],
+  }),
+  patient: one(patients, {
+    fields: [enquiryTickets.patientId],
+    references: [patients.id],
+  }),
+  preferredDoctor: one(doctors, {
+    fields: [enquiryTickets.preferredDoctorId],
+    references: [doctors.id],
+  }),
+  preferredAppointmentType: one(appointmentTypes, {
+    fields: [enquiryTickets.preferredAppointmentTypeId],
+    references: [appointmentTypes.id],
+  }),
+}));
+
+export const waitlistEntriesRelations = relations(waitlistEntries, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [waitlistEntries.organizationId],
+    references: [organizations.id],
+  }),
+  branch: one(branches, {
+    fields: [waitlistEntries.branchId],
+    references: [branches.id],
+  }),
+  patient: one(patients, {
+    fields: [waitlistEntries.patientId],
+    references: [patients.id],
+  }),
+  appointmentType: one(appointmentTypes, {
+    fields: [waitlistEntries.appointmentTypeId],
+    references: [appointmentTypes.id],
+  }),
+  preferredDoctor: one(doctors, {
+    fields: [waitlistEntries.preferredDoctorId],
+    references: [doctors.id],
+  }),
+  offeredDoctor: one(doctors, {
+    fields: [waitlistEntries.offeredDoctorId],
+    references: [doctors.id],
+  }),
+}));
+
+export const appointmentReschedulesRelations = relations(appointmentReschedules, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [appointmentReschedules.organizationId],
+    references: [organizations.id],
+  }),
+  appointment: one(appointments, {
+    fields: [appointmentReschedules.appointmentId],
+    references: [appointments.id],
+  }),
+  patient: one(patients, {
+    fields: [appointmentReschedules.patientId],
+    references: [patients.id],
   }),
 }));

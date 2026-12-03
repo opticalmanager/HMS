@@ -14,6 +14,7 @@ export interface Patient {
   gender: PatientGender;
   dateOfBirth?: string; // YYYY-MM-DD
   age?: number;
+  ageGroup?: "PAEDIATRIC" | "ADULT" | "SENIOR";
   phone: string;
   email?: string;
   address?: string;
@@ -22,6 +23,12 @@ export interface Patient {
   bloodGroup?: BloodGroup;
   emergencyContactName?: string;
   emergencyContactPhone?: string;
+  referralSource?: string;
+  referringDoctorName?: string;
+  specialRequirements?: string;
+  communicationConsent?: boolean;
+  isFrequentRescheduler?: boolean;
+  rescheduleCount90d?: number;
   abhaId?: string; // 14-digit ABHA Number
   abhaAddress?: string; // e.g. patient@abdm
   allergies?: string[];
@@ -84,6 +91,8 @@ export interface Appointment {
   appointmentTypeId?: string;
   appointmentTypeName?: string;
   appointmentTypeCode?: string;
+  appointmentTypeCategory?: string;
+  appointmentTypePreRegMode?: string;
   durationMinutes?: number;
   bufferMinutes?: number;
   approvalStatus?: "NOT_REQUIRED" | "PENDING" | "APPROVED" | "REJECTED";
@@ -92,6 +101,10 @@ export interface Appointment {
   patientName?: string;
   patientPhone?: string;
   patientUhid?: string;
+  patientAgeGroup?: string;
+  patientIsFrequentRescheduler?: boolean;
+  patientRescheduleCount90d?: number;
+  patientSpecialRequirements?: string;
   doctorId: string;
   doctorName?: string;
   department: string;
@@ -101,7 +114,32 @@ export interface Appointment {
   status: AppointmentStatus;
   priority: AppointmentPriority;
   source?: AppointmentSource;
+  bookingChannel?: string;
+  enquiryTicketId?: string;
+  waitlistEntryId?: string;
   appointmentType?: AppointmentType;
+  hasReferral?: boolean;
+  referralSource?: string;
+  referringDoctorName?: string;
+  communicationConsent?: boolean;
+  confirmedAt?: string;
+  confirmationSentAt?: string;
+  preVisitFormStatus?: "NOT_REQUIRED" | "PENDING" | "SENT" | "SUBMITTED";
+  reminder48hSentAt?: string;
+  reminder2hSentAt?: string;
+  checkInWaitMinutes?: number;
+  consultationNotes?: string;
+  diagnosisSummary?: string;
+  treatmentPlan?: string;
+  recommendedFollowUpDate?: string;
+  rescheduleCount?: number;
+  rescheduleApprovalStatus?: "NOT_REQUIRED" | "PENDING" | "APPROVED" | "REJECTED";
+  pendingRescheduleJson?: {
+    appointmentDate: string;
+    timeSlot: string;
+    reason?: string | null;
+  } | null;
+  isLateCancellation?: boolean;
   chiefComplaints?: string;
   consultationFee: number;
   isPaid: boolean;

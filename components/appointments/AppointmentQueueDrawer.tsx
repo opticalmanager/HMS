@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { clinicalStore } from "@/services/clinical-store";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
+import { toast } from "sonner";
 
 interface AppointmentQueueDrawerProps {
   selectedDate: string;
@@ -33,6 +34,7 @@ interface AppointmentQueueDrawerProps {
   onToggleCollapse: () => void;
   onOpenBooking: () => void;
   onStatusTransition?: (aptId: string, newStatus: AppointmentStatus) => void;
+  onSelectAppointment?: (apt: Appointment) => void;
 }
 
 export function AppointmentQueueDrawer({
@@ -43,6 +45,7 @@ export function AppointmentQueueDrawer({
   onToggleCollapse,
   onOpenBooking,
   onStatusTransition,
+  onSelectAppointment,
 }: AppointmentQueueDrawerProps) {
   const [activeTab, setActiveTab] = React.useState<"appointments" | "followups">("appointments");
   const [search, setSearch] = React.useState("");
@@ -57,8 +60,8 @@ export function AppointmentQueueDrawer({
       const matchesDoctor = selectedDoctorId === "all" || a.doctorId === selectedDoctorId;
       const matchesTab =
         activeTab === "appointments"
-          ? a.appointmentType !== "follow_up" || true
-          : a.appointmentType === "follow_up";
+          ? true
+          : a.appointmentType === "follow_up" || a.appointmentTypeCategory === "FOLLOW_UP";
 
       return matchesDate && matchesDoctor && matchesTab;
     });
@@ -96,24 +99,29 @@ export function AppointmentQueueDrawer({
   }, [dateAppointments, activeStatusFilter, priorityFilter, search]);
 
   const handleStatusChange = async (aptId: string, newStatus: AppointmentStatus) => {
-    clinicalStore.updateAppointmentStatus(aptId, newStatus);
     if (onStatusTransition) {
       onStatusTransition(aptId, newStatus);
+      return;
     }
     try {
-      await fetch(`/api/crm/appointments/${aptId}`, {
+      const res = await fetch(`/api/crm/appointments/${aptId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: newStatus }),
       });
-    } catch (e) {
-      console.error("Failed to patch appointment status in DB:", e);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to update appointment status");
+      }
+      clinicalStore.updateAppointmentStatus(aptId, newStatus);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to update status");
     }
   };
 
   if (collapsed) {
     return (
-      <div className="w-10 bg-white border-r border-slate-200 flex flex-col items-center py-3 select-none">
+      <div className="hidden lg:flex w-10 bg-white border-r border-slate-200 flex-col items-center py-3 select-none">
         <Button
           type="button"
           variant="ghost"
@@ -135,7 +143,7 @@ export function AppointmentQueueDrawer({
   }
 
   return (
-    <div className="w-80 bg-white border-r border-slate-200 flex flex-col h-full overflow-hidden select-none">
+    <div className="w-full lg:w-80 bg-white border border-slate-200 lg:border-0 lg:border-r rounded-xl lg:rounded-none flex flex-col h-full overflow-hidden select-none">
       {/* Drawer Top Header: Tabs & Quick Action Controls */}
       <div className="p-3 border-b border-slate-200">
         <div className="flex items-center justify-between">
@@ -451,7 +459,13 @@ export function AppointmentQueueDrawer({
                   <Button
                     type="button"
                     size="sm"
-                    onClick={() => handleStatusChange(apt.id, "completed")}
+                    onClick={() => {
+                      if (onSelectAppointment) {
+                        onSelectAppointment(apt);
+                      } else {
+                        void handleStatusChange(apt.id, "completed");
+                      }
+                    }}
                     className="h-6 text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white px-2 rounded"
                   >
                     <CheckCircle2 className="h-3 w-3 mr-1" /> Complete

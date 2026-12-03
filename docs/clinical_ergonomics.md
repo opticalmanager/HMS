@@ -59,18 +59,7 @@ Common acute and chronic disease protocols can be cloned with a single click in 
 
 ---
 
-## 6. Web Audio API High-Fidelity Queue Chime
-
-Waiting room TV displays (`/token-board`) require pleasant, audible acoustic feedback when a patient's token is called.
-Apex HMS features a native Web Audio API synthesizer (`utils/audio-chime.ts`):
-- Generates a 2-tone melodic clinic chime (880Hz A5 bell followed by 587.33Hz D5 decay).
-- Zero external MP3/WAV file downloads; works 100% offline.
-- Browser audio context auto-resumption on user interaction.
-- Independent mute and test chime controls.
-
----
-
-## 7. `@media print` Layout Unconstraining
+## 6. `@media print` Layout Unconstraining
 
 Web application dashboards typically utilize `h-screen overflow-hidden` layouts with fixed sidebars. Attempting to print documents from such shells results in clipped pages and cut-off tables.
 

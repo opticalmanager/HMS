@@ -36,6 +36,18 @@ interface AppointmentBookingModalProps {
   isQuickWalkIn?: boolean;
   initialPatient?: Patient | null;
   initialDate?: string;
+  initialEnquiryTicket?: {
+    id: string;
+    patientName: string;
+    phone: string;
+    branchId?: string | null;
+    preferredAppointmentTypeId?: string | null;
+    preferredDate?: string | null;
+    chiefComplaint?: string | null;
+    channel?: string;
+    referralSource?: string | null;
+    referringDoctorName?: string | null;
+  } | null;
 }
 
 interface BranchOption {
@@ -112,6 +124,7 @@ export function AppointmentBookingModal({
   isQuickWalkIn = false,
   initialPatient = null,
   initialDate,
+  initialEnquiryTicket = null,
 }: AppointmentBookingModalProps) {
   const store = useClinicalStore();
 
@@ -145,6 +158,31 @@ export function AppointmentBookingModal({
 
   // Clinical flags & optional Branch Incharge duration override
   const [hasReferral, setHasReferral] = React.useState(false);
+  const [bookingChannel, setBookingChannel] = React.useState<string>(
+    isQuickWalkIn ? "WALK_IN" : "WEB"
+  );
+  const [patientGender, setPatientGender] = React.useState<"male" | "female" | "other">("male");
+  const [patientDob, setPatientDob] = React.useState("");
+  const [patientAge, setPatientAge] = React.useState("");
+  const [referralSource, setReferralSource] = React.useState<string>("WALK_IN");
+  const [referringDoctorName, setReferringDoctorName] = React.useState("");
+  const [specialRequirements, setSpecialRequirements] = React.useState("");
+  const [communicationConsent, setCommunicationConsent] = React.useState(true);
+  const [patientLookupInfo, setPatientLookupInfo] = React.useState<{
+    isReturning: boolean;
+    ageGroup: string | null;
+    previousVisitSummary: any | null;
+    duplicateAlert: { triggered: boolean; reason: string | null; matchCount: number } | null;
+  } | null>(null);
+  const [suggestingType, setSuggestingType] = React.useState(false);
+  const [typeSuggestionNote, setTypeSuggestionNote] = React.useState<string | null>(null);
+  const [waitlistOpen, setWaitlistOpen] = React.useState(false);
+  const [waitlistDateEnd, setWaitlistDateEnd] = React.useState("");
+  const [waitlistTimeWindow, setWaitlistTimeWindow] = React.useState<
+    "ANY" | "MORNING" | "AFTERNOON" | "EVENING"
+  >("ANY");
+  const [submittingWaitlist, setSubmittingWaitlist] = React.useState(false);
+  const [waitlistSavedMsg, setWaitlistSavedMsg] = React.useState<string | null>(null);
   const [enableDurationOverride, setEnableDurationOverride] = React.useState(false);
   const [overrideDurationMins, setOverrideDurationMins] = React.useState<number>(60);
   const [overrideReason, setOverrideReason] = React.useState("");
@@ -174,19 +212,72 @@ export function AppointmentBookingModal({
         setBookingError(null);
         setErrorSuggestions([]);
         setErrorAltBranches([]);
+        setWaitlistOpen(false);
+        setWaitlistSavedMsg(null);
+        setTypeSuggestionNote(null);
+        setSearchPatient("");
+        setDbPatientSuggestions([]);
+        setBookingChannel(
+          initialEnquiryTicket?.channel || (isQuickWalkIn ? "WALK_IN" : "WEB")
+        );
+
         if (initialPatient) {
           setSelectedPatient(initialPatient);
+          setPatientLookupInfo(null);
+          setPatientGender(initialPatient.gender || "male");
+          setPatientDob(initialPatient.dateOfBirth || "");
+          setPatientAge(initialPatient.age !== undefined ? String(initialPatient.age) : "");
+          setReferralSource(initialPatient.referralSource || "WALK_IN");
+          setReferringDoctorName(initialPatient.referringDoctorName || "");
+          setHasReferral(initialPatient.referralSource === "DOCTOR_REFERRAL");
+          setSpecialRequirements(initialPatient.specialRequirements || "");
+          setCommunicationConsent(initialPatient.communicationConsent ?? true);
           setFormData((prev) => ({
             ...prev,
             fullName: initialPatient.fullName,
-            phone: initialPatient.phone,
+            phone: (initialPatient.phone || "").replace(/\D/g, "").slice(-10),
             uhid: initialPatient.uhid,
+            chiefComplaints: "",
             appointmentDate: initialDate || prev.appointmentDate,
           }));
-        } else if (initialDate) {
+        } else if (initialEnquiryTicket) {
+          setSelectedPatient(null);
+          setPatientLookupInfo(null);
+          setPatientGender("male");
+          setPatientDob("");
+          setPatientAge("");
+          setReferralSource(initialEnquiryTicket.referralSource || "PHONE");
+          setReferringDoctorName(initialEnquiryTicket.referringDoctorName || "");
+          setHasReferral(initialEnquiryTicket.referralSource === "DOCTOR_REFERRAL");
+          setSpecialRequirements("");
+          setCommunicationConsent(true);
           setFormData((prev) => ({
             ...prev,
-            appointmentDate: initialDate,
+            fullName: initialEnquiryTicket.patientName || "",
+            phone: initialEnquiryTicket.phone.replace(/\D/g, "").slice(-10),
+            uhid: "",
+            chiefComplaints: initialEnquiryTicket.chiefComplaint || "",
+            appointmentDate:
+              initialEnquiryTicket.preferredDate || initialDate || prev.appointmentDate,
+          }));
+        } else {
+          setSelectedPatient(null);
+          setPatientLookupInfo(null);
+          setPatientGender("male");
+          setPatientDob("");
+          setPatientAge("");
+          setReferralSource(isQuickWalkIn ? "WALK_IN" : "WALK_IN");
+          setReferringDoctorName("");
+          setHasReferral(false);
+          setSpecialRequirements("");
+          setCommunicationConsent(true);
+          setFormData((prev) => ({
+            ...prev,
+            fullName: "",
+            phone: "",
+            uhid: "",
+            chiefComplaints: "",
+            appointmentDate: initialDate || new Date().toISOString().split("T")[0],
           }));
         }
 
@@ -196,6 +287,12 @@ export function AppointmentBookingModal({
         if (data.success && Array.isArray(data.branches) && data.branches.length > 0) {
           setBranches(data.branches);
           setSelectedBranchId((prev) => {
+            if (
+              initialEnquiryTicket?.branchId &&
+              data.branches.some((b: BranchOption) => b.id === initialEnquiryTicket.branchId)
+            ) {
+              return initialEnquiryTicket.branchId;
+            }
             if (prev && data.branches.some((b: BranchOption) => b.id === prev)) return prev;
             const primary =
               data.branches.find((b: BranchOption) => b.isPrimary) || data.branches[0];
@@ -210,7 +307,7 @@ export function AppointmentBookingModal({
     return () => {
       active = false;
     };
-  }, [open, initialPatient, initialDate]);
+  }, [open, initialPatient, initialDate, initialEnquiryTicket, isQuickWalkIn]);
 
   // 2. Fetch appointment types filtered by branch
   React.useEffect(() => {
@@ -456,10 +553,19 @@ export function AppointmentBookingModal({
 
   const selectSuggestedPatient = (p: any) => {
     setSelectedPatient(p);
+    setPatientGender(p.gender || "male");
+    setPatientDob(p.dateOfBirth || "");
+    setPatientAge(p.age !== undefined && p.age !== null ? String(p.age) : "");
+    if (p.referralSource) setReferralSource(p.referralSource);
+    if (p.referringDoctorName) setReferringDoctorName(p.referringDoctorName);
+    if (p.specialRequirements) setSpecialRequirements(p.specialRequirements);
+    if (typeof p.communicationConsent === "boolean") {
+      setCommunicationConsent(p.communicationConsent);
+    }
     setFormData((prev) => ({
       ...prev,
       fullName: p.fullName,
-      phone: p.phone,
+      phone: (p.phone || "").replace(/\D/g, "").slice(-10),
       uhid: p.uhid,
     }));
     setSearchPatient("");
@@ -467,27 +573,171 @@ export function AppointmentBookingModal({
 
   React.useEffect(() => {
     const clean = formData.phone.replace(/\D/g, "");
-    if (clean.length === 10 && !selectedPatient) {
-      fetch(`/api/crm/patients?query=${clean}`)
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.success && data.patients && data.patients.length > 0) {
-            const match = data.patients.find((p: any) =>
-              p.phone?.replace(/\D/g, "").endsWith(clean)
-            );
-            if (match) {
-              setSelectedPatient(match);
-              setFormData((prev) => ({
-                ...prev,
-                fullName: prev.fullName || match.fullName,
-                uhid: match.uhid,
-              }));
-            }
-          }
-        })
-        .catch(() => {});
+    if (!open || clean.length < 10) {
+      return;
     }
-  }, [formData.phone, selectedPatient]);
+    let active = true;
+    fetch("/api/crm/patients/lookup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phone: clean,
+        fullName: formData.fullName || undefined,
+      }),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        if (data.success && data.isReturning && data.patient) {
+          setPatientLookupInfo({
+            isReturning: true,
+            ageGroup: data.ageGroup || null,
+            previousVisitSummary: data.previousVisitSummary || null,
+            duplicateAlert: data.duplicateAlert || null,
+          });
+          if (!selectedPatient) {
+            setSelectedPatient(data.patient);
+            setPatientGender(data.patient.gender || "male");
+            setPatientDob(data.patient.dateOfBirth || "");
+            setPatientAge(
+              data.patient.age !== undefined && data.patient.age !== null
+                ? String(data.patient.age)
+                : ""
+            );
+            setFormData((prev) => ({
+              ...prev,
+              fullName: prev.fullName || data.patient.fullName,
+              uhid: data.patient.uhid,
+            }));
+          }
+        } else {
+          setPatientLookupInfo(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open, formData.phone, formData.fullName, selectedPatient]);
+
+  const handleSuggestAppointmentType = async () => {
+    if (!formData.chiefComplaints.trim()) return;
+    setSuggestingType(true);
+    setTypeSuggestionNote(null);
+    try {
+      const res = await fetch("/api/crm/enquiries/suggest-type", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chiefComplaint: formData.chiefComplaints.trim(),
+          branchId: selectedBranchId || null,
+          isOutstation: selectedBranch?.branchType === "OUTSTATION",
+        }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.suggestions) && data.suggestions.length > 0) {
+        const best = data.suggestions[0];
+        if (best.appointmentType?.id) {
+          setSelectedTypeId(best.appointmentType.id);
+          setTypeSuggestionNote(`Suggested: ${best.appointmentType.name} — ${best.rationale}`);
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      setSuggestingType(false);
+    }
+  };
+
+  const handleAddToWaitlist = async () => {
+    const cleanPhone = formData.phone.replace(/\D/g, "");
+    if (!formData.fullName.trim() || cleanPhone.length < 10 || !selectedBranchId) {
+      setBookingError("Enter patient name, 10-digit mobile, and branch before joining waitlist.");
+      return;
+    }
+    if (!communicationConsent) {
+      setBookingError("Communication consent is required to send waitlist WhatsApp alerts.");
+      return;
+    }
+    if (referralSource === "DOCTOR_REFERRAL" && !referringDoctorName.trim()) {
+      setBookingError("Referring Doctor Name is mandatory when Referral Source is Doctor Referral.");
+      return;
+    }
+
+    setSubmittingWaitlist(true);
+    setBookingError(null);
+    try {
+      let patientId = selectedPatient?.id;
+      const isUUID =
+        patientId &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patientId);
+
+      if (!isUUID) {
+        const patRes = await fetch("/api/crm/patients", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fullName: formData.fullName.trim(),
+            phone: cleanPhone,
+            gender: patientGender,
+            dateOfBirth: patientDob || undefined,
+            age: patientAge ? Number(patientAge) : undefined,
+            referralSource,
+            referringDoctorName:
+              referralSource === "DOCTOR_REFERRAL" ? referringDoctorName.trim() : undefined,
+            specialRequirements: specialRequirements.trim() || undefined,
+            communicationConsent,
+            requireConsent: true,
+          }),
+        });
+        const patData = await patRes.json();
+        if (!patRes.ok || !patData.patient?.id) {
+          throw new Error(patData.error || "Failed to register patient for waitlist.");
+        }
+        patientId = patData.patient.id;
+      }
+
+      const endDate =
+        waitlistDateEnd && waitlistDateEnd >= formData.appointmentDate
+          ? waitlistDateEnd
+          : formData.appointmentDate;
+
+      const wlRes = await fetch("/api/crm/waitlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          branchId: selectedBranchId,
+          patientId,
+          appointmentTypeId: selectedTypeId || null,
+          preferredDoctorId: formData.doctorId || null,
+          preferredDateStart: formData.appointmentDate,
+          preferredDateEnd: endDate,
+          preferredTimeWindow: waitlistTimeWindow,
+          priority: formData.priority,
+          channel: bookingChannel,
+          enquiryTicketId: initialEnquiryTicket?.id || null,
+          hasReferral: hasReferral || referralSource === "DOCTOR_REFERRAL",
+          referralSource,
+          referringDoctorName:
+            referralSource === "DOCTOR_REFERRAL" ? referringDoctorName.trim() : null,
+          chiefComplaints: formData.chiefComplaints.trim() || null,
+        }),
+      });
+      const wlData = await wlRes.json();
+      if (!wlRes.ok || !wlData.success) {
+        throw new Error(wlData.error || "Could not add patient to waitlist.");
+      }
+
+      setWaitlistSavedMsg(
+        `Added to ${selectedBranch?.branchCode || "branch"} waitlist (${formData.appointmentDate} to ${endDate}). WhatsApp auto-alert will fire when a slot opens.`
+      );
+      setWaitlistOpen(false);
+    } catch (err: any) {
+      setBookingError(err.message || "Waitlist submission failed.");
+    } finally {
+      setSubmittingWaitlist(false);
+    }
+  };
 
   const handleDoctorChange = (docId: string) => {
     const doc = doctors.find((d) => d.id === docId);
@@ -549,6 +799,15 @@ export function AppointmentBookingModal({
       return;
     }
 
+    if (!communicationConsent) {
+      setBookingError("Communication consent (WhatsApp/SMS/Email opt-in) is required before confirming.");
+      return;
+    }
+    if (referralSource === "DOCTOR_REFERRAL" && !referringDoctorName.trim()) {
+      setBookingError("Referring Doctor Name is mandatory when Referral Source is Doctor Referral.");
+      return;
+    }
+
     setIsSubmitting(true);
     setBookingError(null);
     setErrorSuggestions([]);
@@ -569,7 +828,15 @@ export function AppointmentBookingModal({
           body: JSON.stringify({
             fullName: formData.fullName.trim(),
             phone: cleanPhone,
-            gender: "other",
+            gender: patientGender,
+            dateOfBirth: patientDob || undefined,
+            age: patientAge ? Number(patientAge) : undefined,
+            referralSource,
+            referringDoctorName:
+              referralSource === "DOCTOR_REFERRAL" ? referringDoctorName.trim() : undefined,
+            specialRequirements: specialRequirements.trim() || undefined,
+            communicationConsent,
+            requireConsent: true,
           }),
         });
         const patData = await patRes.json().catch(() => ({}));
@@ -606,7 +873,13 @@ export function AppointmentBookingModal({
             : selectedType
             ? { durationMinutes: selectedType.durationMinutes }
             : {}),
-          hasReferral,
+          hasReferral: hasReferral || referralSource === "DOCTOR_REFERRAL",
+          referralSource,
+          referringDoctorName:
+            referralSource === "DOCTOR_REFERRAL" ? referringDoctorName.trim() : null,
+          communicationConsent,
+          enquiryTicketId: initialEnquiryTicket?.id || null,
+          bookingChannel,
           department: selectedType?.name || selectedDoc.dept,
           appointmentDate: formData.appointmentDate,
           timeSlot: formData.timeSlot,
@@ -615,7 +888,12 @@ export function AppointmentBookingModal({
           priority: isQuickWalkIn ? "urgent" : formData.priority,
           chiefComplaints: formData.chiefComplaints || undefined,
           consultationFee: String(formData.fee || selectedDoc.fee || 500),
-          source: "WEB",
+          source:
+            bookingChannel === "WHATSAPP"
+              ? "WHATSAPP"
+              : bookingChannel === "VOICE_DOGRAH"
+              ? "VOICE_DOGRAH"
+              : "WEB",
         }),
       });
 
@@ -962,27 +1240,78 @@ export function AppointmentBookingModal({
               )}
             </div>
 
-            {selectedPatient && (
-              <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2">
-                  <UserCheck className="h-4 w-4 text-[#2563EB] shrink-0" />
-                  <span className="font-semibold text-blue-900">
-                    Linked Patient: {selectedPatient.fullName}{" "}
-                    <span className="font-mono text-blue-700">({selectedPatient.uhid})</span>
-                  </span>
+            {(selectedPatient || patientLookupInfo?.isReturning) && (
+              <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <UserCheck className="h-4 w-4 text-[#2563EB] shrink-0" />
+                    <span className="font-semibold text-blue-900">
+                      {patientLookupInfo?.isReturning ? "Returning Patient: " : "Linked Patient: "}
+                      {selectedPatient?.fullName || formData.fullName}{" "}
+                      <span className="font-mono text-blue-700">
+                        ({selectedPatient?.uhid || formData.uhid})
+                      </span>
+                    </span>
+                    {patientLookupInfo?.ageGroup && (
+                      <Badge variant="outline" className="text-[10px] bg-white text-blue-800">
+                        {patientLookupInfo.ageGroup}
+                      </Badge>
+                    )}
+                    {patientLookupInfo?.previousVisitSummary?.isFrequentRescheduler && (
+                      <Badge className="text-[10px] bg-amber-100 text-amber-900 border-amber-300">
+                        Frequent Reschedule ({patientLookupInfo.previousVisitSummary.rescheduleCount90d}x / 90d)
+                      </Badge>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedPatient(null);
+                      setPatientLookupInfo(null);
+                      setFormData((prev) => ({ ...prev, fullName: "", phone: "", uhid: "" }));
+                    }}
+                    className="h-6 text-[10px] text-blue-700 hover:text-blue-900 hover:bg-blue-100 cursor-pointer"
+                  >
+                    Change
+                  </Button>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setSelectedPatient(null);
-                    setFormData((prev) => ({ ...prev, fullName: "", phone: "", uhid: "" }));
-                  }}
-                  className="h-6 text-[10px] text-blue-700 hover:text-blue-900 hover:bg-blue-100 cursor-pointer"
-                >
-                  Change
-                </Button>
+
+                {patientLookupInfo?.previousVisitSummary && (
+                  <div className="text-[11px] text-blue-900/90 bg-white/80 rounded-lg px-2.5 py-1.5 border border-blue-200/70 space-y-0.5">
+                    <div className="text-[10px] text-slate-600">
+                      <b>Verbally Confirm:</b> {selectedPatient?.fullName || formData.fullName} •{" "}
+                      <span className="capitalize">{selectedPatient?.gender || patientGender}</span>
+                      {selectedPatient?.dateOfBirth
+                        ? ` • DOB: ${selectedPatient.dateOfBirth}`
+                        : selectedPatient?.age
+                        ? ` • Age: ${selectedPatient.age}y`
+                        : ""}
+                    </div>
+                    <div>
+                      <span className="font-semibold">Previous Visit Summary: </span>
+                      {patientLookupInfo.previousVisitSummary.lastVisitDate ? (
+                        <>
+                          {patientLookupInfo.previousVisitSummary.lastVisitDate} •{" "}
+                          {patientLookupInfo.previousVisitSummary.lastBranchCode || "Clinic"} •{" "}
+                          {patientLookupInfo.previousVisitSummary.lastDoctorName || "Practitioner"}
+                          {patientLookupInfo.previousVisitSummary.lastDiagnosis
+                            ? ` • Dx: ${patientLookupInfo.previousVisitSummary.lastDiagnosis}`
+                            : ""}
+                        </>
+                      ) : (
+                        "Registered on file — 0 prior visits."
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {patientLookupInfo?.duplicateAlert?.triggered && (
+                  <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                    <b>Duplicate Check:</b> {patientLookupInfo.duplicateAlert.reason}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1013,6 +1342,13 @@ export function AppointmentBookingModal({
                     onChange={(e) => {
                       const val = e.target.value.replace(/\D/g, "").slice(0, 10);
                       setFormData({ ...formData, phone: val });
+                      if (
+                        selectedPatient &&
+                        val !== (selectedPatient.phone || "").replace(/\D/g, "").slice(-10)
+                      ) {
+                        setSelectedPatient(null);
+                      }
+                      if (val.length < 10) setPatientLookupInfo(null);
                     }}
                     placeholder="Enter 10-digit mobile"
                     inputMode="numeric"
@@ -1023,6 +1359,52 @@ export function AppointmentBookingModal({
                 </div>
               </div>
             </div>
+
+            {!selectedPatient && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Gender *
+                  </label>
+                  <select
+                    value={patientGender}
+                    onChange={(e) =>
+                      setPatientGender(e.target.value as "male" | "female" | "other")
+                    }
+                    className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
+                  >
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Date of Birth
+                  </label>
+                  <Input
+                    type="date"
+                    value={patientDob}
+                    onChange={(e) => setPatientDob(e.target.value)}
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Age (if DOB unknown)
+                  </label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={120}
+                    value={patientAge}
+                    onChange={(e) => setPatientAge(e.target.value)}
+                    placeholder="Years"
+                    className="h-9 text-xs"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Step 3: Eligible Practitioner Selection */}
             <div>
@@ -1267,21 +1649,196 @@ export function AppointmentBookingModal({
                       </div>
                     </div>
                   )}
+
+                  {/* SOP Step 6 & Page 7: Add to Branch Waitlist rather than turning patient away */}
+                  <div className="pt-2 border-t border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-600">
+                        Alternatives unsuitable? Add patient to branch auto-cascade waitlist:
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setWaitlistDateEnd(formData.appointmentDate);
+                          setWaitlistOpen((v) => !v);
+                        }}
+                        className="h-7 text-[11px] bg-white border-blue-300 text-blue-700"
+                      >
+                        {waitlistOpen ? "Hide Waitlist" : "Add to Waitlist"}
+                      </Button>
+                    </div>
+
+                    {waitlistSavedMsg && (
+                      <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-medium">
+                        {waitlistSavedMsg}
+                      </div>
+                    )}
+
+                    {waitlistOpen && (
+                      <div className="p-2.5 rounded-lg bg-white border border-blue-200 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                            Preferred Until Date
+                          </label>
+                          <Input
+                            type="date"
+                            min={formData.appointmentDate}
+                            value={waitlistDateEnd || formData.appointmentDate}
+                            onChange={(e) => setWaitlistDateEnd(e.target.value)}
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                            Time Window
+                          </label>
+                          <select
+                            value={waitlistTimeWindow}
+                            onChange={(e) => setWaitlistTimeWindow(e.target.value as any)}
+                            className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
+                          >
+                            <option value="ANY">Any Time</option>
+                            <option value="MORNING">Morning (&lt;12 PM)</option>
+                            <option value="AFTERNOON">Afternoon (12–4 PM)</option>
+                            <option value="EVENING">Evening (4–7 PM)</option>
+                          </select>
+                        </div>
+                        <div className="flex items-end">
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={submittingWaitlist}
+                            onClick={handleAddToWaitlist}
+                            className="w-full h-8 bg-[#2563EB] hover:bg-blue-700 text-xs"
+                          >
+                            {submittingWaitlist ? "Saving..." : "Confirm Waitlist"}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* Chief Complaints */}
-            <div>
-              <label className="text-xs font-semibold text-slate-700 block mb-1">
-                Chief Complaints &amp; Visit Notes
-              </label>
+            {/* Chief Complaints + Auto-Suggest Appointment Type */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700">
+                  Chief Complaints &amp; Visit Notes
+                </label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={suggestingType || !formData.chiefComplaints.trim()}
+                  onClick={handleSuggestAppointmentType}
+                  className="h-6 text-[10px] border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                >
+                  {suggestingType ? "Matching..." : "Suggest Appointment Type"}
+                </Button>
+              </div>
               <Input
                 value={formData.chiefComplaints}
                 onChange={(e) => setFormData({ ...formData, chiefComplaints: e.target.value })}
                 placeholder="e.g. Blurred distance vision, prism follow-up, scleral lens fit"
                 className="text-xs h-9"
               />
+              {typeSuggestionNote && (
+                <p className="text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md px-2 py-1">
+                  {typeSuggestionNote}
+                </p>
+              )}
+            </div>
+
+            {/* Channel, Referral Governance, Special Requirements & Communication Consent */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Booking Channel
+                  </label>
+                  <select
+                    value={bookingChannel}
+                    onChange={(e) => setBookingChannel(e.target.value)}
+                    className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
+                  >
+                    <option value="WEB">CRM Web Desk</option>
+                    <option value="WALK_IN">Walk-in Counter</option>
+                    <option value="PHONE_IVR">Phone / IVR</option>
+                    <option value="WHATSAPP">WhatsApp Business</option>
+                    <option value="WEBSITE">Website Form</option>
+                    <option value="GOOGLE">Google Business</option>
+                    <option value="JUSTDIAL">JustDial</option>
+                    <option value="SOCIAL_MEDIA">Social Media DM</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Referral Source *
+                  </label>
+                  <select
+                    value={referralSource}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setReferralSource(val);
+                      if (val === "DOCTOR_REFERRAL") setHasReferral(true);
+                    }}
+                    className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
+                  >
+                    <option value="WALK_IN">Walk-in</option>
+                    <option value="WHATSAPP">WhatsApp</option>
+                    <option value="PHONE">Phone</option>
+                    <option value="WEBSITE">Website</option>
+                    <option value="GOOGLE">Google</option>
+                    <option value="JUSTDIAL">JustDial</option>
+                    <option value="DOCTOR_REFERRAL">Doctor Referral</option>
+                    <option value="SOCIAL_MEDIA">Social Media</option>
+                  </select>
+                </div>
+
+                {referralSource === "DOCTOR_REFERRAL" ? (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Referring Doctor Name *
+                    </label>
+                    <Input
+                      value={referringDoctorName}
+                      onChange={(e) => setReferringDoctorName(e.target.value)}
+                      placeholder="Mandatory doctor name"
+                      className="h-8 text-xs bg-white"
+                      required
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Special Requirements
+                    </label>
+                    <Input
+                      value={specialRequirements}
+                      onChange={(e) => setSpecialRequirements(e.target.value)}
+                      placeholder="Wheelchair, paediatric, interpreter"
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={communicationConsent}
+                  onChange={(e) => setCommunicationConsent(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <span>
+                  <b>Communication Consent (Required):</b> WhatsApp / SMS / Email confirmations &amp; reminders opt-in
+                </span>
+              </label>
             </div>
           </div>
 

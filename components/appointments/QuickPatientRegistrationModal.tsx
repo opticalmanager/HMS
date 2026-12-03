@@ -46,11 +46,40 @@ export function QuickPatientRegistrationModal({
     emergencyPhone: "",
     emergencyRelation: "Relative",
     abhaId: "",
+    referralSource: "WALK_IN",
+    referringDoctorName: "",
+    specialRequirements: "",
+    communicationConsent: true,
   });
 
+  const [duplicateAlert, setDuplicateAlert] = React.useState<{
+    triggered: boolean;
+    reason: string | null;
+    existingPatient: any | null;
+    previousVisitSummary: any | null;
+  } | null>(null);
+
+  const computedAgeGroup = React.useMemo(() => {
+    let resolvedAge: number | null = form.age ? Number(form.age) : null;
+    if (form.dateOfBirth && /^\d{4}-\d{2}-\d{2}$/.test(form.dateOfBirth)) {
+      const [y, m, d] = form.dateOfBirth.split("-").map(Number);
+      const now = new Date();
+      let a = now.getFullYear() - y;
+      const md = now.getMonth() + 1 - m;
+      if (md < 0 || (md === 0 && now.getDate() < d)) a--;
+      if (a >= 0) resolvedAge = a;
+    }
+    if (resolvedAge === null || Number.isNaN(resolvedAge)) return null;
+    if (resolvedAge < 18) return "PAEDIATRIC (<18)";
+    if (resolvedAge >= 60) return "SENIOR (60+)";
+    return "ADULT (18–59)";
+  }, [form.age, form.dateOfBirth]);
+
   React.useEffect(() => {
-    if (open) {
+    if (!open) return;
+    const id = window.setTimeout(() => {
       setErrorMessage(null);
+      setDuplicateAlert(null);
       setForm({
         title: "Mr.",
         fullName: "",
@@ -67,12 +96,57 @@ export function QuickPatientRegistrationModal({
         emergencyPhone: "",
         emergencyRelation: "Relative",
         abhaId: "",
+        referralSource: "WALK_IN",
+        referringDoctorName: "",
+        specialRequirements: "",
+        communicationConsent: true,
       });
-    }
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [open]);
+
+  React.useEffect(() => {
+    const digits = form.phone.replace(/\D/g, "");
+    if (!open || digits.length < 10) {
+      return;
+    }
+    let active = true;
+    fetch("/api/crm/patients/lookup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        phone: digits,
+        fullName: form.fullName || undefined,
+        dateOfBirth: form.dateOfBirth || undefined,
+      }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!active) return;
+        if (d.success && d.isReturning && d.patient) {
+          setDuplicateAlert({
+            triggered: true,
+            reason:
+              d.duplicateAlert?.reason ||
+              `Returning patient found: ${d.patient.fullName} (${d.patient.uhid})`,
+            existingPatient: d.patient,
+            previousVisitSummary: d.previousVisitSummary,
+          });
+        } else {
+          setDuplicateAlert(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open, form.phone, form.fullName, form.dateOfBirth]);
 
   const handleChange = (field: string, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
+    if (field === "phone" && value.replace(/\D/g, "").length < 10) {
+      setDuplicateAlert(null);
+    }
   };
 
   const handleSimulateAbha = () => {
@@ -98,6 +172,18 @@ export function QuickPatientRegistrationModal({
         return;
       }
 
+      if (form.referralSource === "DOCTOR_REFERRAL" && !form.referringDoctorName.trim()) {
+        setErrorMessage("Referring Doctor Name is mandatory when Referral Source is Doctor Referral.");
+        setIsSubmitting(false);
+        return;
+      }
+
+      if (!form.communicationConsent) {
+        setErrorMessage("WhatsApp/SMS/Email communication consent is required to register & book.");
+        setIsSubmitting(false);
+        return;
+      }
+
       const payload = {
         fullName: `${form.title} ${form.fullName}`.trim(),
         gender: form.gender,
@@ -115,6 +201,14 @@ export function QuickPatientRegistrationModal({
         emergencyContactPhone: form.emergencyPhone || undefined,
         emergencyContactRelation: form.emergencyRelation || undefined,
         abhaId: form.abhaId || undefined,
+        referralSource: form.referralSource,
+        referringDoctorName:
+          form.referralSource === "DOCTOR_REFERRAL"
+            ? form.referringDoctorName.trim()
+            : undefined,
+        specialRequirements: form.specialRequirements.trim() || undefined,
+        communicationConsent: form.communicationConsent,
+        requireConsent: true,
       };
 
       const res = await fetch("/api/crm/patients", {
@@ -217,6 +311,36 @@ export function QuickPatientRegistrationModal({
               <span>{errorMessage}</span>
             </div>
           )}
+
+          {duplicateAlert?.triggered && duplicateAlert.existingPatient && (
+            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold">
+                  Returning / Duplicate Phone Alert ({duplicateAlert.existingPatient.uhid})
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (onPatientCreated) onPatientCreated(duplicateAlert.existingPatient);
+                    onOpenChange(false);
+                  }}
+                  className="h-6 text-[11px] bg-white border-amber-300 text-amber-900"
+                >
+                  Use Existing Record
+                </Button>
+              </div>
+              <p className="text-[11px]">{duplicateAlert.reason}</p>
+              {duplicateAlert.previousVisitSummary?.lastVisitDate && (
+                <p className="text-[11px] text-amber-800">
+                  Last visit: {duplicateAlert.previousVisitSummary.lastVisitDate} •{" "}
+                  {duplicateAlert.previousVisitSummary.lastDoctorName || "Practitioner"} (
+                  {duplicateAlert.previousVisitSummary.lastBranchCode || "Clinic"})
+                </p>
+              )}
+            </div>
+          )}
           {activeTab === "basic" ? (
             <>
               {/* Full Name & Title */}
@@ -250,8 +374,8 @@ export function QuickPatientRegistrationModal({
                 </div>
               </div>
 
-              {/* Gender, Age, Blood Group */}
-              <div className="grid grid-cols-3 gap-3">
+              {/* Gender, DOB, Age & Auto-Classified Age Band */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Gender</label>
                   <select
@@ -266,7 +390,24 @@ export function QuickPatientRegistrationModal({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Age (Years)</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Date of Birth</label>
+                  <Input
+                    type="date"
+                    value={form.dateOfBirth}
+                    onChange={(e) => handleChange("dateOfBirth", e.target.value)}
+                    className="h-9 text-xs"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-700">Age</label>
+                    {computedAgeGroup && (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700">
+                        {computedAgeGroup}
+                      </span>
+                    )}
+                  </div>
                   <Input
                     type="number"
                     min={0}
@@ -295,6 +436,70 @@ export function QuickPatientRegistrationModal({
                   </select>
                 </div>
               </div>
+
+              {/* Referral Source, Referring Doctor & Special Requirements */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Referral Source <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={form.referralSource}
+                    onChange={(e) => handleChange("referralSource", e.target.value)}
+                    className="w-full h-9 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800"
+                  >
+                    <option value="WALK_IN">Walk-in</option>
+                    <option value="WHATSAPP">WhatsApp</option>
+                    <option value="PHONE">Phone / IVR</option>
+                    <option value="WEBSITE">Website</option>
+                    <option value="GOOGLE">Google</option>
+                    <option value="JUSTDIAL">JustDial</option>
+                    <option value="DOCTOR_REFERRAL">Doctor Referral</option>
+                    <option value="SOCIAL_MEDIA">Social Media</option>
+                  </select>
+                </div>
+
+                {form.referralSource === "DOCTOR_REFERRAL" ? (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Referring Doctor Name <span className="text-rose-500">*</span>
+                    </label>
+                    <Input
+                      value={form.referringDoctorName}
+                      onChange={(e) => handleChange("referringDoctorName", e.target.value)}
+                      placeholder="e.g. Dr. A. K. Verma (Ophthalmologist)"
+                      className="h-9 text-xs"
+                      required
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Special Requirements (Optional)
+                    </label>
+                    <Input
+                      value={form.specialRequirements}
+                      onChange={(e) => handleChange("specialRequirements", e.target.value)}
+                      placeholder="Wheelchair, paediatric support, interpreter"
+                      className="h-9 text-xs"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 p-2.5 rounded-lg border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.communicationConsent}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, communicationConsent: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <span>
+                  <b>Communication Consent (Required):</b> Patient opts in to WhatsApp / SMS / Email appointment confirmations &amp; reminders.
+                </span>
+              </label>
 
               {/* Phone & Email */}
               <div className="grid grid-cols-2 gap-3">

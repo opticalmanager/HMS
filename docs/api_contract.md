@@ -216,6 +216,8 @@ static getAvailableSlotsWithContext(options: {
   durationOverrideMinutes?: number | null;
   maxSlots?: number;
   filterPastSlots?: boolean;
+  enforceAdvanceNotice?: boolean;
+  now?: Date;
 }): Promise<AvailableSlotsContextResult>;
 
 static getAvailableSlots(options: {
@@ -227,6 +229,8 @@ static getAvailableSlots(options: {
   durationOverrideMinutes?: number | null;
   maxSlots?: number;
   filterPastSlots?: boolean;
+  enforceAdvanceNotice?: boolean;
+  now?: Date;
 }): Promise<AvailableSlot[]>;
 
 static getSchedulingRecommendations(options: {
@@ -235,8 +239,11 @@ static getSchedulingRecommendations(options: {
   date: string;
   branchId?: string | null;
   appointmentTypeId?: string | null;
+  durationOverrideMinutes?: number | null;
+  now?: Date;
 }): Promise<SchedulingRecommendations>;
 
+// When input.enquiryTicketId is omitted, atomically creates and links a CONVERTED enquiry_tickets row in the same booking transaction (SOP Step 1).
 static createAppointment(
   clinicId: string,
   input: CreateAppointmentInput,
@@ -259,7 +266,8 @@ static updateAppointment(
 static cancelAppointment(
   clinicId: string,
   appointmentId: string,
-  reason?: string
+  reason?: string,
+  now?: Date
 ): Promise<AppointmentEntity | null>;
 ```
 
@@ -351,7 +359,9 @@ static enqueueWebhookEvent(
 
 static dispatchPendingOutboxEvents(options?: {
   batchSize?: number;
-}): Promise<{ processedCount: number; successCount: number; failureCount: number; skippedCount: number }>;
+  fetchFn?: typeof fetch;
+  organizationId?: string;
+}): Promise<{ claimed: number; sent: number; failed: number; skipped: number }>;
 
 static generateOutboxSignature(payloadString: string, secret: string): string;
 ```
@@ -740,3 +750,30 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Query Params (`GET`/`DELETE`)**: `doctorId?`, `branchId?` (both required as UUIDs for `DELETE`)
 - **Payload (`POST`/`PUT`)**: `{ doctorId, branchId, assignmentMode, allowedAppointmentTypeCodes?, minNoticeHours?, isActive?, notes? }`
 - **Response**: `{ success: true, assignments }` (`GET`), `{ success: true, assignment }` (`POST`/`PUT`), `{ success: true, message: "Branch assignment removed" }` (`DELETE`)
+
+### 40. `POST /api/crm/patients/lookup` & `POST /api/crm/patients/merge`
+- **Purpose**:
+  - `POST /lookup`: Normalized E.164 mobile check returning `{ isReturning, patient, ageGroup, previousVisitSummary, potentialDuplicates, duplicateAlert }`.
+  - `POST /merge`: Transactionally merges a duplicate patient record (`duplicatePatientId`) into `primaryPatientId`, reassigning all clinical/billing/waitlist/enquiry records and writing an immutable `PATIENT_MERGED` audit log.
+- **RBAC Requirement**: `/lookup` `{ patient: ["read"] }`; `/merge` `{ patient: ["merge"] }` (`owner`, `admin`, `branch_incharge`).
+
+### 41. `GET / POST /api/crm/enquiries`, `PATCH /api/crm/enquiries/:id` & `POST /api/crm/enquiries/suggest-type`
+- **Purpose**:
+  - `GET / POST /api/crm/enquiries`: Step 1 omnichannel enquiry ticket creation (`WHATSAPP`, `PHONE_IVR`, `WEBSITE`, `WALK_IN`, `GOOGLE`, `JUSTDIAL`, `SOCIAL_MEDIA`) with automatic after-hours (next working day 10:30 AM) and missed-call (30-min) callback SLAs and outbox auto-replies.
+  - `PATCH /api/crm/enquiries/:id`: Update enquiry status or mark callback completed.
+  - `POST /api/crm/enquiries/suggest-type`: Suggest ranked SOP appointment types from chief complaint keywords.
+- **RBAC Requirement**: `{ enquiry: ["read" | "create" | "manage"] }`.
+
+### 42. `GET / POST /api/crm/waitlist`, `DELETE /api/crm/waitlist/:id`, `POST /api/crm/waitlist/:id/confirm` & `POST /api/crm/waitlist/cascade`
+- **Purpose**:
+  - `GET / POST /api/crm/waitlist`: List or register a patient on a branch waitlist (`preferredDateStart`–`preferredDateEnd`, `preferredTimeWindow`, `priority`).
+  - `POST /api/crm/waitlist/:id/confirm`: Confirm a 2-hour `OFFERED` slot (`replyCode: "YES"`), atomically booking the appointment and marking the entry `CONFIRMED`.
+  - `POST /api/crm/waitlist/cascade`: Expire elapsed 2-hour offers and cascade the freed slot to the next eligible waiting patient.
+- **RBAC Requirement**: `{ waitlist: ["read" | "create" | "manage"] }`.
+
+### 43. `POST /api/crm/appointments/:id/approve-reschedule`, `GET / POST /api/crm/appointments/:id/pre-visit-form`, `POST /api/crm/appointments/:id/complete` & `POST /api/internal/lifecycle/sweep`
+- **Purpose**:
+  - `POST /approve-reschedule`: Practitioner/Owner `APPROVE` or `REJECT` for Therapy/Rehabilitation continuity reschedule requests (`appointment: ["approve"]`).
+  - `GET / POST /pre-visit-form`: Retrieve or submit Step 9 digital pre-visit patient history form.
+  - `POST /complete`: Step 13 & 14 consultation closure enforcing mandatory notes/diagnosis/treatment plan, queuing `appointment.post_visit_thank_you`, scheduling 24-hour feedback survey, and optionally pre-scheduling follow-up.
+  - `POST /api/internal/lifecycle/sweep`: Cron- or Admin-triggered automated 14-step sweep (24h pre-visit form, 48h WhatsApp+SMS reminder, 2h WhatsApp-only reminder, 15m No-Show auto-flag + waitlist cascade, 24h feedback survey, and 2h waitlist offer expiry cascade).

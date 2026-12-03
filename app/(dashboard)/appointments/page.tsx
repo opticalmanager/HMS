@@ -29,6 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useClinicalStore, clinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR } from "@/utils/formatting";
 import type { Appointment, CalendarViewType, Patient, AppointmentStatus } from "@/types/hms";
+import { toast } from "sonner";
 
 // Sub-components
 import { AppointmentQueueDrawer } from "@/components/appointments/AppointmentQueueDrawer";
@@ -45,6 +46,11 @@ import { QuickPatientRegistrationModal } from "@/components/appointments/QuickPa
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
 import { PrintDayScheduleModal } from "@/components/appointments/PrintDayScheduleModal";
 import { AppointmentDetailsPopover } from "@/components/appointments/AppointmentDetailsPopover";
+import {
+  EnquiriesWaitlistPanel,
+  type EnquiryTicketRow,
+} from "@/components/appointments/EnquiriesWaitlistPanel";
+import { PatientMergeModal } from "@/components/appointments/PatientMergeModal";
 
 export default function AppointmentsPage() {
   const router = useRouter();
@@ -60,9 +66,21 @@ export default function AppointmentsPage() {
   const [currentYear, setCurrentYear] = React.useState<number>(new Date().getFullYear());
   const [currentMonth, setCurrentMonth] = React.useState<number>(new Date().getMonth()); // 0-indexed
   const [viewMode, setViewMode] = React.useState<CalendarViewType>("matrix");
+  const [workspaceTab, setWorkspaceTab] = React.useState<"calendar" | "enquiries" | "waitlist">(
+    "calendar"
+  );
   const [selectedDoctorId, setSelectedDoctorId] = React.useState<string>("all");
   const [drawerCollapsed, setDrawerCollapsed] = React.useState<boolean>(false);
   const [showTableView, setShowTableView] = React.useState<boolean>(false);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const tabParam = new URLSearchParams(window.location.search).get("tab");
+    if (tabParam === "enquiries" || tabParam === "waitlist" || tabParam === "calendar") {
+      const id = window.setTimeout(() => setWorkspaceTab(tabParam), 0);
+      return () => window.clearTimeout(id);
+    }
+  }, []);
 
   // 1. Fetch real active clinic doctors from PostgreSQL
   React.useEffect(() => {
@@ -126,6 +144,8 @@ export default function AppointmentsPage() {
             appointmentTypeId: a.appointmentTypeId || undefined,
             appointmentTypeName: a.appointmentTypeName || undefined,
             appointmentTypeCode: a.appointmentTypeCode || undefined,
+            appointmentTypeCategory: a.appointmentTypeCategory || undefined,
+            appointmentTypePreRegMode: a.appointmentTypePreRegMode || undefined,
             durationMinutes: a.durationMinutes ?? undefined,
             bufferMinutes: a.bufferMinutes ?? undefined,
             approvalStatus: a.approvalStatus || undefined,
@@ -134,6 +154,10 @@ export default function AppointmentsPage() {
             patientName: a.patientName || "Unknown Patient",
             patientPhone: a.patientPhone || "",
             patientUhid: a.patientUhid || "UHID-GEN",
+            patientAgeGroup: a.patientAgeGroup || undefined,
+            patientIsFrequentRescheduler: Boolean(a.patientIsFrequentRescheduler),
+            patientRescheduleCount90d: a.patientRescheduleCount90d ?? 0,
+            patientSpecialRequirements: a.patientSpecialRequirements || undefined,
             doctorId: a.doctorId,
             doctorName: a.doctorName || "Assigned Doctor",
             department: a.department || "General",
@@ -143,6 +167,23 @@ export default function AppointmentsPage() {
             status: a.status as AppointmentStatus,
             priority: a.priority || "normal",
             source: a.source || "sys",
+            bookingChannel: a.bookingChannel || undefined,
+            hasReferral: Boolean(a.hasReferral),
+            referralSource: a.referralSource || undefined,
+            referringDoctorName: a.referringDoctorName || undefined,
+            confirmedAt: a.confirmedAt || undefined,
+            confirmationSentAt: a.confirmationSentAt || undefined,
+            preVisitFormStatus: a.preVisitFormStatus || undefined,
+            reminder48hSentAt: a.reminder48hSentAt || undefined,
+            reminder2hSentAt: a.reminder2hSentAt || undefined,
+            checkInWaitMinutes: a.checkInWaitMinutes ?? undefined,
+            consultationNotes: a.consultationNotes || undefined,
+            diagnosisSummary: a.diagnosisSummary || undefined,
+            treatmentPlan: a.treatmentPlan || undefined,
+            recommendedFollowUpDate: a.recommendedFollowUpDate || undefined,
+            rescheduleCount: a.rescheduleCount ?? 0,
+            rescheduleApprovalStatus: a.rescheduleApprovalStatus || undefined,
+            pendingRescheduleJson: a.pendingRescheduleJson || null,
             chiefComplaints: a.chiefComplaints || "",
             consultationFee: Number(a.consultationFee) || 500,
             isPaid: Boolean(a.isPaid),
@@ -188,6 +229,9 @@ export default function AppointmentsPage() {
   const [bookingModalOpen, setBookingModalOpen] = React.useState(false);
   const [isQuickWalkIn, setIsQuickWalkIn] = React.useState(false);
   const [selectedPatientForBooking, setSelectedPatientForBooking] = React.useState<Patient | null>(null);
+  const [selectedEnquiryForBooking, setSelectedEnquiryForBooking] =
+    React.useState<EnquiryTicketRow | null>(null);
+  const [mergeModalOpen, setMergeModalOpen] = React.useState(false);
   const [printModalOpen, setPrintModalOpen] = React.useState(false);
   const [selectedAppointment, setSelectedAppointment] = React.useState<Appointment | null>(null);
   const [detailsPopoverOpen, setDetailsPopoverOpen] = React.useState(false);
@@ -283,20 +327,43 @@ export default function AppointmentsPage() {
   };
 
   const handleStatusTransition = async (aptId: string, newStatus: AppointmentStatus) => {
+    const previousApt = dbAppointments.find((a) => a.id === aptId);
     setDbAppointments((prev) =>
       prev.map((a) => (a.id === aptId ? { ...a, status: newStatus } : a))
     );
-    clinicalStore.updateAppointmentStatus(aptId, newStatus);
 
     try {
-      await fetch(`/api/crm/appointments/${aptId}`, {
+      const res = await fetch(`/api/crm/appointments/${aptId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: newStatus }),
       });
-      loadAppointments();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        if (previousApt) {
+          setDbAppointments((prev) =>
+            prev.map((a) => (a.id === aptId ? previousApt : a))
+          );
+        }
+        toast.error(data.error || "Could not update appointment status");
+        return;
+      }
+      clinicalStore.updateAppointmentStatus(aptId, newStatus);
+      if (newStatus === "arrived" && previousApt?.patientIsFrequentRescheduler) {
+        toast.warning(
+          `Checked in. Note: Patient has Frequent Reschedule tag (${previousApt.patientRescheduleCount90d ?? 3}x in 90d).`
+        );
+      } else if (newStatus === "cancelled") {
+        toast.success("Appointment cancelled & freed slot cascaded to waitlist.");
+      }
+      void loadAppointments();
     } catch (e) {
-      console.error("Failed to update appointment status in DB:", e);
+      if (previousApt) {
+        setDbAppointments((prev) =>
+          prev.map((a) => (a.id === aptId ? previousApt : a))
+        );
+      }
+      toast.error(e instanceof Error ? e.message : "Failed to update appointment status");
     }
   };
 
@@ -600,6 +667,43 @@ export default function AppointmentsPage() {
         </div>
       </div>
 
+      {/* Phase 3 Workspace Tab Strip: Calendar | Enquiries & Intake | Waitlist Auto-Cascade */}
+      <div className="flex items-center gap-1.5 overflow-x-auto bg-white border border-slate-200 rounded-lg p-1.5 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setWorkspaceTab("calendar")}
+          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+            workspaceTab === "calendar"
+              ? "bg-[#2563EB] text-white"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          Calendar &amp; Slot Matrix
+        </button>
+        <button
+          type="button"
+          onClick={() => setWorkspaceTab("enquiries")}
+          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+            workspaceTab === "enquiries"
+              ? "bg-[#2563EB] text-white"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          Enquiries &amp; Intake SLAs
+        </button>
+        <button
+          type="button"
+          onClick={() => setWorkspaceTab("waitlist")}
+          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+            workspaceTab === "waitlist"
+              ? "bg-[#2563EB] text-white"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          Waitlist Auto-Cascade &amp; Lifecycle
+        </button>
+      </div>
+
       {/* Pending Doctor Approval Queue Banner (e.g., Custom Made Ocular Prosthesis) */}
       {activeAppointments.some((a) => a.status === "pending_approval") && (
         <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -627,10 +731,26 @@ export default function AppointmentsPage() {
         </div>
       )}
 
-      {/* =========================================================================
-          MAIN CALENDAR VIEWPORT: Left Queue Drawer + Right Calendar Surface
-         ========================================================================= */}
-      <div className="flex items-start gap-3 w-full">
+      {workspaceTab === "enquiries" || workspaceTab === "waitlist" ? (
+        <EnquiriesWaitlistPanel
+          mode={workspaceTab}
+          onBookFromEnquiry={(ticket) => {
+            setSelectedPatientForBooking(null);
+            setSelectedEnquiryForBooking(ticket);
+            setIsQuickWalkIn(ticket.channel === "WALK_IN");
+            setBookingModalOpen(true);
+          }}
+          onOpenMergeModal={() => setMergeModalOpen(true)}
+          onAppointmentsChanged={() => {
+            loadAppointments();
+          }}
+        />
+      ) : (
+        <>
+          {/* =========================================================================
+              MAIN CALENDAR VIEWPORT: Left Queue Drawer + Right Calendar Surface
+             ========================================================================= */}
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-start gap-3 w-full">
         {/* Left Drawer Panel */}
         <AppointmentQueueDrawer
           selectedDate={selectedDate}
@@ -640,10 +760,11 @@ export default function AppointmentsPage() {
           onToggleCollapse={() => setDrawerCollapsed((c) => !c)}
           onOpenBooking={handleOpenNewBooking}
           onStatusTransition={handleStatusTransition}
+          onSelectAppointment={handleAppointmentClick}
         />
 
         {/* Right Calendar Grid Container */}
-        <div className="flex-1 min-w-0 transition-all">
+        <div className="flex-1 w-full min-w-0 transition-all">
           {viewMode === "matrix" && (
             <AppointmentMatrixGrid
               year={currentYear}
@@ -691,6 +812,8 @@ export default function AppointmentsPage() {
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* =========================================================================
           OPTIONAL CLASSIC TABLE VIEW (Toggled from ⋮ More Menu)
@@ -834,12 +957,26 @@ export default function AppointmentsPage() {
       {/* 5. Appointment Booking Dialog (Walk-in or Slot) */}
       <AppointmentBookingModal
         open={bookingModalOpen}
-        onOpenChange={setBookingModalOpen}
+        onOpenChange={(v) => {
+          setBookingModalOpen(v);
+          if (!v) setSelectedEnquiryForBooking(null);
+        }}
         isQuickWalkIn={isQuickWalkIn}
         initialPatient={selectedPatientForBooking}
         initialDate={selectedDate}
+        initialEnquiryTicket={selectedEnquiryForBooking}
         onBookSuccess={() => {
           setSelectedPatientForBooking(null);
+          setSelectedEnquiryForBooking(null);
+          loadAppointments();
+        }}
+      />
+
+      {/* 5b. Duplicate Patient Merge Modal */}
+      <PatientMergeModal
+        open={mergeModalOpen}
+        onOpenChange={setMergeModalOpen}
+        onMerged={() => {
           loadAppointments();
         }}
       />

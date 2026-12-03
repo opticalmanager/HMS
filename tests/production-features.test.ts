@@ -1,7 +1,6 @@
 import { test, describe, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { parseDoseFrequency } from "../utils/dose-parser";
-import { audioChime } from "../utils/audio-chime";
 import { ReportsService, REPORTS_CATALOG } from "../services/reports.service";
 import { clinicalStore } from "../services/clinical-store";
 
@@ -95,18 +94,6 @@ describe("Clinical Dose Frequency Parser", () => {
     const fallback = parseDoseFrequency("INVALID", 7);
     assert.equal(fallback.durationDays, 7);
     assert.equal(fallback.totalQuantity, 14);
-  });
-});
-
-describe("Audio Chime Synthesizer Resilience", () => {
-  test("handles zero volume or muted states safely without throwing", async () => {
-    // Should complete immediately without throwing Web Audio InvalidAccessError
-    await audioChime.playChime(0);
-    await audioChime.playChime(-1);
-    audioChime.setMuted(true);
-    assert.equal(audioChime.getMuted(), true);
-    await audioChime.playChime(0.5);
-    audioChime.setMuted(false);
   });
 });
 

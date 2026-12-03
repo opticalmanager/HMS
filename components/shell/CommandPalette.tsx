@@ -17,7 +17,6 @@ import {
   BedDouble,
   Receipt,
   Pill,
-  Tv,
   Building2,
   CalendarDays,
   BookOpen,
@@ -28,6 +27,7 @@ import {
   MapPin,
   UserCheck,
   CalendarCheck,
+  Clock,
 } from "lucide-react";
 
 interface CommandPaletteProps {
@@ -59,8 +59,9 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     { label: "Doctor AI Copilot", desc: "Voice dictation, HITL draft prescription, grounded bill & chat", href: "/dashboard/copilot", icon: Sparkles },
     { label: "OPD Clinical Console", desc: "Consultations & e-prescriptions", href: "/opd", icon: Stethoscope },
     { label: "IPD Ward & Bed Matrix", desc: "Live bed occupancy & admissions", href: "/ipd", icon: BedDouble },
-    { label: "Token Queue TV Display", desc: "Full-screen kiosk callout board", href: "/token-board", icon: Tv },
     { label: "Book Patient Appointment", desc: "Doctor slots & token allocation", href: "/appointments", icon: Calendar },
+    { label: "Enquiries & Callback SLAs", desc: "Log IVR/WhatsApp/walk-in enquiry tickets & 30m callbacks", href: "/appointments?tab=enquiries", icon: CalendarCheck },
+    { label: "Waitlist Auto-Cascade Queue", desc: "Branch waitlist, 2h YES offers & lifecycle sweep", href: "/appointments?tab=waitlist", icon: Clock },
     { label: "Billing & Cash Counter", desc: "OPD/IPD invoices & thermal receipts", href: "/billing", icon: Receipt },
     { label: "Pharmacy Stock & Expiry", desc: "Medicine batches & reorder alerts", href: "/inventory", icon: Pill },
     { label: "Clinic Profile & AI Settings", desc: "Timezone, slot durations, WABA ID, broadcast webhook", href: "/settings/clinic", icon: Building2 },

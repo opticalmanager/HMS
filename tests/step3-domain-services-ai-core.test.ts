@@ -68,7 +68,18 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
   let testDoctorId: string;
   let testDoctorUserId: string;
   let testPatientId: string;
-  const testDate = "2026-11-25"; // Wednesday
+
+  // Dynamic future Wednesday & Thursday so filterPastSlots: true never filters test slots out
+  const { testDate, testNextDate } = (() => {
+    const now = new Date();
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 2));
+    while (d.getUTCDay() !== 3) {
+      d.setUTCDate(d.getUTCDate() + 1);
+    }
+    const wed = d.toISOString().split("T")[0];
+    const thu = new Date(d.getTime() + 86_400_000).toISOString().split("T")[0];
+    return { testDate: wed, testNextDate: thu };
+  })();
 
   before(async () => {
     // 0. Create test user for doctor
@@ -195,13 +206,13 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
       });
 
       // 2. Insert slot block from 10:00 to 10:30 (blocking 10:00 and 10:15 slots)
-      // 10:00 AM IST on 2026-11-25 is 04:30 UTC
-      // 10:30 AM IST on 2026-11-25 is 05:00 UTC
+      // 10:00 AM IST on testDate is 04:30 UTC
+      // 10:30 AM IST on testDate is 05:00 UTC
       await db.insert(doctorSlotBlocks).values({
         organizationId: testOrgId,
         doctorId: testDoctorId,
-        startAt: new Date("2026-11-25T04:30:00.000Z"),
-        endAt: new Date("2026-11-25T05:00:00.000Z"),
+        startAt: new Date(`${testDate}T04:30:00.000Z`),
+        endAt: new Date(`${testDate}T05:00:00.000Z`),
         reason: "Clinical Grand Rounds",
       });
 
@@ -220,7 +231,7 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
 
       // Verify formatted local display strings
       assert.ok(slots[0].localDisplay.includes("9:00"));
-      assert.ok(slots[0].slotStart.includes("2026-11-25"));
+      assert.ok(slots[0].slotStart.includes(testDate));
     });
 
     it("returns up to 3 suggested alternative slots when booking hits 409 SLOT_CONFLICT", async () => {
@@ -337,7 +348,7 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
       assert.strictEqual(rescheduled.timeSlot, "10:45");
       assert.ok(rescheduled.slotStart);
       // 10:45 AM IST is 05:15 UTC
-      assert.strictEqual(rescheduled.slotStart.toISOString(), "2026-11-25T05:15:00.000Z");
+      assert.strictEqual(rescheduled.slotStart.toISOString(), `${testDate}T05:15:00.000Z`);
 
       // Verify appointment.rescheduled event in webhook_outbox
       const rescheduleEvents = await db
@@ -383,8 +394,8 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
   // =========================================================================
   describe("2. 2-Step Dry-Run Slot Blocking (schedule-service.ts)", () => {
     let bookedAptId: string;
-    const blockStart = new Date("2026-11-25T03:30:00.000Z"); // 09:00 IST
-    const blockEnd = new Date("2026-11-25T04:30:00.000Z");   // 10:00 IST
+    const blockStart = new Date(`${testDate}T03:30:00.000Z`); // 09:00 IST
+    const blockEnd = new Date(`${testDate}T04:30:00.000Z`);   // 10:00 IST
 
     before(async () => {
       // Re-book 09:15 appointment to test overlapping conflict
@@ -470,17 +481,17 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
           patientId: testPatientId,
           doctorId: testDoctorId,
           department: "General Medicine",
-          appointmentDate: "2026-11-26",
+          appointmentDate: testNextDate,
           timeSlot: "14:00",
-          slotStart: new Date("2026-11-26T08:30:00.000Z"), // 14:00 IST
+          slotStart: new Date(`${testNextDate}T08:30:00.000Z`), // 14:00 IST
           slotEnd: null,
           tokenNumber: 99,
           status: "scheduled",
         })
         .returning();
 
-      const blockStart = new Date("2026-11-26T08:00:00.000Z"); // 13:30 IST
-      const blockEnd = new Date("2026-11-26T09:00:00.000Z");   // 14:30 IST
+      const blockStart = new Date(`${testNextDate}T08:00:00.000Z`); // 13:30 IST
+      const blockEnd = new Date(`${testNextDate}T09:00:00.000Z`);   // 14:30 IST
 
       const result = await ScheduleService.blockDoctorSlot(testOrgId, {
         doctorId: testDoctorId,
@@ -799,6 +810,7 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
       }) as typeof fetch;
 
       const dispatchResult = await NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: testOrgId,
         batchSize: 100,
         fetchFn: mockFetch200,
       });
@@ -837,6 +849,7 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
       }) as typeof fetch;
 
       const dispatchResult = await NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: testOrgId,
         batchSize: 10,
         fetchFn: mockFetch500,
       });
@@ -881,7 +894,7 @@ describe("Step 3: Remaining Domain Services, Outbound WhatsApp Outbox & Gemini-F
         req: GenerateStructuredRequest,
         zodSchema: any
       ): Promise<GenerateStructuredResponse<T>> {
-        if (this.rateLimitCount > 0 && req.model?.includes("flash") && !req.model.includes("lite")) {
+        if (this.rateLimitCount > 0) {
           this.rateLimitCount--;
           throw new AiRateLimitError("429 RESOURCE_EXHAUSTED");
         }

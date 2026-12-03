@@ -6,7 +6,7 @@ Better Auth manages clinic multi-tenancy (`1 Organization = 1 Clinic`) with cust
 
 ### 1. `owner` (Clinic Director / Primary Physician)
 - **Authority**: Full, unrestricted administrative, financial, clinical, multi-branch, and tenant authority.
-- **Allowed Statements**: Full permissions on `organization`, `member`, `invitation`, `clinic`, `branch`, `appointmentType`, `team`, `patient`, `appointment` (`read`, `create`, `update`, `cancel`, `approve`, `override_duration`), `schedule`, `prescription`, `billing`, `knowledge`, `aiSettings`.
+- **Allowed Statements**: Full permissions on `organization`, `member`, `invitation`, `clinic`, `branch`, `appointmentType`, `team`, `patient` (`read`, `create`, `update`, `delete`, `merge`), `appointment` (`read`, `create`, `update`, `cancel`, `approve`, `override_duration`), `enquiry`, `waitlist`, `schedule`, `prescription`, `billing`, `knowledge`, `aiSettings`.
 - **Special Capabilities**: Can delete organization (`organization:delete`), delete clinic profile (`clinic:delete`), approve prescriptions (`prescription:approve`), issue and void invoices, manage team members, manage branches/appointment types, and manage all doctor schedules.
 
 ### 2. `admin` (Practice Manager / Clinic Operations)
@@ -42,8 +42,10 @@ Better Auth manages clinic multi-tenancy (`1 Organization = 1 Clinic`) with cust
 | `branch` | `read`, `manage` | All | All | All | `read` | `read` |
 | `appointmentType` | `read`, `manage` | All | All | All | `read` | `read` |
 | `team` | `read`, `invite`, `update_role`, `remove` | All | All | `read` | — | — |
-| `patient` | `read`, `create`, `update`, `delete` | All | All | `read`, `create`, `update` | `read`, `create`, `update` | `read`, `create`, `update` |
+| `patient` | `read`, `create`, `update`, `delete`, `merge` | All | All | `read`, `create`, `update`, `merge` | `read`, `create`, `update` | `read`, `create`, `update` |
 | `appointment` | `read`, `create`, `update`, `cancel`, `approve`, `override_duration` | All | `read/create/update/cancel/override_duration` | `read/create/update/cancel/override_duration` | `read/create/update/cancel/approve` | `read/create/update/cancel` |
+| `enquiry` | `read`, `create`, `manage` | All | All | All | `read` | All |
+| `waitlist` | `read`, `create`, `manage` | All | All | All | `read` | All |
 | `schedule` | `read`, `manage_own`, `manage_all` | All | All | All | `read`, `manage_own` | `read` |
 | `prescription` | `read`, `draft`, `approve` | All | `read`, `draft` | `read` | All | — |
 | `billing` | `read`, `draft`, `issue`, `void` | All | All | `read`, `draft`, `issue` | `read`, `draft` | `read`, `draft`, `issue` |

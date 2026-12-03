@@ -601,32 +601,27 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
   }
 
   return (
-    <Card className="border border-slate-200 shadow-xs bg-linear-to-b from-blue-50/40 via-white to-white mb-4 overflow-hidden animate-in fade-in-50 duration-200">
-      <CardContent className="p-4 sm:p-5">
+    <Card className="border border-slate-200 shadow-xs bg-linear-to-b from-blue-50/40 via-white to-white overflow-hidden animate-in fade-in-50 duration-200">
+      <CardContent className="p-3.5 sm:p-4">
         {/* Top Header / Mode Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2">
-            <div className="h-7 w-7 rounded-lg bg-[#2563EB]/10 text-[#2563EB] flex items-center justify-center">
-              <Sparkles className="h-4 w-4" />
+            <div className="h-6 w-6 rounded-md bg-[#2563EB]/10 text-[#2563EB] flex items-center justify-center">
+              <Sparkles className="h-3.5 w-3.5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                  Clinical Voice Dictation & Assessment
-                </h2>
-                {hasPatient && patientName && (
-                  <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                    Active: {patientName}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Dictate natural clinical notes in English or Hinglish. Automatically ground Rx & Bill.
-              </p>
+            <div className="flex items-center gap-2">
+              <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                Clinical Voice Dictation
+              </h2>
+              {hasPatient && patientName && (
+                <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                  Active: {patientName}
+                </span>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {collapsed && (
               <Button
                 type="button"
@@ -638,17 +633,6 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
                 Minimize
               </Button>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleUseSampleHinglish}
-              disabled={isRecording || isProcessing || disabled}
-              className="h-7 text-[11px] gap-1 border-indigo-200 bg-indigo-50/50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-            >
-              <Sparkles className="h-3 w-3" />
-              Load Sample Hinglish Visit
-            </Button>
             <Button
               type="button"
               variant="ghost"
@@ -709,7 +693,7 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
         )}
 
         {/* Mic Visualizer / Record Hero Area */}
-        <div className="flex flex-col items-center justify-center py-4 px-3 bg-slate-50/60 rounded-xl border border-slate-200/80 mb-3">
+        <div className="flex flex-col items-center justify-center py-3 px-3 bg-slate-50/60 rounded-xl border border-slate-200/80">
           {isRecording ? (
             <div className="flex flex-col items-center space-y-3.5 w-full max-w-xl animate-in fade-in-50 duration-200">
               {/* Top Bar: Timer & Real-Time Voice Activity Status */}

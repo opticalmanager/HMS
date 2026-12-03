@@ -248,7 +248,7 @@ Strict governance and token telemetry audit trail. Zero PHI / zero raw audio log
 - `updatedAt` (TIMESTAMPTZ)
 
 ### 8. `patients` (`db/schema/patients.ts`)
-Universal patient master file with longitudinal clinical identifiers.
+Universal patient master file with longitudinal clinical identifiers, age-band classification, referral governance, communication consent, reschedule flagging, and duplicate merge support.
 - `id` (UUID, PK)
 - `organizationId` (UUID, FK -> organizations.id, Indexed)
 - `branchId` (UUID, nullable FK -> branches.id)
@@ -257,48 +257,69 @@ Universal patient master file with longitudinal clinical identifiers.
 - `gender` (ENUM: `male`, `female`, `other`)
 - `dateOfBirth` (TEXT, YYYY-MM-DD)
 - `age` (INTEGER)
+- `ageGroup` (ENUM: `PAEDIATRIC`, `ADULT`, `SENIOR`, auto-classified from DOB/Age `<18`, `18–59`, `>=60`)
 - `phone` (TEXT, NOT NULL)
 - `phoneE164` (TEXT, nullable)
 - `bloodGroup` (ENUM: `A+`, `A-`, `B+`, `B-`, `AB+`, `AB-`, `O+`, `O-`)
+- `referralSource` (ENUM: `WALK_IN`, `WHATSAPP`, `PHONE`, `WEBSITE`, `GOOGLE`, `JUSTDIAL`, `DOCTOR_REFERRAL`, `SOCIAL_MEDIA`, nullable)
+- `referringDoctorName` (TEXT, conditional mandatory when `referralSource = 'DOCTOR_REFERRAL'`)
+- `referringClinicName` (TEXT, nullable), `specialRequirements` (TEXT, nullable)
+- `communicationConsent` (BOOLEAN, nullable; `communicationConsentAt` TIMESTAMPTZ)
+- `isFrequentRescheduler` (BOOLEAN, default: `false`), `rescheduleCount90d` (INTEGER, default: `0`), `frequentRescheduleFlaggedAt` (TIMESTAMPTZ, nullable)
+- `mergedIntoPatientId` (UUID, nullable; tombstone link after duplicate merge, indexed via `patients_org_merged_idx`)
 - `abhaId` (TEXT, 14-digit ABHA ID)
 - `allergies` (JSONB)
 - `chronicConditions` (JSONB)
 - `createdAt`, `updatedAt` (TIMESTAMPTZ)
 - **Partial Unique Index**: `patients_org_phone_e164_unique_idx` on (`organization_id`, `phone_e164`) WHERE `phone_e164 IS NOT NULL`
 
-### 9. `appointments` (`db/schema/appointments.ts`)
-Outpatient appointments with contiguous duration+buffer occupancy locking, practitioner approval workflow, duration override audit columns, and write idempotency.
+### 9. `appointments` & `appointment_reschedules` (`db/schema/appointments.ts`)
+Outpatient appointments with contiguous duration+buffer occupancy locking, practitioner approval workflow, duration override audit columns, referral governance, 14-step lifecycle timestamps, Therapy/Rehab continuity reschedule approvals, and write idempotency.
 - `id` (UUID, PK)
 - `organizationId` (UUID, FK -> organizations.id, Indexed)
 - `branchId` (UUID, nullable FK -> branches.id)
 - `appointmentTypeId` (UUID, nullable FK -> appointment_types.id, ON DELETE SET NULL)
-- `durationMinutes` (INTEGER, nullable)
-- `bufferMinutes` (INTEGER, default: 0)
-- `patientId` (UUID, FK -> patients.id)
-- `doctorId` (UUID, FK -> doctors.id)
-- `department` (TEXT)
-- `tokenNumber` (INTEGER)
-- `appointmentDate` (TEXT, YYYY-MM-DD)
-- `timeSlot` (TEXT, HH:mm)
-- `slotStart` (TIMESTAMPTZ, nullable)
-- `slotEnd` (TIMESTAMPTZ, nullable; includes `durationMinutes + bufferMinutes` occupancy)
+- `durationMinutes` (INTEGER, nullable), `bufferMinutes` (INTEGER, default: 0)
+- `patientId` (UUID, FK -> patients.id), `doctorId` (UUID, FK -> doctors.id)
+- `department` (TEXT), `tokenNumber` (INTEGER), `appointmentDate` (TEXT, YYYY-MM-DD), `timeSlot` (TEXT, HH:mm)
+- `slotStart` (TIMESTAMPTZ, nullable), `slotEnd` (TIMESTAMPTZ, nullable; includes `durationMinutes + bufferMinutes` occupancy)
 - `source` (ENUM: `WEB`, `WHATSAPP`, `VOICE_DOGRAH`, default: 'WEB')
-- `idempotencyKey` (TEXT, nullable)
+- `bookingChannel` (ENUM: `WEB`, `WHATSAPP`, `PHONE_IVR`, `WEBSITE`, `WALK_IN`, `GOOGLE`, `JUSTDIAL`, `SOCIAL_MEDIA`, `VOICE_DOGRAH`, default: `'WEB'`)
+- `enquiryTicketId` (UUID, nullable at column level; automatically populated by `AppointmentDomainService.createAppointment` with a `CONVERTED` `enquiry_tickets` record when omitted), `waitlistEntryId` (UUID, nullable), `idempotencyKey` (TEXT, nullable)
 - `status` (ENUM: `pending_approval`, `scheduled`, `arrived`, `in_consultation`, `completed`, `cancelled`, `no_show`)
 - `approvalStatus` (ENUM: `NOT_REQUIRED`, `PENDING`, `APPROVED`, `REJECTED`, default: `'NOT_REQUIRED'`)
 - `approvedByUserId` (UUID, nullable FK -> user.id), `approvedAt` (TIMESTAMPTZ, nullable), `approvalNotes` (TEXT, nullable)
-- `cancellationReason` (TEXT, nullable)
+- `cancellationReason` (TEXT, nullable), `isLateCancellation` (BOOLEAN, default: `false`)
 - `durationOverrideMinutes` (INTEGER, nullable), `durationOverrideByUserId` (UUID, nullable FK -> user.id), `durationOverrideReason` (TEXT, nullable)
-- `priority` (ENUM: `normal`, `urgent`, `emergency`)
-- `consultationFee` (NUMERIC(10,2))
-- `isPaid` (BOOLEAN)
-- `createdAt`, `updatedAt` (TIMESTAMPTZ)
+- `hasReferral` (BOOLEAN, default: `false`), `referralSource` (TEXT), `referringDoctorName` (TEXT), `referringClinicName` (TEXT), `referralNotes` (TEXT), `communicationConsent` (BOOLEAN, default: `true`)
+- **14-Step Lifecycle Fields**: `confirmedAt`, `confirmationSentAt`, `confirmationChannelsJson`, `preVisitFormStatus` (`NOT_REQUIRED` | `PENDING` | `SENT` | `SUBMITTED`), `preVisitFormToken`, `preVisitFormSentAt`, `preVisitFormSubmittedAt`, `preVisitFormDataJson`, `reminder48hSentAt`, `reminder2hSentAt`, `arrivalRecordedAt`, `checkInCompletedAt`, `checkInWaitMinutes`, `consultationNotes`, `diagnosisSummary`, `treatmentPlan`, `recommendedFollowUpDate`, `recommendedFollowUpTypeCode`, `followUpAppointmentId`, `thankYouSentAt`, `feedbackSurveyDueAt`, `feedbackSurveySentAt`, `noShowFlaggedAt`, `noShowOutreachSentAt`
+- **Reschedule Continuity Fields**: `rescheduleCount` (INTEGER), `rescheduleApprovalStatus` (`NOT_REQUIRED` | `PENDING` | `APPROVED` | `REJECTED`), `pendingRescheduleJson` (JSONB), `rescheduleApprovedByUserId`, `rescheduleApprovedAt`
+- `priority` (ENUM: `normal`, `urgent`, `emergency`), `consultationFee` (NUMERIC(10,2)), `isPaid` (BOOLEAN), `createdAt`, `updatedAt` (TIMESTAMPTZ)
 - **Partial Unique Concurrency Index**:
   `appointments_doctor_slot_concurrency_idx` on (`organization_id`, `doctor_id`, `slot_start`)
   WHERE `status IN ('pending_approval', 'scheduled', 'arrived', 'in_consultation') AND slot_start IS NOT NULL`
 - **Partial Unique Idempotency Index**:
   `appointments_idempotency_key_idx` on (`organization_id`, `idempotency_key`)
   WHERE `idempotency_key IS NOT NULL`
+- **`appointment_reschedules`**: Rolling 90-day audit log of every reschedule (`id`, `organizationId`, `appointmentId`, `patientId`, `oldDate`, `oldTimeSlot`, `newDate`, `newTimeSlot`, `isLateReschedule`, `requiresPractitionerApproval`, `approvedByUserId`, `initiatedByUserId`, `reason`, `createdAt`).
+
+### 9b. `enquiry_tickets` (`db/schema/enquiry-tickets.ts`)
+Step 1 omnichannel intake tickets (no bookings outside CRM) with after-hours & missed-call SLA tracking.
+- `id` (UUID PK), `organizationId` (UUID FK -> organizations.id, Indexed), `branchId` (nullable FK -> branches.id)
+- `ticketNumber` (TEXT, e.g. `ENQ-2026-123456`; unique per org via `enquiry_tickets_org_number_uidx`)
+- `channel` (`WHATSAPP`, `PHONE_IVR`, `WEBSITE`, `WALK_IN`, `GOOGLE`, `JUSTDIAL`, `SOCIAL_MEDIA`, `VOICE_DOGRAH`)
+- `patientId`, `patientName`, `phone`, `phoneE164`, `preferredAppointmentTypeId`, `preferredDoctorId`, `preferredDate`, `chiefComplaint`, `referralSource`, `referringDoctorName`
+- `status` (`OPEN`, `CALLBACK_DUE`, `IN_PROGRESS`, `CONVERTED`, `WAITLISTED`, `CLOSED_LOST`)
+- `isAfterHours` (BOOLEAN), `isMissedCall` (BOOLEAN), `slaCallbackDueAt` (TIMESTAMPTZ), `callbackCompletedAt` (TIMESTAMPTZ), `appointmentId` (UUID), `waitlistEntryId` (UUID), `createdAt`, `updatedAt`.
+
+### 9c. `waitlist_entries` (`db/schema/waitlist.ts`)
+Branch waitlist & 2-hour auto-cascade offer queue.
+- `id` (UUID PK), `organizationId` (UUID FK -> organizations.id, Indexed), `branchId` (UUID FK -> branches.id), `patientId` (UUID FK -> patients.id)
+- `appointmentTypeId` (nullable FK), `preferredDoctorId` (nullable FK)
+- `preferredDateStart`, `preferredDateEnd` (`YYYY-MM-DD`), `preferredTimeWindow` (`ANY`, `MORNING`, `AFTERNOON`, `EVENING`), `priority` (`normal`, `urgent`, `emergency`), `channel`, `enquiryTicketId`, `hasReferral`, `referralSource`, `referringDoctorName`
+- `status` (`WAITING`, `OFFERED`, `CONFIRMED`, `EXPIRED`, `CANCELLED`)
+- **2-Hour Offer Tracking**: `offeredAppointmentDate`, `offeredTimeSlot`, `offeredSlotStart`, `offeredSlotEnd`, `offeredDoctorId`, `offeredFromAppointmentId`, `offerSentAt`, `offerExpiresAt`, `offerReplyCode`, `confirmedAppointmentId`, `confirmedAt`, `cascadeAttemptCount`
+- **Partial Index**: `waitlist_entries_offer_expiry_idx` on (`status`, `offer_expires_at`) WHERE `status = 'OFFERED'`.
 
 ### 10. `invoices` & `payments` (`db/schema/billing.ts`)
 - **`invoices`**: `id`, `organizationId` (FK, Indexed), `branchId` (FK), `patientId` (FK), `appointmentId` (nullable FK -> appointments.id), `billerId` (FK), `invoiceNumber` (UNIQUE), `status` (ENUM: `DRAFT`, `ISSUED`, `PAID`, `VOID`, default: 'ISSUED'), `invoiceType`, `items` (JSONB), `subtotal`, `taxTotal`, `discountTotal`, `grandTotal`, `amountPaid`, `balanceDue`, `paymentStatus`.

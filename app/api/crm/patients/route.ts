@@ -1,29 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { z } from "zod";
-import { eq, desc, ilike, or, and } from "drizzle-orm";
+import { eq, desc, ilike, or, and, isNull } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients } from "@/db/schema/patients";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
-
-const createPatientSchema = z.object({
-  fullName: z.string().min(2, "Full name must be at least 2 characters"),
-  gender: z.enum(["male", "female", "other"]).default("male"),
-  phone: z.string().min(10, "Phone number must be at least 10 digits"),
-  uhid: z.string().optional(),
-  dateOfBirth: z.string().optional().or(z.literal("")),
-  age: z.number().int().positive().optional(),
-  email: z.string().email().optional().or(z.literal("")),
-  address: z.string().optional(),
-  city: z.string().optional(),
-  pincode: z.string().optional(),
-  bloodGroup: z.enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]).optional(),
-  emergencyContactName: z.string().optional(),
-  emergencyContactPhone: z.string().optional(),
-  emergencyContactRelation: z.string().optional(),
-  abhaId: z.string().optional(),
-  allergies: z.array(z.string()).optional(),
-  chronicConditions: z.array(z.string()).optional(),
-});
+import { patientIntakeSchema } from "@/lib/validations/intake-waitlist";
+import { PatientDomainService, PatientDomainError } from "@/services/domain/patient-service";
 
 export async function GET(request: NextRequest) {
   try {
@@ -35,7 +16,10 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const query = (searchParams.get("query") || searchParams.get("search") || "").trim();
 
-    const conditions = [eq(patients.organizationId, clinicId)];
+    const conditions = [
+      eq(patients.organizationId, clinicId),
+      isNull(patients.mergedIntoPatientId),
+    ];
     if (query) {
       conditions.push(
         or(
@@ -68,7 +52,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { patient: ["create"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
@@ -82,7 +66,7 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    const parsed = createPatientSchema.safeParse(body);
+    const parsed = patientIntakeSchema.safeParse(body);
 
     if (!parsed.success) {
       return NextResponse.json(
@@ -91,118 +75,40 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const {
-      fullName,
-      gender,
-      phone,
-      dateOfBirth,
-      age,
-      email,
-      address,
-      city,
-      pincode,
-      bloodGroup,
-      emergencyContactName,
-      emergencyContactPhone,
-      emergencyContactRelation,
-      abhaId,
-      allergies,
-      chronicConditions,
-    } = parsed.data;
+    try {
+      const result = await PatientDomainService.intakePatient(clinicId, parsed.data, {
+        userId: user.id,
+        role,
+        userEmail: user.email,
+      });
 
-    const cleanPhone = phone.replace(/\D/g, "");
-    const phoneE164 = phone.startsWith("+") ? phone : `+91${cleanPhone}`;
-    const uhid = parsed.data.uhid || `UHID-${Date.now().toString().slice(-6)}`;
-
-    // Strict tenant isolation: check if patient already exists in this clinic by phone
-    const [existingPatient] = await db
-      .select()
-      .from(patients)
-      .where(
-        and(
-          eq(patients.organizationId, clinicId),
-          or(
-            eq(patients.phoneE164, phoneE164),
-            eq(patients.phone, cleanPhone)
-          )
-        )
-      )
-      .limit(1);
-
-    if (existingPatient) {
-      // If patient exists and fullName was updated, sync it
-      if (fullName && fullName.trim() !== existingPatient.fullName) {
-        const [updated] = await db
-          .update(patients)
-          .set({
-            fullName: fullName.trim(),
-            updatedAt: new Date(),
-          })
-          .where(and(eq(patients.organizationId, clinicId), eq(patients.id, existingPatient.id)))
-          .returning();
+      return NextResponse.json(
+        {
+          success: true,
+          patient: result.patient,
+          isExisting: result.isExisting,
+          isReturning: result.isReturning,
+          ageGroup: result.ageGroup,
+          previousVisitSummary: result.previousVisitSummary,
+          duplicateAlert: result.duplicateAlert,
+        },
+        { status: result.isExisting ? 200 : 201 }
+      );
+    } catch (err) {
+      if (err instanceof PatientDomainError) {
         return NextResponse.json(
-          { success: true, patient: updated, isExisting: true },
-          { status: 200 }
+          {
+            success: false,
+            error: err.message,
+            code: err.code,
+            existingPatient: err.existingPatient,
+            previousVisitSummary: err.previousVisitSummary,
+            mergeAlert: err.mergeAlert,
+          },
+          { status: err.status }
         );
       }
-      return NextResponse.json(
-        { success: true, patient: existingPatient, isExisting: true },
-        { status: 200 }
-      );
-    }
-
-    try {
-      // Strict tenant isolation: organizationId ALWAYS comes from requireClinicSession
-      const [newPatient] = await db
-        .insert(patients)
-        .values({
-          organizationId: clinicId,
-          uhid,
-          fullName,
-          gender,
-          phone: cleanPhone,
-          phoneE164,
-          dateOfBirth: dateOfBirth || null,
-          age: age || null,
-          email: email || null,
-          address: address || null,
-          city: city || null,
-          pincode: pincode || null,
-          bloodGroup: bloodGroup || null,
-          emergencyContactName: emergencyContactName || null,
-          emergencyContactPhone: emergencyContactPhone || null,
-          emergencyContactRelation: emergencyContactRelation || null,
-          abhaId: abhaId || null,
-          allergies: allergies || [],
-          chronicConditions: chronicConditions || [],
-        })
-        .returning();
-
-      return NextResponse.json(
-        { success: true, patient: newPatient },
-        { status: 201 }
-      );
-    } catch (insertErr: any) {
-      if (insertErr?.code === "23505" || insertErr?.message?.includes("unique")) {
-        const [conflictPatient] = await db
-          .select()
-          .from(patients)
-          .where(
-            and(
-              eq(patients.organizationId, clinicId),
-              or(eq(patients.phoneE164, phoneE164), eq(patients.phone, cleanPhone))
-            )
-          )
-          .limit(1);
-
-        if (conflictPatient) {
-          return NextResponse.json(
-            { success: true, patient: conflictPatient, isExisting: true },
-            { status: 200 }
-          );
-        }
-      }
-      throw insertErr;
+      throw err;
     }
   } catch (error) {
     return handleAuthError(error);

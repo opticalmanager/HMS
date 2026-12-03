@@ -59,6 +59,16 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
   let sampleMedicineId: string;
   let sampleTariffId: string;
 
+  const { futureTomorrowStr, futureFollowupStr } = (() => {
+    const now = new Date();
+    const d1 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 2));
+    const d2 = new Date(d1.getTime() + 2 * 86_400_000);
+    return {
+      futureTomorrowStr: d1.toISOString().split("T")[0],
+      futureFollowupStr: d2.toISOString().split("T")[0],
+    };
+  })();
+
   // Mock Provider for fast (<5s) deterministic testing
   class MockCopilotProvider implements LLMProvider {
     readonly name = "mock-copilot-provider";
@@ -439,9 +449,9 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
   // Test 4: 2-Step Dry-Run Slot Blocking & Confirmation in Chat
   // =========================================================================
   it("4. simulates slot blocks with dryRun: true in chat, then confirms block and enqueues rescheduling", async () => {
-    const tomorrowStr = "2026-11-26";
-    const startAt = new Date("2026-11-26T10:00:00Z");
-    const endAt = new Date("2026-11-26T12:00:00Z");
+    const tomorrowStr = futureTomorrowStr;
+    const startAt = new Date(`${tomorrowStr}T10:00:00Z`);
+    const endAt = new Date(`${tomorrowStr}T12:00:00Z`);
 
     // Book an active appointment overlapping this window
     const [conflictAppt] = await db
@@ -454,8 +464,8 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
         tokenNumber: 99,
         appointmentDate: tomorrowStr,
         timeSlot: "10:30",
-        slotStart: new Date("2026-11-26T10:30:00Z"),
-        slotEnd: new Date("2026-11-26T10:45:00Z"),
+        slotStart: new Date(`${tomorrowStr}T10:30:00Z`),
+        slotEnd: new Date(`${tomorrowStr}T10:45:00Z`),
         status: "scheduled",
       })
       .returning();
@@ -614,16 +624,16 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
     // 7B: prepare_followup_booking via tool loop
     mockProvider.customGenerateText = (req) => {
       if (req.userPrompt.includes("Observation [prepare_followup_booking]")) {
-        return "I have prepared the follow-up appointment card for the patient on 2026-11-28.";
+        return `I have prepared the follow-up appointment card for the patient on ${futureFollowupStr}.`;
       }
-      return '```json\n{"tool": "prepare_followup_booking", "args": {"appointmentDate": "2026-11-28", "timeSlot": "11:00", "chiefComplaints": "Review fever"}}\n```';
+      return `\`\`\`json\n{"tool": "prepare_followup_booking", "args": {"appointmentDate": "${futureFollowupStr}", "timeSlot": "11:00", "chiefComplaints": "Review fever"}}\n\`\`\``;
     };
 
     const streamFollowup = chatOrchestrator.streamChat({
       organizationId: testOrgId,
       actorUserId: doctorAUserId,
       actorRole: "doctor",
-      userMessage: "Can we prepare a follow-up consultation on 2026-11-28 at 11:00?",
+      userMessage: `Can we prepare a follow-up consultation on ${futureFollowupStr} at 11:00?`,
       doctorId: doctorAId,
       patientId: patientNormalId,
     });
@@ -637,11 +647,11 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       (e) => e.type === "action_card" && e.cardType === "BOOK_FOLLOWUP"
     ) as any;
     assert.ok(followupCard, "Must emit BOOK_FOLLOWUP action card");
-    assert.strictEqual(followupCard.payload.appointmentDate, "2026-11-28");
+    assert.strictEqual(followupCard.payload.appointmentDate, futureFollowupStr);
     assert.strictEqual(followupCard.payload.timeSlot, "11:00");
     assert.strictEqual(followupCard.payload.patientId, patientNormalId);
     assert.ok(
-      followupEvents.some((e) => e.type === "token" && e.text.includes("2026-11-28")),
+      followupEvents.some((e) => e.type === "token" && e.text.includes(futureFollowupStr)),
       "Must yield summary tokens of the follow-up"
     );
     assert.strictEqual(followupEvents[followupEvents.length - 1].type, "done");
@@ -657,7 +667,7 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       if (req.userPrompt.includes("Observation [preview_block_doctor_slot]")) {
         return "Permission was denied because receptionists cannot block physician slots.";
       }
-      return '```json\n{"tool": "preview_block_doctor_slot", "args": {"startAt": "2026-11-26T10:00:00Z", "endAt": "2026-11-26T12:00:00Z"}}\n```';
+      return `\`\`\`json\n{"tool": "preview_block_doctor_slot", "args": {"startAt": "${futureTomorrowStr}T10:00:00Z", "endAt": "${futureTomorrowStr}T12:00:00Z"}}\n\`\`\``;
     };
 
     const stream = chatOrchestrator.streamChat({

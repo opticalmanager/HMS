@@ -92,8 +92,8 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
 
 | # | Module | Operational Focus | Key Features |
 |---|---|---|---|
-| **01** | **Reception & Token Board** | Patient intake & queue flow | Full-screen kiosk display, audio chime, department & doctor room routing, ticket printing. |
-| **02** | **Appointments & Scheduling** | Branch-aware slot engine & capacity | Branch -> Type -> Eligible Practitioner booking, monthly visit calendars (scheduled & 2x/mo outstation), holiday/emergency closures, contiguous buffer locks, doctor approval queue & duration override audit. |
+| **01** | **Reception & Queue Flow** | Patient intake & queue flow | Arrival tracking, OPD queue management, department & doctor routing, token slip printing. |
+| **02** | **Appointments & Scheduling** | Branch-aware slot engine, intake & waitlist cascade | Branch -> Type -> Eligible Practitioner booking, omnichannel enquiry tickets & SLAs, E.164 duplicate/merge & returning summary, referral & consent governance, waitlist 2h auto-cascade, 14-step lifecycle automation (48h/2h/pre-visit/no-show/feedback), Therapy/Rehab continuity approvals & 90d reschedule tagging. |
 | **03** | **OPD (Outpatient Department)** | Clinical consultation & EMR | Patient triage, vital sign anomaly detection, in-memory ICD-10 search, e-Prescription builder. |
 | **04** | **IPD (Inpatient Department)** | Wards, beds, & admissions | Interactive bed visualizer, ward occupancy tracking, nurse round charts, discharge summaries. |
 | **05** | **Patient Master & Records** | Demographics & longitudinal PHI | UHID sequence generation, ABHA ID linking, E.164 phone normalization, allergy tracking. |

@@ -9,6 +9,8 @@ import {
   SchedulingRuleError,
 } from "@/services/domain/appointment-service";
 
+import { bookingChannels, referralSources } from "@/lib/validations/intake-waitlist";
+
 const createAppointmentSchema = z.object({
   patientId: z.string().uuid("Invalid patient UUID"),
   doctorId: z.string().uuid("Invalid doctor UUID"),
@@ -17,6 +19,11 @@ const createAppointmentSchema = z.object({
   durationMinutes: z.number().int().min(5).max(240).nullable().optional(),
   durationOverrideReason: z.string().trim().nullable().optional(),
   hasReferral: z.boolean().optional(),
+  referralSource: z.enum(referralSources).nullable().optional(),
+  referringDoctorName: z.string().trim().nullable().optional(),
+  referringClinicName: z.string().trim().nullable().optional(),
+  referralNotes: z.string().trim().nullable().optional(),
+  communicationConsent: z.boolean().optional(),
   approveImmediately: z.boolean().optional(),
   department: z.string().min(1, "Department is required"),
   appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD"),
@@ -24,6 +31,9 @@ const createAppointmentSchema = z.object({
   slotStart: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
   slotEnd: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
   source: z.enum(["WEB", "WHATSAPP", "VOICE_DOGRAH"]).default("WEB"),
+  bookingChannel: z.enum(bookingChannels).optional(),
+  enquiryTicketId: z.string().uuid("Invalid enquiry ticket UUID").nullable().optional(),
+  waitlistEntryId: z.string().uuid("Invalid waitlist entry UUID").nullable().optional(),
   idempotencyKey: z.string().trim().min(1).optional().nullable(),
   tokenNumber: z.number().int().positive().optional(),
   priority: z.enum(["normal", "urgent", "emergency"]).default("normal"),

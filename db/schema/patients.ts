@@ -1,4 +1,14 @@
-import { pgTable, text, timestamp, uuid, integer, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+  integer,
+  boolean,
+  jsonb,
+  index,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { organizations } from "./organizations";
 import { branches } from "./branches";
@@ -16,6 +26,7 @@ export const patients = pgTable(
     gender: text("gender", { enum: ["male", "female", "other"] }).notNull(),
     dateOfBirth: text("date_of_birth"), // YYYY-MM-DD
     age: integer("age"),
+    ageGroup: text("age_group", { enum: ["PAEDIATRIC", "ADULT", "SENIOR"] }),
     phone: text("phone").notNull(),
     phoneE164: text("phone_e164"),
     email: text("email"),
@@ -29,6 +40,28 @@ export const patients = pgTable(
     emergencyContactName: text("emergency_contact_name"),
     emergencyContactPhone: text("emergency_contact_phone"),
     emergencyContactRelation: text("emergency_contact_relation"),
+    // Phase 3: SOP Intake, Referral Governance, Consent & Reschedule Flagging
+    referralSource: text("referral_source", {
+      enum: [
+        "WALK_IN",
+        "WHATSAPP",
+        "PHONE",
+        "WEBSITE",
+        "GOOGLE",
+        "JUSTDIAL",
+        "DOCTOR_REFERRAL",
+        "SOCIAL_MEDIA",
+      ],
+    }),
+    referringDoctorName: text("referring_doctor_name"),
+    referringClinicName: text("referring_clinic_name"),
+    specialRequirements: text("special_requirements"),
+    communicationConsent: boolean("communication_consent"),
+    communicationConsentAt: timestamp("communication_consent_at", { withTimezone: true }),
+    isFrequentRescheduler: boolean("is_frequent_rescheduler").default(false).notNull(),
+    rescheduleCount90d: integer("reschedule_count_90d").default(0).notNull(),
+    frequentRescheduleFlaggedAt: timestamp("frequent_reschedule_flagged_at", { withTimezone: true }),
+    mergedIntoPatientId: uuid("merged_into_patient_id"),
     // ABDM Ayushman Bharat Health Account identifiers
     abhaId: text("abha_id"), // 14-digit ABHA Number (e.g. 91-1234-5678-9012)
     abhaAddress: text("abha_address"), // e.g. "patient@abdm"
@@ -40,6 +73,7 @@ export const patients = pgTable(
   },
   (table) => [
     index("patients_organization_id_idx").on(table.organizationId),
+    index("patients_org_merged_idx").on(table.organizationId, table.mergedIntoPatientId),
     uniqueIndex("patients_org_phone_e164_unique_idx")
       .on(table.organizationId, table.phoneE164)
       .where(sql`phone_e164 IS NOT NULL`),

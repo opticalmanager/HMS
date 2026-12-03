@@ -59,7 +59,6 @@ export const config = {
     "/reports/:path*",
     "/staff/:path*",
     "/whatsapp/:path*",
-    "/token-board/:path*",
     "/audit-logs/:path*",
     "/settings/:path*",
   ],
