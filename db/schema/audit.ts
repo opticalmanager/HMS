@@ -2,6 +2,7 @@ import { pgTable, text, timestamp, uuid, jsonb, index } from "drizzle-orm/pg-cor
 import { organizations } from "./organizations";
 import { branches } from "./branches";
 import { profiles } from "./profiles";
+import { doctors } from "./doctors";
 import { user } from "./auth";
 
 export const auditLogs = pgTable(
@@ -31,3 +32,27 @@ export const auditLogs = pgTable(
 
 export type AuditLogEntity = typeof auditLogs.$inferSelect;
 export type NewAuditLogEntity = typeof auditLogs.$inferInsert;
+
+export const agentAuditLog = pgTable(
+  "agent_audit_log",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    doctorId: uuid("doctor_id")
+      .notNull()
+      .references(() => doctors.id, { onDelete: "cascade" }),
+    action: text("action").notNull(),
+    payloadJson: jsonb("payload_json").$type<Record<string, unknown>>(),
+    ipAddress: text("ip_address"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("agent_audit_log_doctor_created_idx").on(table.doctorId, table.createdAt),
+    index("agent_audit_log_org_created_idx").on(table.organizationId, table.createdAt),
+  ]
+);
+
+export type AgentAuditLogEntity = typeof agentAuditLog.$inferSelect;
+export type NewAgentAuditLogEntity = typeof agentAuditLog.$inferInsert;

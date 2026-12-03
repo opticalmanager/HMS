@@ -766,6 +766,14 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Payloads**: `createDoctorSchema` (`POST`), `updateDoctorSchema & { id }` (`PATCH`)
 - **Response**: HTTP `201` `{ success: true, doctor: {...} }` (`POST`), HTTP `200` `{ success: true, doctor: {...} }` (`PATCH`)
 
+### 38b. `PATCH / POST /api/crm/doctors/:id/agent`
+- **Purpose**:
+  - `PATCH`: Update a practitioner's WhatsApp Assistant settings (`whatsappPhone` normalized to digits-only, `agentEnabled` kill switch).
+  - `POST`: Generate or rotate a 32-byte hex `agentToken` (`crypto.randomBytes(32).toString("hex")`), immediately invalidating any previous token, and returning `agentToken` once for clipboard copy. Never returned by list/read endpoints.
+- **RBAC Requirement**: `{ branch: ["manage"] }` (`owner`, `admin`, `branch_incharge`)
+- **Payloads**: `{ whatsappPhone?, agentEnabled? }` (`PATCH`); empty (`POST`)
+- **Response**: `{ success: true, doctor }` (`PATCH`), `{ success: true, doctor, agentToken }` (`POST`)
+
 ### 39. `GET / POST / PUT / DELETE /api/crm/doctors/assignments`
 - **Purpose**:
   - `GET`: List practitioner×branch assignment matrix rows (`"PRIMARY"` | `"ON_DEMAND"` | `"SCHEDULED_VISITS"` | `"ROSTERED_SUPPORT"` | `"OUTSTATION"` | `"UNAVAILABLE"`), filtered by `doctorId?` and/or `branchId?`.
@@ -803,4 +811,14 @@ export function decryptBroadcastApiKey(cipherString: string): string;
   - `POST /approve-reschedule`: Practitioner/Owner `APPROVE` or `REJECT` for Therapy/Rehabilitation continuity reschedule requests (`appointment: ["approve"]`).
   - `GET / POST /pre-visit-form`: Retrieve or submit Step 9 digital pre-visit patient history form.
   - `POST /complete`: Step 13 & 14 consultation closure enforcing mandatory notes/diagnosis/treatment plan, queuing `appointment.post_visit_thank_you`, scheduling 24-hour feedback survey, and optionally pre-scheduling follow-up.
-  - `POST /api/internal/lifecycle/sweep`: Cron- or Admin-triggered automated 14-step sweep (24h pre-visit form, 48h WhatsApp+SMS reminder, 2h WhatsApp-only reminder, 15m No-Show auto-flag + waitlist cascade, 24h feedback survey, and 2h waitlist offer expiry cascade).
+  - `POST /api/internal/lifecycle/sweep`: Cron- or Admin-triggered automated 14-step sweep (`maxDuration = 60`) for 24h pre-visit form, 48h WhatsApp+SMS reminder, 2h WhatsApp-only reminder, 15m No-Show auto-flag + waitlist cascade, 24h feedback survey, and 2h waitlist offer expiry cascade.
+
+### 44. Doctor-Facing WhatsApp Agent API (`/api/agent/*`)
+All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDoctorAgent`), never accept a caller-supplied `doctorId` (`403 out_of_scope` on mismatch), enforce `agent_enabled = true` (`401 invalid_token` otherwise), enforce **60 req/min/doctor** rate limiting (`429 rate_limited`), record `agent_audit_log` rows, and always return JSON (`401`, `403`, `404`, `409`, `422`, `429`, `500`).
+- `GET /api/agent/me` → `{ doctorId, fullName, specialty, branchName, branchCode, clinicName, timezone }`
+- `GET /api/agent/appointments?from=YYYY-MM-DD&to=YYYY-MM-DD&status=` → `{ count, appointments: [...] }` sorted ascending with masked phone (`+919****3210`).
+- `GET /api/agent/slots?date=YYYY-MM-DD` → `{ date, slots: [{ time, available, reason?: "booked" | "blocked" | "closed" | "past" }] }`
+- `POST /api/agent/appointments` (`{ patientName, patientPhone, date, time, notes? }`) → resolves/creates `source = 'whatsapp_agent'` patient, enforces doctor schedule + concurrency lock, emits `appointment.confirmed`, returns `201 { ok: true, appointmentId, date, time, tokenNumber }` (`409 slot_taken`, `422 invalid_slot`).
+- `POST /api/agent/blocks` (`{ date, startTime, endTime, reason? }`) → rejects overlapping appointments (`409 slot_taken` with `conflicts`), inserts `WHATSAPP` slot block, returns `201 { ok: true, blockId, date, startTime, endTime }`.
+- `DELETE /api/agent/appointments/:id` (`{ reason? }`) → `403 out_of_scope` if owned by another doctor, `404 not_found` if nonexistent, cancels and emits `appointment.cancelled` (`200 { ok: true, cancelled }`).
+- `GET /api/agent/patients?q=` → clinic-scoped lookup capped at 10 results (`{ count, patients: [{ id, fullName, phone, lastVisit }] }`, zero clinical notes/diagnoses).

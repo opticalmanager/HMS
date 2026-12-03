@@ -9,6 +9,10 @@ import {
   ShieldAlert,
   MapPin,
   Stethoscope,
+  MessageSquare,
+  KeyRound,
+  Copy,
+  Check,
 } from "lucide-react";
 import { SettingsNav } from "@/components/shell/SettingsNav";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -65,6 +69,10 @@ interface PractitionerRecord {
   blockedAppointmentTypeCodes: string[];
   notes: string | null;
   isActive: boolean;
+  whatsappPhone?: string | null;
+  agentEnabled?: boolean;
+  hasAgentToken?: boolean;
+  agentTokenCreatedAt?: string | null;
   branchAssignments: AssignmentRecord[];
 }
 
@@ -114,6 +122,104 @@ export default function PractitionersSettingsPage() {
   const [assignAllowedCodes, setAssignAllowedCodes] = React.useState<string[]>([]);
   const [assignNotes, setAssignNotes] = React.useState("");
   const [savingAssign, setSavingAssign] = React.useState(false);
+
+  // WhatsApp Assistant (Doctor Agent API) panel state
+  const [agentModalOpen, setAgentModalOpen] = React.useState(false);
+  const [agentDoc, setAgentDoc] = React.useState<PractitionerRecord | null>(null);
+  const [agentWhatsappPhone, setAgentWhatsappPhone] = React.useState("");
+  const [agentEnabledState, setAgentEnabledState] = React.useState(false);
+  const [savingAgent, setSavingAgent] = React.useState(false);
+  const [rotatingToken, setRotatingToken] = React.useState(false);
+  const [generatedTokenOnce, setGeneratedTokenOnce] = React.useState<string | null>(null);
+  const [copiedToken, setCopiedToken] = React.useState(false);
+
+  const openAgentPanel = (doc: PractitionerRecord) => {
+    setAgentDoc(doc);
+    setAgentWhatsappPhone(doc.whatsappPhone || "");
+    setAgentEnabledState(Boolean(doc.agentEnabled));
+    setGeneratedTokenOnce(null);
+    setCopiedToken(false);
+    setAgentModalOpen(true);
+  };
+
+  const handleSaveAgentSettings = async (overrideEnabled?: boolean) => {
+    if (!agentDoc) return;
+    const targetEnabled = overrideEnabled !== undefined ? overrideEnabled : agentEnabledState;
+    setSavingAgent(true);
+    try {
+      const res = await fetch(`/api/crm/doctors/${agentDoc.id}/agent`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          whatsappPhone: agentWhatsappPhone.trim() || null,
+          agentEnabled: targetEnabled,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to update WhatsApp Assistant settings");
+      }
+      setAgentEnabledState(Boolean(data.doctor?.agentEnabled));
+      setAgentWhatsappPhone(data.doctor?.whatsappPhone || "");
+      setAgentDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              whatsappPhone: data.doctor?.whatsappPhone ?? null,
+              agentEnabled: Boolean(data.doctor?.agentEnabled),
+            }
+          : prev
+      );
+      toast.success("WhatsApp Assistant settings saved.");
+      await fetchAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save WhatsApp Assistant settings");
+    } finally {
+      setSavingAgent(false);
+    }
+  };
+
+  const handleRotateAgentToken = async () => {
+    if (!agentDoc) return;
+    setRotatingToken(true);
+    setCopiedToken(false);
+    try {
+      const res = await fetch(`/api/crm/doctors/${agentDoc.id}/agent`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.agentToken) {
+        throw new Error(data.error || "Failed to generate token");
+      }
+      setGeneratedTokenOnce(data.agentToken);
+      setAgentDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              hasAgentToken: true,
+              agentTokenCreatedAt: data.doctor?.agentTokenCreatedAt ?? new Date().toISOString(),
+            }
+          : prev
+      );
+      toast.success("New token generated. Previous token is immediately invalidated.");
+      await fetchAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Token generation failed");
+    } finally {
+      setRotatingToken(false);
+    }
+  };
+
+  const handleCopyToken = async () => {
+    if (!generatedTokenOnce) return;
+    try {
+      await navigator.clipboard.writeText(generatedTokenOnce);
+      setCopiedToken(true);
+      toast.success("Doctor agent token copied to clipboard.");
+    } catch {
+      toast.error("Copy failed — select and copy manually.");
+    }
+  };
 
   const fetchAll = React.useCallback(async () => {
     try {
@@ -313,17 +419,37 @@ export default function PractitionersSettingsPage() {
                         </div>
                         <div className="text-[10px] text-slate-500 mt-0.5">{doc.specialty}</div>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => openEditDoc(doc)}
-                        className="h-9 px-3 text-xs cursor-pointer shrink-0"
-                      >
-                        <Edit3 className="h-3 w-3 mr-1" /> Edit
-                      </Button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openAgentPanel(doc)}
+                          className="h-9 px-2.5 text-xs cursor-pointer"
+                        >
+                          <MessageSquare className="h-3 w-3 mr-1 text-emerald-600" /> Agent
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openEditDoc(doc)}
+                          className="h-9 px-3 text-xs cursor-pointer shrink-0"
+                        >
+                          <Edit3 className="h-3 w-3 mr-1" /> Edit
+                        </Button>
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap gap-1">
+                      <Badge
+                        className={
+                          doc.agentEnabled
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]"
+                            : "bg-slate-100 text-slate-600 border-slate-200 text-[10px]"
+                        }
+                      >
+                        WA Bot: {doc.agentEnabled ? "On" : "Off"}
+                        {doc.whatsappPhone ? ` (${doc.whatsappPhone})` : ""}
+                      </Badge>
                       {primaryBranch && (
                         <Badge variant="outline" className="text-[10px] bg-slate-50">
                           Home: {primaryBranch.branchCode}
@@ -476,14 +602,25 @@ export default function PractitionersSettingsPage() {
                         })}
 
                         <td className="py-2.5 px-4 text-right align-top">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => openEditDoc(doc)}
-                            className="h-7 px-2 text-xs cursor-pointer"
-                          >
-                            <Edit3 className="h-3 w-3 mr-1" /> Edit
-                          </Button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openAgentPanel(doc)}
+                              className="h-7 px-2 text-xs cursor-pointer"
+                            >
+                              <MessageSquare className="h-3 w-3 mr-1 text-emerald-600" />
+                              WhatsApp
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openEditDoc(doc)}
+                              className="h-7 px-2 text-xs cursor-pointer"
+                            >
+                              <Edit3 className="h-3 w-3 mr-1" /> Edit
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -530,6 +667,36 @@ export default function PractitionersSettingsPage() {
                       ))}
                     </div>
                   )}
+
+                  {/* Inline WhatsApp Assistant Summary */}
+                  <div className="pt-2 mt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
+                      <span className="font-semibold text-slate-800">WhatsApp Assistant:</span>
+                      <Badge
+                        className={
+                          doc.agentEnabled
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]"
+                            : "bg-slate-100 text-slate-600 border-slate-200 text-[10px]"
+                        }
+                      >
+                        {doc.agentEnabled ? "Enabled" : "Disabled"}
+                      </Badge>
+                      <span className="font-mono text-slate-600">
+                        {doc.whatsappPhone || "No number"}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openAgentPanel(doc)}
+                      className="h-7 px-2.5 text-[11px] cursor-pointer"
+                    >
+                      <KeyRound className="h-3 w-3 mr-1 text-blue-600" />
+                      Manage Token
+                    </Button>
+                  </div>
                 </CardContent>
               </Card>
             ))}
@@ -812,6 +979,138 @@ export default function PractitionersSettingsPage() {
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* WhatsApp Assistant (Doctor Agent API) Configuration Modal */}
+      <Dialog
+        open={agentModalOpen}
+        onOpenChange={(open) => {
+          setAgentModalOpen(open);
+          if (!open) {
+            setGeneratedTokenOnce(null);
+            setCopiedToken(false);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md max-h-[90vh] overflow-y-auto p-4 sm:p-5">
+          <DialogHeader className="pb-2">
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-emerald-600" />
+              WhatsApp Assistant
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Configure {agentDoc?.fullName}&apos;s registered WhatsApp number, bearer token, and
+              access kill switch for the Hermes Doctor MCP integration.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3.5 text-xs">
+            <div className="flex items-center justify-between p-3 rounded-lg border border-slate-200 bg-slate-50">
+              <div>
+                <div className="font-semibold text-slate-900">Assistant Access</div>
+                <div className="text-[11px] text-slate-500">
+                  Disabled doctors receive 401 even with a valid token.
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant={agentEnabledState ? "default" : "outline"}
+                disabled={savingAgent}
+                onClick={() => void handleSaveAgentSettings(!agentEnabledState)}
+                className={
+                  agentEnabledState
+                    ? "h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                    : "h-8 text-xs cursor-pointer"
+                }
+              >
+                {agentEnabledState ? "Enabled" : "Disabled"}
+              </Button>
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-slate-700 block mb-1">
+                WhatsApp Phone (digits only, no +, e.g. 918699381887)
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  value={agentWhatsappPhone}
+                  onChange={(e) => setAgentWhatsappPhone(e.target.value)}
+                  placeholder="918699381887"
+                  className="h-9 text-[13px] font-mono"
+                />
+                <Button
+                  type="button"
+                  disabled={savingAgent}
+                  onClick={() => void handleSaveAgentSettings()}
+                  className="h-9 px-3 text-xs bg-[#2563EB] hover:bg-blue-700 text-white cursor-pointer shrink-0"
+                >
+                  {savingAgent ? "Saving..." : "Save"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-lg border border-slate-200 bg-white space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-slate-900">Bearer Token</div>
+                  <div className="text-[11px] text-slate-500">
+                    {agentDoc?.hasAgentToken
+                      ? `Active token created${agentDoc.agentTokenCreatedAt ? ` on ${new Date(agentDoc.agentTokenCreatedAt).toLocaleDateString()}` : ""}.`
+                      : "No token generated yet."}
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={rotatingToken}
+                  onClick={() => void handleRotateAgentToken()}
+                  className="h-8 text-xs cursor-pointer shrink-0"
+                >
+                  <KeyRound className="h-3.5 w-3.5 mr-1 text-blue-600" />
+                  {rotatingToken
+                    ? "Generating..."
+                    : agentDoc?.hasAgentToken
+                      ? "Rotate Token"
+                      : "Generate Token"}
+                </Button>
+              </div>
+
+              {generatedTokenOnce && (
+                <div className="p-2.5 rounded-md bg-amber-50 border border-amber-200 space-y-2">
+                  <div className="text-[11px] font-semibold text-amber-900">
+                    Copy now — shown once. Any prior token has been invalidated.
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 p-1.5 rounded bg-white border border-amber-200 font-mono text-[11px] text-slate-900 break-all select-all">
+                      {generatedTokenOnce}
+                    </code>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleCopyToken()}
+                      className="h-8 px-2.5 text-xs cursor-pointer shrink-0"
+                    >
+                      {copiedToken ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 mr-1 text-emerald-600" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5 mr-1" />
+                          Copy
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

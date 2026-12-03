@@ -369,6 +369,7 @@ export class PatientDomainService {
       specialRequirements?: string | null;
       communicationConsent?: boolean;
       requireConsent?: boolean;
+      source?: string;
       onDuplicate?: "RETURN_EXISTING" | "REJECT_WITH_MERGE_ALERT";
       now?: Date;
     },
@@ -511,6 +512,7 @@ export class PatientDomainService {
         communicationConsent:
           input.communicationConsent !== undefined ? input.communicationConsent : null,
         communicationConsentAt: input.communicationConsent === true ? now : null,
+        source: input.source?.trim() || "web",
         abhaId: input.abhaId?.trim() || null,
         allergies: input.allergies || [],
         chronicConditions: input.chronicConditions || [],

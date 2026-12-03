@@ -1,5 +1,6 @@
 import "server-only";
-import { eq, and, desc, asc } from "drizzle-orm";
+import crypto from "node:crypto";
+import { eq, and, desc, asc, sql } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import {
   doctors,
@@ -18,8 +19,62 @@ import type {
   upsertDoctorBranchAssignmentSchema,
 } from "@/lib/validations/master-data";
 
-export interface DoctorWithAssignments extends DoctorEntity {
+export type PublicDoctorEntity = Omit<DoctorEntity, "agentToken"> & {
+  hasAgentToken: boolean;
+};
+
+export interface DoctorWithAssignments extends PublicDoctorEntity {
   branchAssignments: DoctorBranchAssignmentEntity[];
+}
+
+const PUBLIC_DOCTOR_SELECTION = {
+  id: doctors.id,
+  organizationId: doctors.organizationId,
+  userId: doctors.userId,
+  primaryBranchId: doctors.primaryBranchId,
+  fullName: doctors.fullName,
+  roleTitle: doctors.roleTitle,
+  specialty: doctors.specialty,
+  phoneE164: doctors.phoneE164,
+  consultationFee: doctors.consultationFee,
+  minAdvanceNoticeHours: doctors.minAdvanceNoticeHours,
+  isVisitingConsultant: doctors.isVisitingConsultant,
+  coveredAppointmentTypeCodes: doctors.coveredAppointmentTypeCodes,
+  blockedAppointmentTypeCodes: doctors.blockedAppointmentTypeCodes,
+  notes: doctors.notes,
+  isActive: doctors.isActive,
+  agentTokenCreatedAt: doctors.agentTokenCreatedAt,
+  agentEnabled: doctors.agentEnabled,
+  whatsappPhone: doctors.whatsappPhone,
+  createdAt: doctors.createdAt,
+  updatedAt: doctors.updatedAt,
+  hasAgentToken: sql<boolean>`(${doctors.agentToken} IS NOT NULL)`.as("has_agent_token"),
+};
+
+function toPublicDoctor(row: DoctorEntity): PublicDoctorEntity {
+  const { agentToken, ...rest } = row;
+  return {
+    ...rest,
+    hasAgentToken: Boolean(agentToken),
+  };
+}
+
+export function normalizeWhatsappDigits(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  const digits = raw.replace(/\D/g, "");
+  if (!digits) return null;
+  if (digits.length === 10 && /^[6-9]\d{9}$/.test(digits)) {
+    return `91${digits}`;
+  }
+  if (digits.length === 11 && digits.startsWith("0") && /^0[6-9]\d{9}$/.test(digits)) {
+    return `91${digits.slice(1)}`;
+  }
+  if (digits.length < 10 || digits.length > 15) {
+    throw new DoctorReferenceError(
+      "WhatsApp phone must contain 10 to 15 digits (e.g. 918699381887)."
+    );
+  }
+  return digits;
 }
 
 export class DoctorReferenceError extends Error {
@@ -33,19 +88,19 @@ export class DoctorReferenceError extends Error {
 
 export class DoctorService {
   /**
-   * Lists all doctors for a clinic organization.
+   * Lists all doctors for a clinic organization (never exposing agent_token).
    */
   static async listDoctors(
     organizationId: string,
     options: { isActiveOnly?: boolean } = {}
-  ): Promise<DoctorEntity[]> {
+  ): Promise<PublicDoctorEntity[]> {
     const conditions = [eq(doctors.organizationId, organizationId)];
     if (options.isActiveOnly) {
       conditions.push(eq(doctors.isActive, true));
     }
 
     return db
-      .select()
+      .select(PUBLIC_DOCTOR_SELECTION)
       .from(doctors)
       .where(and(...conditions))
       .orderBy(asc(doctors.createdAt), asc(doctors.fullName));
@@ -128,14 +183,14 @@ export class DoctorService {
   }
 
   /**
-   * Finds a doctor by ID with strict tenant isolation.
+   * Finds a doctor by ID with strict tenant isolation (never exposing agent_token).
    */
   static async getDoctorById(
     organizationId: string,
     doctorId: string
-  ): Promise<DoctorEntity | null> {
+  ): Promise<PublicDoctorEntity | null> {
     const [doc] = await db
-      .select()
+      .select(PUBLIC_DOCTOR_SELECTION)
       .from(doctors)
       .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
       .limit(1);
@@ -144,14 +199,14 @@ export class DoctorService {
   }
 
   /**
-   * Finds a doctor associated with a specific Better Auth user ID.
+   * Finds a doctor associated with a specific Better Auth user ID (never exposing agent_token).
    */
   static async getDoctorByUserId(
     organizationId: string,
     userId: string
-  ): Promise<DoctorEntity | null> {
+  ): Promise<PublicDoctorEntity | null> {
     const [doc] = await db
-      .select()
+      .select(PUBLIC_DOCTOR_SELECTION)
       .from(doctors)
       .where(and(eq(doctors.organizationId, organizationId), eq(doctors.userId, userId)))
       .limit(1);
@@ -165,7 +220,7 @@ export class DoctorService {
   static async createDoctor(
     organizationId: string,
     input: z.input<typeof createDoctorSchema> & Partial<z.output<typeof createDoctorSchema>>
-  ): Promise<DoctorEntity> {
+  ): Promise<PublicDoctorEntity> {
     const normalizedPhone = input.phone ? normalizePhoneE164(input.phone) : null;
 
     if (input.primaryBranchId) {
@@ -199,7 +254,7 @@ export class DoctorService {
       })
       .returning();
 
-    return newDoc;
+    return toPublicDoctor(newDoc);
   }
 
   /**
@@ -209,7 +264,7 @@ export class DoctorService {
     organizationId: string,
     doctorId: string,
     input: z.infer<typeof updateDoctorSchema>
-  ): Promise<DoctorEntity | null> {
+  ): Promise<PublicDoctorEntity | null> {
     if (input.primaryBranchId) {
       const [branch] = await db
         .select({ id: branches.id })
@@ -255,7 +310,62 @@ export class DoctorService {
       .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
       .returning();
 
-    return updated || null;
+    return updated ? toPublicDoctor(updated) : null;
+  }
+
+  /**
+   * Updates WhatsApp Assistant settings (digits-only phone & enable/disable kill switch).
+   */
+  static async updateDoctorAgentSettings(
+    organizationId: string,
+    doctorId: string,
+    input: { whatsappPhone?: string | null; agentEnabled?: boolean }
+  ): Promise<PublicDoctorEntity | null> {
+    const updateValues: Partial<typeof doctors.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (input.whatsappPhone !== undefined) {
+      updateValues.whatsappPhone = normalizeWhatsappDigits(input.whatsappPhone);
+    }
+    if (input.agentEnabled !== undefined) {
+      updateValues.agentEnabled = input.agentEnabled;
+    }
+
+    const [updated] = await db
+      .update(doctors)
+      .set(updateValues)
+      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
+      .returning();
+
+    return updated ? toPublicDoctor(updated) : null;
+  }
+
+  /**
+   * Generates or rotates a doctor's 32-byte hex bearer token, immediately invalidating any prior token.
+   * Returns plaintext token ONCE for one-time admin display/copy.
+   */
+  static async rotateDoctorAgentToken(
+    organizationId: string,
+    doctorId: string
+  ): Promise<{ doctor: PublicDoctorEntity; agentToken: string } | null> {
+    const newToken = crypto.randomBytes(32).toString("hex");
+    const now = new Date();
+
+    const [updated] = await db
+      .update(doctors)
+      .set({
+        agentToken: newToken,
+        agentTokenCreatedAt: now,
+        updatedAt: now,
+      })
+      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
+      .returning();
+
+    if (!updated) return null;
+    return {
+      doctor: toPublicDoctor(updated),
+      agentToken: newToken,
+    };
   }
 
   /**

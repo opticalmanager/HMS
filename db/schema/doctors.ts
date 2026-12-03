@@ -35,13 +35,21 @@ export const doctors = pgTable(
     blockedAppointmentTypeCodes: jsonb("blocked_appointment_type_codes").$type<string[]>().default([]).notNull(),
     notes: text("notes"),
     isActive: boolean("is_active").default(true).notNull(),
+    agentToken: text("agent_token").unique(),
+    agentTokenCreatedAt: timestamp("agent_token_created_at", { withTimezone: true }),
+    agentEnabled: boolean("agent_enabled").default(false).notNull(),
+    whatsappPhone: text("whatsapp_phone"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index("doctors_organization_id_idx").on(table.organizationId),
     index("doctors_org_phone_idx").on(table.organizationId, table.phoneE164),
+    index("doctors_org_whatsapp_phone_idx").on(table.organizationId, table.whatsappPhone),
     index("doctors_org_primary_branch_idx").on(table.organizationId, table.primaryBranchId),
+    uniqueIndex("doctors_agent_token_uidx")
+      .on(table.agentToken)
+      .where(sql`agent_token IS NOT NULL`),
     uniqueIndex("doctors_org_user_unique_idx")
       .on(table.organizationId, table.userId)
       .where(sql`user_id IS NOT NULL`),

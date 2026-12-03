@@ -34,7 +34,7 @@ export class AppointmentTypeValidationError extends Error {
 
 export function isPractitionerEligibleForType(params: {
   appointmentType: AppointmentTypeEntity;
-  doctor: DoctorEntity;
+  doctor: Pick<DoctorEntity, "isActive" | "blockedAppointmentTypeCodes" | "coveredAppointmentTypeCodes">;
   assignment?: DoctorBranchAssignmentEntity | null;
   branchId?: string;
 }): boolean {

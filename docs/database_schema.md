@@ -50,11 +50,17 @@ Clinician directory and per-branch staffing matrix tied to tenant clinics and Be
   - `blockedAppointmentTypeCodes` (JSONB `string[]`, default `[]`, explicit specialty exclusions)
   - `notes` (TEXT, nullable)
   - `isActive` (BOOLEAN, default: true)
+  - `agentToken` (TEXT, nullable UNIQUE; 32-byte hex bearer credential — never returned in list endpoints)
+  - `agentTokenCreatedAt` (TIMESTAMPTZ, nullable)
+  - `agentEnabled` (BOOLEAN, default: false; kill switch enforcing 401 when disabled)
+  - `whatsappPhone` (TEXT, nullable; digits-only practitioner WhatsApp phone e.g. `918699381887`)
   - `createdAt`, `updatedAt` (TIMESTAMPTZ)
   - **Indexes**:
     - `doctors_organization_id_idx` on (`organization_id`)
     - `doctors_org_phone_idx` on (`organization_id`, `phone_e164`)
+    - `doctors_org_whatsapp_phone_idx` on (`organization_id`, `whatsapp_phone`)
     - `doctors_org_primary_branch_idx` on (`organization_id`, `primary_branch_id`)
+    - `doctors_agent_token_uidx` (UNIQUE) on (`agent_token`) WHERE `agent_token IS NOT NULL`
     - `doctors_org_user_unique_idx` (UNIQUE) on (`organization_id`, `user_id`) WHERE `user_id IS NOT NULL`
 - **`doctor_branch_assignments`**:
   - `id` (UUID, PK)
@@ -266,6 +272,17 @@ Universal patient master file with longitudinal clinical identifiers, age-band c
 - `referringDoctorName` (TEXT, conditional mandatory when `referralSource = 'DOCTOR_REFERRAL'`)
 - `referringClinicName` (TEXT, nullable), `specialRequirements` (TEXT, nullable)
 - `communicationConsent` (BOOLEAN, nullable; `communicationConsentAt` TIMESTAMPTZ)
+- `source` (TEXT, default: `'web'`, e.g. `'whatsapp_agent'` for patients created via doctor WhatsApp bookings)
+- `isFrequentRescheduler` (BOOLEAN, default: false; `rescheduleCount90d` INTEGER, `frequentRescheduleFlaggedAt` TIMESTAMPTZ)
+- `mergedIntoPatientId` (UUID, nullable self-tombstone after duplicate merge)
+- `allergies` (JSONB), `chronicConditions` (JSONB)
+
+### 8b. `agent_audit_log` (`db/schema/audit.ts`)
+Rate-limiting & immutable write audit log for doctor-facing `/api/agent/*` operations.
+- `id` (UUID, PK), `organizationId` (UUID, FK -> organizations.id, ON DELETE CASCADE)
+- `doctorId` (UUID, FK -> doctors.id, ON DELETE CASCADE)
+- `action` (TEXT, NOT NULL; e.g. `GET_ME`, `CREATE_APPOINTMENT`, `CREATE_BLOCK`, `CANCEL_APPOINTMENT`)
+- `payloadJson` (JSONB, nullable), `ipAddress` (TEXT, nullable), `createdAt` (TIMESTAMPTZ, Indexed with `doctorId`)
 - `isFrequentRescheduler` (BOOLEAN, default: `false`), `rescheduleCount90d` (INTEGER, default: `0`), `frequentRescheduleFlaggedAt` (TIMESTAMPTZ, nullable)
 - `mergedIntoPatientId` (UUID, nullable; tombstone link after duplicate merge, indexed via `patients_org_merged_idx`)
 - `abhaId` (TEXT, 14-digit ABHA ID)

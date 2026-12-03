@@ -62,6 +62,7 @@ export const patients = pgTable(
     rescheduleCount90d: integer("reschedule_count_90d").default(0).notNull(),
     frequentRescheduleFlaggedAt: timestamp("frequent_reschedule_flagged_at", { withTimezone: true }),
     mergedIntoPatientId: uuid("merged_into_patient_id"),
+    source: text("source").default("web").notNull(),
     // ABDM Ayushman Bharat Health Account identifiers
     abhaId: text("abha_id"), // 14-digit ABHA Number (e.g. 91-1234-5678-9012)
     abhaAddress: text("abha_address"), // e.g. "patient@abdm"
