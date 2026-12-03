@@ -2089,7 +2089,7 @@ export class AppointmentDomainService {
               isAfterHours: false,
               isMissedCall: false,
               appointmentId: newAppointment.id,
-              waitlistEntryId: input.waitlistEntryId || null,
+              waitlistEntryId: providedWaitlistEntryId,
               createdByUserId: actor?.userId || null,
               notes: "Auto-created CRM enquiry ticket on direct booking (SOP Step 1).",
               createdAt: now,
