@@ -260,19 +260,19 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 
 ### 5. Healthray-Compatible Printout Templates & Dynamic Print Engine
 1. **Dedicated Settings Studio (`/settings/printouts` or `/settings/print`)**:
-   - Covers 9 core clinical templates:
-     - `opd_treatment`: OPD Treatment (Prescription) with Chief Complaints, Vitals, Diagnosis, Rx table, and Investigations.
-     - `opd_case_paper`: Full clinical encounter case record with systemic exam findings, history, and differential diagnosis.
-     - `opd_consent_form`: Procedural medical consent form with patient/relative declaration clauses and dual signature lines.
-     - `ipd_document`: Inpatient discharge summary with hospital course, admission diagnosis, and discharge medications.
-     - `ipd_treatment`: Inpatient MAR medication administration record chart with nursing dosage time slots (08:00, 14:00, 20:00, 02:00).
-     - `ipd_initial_assessment`: Nursing triage assessment with Morse fall risk and Braden skin integrity scores.
-     - `lab_order`: Diagnostic and pathology requisition with tube types, barcode identifiers, and phlebotomy notes.
-     - `opd_billing`: A4 final tax invoice with HSN/SAC codes, itemized charges, discount totals, and GST breakdown.
-     - `thermal_print`: 80mm ESC/POS compact monochrome receipt layout for counter thermal printers.
-   - Live Page Setup Controls: Margins (0 - 2.0 inches), single vs double column split with live proportional Column Width percentage slider (10% - 90%), typography (8-15 pt font size, 0-10 pt line spacing), header image height dropdown (0.75 - 2.5 inches), header/footer branding toggles, clinic logo, doctor signature, barcode, and official verified stamp.
-   - Field Reordering Modal (`PrintOrderModal`): Drag and drop or button-based section reordering and visibility toggles matching Healthray's print order configurator, directly respected by `PrintoutEngine`.
-   - Live Paper Canvas Preview: Realistic A4, A5, and 80mm viewports with zoom controls (50% to 150%), dynamic page indicator badges (e.g. `Page 1 of 1 • A4 (210×297mm)`), and instant 1-click test printing.
+   - Covers 11 clinical & financial templates:
+     - `opd_treatment`: OPD Treatment (Prescription) with Vaccine table, Chief Complaints, Diagnosis, Rx table, Investigations, Follow-Up, Examination, and multi-branch footer.
+     - `opd_case_paper`: Wide-banner clinical case record with patient demographics, vital signs, barcode, and authorized signatory.
+     - `opd_consent_form`: Procedural medical consent form with patient/payer/kin details, editable declaration clauses, and signatory block.
+     - `ipd_document`: 2-page IPD Case Paper & IPD Vaccination record with Operation Details and Mediclaim Details tables.
+     - `ipd_treatment`: 2-column IPD inpatient treatment sheet with complaints, vitals, investigations, diagnosis, and numbered Rx orders.
+     - `ipd_initial_assessment`: 2-column Initial Assessment with complaints, vital signs, investigations, diagnosis, and numbered Rx orders.
+     - `lab_order`: Lab/Pharmacy Order requisition with admission metadata, report table, total price, and prepared-by footer.
+     - `opd_billing`: A4 OPD Bill with shaded header banner, itemized charges, amount in words, operator timestamp, and barcode.
+     - `opd_deposit`: A4 OPD Deposit Payment receipt with deposit particulars, payment mode, and received amount summary.
+     - `opd_receipt`: A4 OPD Receipt linked to invoice with itemized rate/discount/tax breakdown, payment mode, and barcode.
+     - `thermal_print`: 80mm thermal OPD Bill receipt layout for counter printers.
+   - Live Page Setup Controls: Printer input, Margins (0 - 2.0 inches), single vs double column split with live Column Width slider, typography (8-15 pt font size, 0-15 pt line spacing, font family), header/footer image uploaders & heights, 18+ clinical display toggles, 27 Select Fields checkboxes, Print Order & Label Order modals, and inline template text & variable editing directly on the dark PDF studio canvas.
 2. **In-App Integration Across Core Modules**:
    - **Doctor AI Copilot (`/dashboard/copilot`)**: Upgraded `RxPrintModal` supports 1-click switching between OPD Treatment (Rx) and OPD Case Paper with direct layout settings link and unconstrained print styles.
    - **OPD Clinical Console (`/opd`)**: Actions dropdown provides 1-click generation of OPD Treatment, OPD Case Paper, Consent Form, and Lab Requisition.

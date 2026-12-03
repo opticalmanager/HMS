@@ -1,53 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 65" width="800" height="65" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 72" width="800" height="72" fill="none">
   <!-- Top dividing border -->
-  <line x1="0" y1="2" x2="800" y2="2" stroke="#CBD5E1" stroke-width="1.2" />
-  
+  <line x1="0" y1="2" x2="800" y2="2" stroke="#94A3B8" stroke-width="1" />
+
   <!-- Column 1: New Delhi -->
-  <g transform="translate(10, 10)">
-    <text font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#0F172A">New Delhi: Apex Center</text>
-    <text y="12" font-family="system-ui, sans-serif" font-size="7.5" fill="#475569">M-38, Ground Floor, Lajpat Nagar-II</text>
-    <text y="22" font-family="system-ui, sans-serif" font-size="7.5" fill="#475569">New Delhi - 110024</text>
-    <text y="32" font-family="system-ui, sans-serif" font-size="7.5" font-weight="600" fill="#2563EB">✆ +91 92050 40505</text>
+  <g transform="translate(10, 12)">
+    <text font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#0F172A">New Delhi: Visual Eyez</text>
+    <text y="12" font-family="system-ui, sans-serif" font-size="7.5" fill="#334155">M - 36, Lower Ground Floor,</text>
+    <text y="22" font-family="system-ui, sans-serif" font-size="7.5" fill="#334155">Lajpat Nagar - 2, New Delhi</text>
+    <text y="34" font-family="system-ui, sans-serif" font-size="8" font-weight="700" fill="#0F172A">+91 9205240505</text>
   </g>
 
-  <!-- Divider 1 -->
-  <line x1="200" y1="8" x2="200" y2="48" stroke="#E2E8F0" stroke-width="1" />
+  <line x1="198" y1="8" x2="198" y2="52" stroke="#CBD5E1" stroke-width="1" />
 
   <!-- Column 2: Noida -->
-  <g transform="translate(215, 10)">
-    <text font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#0F172A">Noida: Apex Heights</text>
-    <text y="12" font-family="system-ui, sans-serif" font-size="7.5" fill="#475569">1st Floor, Plot C-36, Sector 20</text>
-    <text y="22" font-family="system-ui, sans-serif" font-size="7.5" fill="#475569">Gautam Buddha Nagar - 201301</text>
-    <text y="32" font-family="system-ui, sans-serif" font-size="7.5" font-weight="600" fill="#2563EB">✆ +91 92052 40505</text>
+  <g transform="translate(212, 12)">
+    <text font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#0F172A">Noida: Visual Eyez</text>
+    <text y="12" font-family="system-ui, sans-serif" font-size="7.5" fill="#334155">1st Floor, House No. C-39, Sector 20</text>
+    <text y="22" font-family="system-ui, sans-serif" font-size="7.5" fill="#334155">Near DM Crossing, Noida - 201301</text>
+    <text y="34" font-family="system-ui, sans-serif" font-size="8" font-weight="700" fill="#0F172A">+91 92052 40505</text>
   </g>
 
-  <!-- Divider 2 -->
-  <line x1="400" y1="8" x2="400" y2="48" stroke="#E2E8F0" stroke-width="1" />
+  <line x1="402" y1="8" x2="402" y2="52" stroke="#CBD5E1" stroke-width="1" />
 
-  <!-- Column 3: Bihar / Patna -->
-  <g transform="translate(415, 10)">
-    <text font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#0F172A">Patna: Apex Health Hub</text>
-    <text y="12" font-family="system-ui, sans-serif" font-size="7.5" fill="#475569">East Boring Canal Road, Harikripa</text>
-    <text y="22" font-family="system-ui, sans-serif" font-size="7.5" fill="#475569">Patna, Bihar - 800001</text>
-    <text y="32" font-family="system-ui, sans-serif" font-size="7.5" font-weight="600" fill="#2563EB">✆ +91 84098 84505</text>
+  <!-- Column 3: Bihar -->
+  <g transform="translate(416, 12)">
+    <text font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#0F172A">Bihar Visual Eyez (Crown Optics)</text>
+    <text y="12" font-family="system-ui, sans-serif" font-size="7.5" fill="#334155">East Boring Canal Road, Beside Hotel</text>
+    <text y="22" font-family="system-ui, sans-serif" font-size="7.5" fill="#334155">Patliputra Gautam, Patna - 1</text>
+    <text y="34" font-family="system-ui, sans-serif" font-size="8" font-weight="700" fill="#0F172A">+91 8409984505</text>
   </g>
 
-  <!-- Divider 3 -->
-  <line x1="600" y1="8" x2="600" y2="48" stroke="#E2E8F0" stroke-width="1" />
+  <line x1="604" y1="8" x2="604" y2="52" stroke="#CBD5E1" stroke-width="1" />
 
-  <!-- Column 4: Jharkhand / Ranchi -->
-  <g transform="translate(615, 10)">
-    <text font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#0F172A">Ranchi: Apex Medicare</text>
-    <text y="12" font-family="system-ui, sans-serif" font-size="7.5" fill="#475569">2D Modi Tower, Circular Road</text>
-    <text y="22" font-family="system-ui, sans-serif" font-size="7.5" fill="#475569">Ranchi, Jharkhand - 834001</text>
-    <text y="32" font-family="system-ui, sans-serif" font-size="7.5" font-weight="600" fill="#2563EB">✆ +91 84098 84505</text>
+  <!-- Column 4: Jharkhand -->
+  <g transform="translate(618, 12)">
+    <text font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#0F172A">Jharkhand: Visual Eyez</text>
+    <text y="12" font-family="system-ui, sans-serif" font-size="7.5" fill="#334155">JD Modi Tower, 1st Floor, Near</text>
+    <text y="22" font-family="system-ui, sans-serif" font-size="7.5" fill="#334155">Kharkai Bridge, Jamshedpur - 831013</text>
+    <text y="34" font-family="system-ui, sans-serif" font-size="8" font-weight="700" fill="#0F172A">+91 8409984505</text>
   </g>
+
+  <!-- Bottom rule -->
+  <line x1="0" y1="56" x2="800" y2="56" stroke="#CBD5E1" stroke-width="1" />
 
   <!-- Bottom Website & Clinical Disclaimer -->
-  <g transform="translate(10, 56)">
-    <text font-family="system-ui, sans-serif" font-size="7.5" font-weight="600" fill="#0F172A">🌐 www.apexhospital.in</text>
+  <g transform="translate(10, 67)">
+    <text font-family="system-ui, sans-serif" font-size="8" font-weight="600" fill="#0F172A">www.visualeyezindia.com</text>
   </g>
-  <g transform="translate(560, 56)">
-    <text font-family="system-ui, sans-serif" font-size="7" font-style="italic" fill="#64748B">Kindly correlate clinically. Not for medico-legal purpose.</text>
+  <g transform="translate(550, 67)">
+    <text font-family="system-ui, sans-serif" font-size="7.5" font-style="italic" fill="#334155">Kindly correlate clinically. Not for medico legal purpose.</text>
   </g>
 </svg>

@@ -17,7 +17,7 @@ import {
 describe("Healthray Print Settings & Domain Service", () => {
   const TEST_ORG_ID = "00000000-0000-0000-0000-000000000001";
 
-  test("defines all 9 required clinical print template types", () => {
+  test("defines all 11 required clinical print template types", () => {
     const expectedTemplates: PrintTemplateType[] = [
       "opd_treatment",
       "opd_case_paper",
@@ -27,10 +27,12 @@ describe("Healthray Print Settings & Domain Service", () => {
       "ipd_initial_assessment",
       "lab_order",
       "opd_billing",
+      "opd_deposit",
+      "opd_receipt",
       "thermal_print",
     ];
 
-    assert.equal(PRINT_TEMPLATE_TYPES.length, 9);
+    assert.equal(PRINT_TEMPLATE_TYPES.length, 11);
     for (const t of expectedTemplates) {
       assert.ok(PRINT_TEMPLATE_TYPES.includes(t), `Template ${t} must be registered`);
       assert.ok(DEFAULT_PRINT_CONFIGS[t], `Default config for ${t} must exist`);
@@ -64,10 +66,10 @@ describe("Healthray Print Settings & Domain Service", () => {
     assert.equal(config.hsnCodeLabel, "HSN/SAC");
   });
 
-  test("retrieves all 9 template configurations in a unified dictionary", async () => {
+  test("retrieves all 11 template configurations in a unified dictionary", async () => {
     const all = await PrintSettingsDomainService.getAllTemplateConfigs(TEST_ORG_ID);
 
-    assert.equal(Object.keys(all).length, 9);
+    assert.equal(Object.keys(all).length, 11);
     for (const t of PRINT_TEMPLATE_TYPES) {
       assert.ok(all[t]);
       assert.equal(all[t].templateType, t);
@@ -114,7 +116,7 @@ describe("Healthray Print Settings & Domain Service", () => {
     assert.equal(printTemplateTypeSchema.safeParse("random_string").success, false);
   });
 
-  test("validates all 9 factory default template configurations against savePrintSettingsSchema", () => {
+  test("validates all 11 factory default template configurations against savePrintSettingsSchema", () => {
     for (const [type, config] of Object.entries(DEFAULT_PRINT_CONFIGS)) {
       const result = savePrintSettingsSchema.safeParse(config);
       assert.ok(

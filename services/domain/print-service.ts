@@ -66,7 +66,7 @@ export function buildFallbackEntity(
     hsnCodeLabel: d.hsnCodeLabel,
     printOrderJson: d.printOrder,
     visibleFieldsJson: d.visibleFields,
-    customConfigJson: {},
+    customConfigJson: d.customConfig ?? {},
     createdAt: now,
     updatedAt: now,
   };
@@ -104,7 +104,7 @@ export class PrintSettingsDomainService {
   }
 
   /**
-   * Fetch all 9 template configurations for an organization.
+   * Fetch all 11 template configurations for an organization.
    */
   static async getAllTemplateConfigs(
     organizationId: string

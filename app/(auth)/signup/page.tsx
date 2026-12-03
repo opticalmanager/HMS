@@ -79,7 +79,7 @@ function SignupForm() {
       try {
         const orgName =
           clinicName.trim() ||
-          (name.trim() ? `${name.trim()}'s Clinic` : "Apex Healthcare Monolith");
+          (name.trim() ? `${name.trim()}'s Clinic` : "Visual Eyez Healthcare");
         const baseSlug =
           orgName
             .toLowerCase()
@@ -168,7 +168,7 @@ function SignupForm() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="pl-9 h-9 text-xs"
-                placeholder="dr.rajesh@apexhospital.org"
+                placeholder="dr.rajesh@visualeyezindia.com"
                 required
               />
             </div>
@@ -189,7 +189,7 @@ function SignupForm() {
                   value={clinicName}
                   onChange={(e) => setClinicName(e.target.value)}
                   className="pl-9 h-9 text-xs"
-                  placeholder={name.trim() ? `${name.trim()}'s Clinic` : "Apex Multispecialty Hospital"}
+                  placeholder={name.trim() ? `${name.trim()}'s Clinic` : "Visual Eyez Clinic"}
                 />
               </div>
               <span className="text-[10px] text-slate-400 mt-0.5 block">

@@ -82,7 +82,7 @@ export function TemplatePreviewModal({
       default:
         return (
           <div className="space-y-2 text-xs text-slate-800">
-            <p className="font-semibold">Apex Hospital Notification</p>
+            <p className="font-semibold">Visual Eyez Notification</p>
             <p>Template: {message.templateName}</p>
             <pre className="p-2 rounded bg-white text-[10px] font-mono overflow-x-auto">
               {JSON.stringify(message.params, null, 2)}
