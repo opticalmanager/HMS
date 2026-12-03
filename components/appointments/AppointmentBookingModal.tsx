@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { handleEnterNavigation } from "@/utils/form-navigation";
 import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
 import { AppointmentService } from "@/services/appointment.service";
+import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
 import type { Appointment, Patient } from "@/types/hms";
 import {
   Clock,
@@ -186,6 +187,13 @@ export function AppointmentBookingModal({
   const [enableDurationOverride, setEnableDurationOverride] = React.useState(false);
   const [overrideDurationMins, setOverrideDurationMins] = React.useState<number>(60);
   const [overrideReason, setOverrideReason] = React.useState("");
+  const [tokenPrintAppointment, setTokenPrintAppointment] = React.useState<Appointment | null>(null);
+  const scrollBodyRef = React.useRef<HTMLDivElement>(null);
+
+  const showValidationError = React.useCallback((message: string) => {
+    setBookingError(message);
+    scrollBodyRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
 
   const [formData, setFormData] = React.useState({
     fullName: initialPatient?.fullName || "",
@@ -276,6 +284,7 @@ export function AppointmentBookingModal({
             fullName: "",
             phone: "",
             uhid: "",
+            doctorId: isQuickWalkIn ? "" : prev.doctorId,
             chiefComplaints: "",
             appointmentDate: initialDate || new Date().toISOString().split("T")[0],
           }));
@@ -326,11 +335,11 @@ export function AppointmentBookingModal({
           setAppointmentTypes(list);
           if (list.length > 0) {
             setSelectedTypeId((prev) => {
-              if (prev && list.some((t) => t.id === prev)) return prev;
               if (isQuickWalkIn) {
                 const walkin = list.find((t) => t.code === "WALK_IN");
                 if (walkin) return walkin.id;
               }
+              if (prev && list.some((t) => t.id === prev)) return prev;
               return list[0].id;
             });
           } else {
@@ -383,7 +392,15 @@ export function AppointmentBookingModal({
               const preferred = selectedType?.preferredDoctorId
                 ? mapped.find((d) => d.id === selectedType.preferredDoctorId)
                 : undefined;
-              const chosen = preferred || mapped[0];
+              const immediateDoc = isQuickWalkIn
+                ? mapped.find((d) => {
+                    const assign = selectedBranchId
+                      ? d.branchAssignments?.find((a) => a.branchId === selectedBranchId)
+                      : undefined;
+                    return Math.max(d.minAdvanceNoticeHours || 0, assign?.minNoticeHours || 0) === 0;
+                  })
+                : undefined;
+              const chosen = preferred || immediateDoc || mapped[0];
               return {
                 ...prev,
                 doctorId: chosen.id,
@@ -406,7 +423,7 @@ export function AppointmentBookingModal({
     return () => {
       active = false;
     };
-  }, [open, selectedBranchId, selectedTypeId, selectedType]);
+  }, [open, selectedBranchId, selectedTypeId, selectedType, isQuickWalkIn]);
 
   const doctors = React.useMemo(() => {
     return realDoctors.map((d) => {
@@ -787,24 +804,34 @@ export function AppointmentBookingModal({
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!formData.fullName || !formData.phone) return;
+    if (!formData.fullName.trim()) {
+      showValidationError("Please enter the patient's full name before issuing a token.");
+      return;
+    }
 
     const cleanPhone = formData.phone.replace(/\D/g, "");
     if (cleanPhone.length < 10) {
-      setBookingError("Please enter a valid 10-digit mobile number.");
+      showValidationError("Please enter a valid 10-digit mobile number.");
+      return;
+    }
+    if (doctors.length === 0 || !formData.doctorId) {
+      showValidationError("No eligible practitioner is available for this branch and appointment type.");
       return;
     }
     if (!formData.timeSlot) {
-      setBookingError("Please select an available verified slot before booking.");
+      showValidationError(
+        unavailableReason ||
+          "No verified slot is selected. Please select an open slot, choose another practitioner/date, or add the patient to the Waitlist."
+      );
       return;
     }
 
     if (!communicationConsent) {
-      setBookingError("Communication consent (WhatsApp/SMS/Email opt-in) is required before confirming.");
+      showValidationError("Communication consent (WhatsApp/SMS/Email opt-in) is required before confirming.");
       return;
     }
     if (referralSource === "DOCTOR_REFERRAL" && !referringDoctorName.trim()) {
-      setBookingError("Referring Doctor Name is mandatory when Referral Source is Doctor Referral.");
+      showValidationError("Referring Doctor Name is mandatory when Referral Source is Doctor Referral.");
       return;
     }
 
@@ -947,6 +974,9 @@ export function AppointmentBookingModal({
       clinicalStore.addAppointment(record);
       if (onBookSuccess) onBookSuccess(record);
       onOpenChange(false);
+      if (isQuickWalkIn) {
+        setTokenPrintAppointment(record);
+      }
     } catch (err: any) {
       let friendlyMsg = err.message || "Failed to schedule appointment.";
       if (
@@ -955,13 +985,14 @@ export function AppointmentBookingModal({
       ) {
         friendlyMsg = "A database conflict occurred while saving. Please pick another slot.";
       }
-      setBookingError(friendlyMsg);
+      showValidationError(friendlyMsg);
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[92vh] flex flex-col p-0 overflow-hidden sm:rounded-2xl shadow-2xl border-slate-200">
         {/* Header */}
@@ -997,11 +1028,12 @@ export function AppointmentBookingModal({
         </div>
 
         <form
+          noValidate
           onSubmit={handleSubmit}
           onKeyDown={(e) => handleEnterNavigation(e)}
           className="flex-1 flex flex-col min-h-0 overflow-hidden"
         >
-          <div className="overflow-y-auto px-5 py-4 space-y-4 flex-1">
+          <div ref={scrollBodyRef} className="overflow-y-auto px-5 py-4 space-y-4 flex-1">
             {/* Scheduling Error Alert + One-Click Alternative Suggestions */}
             {bookingError && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-2 shadow-2xs">
@@ -1843,6 +1875,12 @@ export function AppointmentBookingModal({
           </div>
 
           {/* Footer */}
+          {bookingError && (
+            <div className="px-5 py-2 bg-rose-50 border-t border-rose-200 text-rose-700 text-xs flex items-center gap-2 shrink-0">
+              <AlertCircle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+              <span className="truncate font-medium">{bookingError}</span>
+            </div>
+          )}
           <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between shrink-0">
             <div className="text-xs text-slate-600">
               Consultation Fee:{" "}
@@ -1861,7 +1899,7 @@ export function AppointmentBookingModal({
               <Button
                 type="submit"
                 size="sm"
-                disabled={isSubmitting || !formData.timeSlot || doctors.length === 0}
+                disabled={isSubmitting}
                 className="bg-[#2563EB] hover:bg-blue-700 text-xs h-8 font-semibold cursor-pointer gap-1.5 shadow-xs"
               >
                 {isSubmitting ? (
@@ -1891,5 +1929,13 @@ export function AppointmentBookingModal({
         </form>
       </DialogContent>
     </Dialog>
+    <TokenSlipPrintModal
+      open={tokenPrintAppointment !== null}
+      onOpenChange={(v) => {
+        if (!v) setTokenPrintAppointment(null);
+      }}
+      appointment={tokenPrintAppointment}
+    />
+    </>
   );
 }
