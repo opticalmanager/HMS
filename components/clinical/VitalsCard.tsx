@@ -17,24 +17,21 @@ interface VitalsCardProps {
 export function VitalsCard({ vitals, onUpdateVitals, editable = true }: VitalsCardProps) {
   const [isEditing, setIsEditing] = React.useState(false);
   const [formVitals, setFormVitals] = React.useState<VitalRecord>(
-    vitals || {
-      patientId: "pat-1",
-      recordedAt: new Date().toISOString(),
-      systolicBp: 138,
-      diastolicBp: 88,
-      pulseRate: 84,
-      temperature: 98.6,
-      spo2: 98,
-      heightCm: 172,
-      weightKg: 78,
-    }
+    () =>
+      vitals || {
+        patientId: "pat-1",
+        recordedAt: new Date().toISOString(),
+        systolicBp: 138,
+        diastolicBp: 88,
+        pulseRate: 84,
+        temperature: 98.6,
+        spo2: 98,
+        heightCm: 172,
+        weightKg: 78,
+      }
   );
 
-  React.useEffect(() => {
-    if (vitals) setFormVitals(vitals);
-  }, [vitals]);
-
-  const current = formVitals;
+  const current = isEditing ? formVitals : (vitals || formVitals);
   const bmiInfo = calculateBmi(current.weightKg || 0, current.heightCm || 0);
 
   // Hypertensive Staging (AHA / Indian Guidelines)
@@ -79,7 +76,14 @@ export function VitalsCard({ vitals, onUpdateVitals, editable = true }: VitalsCa
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => (isEditing ? handleSave() : setIsEditing(true))}
+            onClick={() => {
+              if (isEditing) {
+                handleSave();
+              } else {
+                if (vitals) setFormVitals(vitals);
+                setIsEditing(true);
+              }
+            }}
             className="h-6 text-[11px] gap-1 text-[#2563EB] hover:bg-blue-50"
           >
             {isEditing ? (

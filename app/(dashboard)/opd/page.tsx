@@ -51,7 +51,14 @@ export default function OpdPage() {
     return vijay || store.appointments[0];
   }, [store.appointments]);
 
-  const [selectedAppointment, setSelectedAppointment] = React.useState<Appointment>(defaultAppointment);
+  const [manualSelectedAppointment, setManualSelectedAppointment] = React.useState<Appointment | null>(null);
+  const selectedAppointment = React.useMemo(() => {
+    if (manualSelectedAppointment && manualSelectedAppointment.tokenNumber >= 185) {
+      return manualSelectedAppointment;
+    }
+    return defaultAppointment;
+  }, [manualSelectedAppointment, defaultAppointment]);
+  const setSelectedAppointment = setManualSelectedAppointment;
   const [selectedDate, setSelectedDate] = React.useState<string>("2026-11-16");
   const [drawerCollapsed, setDrawerCollapsed] = React.useState(false);
   const [headerSearch, setHeaderSearch] = React.useState("");
@@ -70,18 +77,6 @@ export default function OpdPage() {
   const [printOpdTemplate, setPrintOpdTemplate] = React.useState<PrintTemplateType>("opd_treatment");
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [infoPopoverOpen, setInfoPopoverOpen] = React.useState(false);
-
-  // Sync if store appointments update or if non-screenshot patient was picked
-  React.useEffect(() => {
-    if (store.appointments.length > 0) {
-      if (!selectedAppointment || selectedAppointment.tokenNumber < 185) {
-        const vijay = store.appointments.find((a) => a.id === "apt-v189" || a.tokenNumber === 189);
-        if (vijay) {
-          setSelectedAppointment(vijay);
-        }
-      }
-    }
-  }, [store.appointments, selectedAppointment]);
 
   // Current Patient details
   const currentPatient = React.useMemo(() => {

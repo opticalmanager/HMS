@@ -28,15 +28,15 @@ export function FollowUpReminderModal({
 }: FollowUpReminderModalProps) {
   const [template, setTemplate] = React.useState<"followup" | "meds" | "lab">("followup");
   const [scheduledDate, setScheduledDate] = React.useState<string>(
-    new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
+    () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
   );
   const [reminderTime, setReminderTime] = React.useState<string>("10:00");
   const [isDispatched, setIsDispatched] = React.useState(false);
 
   React.useEffect(() => {
-    if (open) {
-      setIsDispatched(false);
-    }
+    if (!open) return;
+    const timer = window.setTimeout(() => setIsDispatched(false), 0);
+    return () => window.clearTimeout(timer);
   }, [open]);
 
   if (!appointment) return null;

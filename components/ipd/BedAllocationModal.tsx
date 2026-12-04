@@ -50,7 +50,8 @@ export function BedAllocationModal({
   });
 
   React.useEffect(() => {
-    if (open) {
+    if (!open) return;
+    const timer = window.setTimeout(() => {
       setFormData({
         patientId: "",
         patientName: "",
@@ -59,7 +60,8 @@ export function BedAllocationModal({
         advanceDeposit: 0,
       });
       setPatientSearch("");
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [open, doctors]);
 
   const patientSuggestions = React.useMemo(() => {

@@ -59,40 +59,45 @@ export function DoctorAvailabilityModal({
 
   React.useEffect(() => {
     if (doctors.length > 0 && (!selectedDoctorId || !doctors.some((d) => d.id === selectedDoctorId))) {
-      setSelectedDoctorId(doctors[0].id);
+      const nextId = doctors[0].id;
+      const timer = window.setTimeout(() => setSelectedDoctorId(nextId), 0);
+      return () => window.clearTimeout(timer);
     }
   }, [doctors, selectedDoctorId]);
 
   // Load active schedule whenever doctor changes or modal opens
   React.useEffect(() => {
     if (!open) return;
-    const activeDoctorId = selectedDoctorId || doctors[0]?.id || "doc-1";
-    const existing =
-      store.doctorAvailabilities?.[activeDoctorId] ||
-      (activeDoctorId === "usr-1" ? store.doctorAvailabilities?.["doc-1"] : undefined) ||
-      (activeDoctorId === "usr-2" ? store.doctorAvailabilities?.["doc-2"] : undefined) ||
-      (activeDoctorId === "usr-3" ? store.doctorAvailabilities?.["doc-3"] : undefined);
-    if (existing) {
-      setSchedule(JSON.parse(JSON.stringify(existing)));
-    } else {
-      const doc = doctors.find((d) => d.id === activeDoctorId) || doctors[0];
-      setSchedule({
-        doctorId: doc.id,
-        doctorName: doc.name,
-        department: doc.dept,
-        slotDurationMinutes: 15,
-        maxOverbookingSlots: 5,
-        days: {
-          0: { isActive: false, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
-          1: { isActive: true, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
-          2: { isActive: true, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
-          3: { isActive: true, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
-          4: { isActive: true, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
-          5: { isActive: true, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
-          6: { isActive: true, morningStart: "09:00", morningEnd: "14:00", eveningStart: "16:00", eveningEnd: "18:00" },
-        },
-      });
-    }
+    const timer = window.setTimeout(() => {
+      const activeDoctorId = selectedDoctorId || doctors[0]?.id || "doc-1";
+      const existing =
+        store.doctorAvailabilities?.[activeDoctorId] ||
+        (activeDoctorId === "usr-1" ? store.doctorAvailabilities?.["doc-1"] : undefined) ||
+        (activeDoctorId === "usr-2" ? store.doctorAvailabilities?.["doc-2"] : undefined) ||
+        (activeDoctorId === "usr-3" ? store.doctorAvailabilities?.["doc-3"] : undefined);
+      if (existing) {
+        setSchedule(JSON.parse(JSON.stringify(existing)));
+      } else {
+        const doc = doctors.find((d) => d.id === activeDoctorId) || doctors[0];
+        setSchedule({
+          doctorId: doc.id,
+          doctorName: doc.name,
+          department: doc.dept,
+          slotDurationMinutes: 15,
+          maxOverbookingSlots: 5,
+          days: {
+            0: { isActive: false, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
+            1: { isActive: true, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
+            2: { isActive: true, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
+            3: { isActive: true, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
+            4: { isActive: true, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
+            5: { isActive: true, morningStart: "09:00", morningEnd: "13:00", eveningStart: "16:00", eveningEnd: "20:00" },
+            6: { isActive: true, morningStart: "09:00", morningEnd: "14:00", eveningStart: "16:00", eveningEnd: "18:00" },
+          },
+        });
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [open, selectedDoctorId, doctors, store.doctorAvailabilities]);
 
   if (!schedule) return null;

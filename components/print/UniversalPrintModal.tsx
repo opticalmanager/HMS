@@ -36,7 +36,8 @@ export function UniversalPrintModal({
   );
 
   React.useEffect(() => {
-    setActiveTemplate(initialTemplate);
+    const timer = window.setTimeout(() => setActiveTemplate(initialTemplate), 0);
+    return () => window.clearTimeout(timer);
   }, [initialTemplate]);
 
   React.useEffect(() => {

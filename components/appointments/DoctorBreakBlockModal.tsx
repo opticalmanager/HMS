@@ -56,10 +56,12 @@ export function DoctorBreakBlockModal({
   const [notes, setNotes] = React.useState<string>("Scheduled Doctor Break");
 
   React.useEffect(() => {
-    if (open && selectedDate) {
+    if (!open || !selectedDate) return;
+    const timer = window.setTimeout(() => {
       setStartDate(selectedDate);
       setEndDate(selectedDate);
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [open, selectedDate]);
 
   const existingBlocks = store.doctorBlocks || [];

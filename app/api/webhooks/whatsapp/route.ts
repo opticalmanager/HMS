@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/drizzle";
 import type { WabaWebhookPayload } from "@/types/waba";
 
 /**
@@ -55,7 +54,7 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ status: "success" }, { status: 200 });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[waba-webhook] Ingestion error:", err);
     return NextResponse.json({ error: "Webhook ingestion error" }, { status: 500 });
   }

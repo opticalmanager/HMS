@@ -35,7 +35,8 @@ export function PrintOrderModal({
   const [currentItems, setCurrentItems] = React.useState<PrintOrderItem[]>(items);
 
   React.useEffect(() => {
-    setCurrentItems(items);
+    const timer = window.setTimeout(() => setCurrentItems(items), 0);
+    return () => window.clearTimeout(timer);
   }, [items, open]);
 
   const moveItem = (index: number, direction: "up" | "down") => {

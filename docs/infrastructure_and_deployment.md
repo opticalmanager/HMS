@@ -154,8 +154,7 @@ Supabase Auth requires the GoTrue daemon and creates a dependency on the `auth.u
    - `LAB_TECHNICIAN`: Investigation orders, report upload, sample tracking.
    - `PATIENT`: Patient portal, appointment booking, report downloads.
 3. **Session Management**:
-   - **Online Session**: Secure, HTTP-Only, SameSite=Lax JWT cookie signed with server secret (`jose` / `lib/auth.ts`).
-   - **Offline Fallback**: HMAC-SHA256 tamper-proof session verification (`lib/offline-auth.ts`) validating local cache in IndexedDB (`Dexie.js`) when internet connection drops.
+   - **Online Session**: Better Auth database-backed session with `HttpOnly`, `SameSite=Lax` cookies (`lib/auth.ts`) and server-side RBAC enforcement (`lib/auth-guard.ts`).
 4. **Portability Advantage**:
    Switching the database from Supabase dev to VPS production requires **zero lines of auth code changed**; only `DATABASE_URL` is swapped.
 

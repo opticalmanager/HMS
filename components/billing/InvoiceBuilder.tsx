@@ -92,7 +92,6 @@ export function InvoiceBuilder({
 
   // Payment collection
   const [paymentMode, setPaymentMode] = React.useState<PaymentMode>("upi");
-  const [amountPaid, setAmountPaid] = React.useState<number>(1250);
   const [transactionRef, setTransactionRef] = React.useState<string>("UPI-ICICI-9920148");
 
   // Thermal receipt modal
@@ -130,9 +129,7 @@ export function InvoiceBuilder({
     };
   }, [items, discountType, discountValue, patientStateCode, store.settings.stateCode]);
 
-  React.useEffect(() => {
-    setAmountPaid(totals.grandTotal);
-  }, [totals.grandTotal]);
+  const amountPaid = totals.grandTotal;
 
   const addItem = () => {
     if (!newItem.description.trim() || newItem.unitPrice <= 0) return;

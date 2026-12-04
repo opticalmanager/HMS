@@ -61,34 +61,37 @@ export default function ClinicSettingsPage() {
   const isGstinValid = React.useMemo(() => (!gstin ? true : validateGstin(gstin)), [gstin]);
   const gstinState = React.useMemo(() => (gstin ? getStateFromGstin(gstin) : null), [gstin]);
 
-  const fetchProfile = React.useCallback(async () => {
-    try {
-      setLoading(true);
-      const res = await fetch("/api/crm/settings/clinic");
-      const data = await res.json();
-      if (data.success && data.profile) {
-        const p = data.profile;
-        setTimezone(p.timezone || "Asia/Kolkata");
-        setDefaultSlotMinutes(p.defaultSlotMinutes || 15);
-        setInvoicePrefix(p.invoicePrefix || "INV");
-        setGstin(p.gstin || "");
-        setWabaId(p.wabaId || "");
-        setBroadcastWebhookUrl(p.broadcastWebhookUrl || "");
-        setHasBroadcastApiKey(p.hasBroadcastApiKey);
-        if (p.workingHoursJson) {
-          setWorkingHours((prev) => ({ ...prev, ...p.workingHoursJson }));
-        }
-      }
-    } catch {
-      toast.error("Failed to load clinic settings");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   React.useEffect(() => {
-    fetchProfile();
-  }, [fetchProfile]);
+    let active = true;
+    async function loadProfile() {
+      try {
+        const res = await fetch("/api/crm/settings/clinic");
+        const data = await res.json();
+        if (!active) return;
+        if (data.success && data.profile) {
+          const p = data.profile;
+          setTimezone(p.timezone || "Asia/Kolkata");
+          setDefaultSlotMinutes(p.defaultSlotMinutes || 15);
+          setInvoicePrefix(p.invoicePrefix || "INV");
+          setGstin(p.gstin || "");
+          setWabaId(p.wabaId || "");
+          setBroadcastWebhookUrl(p.broadcastWebhookUrl || "");
+          setHasBroadcastApiKey(p.hasBroadcastApiKey);
+          if (p.workingHoursJson) {
+            setWorkingHours((prev) => ({ ...prev, ...p.workingHoursJson }));
+          }
+        }
+      } catch {
+        if (active) toast.error("Failed to load clinic settings");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void loadProfile();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();

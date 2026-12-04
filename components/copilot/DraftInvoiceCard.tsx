@@ -159,7 +159,7 @@ export function DraftInvoiceCard({
               {items.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-6 text-center text-slate-400 italic">
-                    No billable items added yet. Click "+ Add OPD Consultation" or "+ Add Service".
+                    No billable items added yet. Click &quot;+ Add OPD Consultation&quot; or &quot;+ Add Service&quot;.
                   </td>
                 </tr>
               ) : (

@@ -72,7 +72,8 @@ export function DischargeSummaryModal({
   );
 
   React.useEffect(() => {
-    if (open && admission) {
+    if (!open || !admission) return;
+    const timer = window.setTimeout(() => {
       setDiagnosisAtDischarge(
         admission.dischargeSummary?.diagnosisAtDischarge || admission.admissionReason || ""
       );
@@ -90,7 +91,8 @@ export function DischargeSummaryModal({
         admission.dischargeSummary?.followUpInstructions ||
           "Review in OPD after 7 days or immediately in case of discomfort."
       );
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [open, admission]);
 
   const handlePrint = () => {

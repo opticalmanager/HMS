@@ -27,7 +27,8 @@ export function DeclarationModal({
   const [text, setText] = React.useState(declaration);
 
   React.useEffect(() => {
-    setText(declaration);
+    const timer = window.setTimeout(() => setText(declaration), 0);
+    return () => window.clearTimeout(timer);
   }, [declaration, open]);
 
   const handleSave = () => {

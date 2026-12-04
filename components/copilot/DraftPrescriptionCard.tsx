@@ -176,7 +176,7 @@ export function DraftPrescriptionCard({
                 {items.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-6 text-center text-slate-400 italic">
-                      No medicines prescribed yet. Use the microphone or click "+ Add Drug".
+                      No medicines prescribed yet. Use the microphone or click &quot;+ Add Drug&quot;.
                     </td>
                   </tr>
                 ) : (

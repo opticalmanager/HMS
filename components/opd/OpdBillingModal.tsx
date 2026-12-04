@@ -24,6 +24,13 @@ interface OpdBillingModalProps {
   onInvoiceCreated?: (invoice: Invoice) => void;
 }
 
+function createOpdInvoiceIdentifiers() {
+  return {
+    id: `inv-${Date.now()}`,
+    invoiceNumber: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+  };
+}
+
 export function OpdBillingModal({
   open,
   onOpenChange,
@@ -42,7 +49,8 @@ export function OpdBillingModal({
   const [newCat, setNewCat] = React.useState<InvoiceItem["category"]>("procedure");
 
   React.useEffect(() => {
-    if (open && appointment) {
+    if (!open || !appointment) return;
+    const timer = window.setTimeout(() => {
       const initialFee = appointment.consultationFee || 500;
       const initialItems: InvoiceItem[] = [
         {
@@ -58,7 +66,8 @@ export function OpdBillingModal({
       setItems(initialItems);
       setDiscountPercent(0);
       setAmountPaid(initialFee);
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [open, appointment]);
 
   // Recalculate totals
@@ -94,9 +103,9 @@ export function OpdBillingModal({
     if (!appointment) return;
     setIsSubmitting(true);
 
-    const invoiceNumber = `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+    const { id, invoiceNumber } = createOpdInvoiceIdentifiers();
     const invoice: Invoice = {
-      id: `inv-${Date.now()}`,
+      id,
       invoiceNumber,
       organizationId: appointment.organizationId || "org-apex-001",
       branchId: appointment.branchId || "br-main-001",

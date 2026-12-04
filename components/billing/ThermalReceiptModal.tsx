@@ -73,11 +73,13 @@ export function ThermalReceiptModal({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const formattedDate = new Date(invoice.createdAt || Date.now()).toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  const formattedDate = invoice.createdAt
+    ? new Date(invoice.createdAt).toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : "Today";
 
   const billingItems = (invoice.items || []).map((it, idx) => ({
     srNo: idx + 1,
@@ -130,7 +132,7 @@ export function ThermalReceiptModal({
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                Thermal (3")
+                Thermal (3&quot;)
               </button>
               <button
                 type="button"

@@ -90,16 +90,18 @@ export function ContextRail({
   );
 
   // Live async clinic patient directory search (walk-ins / any registered patient)
+  const hasDirectoryQuery = searchQuery.trim().length >= 2;
+  const visibleDirectoryResults = hasDirectoryQuery ? directoryResults : [];
+  const visibleIsSearching = hasDirectoryQuery && isSearchingDirectory;
+
   React.useEffect(() => {
     const q = searchQuery.trim();
     if (q.length < 2) {
-      setDirectoryResults([]);
-      setIsSearchingDirectory(false);
       return;
     }
 
-    setIsSearchingDirectory(true);
     const timer = setTimeout(async () => {
+      setIsSearchingDirectory(true);
       try {
         const res = await fetch(`/api/crm/patients?query=${encodeURIComponent(q)}`);
         if (!res.ok) return;
@@ -249,7 +251,7 @@ export function ContextRail({
             className="h-7 text-xs pl-7 bg-white"
           />
           <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2 top-2 pointer-events-none" />
-          {isSearchingDirectory && (
+          {visibleIsSearching && (
             <Loader2 className="h-3.5 w-3.5 text-[#2563EB] animate-spin absolute right-2 top-2" />
           )}
         </div>
@@ -340,13 +342,13 @@ export function ContextRail({
         })}
 
         {/* Async Directory Results (Walk-in Consultations without today's appointment) */}
-        {directoryResults.length > 0 && (
+        {visibleDirectoryResults.length > 0 && (
           <div className="pt-2">
             <div className="px-2 py-1 text-[9px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50 rounded flex items-center justify-between mb-1">
-              <span>Clinic Directory ({directoryResults.length})</span>
+              <span>Clinic Directory ({visibleDirectoryResults.length})</span>
               <span className="text-slate-400 font-normal">Walk-in</span>
             </div>
-            {directoryResults.map((patient) => {
+            {visibleDirectoryResults.map((patient) => {
               const isSelected = selectedPatient?.id === patient.id;
               return (
                 <button

@@ -22,6 +22,13 @@ interface GrnModalProps {
   onSuccess?: () => void;
 }
 
+function createGrnIdentifiers() {
+  return {
+    id: `grn-${Date.now()}`,
+    grnNumber: `GRN-2026-000${Math.floor(10 + Math.random() * 90)}`,
+  };
+}
+
 export function GrnModal({ open, onOpenChange, onSuccess }: GrnModalProps) {
   const store = useClinicalStore();
 
@@ -86,10 +93,10 @@ export function GrnModal({ open, onOpenChange, onSuccess }: GrnModalProps) {
     if (e) e.preventDefault();
     if (items.length === 0) return;
 
-    const grnNumber = `GRN-2026-000${Math.floor(10 + Math.random() * 90)}`;
+    const { id, grnNumber } = createGrnIdentifiers();
 
     clinicalStore.receiveGrn({
-      id: `grn-${Date.now()}`,
+      id,
       grnNumber,
       supplierName: header.supplierName,
       supplierInvoiceNumber: header.supplierInvoice,

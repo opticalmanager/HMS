@@ -103,6 +103,10 @@ const COMMON_MEDICINES = [
   { name: "Pantoprazole 40mg", type: "Tab", dosage: "40 mg", freq: "1-0-0", timing: "before_food", days: 14 },
 ];
 
+function createRxItemId(): string {
+  return `rx-${Date.now()}`;
+}
+
 export function OpdConsultationWorkspace({
   appointment,
   patient,
@@ -246,7 +250,7 @@ export function OpdConsultationWorkspace({
 
   const handleAddQuickMedicine = (med: (typeof COMMON_MEDICINES)[0]) => {
     const item: PrescriptionItem = {
-      id: `rx-${Date.now()}`,
+      id: createRxItemId(),
       medicineName: med.name,
       dosage: med.dosage,
       frequency: med.freq,
