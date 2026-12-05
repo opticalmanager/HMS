@@ -212,6 +212,9 @@ export interface CreateAppointmentInput {
   priority?: "normal" | "urgent" | "emergency";
   chiefComplaints?: string | null;
   consultationFee?: string;
+  seriesId?: string | null;
+  sessionNumber?: number | null;
+  totalSessions?: number | null;
   now?: Date;
 }
 
@@ -2511,6 +2514,9 @@ export class AppointmentDomainService {
             priority: input.priority || "normal",
             chiefComplaints: input.chiefComplaints?.trim() || null,
             consultationFee: input.consultationFee || "500.00",
+            seriesId: input.seriesId || null,
+            sessionNumber: input.sessionNumber ?? null,
+            totalSessions: input.totalSessions ?? null,
             status: initialStatus,
             approvalStatus,
             approvedByUserId,
@@ -2862,6 +2868,117 @@ export class AppointmentDomainService {
     actor?: AppointmentActorContext
   ): Promise<{ appointment: AppointmentEntity; isDuplicate?: boolean }> {
     return this.createAppointment(clinicId, input, actor);
+  }
+
+  /**
+   * Schedules a recurring Care Plan / Therapy session series in PostgreSQL.
+   * Pre-validates every session date & slot before writing, and rolls back created rows
+   * if a concurrent slot collision occurs mid-series.
+   */
+  static async createRecurringAppointments(
+    clinicId: string,
+    baseInput: Omit<CreateAppointmentInput, "appointmentDate" | "timeSlot" | "slotStart" | "slotEnd">,
+    sessions: Array<{
+      appointmentDate: string;
+      timeSlot: string;
+      slotStart?: Date | string | null;
+      slotEnd?: Date | string | null;
+    }>,
+    actor?: AppointmentActorContext
+  ): Promise<{ seriesId: string; appointments: AppointmentEntity[] }> {
+    if (!sessions || sessions.length < 2 || sessions.length > 30) {
+      throw new AppointmentReferenceError(
+        "INVALID_SERIES_COUNT",
+        "Recurring care plan must include between 2 and 30 sessions."
+      );
+    }
+
+    // Ensure no duplicate date+time within the same request
+    const seenKeys = new Set<string>();
+    for (const s of sessions) {
+      const k = `${s.appointmentDate}|${s.timeSlot}`;
+      if (seenKeys.has(k)) {
+        throw new AppointmentReferenceError(
+          "DUPLICATE_SESSION_DATE",
+          `Duplicate session date & time in schedule (${s.appointmentDate} at ${s.timeSlot}).`
+        );
+      }
+      seenKeys.add(k);
+    }
+
+    // Pre-validate every session against live doctor schedule, blocks, holidays & bookings
+    for (let i = 0; i < sessions.length; i++) {
+      const s = sessions[i];
+      const ctx = await this.getAvailableSlotsWithContext({
+        organizationId: clinicId,
+        doctorId: baseInput.doctorId,
+        date: s.appointmentDate,
+        branchId: baseInput.branchId,
+        appointmentTypeId: baseInput.appointmentTypeId,
+        durationOverrideMinutes: baseInput.durationMinutes ?? undefined,
+        maxSlots: 200,
+        filterPastSlots: true,
+        now: baseInput.now,
+      });
+
+      const match = ctx.slots.find((slot) => slot.timeSlot === s.timeSlot);
+      if (!match) {
+        throw new SlotConflictError(
+          `Session #${i + 1} (${s.appointmentDate} at ${s.timeSlot}) is unavailable${
+            ctx.unavailableReason ? `: ${ctx.unavailableReason}` : "."
+          } Please pick an open slot for that date.`,
+          ctx.slots.slice(0, 4)
+        );
+      }
+      s.slotStart = match.slotStart;
+      s.slotEnd = match.slotEnd;
+    }
+
+    const seriesId = crypto.randomUUID();
+    const totalSessions = sessions.length;
+    const created: AppointmentEntity[] = [];
+
+    try {
+      for (let i = 0; i < sessions.length; i++) {
+        const s = sessions[i];
+        const res = await this.createAppointment(
+          clinicId,
+          {
+            ...baseInput,
+            appointmentDate: s.appointmentDate,
+            timeSlot: s.timeSlot,
+            slotStart: s.slotStart,
+            slotEnd: s.slotEnd,
+            seriesId,
+            sessionNumber: i + 1,
+            totalSessions,
+            idempotencyKey: baseInput.idempotencyKey
+              ? `${baseInput.idempotencyKey}-s${i + 1}`
+              : `${seriesId}-s${i + 1}`,
+          },
+          actor
+        );
+        created.push(res.appointment);
+      }
+      return { seriesId, appointments: created };
+    } catch (err) {
+      // Roll back partially inserted sessions from this series on mid-batch race failure
+      if (created.length > 0) {
+        const createdIds = created.map((a) => a.id);
+        await db
+          .delete(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, clinicId),
+              inArray(appointments.id, createdIds)
+            )
+          )
+          .catch((cleanupErr) => {
+            console.error("[RECURRING_SERIES_ROLLBACK_ERR]", cleanupErr);
+          });
+      }
+      throw err;
+    }
   }
 
   /**

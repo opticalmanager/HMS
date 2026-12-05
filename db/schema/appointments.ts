@@ -156,6 +156,9 @@ export const appointments = pgTable(
     chiefComplaints: text("chief_complaints"),
     consultationFee: numeric("consultation_fee", { precision: 10, scale: 2 }).default("0.00").notNull(),
     isPaid: boolean("is_paid").default(false).notNull(),
+    seriesId: uuid("series_id"),
+    sessionNumber: integer("session_number"),
+    totalSessions: integer("total_sessions"),
     calledAt: timestamp("called_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -163,6 +166,7 @@ export const appointments = pgTable(
   },
   (table) => [
     index("appointments_organization_id_idx").on(table.organizationId),
+    index("appointments_org_series_idx").on(table.organizationId, table.seriesId),
     index("appointments_org_status_slot_idx").on(
       table.organizationId,
       table.status,

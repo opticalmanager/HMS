@@ -41,6 +41,18 @@ const createAppointmentSchema = z.object({
   priority: z.enum(["normal", "urgent", "emergency"]).default("normal"),
   chiefComplaints: z.string().optional().nullable(),
   consultationFee: z.string().or(z.number()).transform((v) => String(v)).default("500.00"),
+  sessions: z
+    .array(
+      z.object({
+        appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD"),
+        timeSlot: z.string().min(1, "Time slot is required"),
+        slotStart: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
+        slotEnd: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
+      })
+    )
+    .min(2)
+    .max(30)
+    .optional(),
 });
 
 export async function GET(request: NextRequest) {
@@ -123,8 +135,42 @@ export async function POST(request: NextRequest) {
     }
 
     try {
+      const { sessions, ...singleInput } = parsed.data;
+
+      if (sessions && sessions.length > 0) {
+        const seriesResult = await AppointmentDomainService.createRecurringAppointments(
+          clinicId,
+          singleInput,
+          sessions,
+          {
+            userId: user.id,
+            role,
+            userEmail: user.email,
+          }
+        );
+
+        void NotificationDomainService.dispatchPendingOutboxEvents({
+          organizationId: clinicId,
+          batchSize: 20,
+        }).catch((err) => {
+          console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
+        });
+
+        return NextResponse.json(
+          {
+            success: true,
+            appointment: seriesResult.appointments[0],
+            appointments: seriesResult.appointments,
+            seriesId: seriesResult.seriesId,
+            count: seriesResult.appointments.length,
+            duplicate: false,
+          },
+          { status: 201 }
+        );
+      }
+
       // Concurrency locks, branch scheduling rules, slot blocks & idempotency managed by single domain service
-      const result = await AppointmentDomainService.createAppointment(clinicId, parsed.data, {
+      const result = await AppointmentDomainService.createAppointment(clinicId, singleInput, {
         userId: user.id,
         role,
         userEmail: user.email,

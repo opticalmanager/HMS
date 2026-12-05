@@ -841,3 +841,6 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
   - `POST /api/crm/opd/consultations`: Validates `workupData` against the discriminated Zod schema for `workupReason` (`ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`, `GENERAL_OPD`) and upserts into `opd_consultations` via `OpdDomainService`.
   - `POST /api/crm/opd/consultations/:id/finalize`: Marks the consultation `FINALIZED`, sets `finalizedAt`, and marks the linked appointment `completed`.
 - **RBAC Requirement**: `GET` `{ prescription: ["read"] }`; `POST` `{ prescription: ["draft"] }`; `POST /finalize` `{ prescription: ["approve"] }`.
+
+### 47. `POST /api/crm/appointments` — Recurring Care Plan Series Support
+- **Optional `sessions` Array (2–30 items)**: `{ appointmentDate, timeSlot, slotStart?, slotEnd? }[]`. When provided, calls `AppointmentDomainService.createRecurringAppointments(...)` which pre-validates all dates/slots against live schedules and blocks, assigns a shared `seriesId`, `sessionNumber` (`1..N`), and `totalSessions`, rolls back on concurrent conflicts, and returns `201 { success: true, appointment, appointments, seriesId, count }`.

@@ -14,6 +14,11 @@ import { getLocalDateStr } from "@/utils/appointment-time";
 import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
 import { AppointmentService } from "@/services/appointment.service";
 import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
+import {
+  RecurringSessionScheduler,
+  type VisitBookingMode,
+  type RecurringSessionDraft,
+} from "@/components/appointments/RecurringSessionScheduler";
 import type { Appointment, Patient } from "@/types/hms";
 import {
   Clock,
@@ -265,6 +270,8 @@ export function AppointmentBookingModal({
   const [enableDurationOverride, setEnableDurationOverride] = React.useState(false);
   const [overrideDurationMins, setOverrideDurationMins] = React.useState<number>(60);
   const [overrideReason, setOverrideReason] = React.useState("");
+  const [visitMode, setVisitMode] = React.useState<VisitBookingMode>("CONSULTATION");
+  const [recurringSessions, setRecurringSessions] = React.useState<RecurringSessionDraft[]>([]);
   const [tokenPrintAppointment, setTokenPrintAppointment] = React.useState<Appointment | null>(null);
   const scrollBodyRef = React.useRef<HTMLDivElement>(null);
 
@@ -313,6 +320,8 @@ export function AppointmentBookingModal({
       setErrorAltBranches([]);
       setWaitlistOpen(false);
       setWaitlistSavedMsg(null);
+      setVisitMode("CONSULTATION");
+      setRecurringSessions([]);
       setTypeSuggestionNote(null);
       setSearchPatient("");
       setDbPatientSuggestions([]);
@@ -1022,7 +1031,23 @@ export function AppointmentBookingModal({
       showValidationError("No eligible practitioner is available for this branch and appointment type.");
       return;
     }
-    if (!formData.timeSlot) {
+
+    if (visitMode === "CARE_PLAN") {
+      if (recurringSessions.length < 2) {
+        showValidationError("Recurring Care Plan must have at least 2 scheduled sessions.");
+        return;
+      }
+      const missingSlot = recurringSessions.find((s) => !s.appointmentDate || !s.timeSlot);
+      if (missingSlot) {
+        showValidationError("Please ensure every session in the Care Plan has a valid date and time slot.");
+        return;
+      }
+      const hasConflict = recurringSessions.some((s) => s.availabilityStatus === "conflict");
+      if (hasConflict) {
+        showValidationError("Please resolve conflicting session slots in the Care Plan preview before booking.");
+        return;
+      }
+    } else if (!formData.timeSlot) {
       showValidationError(
         unavailableReason ||
           "No verified slot is selected. Please select an open slot, choose another practitioner/date, or add the patient to the Waitlist."
@@ -1120,6 +1145,16 @@ export function AppointmentBookingModal({
           priority: isQuickWalkIn ? "urgent" : formData.priority,
           chiefComplaints: formData.chiefComplaints || undefined,
           consultationFee: String(formData.fee || selectedDoc.fee || 500),
+          ...(visitMode === "CARE_PLAN"
+            ? {
+                sessions: recurringSessions.map((s) => ({
+                  appointmentDate: s.appointmentDate,
+                  timeSlot: s.timeSlot,
+                  ...(s.slotStart ? { slotStart: s.slotStart } : {}),
+                  ...(s.slotEnd ? { slotEnd: s.slotEnd } : {}),
+                })),
+              }
+            : {}),
           source:
             bookingChannel === "WHATSAPP"
               ? "WHATSAPP"
@@ -1143,52 +1178,59 @@ export function AppointmentBookingModal({
         );
       }
 
-      const realAppointment = apptData.appointment;
+      const createdList: any[] = Array.isArray(apptData.appointments)
+        ? apptData.appointments
+        : [apptData.appointment];
 
-      const record = AppointmentService.createAppointmentRecord(
-        {
-          organizationId: realAppointment.organizationId,
-          branchId: selectedBranchId || "br-main-001",
-          patientId: patientId!,
-          patientName: formData.fullName,
-          patientPhone: cleanPhone,
-          patientUhid: uhid || "UHID-GEN",
-          doctorId: selectedDoc.id,
-          doctorName: selectedDoc.name,
-          department: selectedType?.name || selectedDoc.dept,
-          appointmentDate: formData.appointmentDate,
-          timeSlot: formData.timeSlot,
-          priority: isQuickWalkIn ? "urgent" : formData.priority,
-          chiefComplaints: formData.chiefComplaints,
-          consultationFee: formData.fee,
-        },
-        realAppointment.tokenNumber || store.appointments.length + 100
-      );
-      record.id = realAppointment.id;
-      record.status = realAppointment.status;
-      record.source = isQuickWalkIn
-        ? "walk_in"
-        : bookingChannel === "WHATSAPP" || bookingChannel === "WEBSITE"
-        ? "online"
-        : "sys";
-      record.durationMinutes = realAppointment.durationMinutes ?? selectedType?.durationMinutes;
-      record.bufferMinutes = realAppointment.bufferMinutes ?? selectedType?.bufferAfterMinutes;
-      record.bookingChannel = realAppointment.bookingChannel || bookingChannel;
-      record.branchName = selectedBranch?.name;
-      record.branchCode = selectedBranch?.branchCode;
-      record.appointmentTypeName = selectedType?.name;
-      record.approvalStatus = realAppointment.approvalStatus;
+      let firstRecord: Appointment | null = null;
+      for (const realAppointment of createdList) {
+        const record = AppointmentService.createAppointmentRecord(
+          {
+            organizationId: realAppointment.organizationId,
+            branchId: selectedBranchId || "br-main-001",
+            patientId: patientId!,
+            patientName: formData.fullName,
+            patientPhone: cleanPhone,
+            patientUhid: uhid || "UHID-GEN",
+            doctorId: selectedDoc.id,
+            doctorName: selectedDoc.name,
+            department: selectedType?.name || selectedDoc.dept,
+            appointmentDate: realAppointment.appointmentDate || formData.appointmentDate,
+            timeSlot: realAppointment.timeSlot || formData.timeSlot,
+            priority: isQuickWalkIn ? "urgent" : formData.priority,
+            chiefComplaints: formData.chiefComplaints,
+            consultationFee: formData.fee,
+          },
+          realAppointment.tokenNumber || store.appointments.length + 100
+        );
+        record.id = realAppointment.id;
+        record.status = realAppointment.status;
+        record.source = isQuickWalkIn
+          ? "walk_in"
+          : bookingChannel === "WHATSAPP" || bookingChannel === "WEBSITE"
+          ? "online"
+          : "sys";
+        record.durationMinutes = realAppointment.durationMinutes ?? selectedType?.durationMinutes;
+        record.bufferMinutes = realAppointment.bufferMinutes ?? selectedType?.bufferAfterMinutes;
+        record.bookingChannel = realAppointment.bookingChannel || bookingChannel;
+        record.branchName = selectedBranch?.name;
+        record.branchCode = selectedBranch?.branchCode;
+        record.appointmentTypeName = selectedType?.name;
+        record.approvalStatus = realAppointment.approvalStatus;
 
-      if (isQuickWalkIn && realAppointment.status === "arrived") {
-        record.isPaid = true;
+        if (isQuickWalkIn && realAppointment.status === "arrived") {
+          record.isPaid = true;
+        }
+
+        clinicalStore.addAppointment(record);
+        if (!firstRecord) firstRecord = record;
       }
 
-      clinicalStore.addAppointment(record);
       slotsCacheRef.current.clear();
-      if (onBookSuccess) onBookSuccess(record);
+      if (firstRecord && onBookSuccess) onBookSuccess(firstRecord);
       onOpenChange(false);
-      if (isQuickWalkIn) {
-        setTokenPrintAppointment(record);
+      if (isQuickWalkIn && firstRecord) {
+        setTokenPrintAppointment(firstRecord);
       }
     } catch (err: any) {
       let friendlyMsg = err.message || "Failed to schedule appointment.";
@@ -1410,6 +1452,14 @@ export function AppointmentBookingModal({
                         );
                         setEnableDurationOverride(false);
                         setOverrideReason("");
+                        if (
+                          !isQuickWalkIn &&
+                          (nextType.category === "THERAPY" || nextType.category === "REHABILITATION")
+                        ) {
+                          setVisitMode("CARE_PLAN");
+                        } else {
+                          setVisitMode("CONSULTATION");
+                        }
                       }
                       setFormData((prev) => ({
                         ...prev,
@@ -1762,21 +1812,53 @@ export function AppointmentBookingModal({
               )}
             </div>
 
+            {/* Visit Mode: Consultation (One-Time) vs Care Plan / Recurring Sessions */}
+            {!isQuickWalkIn && (
+              <RecurringSessionScheduler
+                visitMode={visitMode}
+                onVisitModeChange={setVisitMode}
+                startDate={formData.appointmentDate}
+                onStartDateChange={(d) =>
+                  setFormData((prev) => ({ ...prev, appointmentDate: d }))
+                }
+                liveSlotsOnStartDate={liveSlots}
+                selectedTimeSlot={formData.timeSlot}
+                onSelectPreferredTimeSlot={(slot) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    timeSlot: slot.timeSlot,
+                    selectedSlotStart: slot.slotStart,
+                    selectedSlotEnd: slot.slotEnd,
+                  }))
+                }
+                sessions={recurringSessions}
+                onChangeSessions={setRecurringSessions}
+                doctorId={effectiveDoctorId}
+                branchId={selectedBranchId}
+                appointmentTypeId={effectiveTypeId}
+                durationOverrideMinutes={
+                  enableDurationOverride ? overrideDurationMins : undefined
+                }
+              />
+            )}
+
             {/* Appointment Date, Priority & Optional Duration Override */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  Appointment Date
-                </label>
-                <Input
-                  type="date"
-                  value={formData.appointmentDate}
-                  onChange={(e) => setFormData({ ...formData, appointmentDate: e.target.value })}
-                  className="text-xs h-9"
-                  min={getLocalDateStr()}
-                />
-              </div>
-              <div>
+              {visitMode === "CONSULTATION" && (
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Appointment Date
+                  </label>
+                  <Input
+                    type="date"
+                    value={formData.appointmentDate}
+                    onChange={(e) => setFormData({ ...formData, appointmentDate: e.target.value })}
+                    className="text-xs h-9"
+                    min={getLocalDateStr()}
+                  />
+                </div>
+              )}
+              <div className={visitMode === "CARE_PLAN" ? "sm:col-span-2" : ""}>
                 <label className="text-xs font-semibold text-slate-700 block mb-1">
                   Priority Triage
                 </label>
@@ -1835,8 +1917,8 @@ export function AppointmentBookingModal({
               </div>
             )}
 
-            {/* Step 4: Live Verified Slots (Zero Unsafe Fallbacks) */}
-            <div>
+            {/* Step 4: Live Verified Slots (Single Consultation Only; Recurring manages its own preview) */}
+            {visitMode === "CONSULTATION" && <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5 text-blue-600" />
@@ -2029,7 +2111,7 @@ export function AppointmentBookingModal({
                   </div>
                 </div>
               )}
-            </div>
+            </div>}
 
             {/* Chief Complaints + Auto-Suggest Appointment Type */}
             <div className="space-y-1.5">
@@ -2187,6 +2269,11 @@ export function AppointmentBookingModal({
                   <>
                     <ShieldAlert className="h-3.5 w-3.5" />
                     <span>Submit for Doctor Approval</span>
+                  </>
+                ) : visitMode === "CARE_PLAN" ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Book {recurringSessions.length} Sessions</span>
                   </>
                 ) : isQuickWalkIn ? (
                   <>
