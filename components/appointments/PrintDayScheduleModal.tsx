@@ -19,6 +19,7 @@ interface PrintDayScheduleModalProps {
   onOpenChange: (open: boolean) => void;
   selectedDate: string;
   selectedDoctorId?: string;
+  appointments?: Appointment[];
 }
 
 export function PrintDayScheduleModal({
@@ -26,18 +27,20 @@ export function PrintDayScheduleModal({
   onOpenChange,
   selectedDate,
   selectedDoctorId = "all",
+  appointments,
 }: PrintDayScheduleModalProps) {
   const store = useClinicalStore();
 
   const dayAppointments = React.useMemo(() => {
-    return store.appointments
+    const sourceList = appointments && appointments.length > 0 ? appointments : store.appointments;
+    return sourceList
       .filter((a) => {
         const matchesDate = a.appointmentDate === selectedDate;
         const matchesDoctor = selectedDoctorId === "all" || a.doctorId === selectedDoctorId;
         return matchesDate && matchesDoctor;
       })
       .sort((a, b) => a.tokenNumber - b.tokenNumber);
-  }, [store.appointments, selectedDate, selectedDoctorId]);
+  }, [appointments, store.appointments, selectedDate, selectedDoctorId]);
 
   const handlePrint = () => {
     window.print();

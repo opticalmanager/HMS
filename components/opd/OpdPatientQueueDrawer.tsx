@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { getLocalDateStr } from "@/utils/appointment-time";
 import type { Appointment } from "@/types/hms";
 
 interface OpdPatientQueueDrawerProps {
@@ -55,7 +56,7 @@ export function OpdPatientQueueDrawer({
 
       // Date / Triage filter
       if (queueFilter === "today") {
-        const todayStr = new Date().toISOString().split("T")[0];
+        const todayStr = getLocalDateStr();
         if (a.appointmentDate !== todayStr && a.appointmentDate !== selectedDate) return false;
       }
 
@@ -77,7 +78,7 @@ export function OpdPatientQueueDrawer({
 
   // Today count
   const todayCount = React.useMemo(() => {
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = getLocalDateStr();
     return queue.filter((a) => a.appointmentDate === todayStr || a.appointmentDate === selectedDate).length;
   }, [queue, selectedDate]);
 

@@ -132,3 +132,4 @@ Clinical environments differ fundamentally from consumer web apps. Doctors, tria
    - **IPD Wards (`/ipd`)**: 1-click generation of Inpatient Discharge Summaries, Initial Nursing Assessments, and Medication Charts.
    - **Billing & POS (`/billing`)**: 1-click toggle between 80mm Thermal Receipts and A4 Tax Invoices.
    - **Print Isolation**: High-density `@media print` rules, unconstrained dialog viewports, and page-break utilities.
+   - **Reason-Driven OPD Workups (`/opd`)**: Dedicated specialty forms for Orthoptics/BV, Myopia Case Sheet, RGP Lens, Scleral Lens Fitting Assessment, Soft Contact Lens, and General OPD backed by PostgreSQL (`opd_consultations` + `OpdDomainService`).

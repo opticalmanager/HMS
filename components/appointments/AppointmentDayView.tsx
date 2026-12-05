@@ -5,11 +5,17 @@ import type { Appointment, DoctorBlock } from "@/types/hms";
 import { Badge } from "@/components/ui/badge";
 import { Clock, Plus, Coffee, AlertCircle } from "lucide-react";
 import { useClinicalStore } from "@/services/clinical-store";
+import {
+  formatSlot12h,
+  parseSlotMinutes,
+  slotMatches30MinBucket,
+} from "@/utils/appointment-time";
 
 interface AppointmentDayViewProps {
   selectedDate: string;
   appointments: Appointment[];
   doctorBlocks: DoctorBlock[];
+  doctors?: Array<{ id: string; name: string; dept: string }>;
   selectedDoctorId?: string;
   onSlotClick: (doctorId: string, doctorName: string, timeSlot: string) => void;
   onSelectAppointment: (apt: Appointment) => void;
@@ -46,6 +52,7 @@ export function AppointmentDayView({
   selectedDate,
   appointments,
   doctorBlocks,
+  doctors,
   selectedDoctorId = "all",
   onSlotClick,
   onSelectAppointment,
@@ -53,22 +60,46 @@ export function AppointmentDayView({
   const store = useClinicalStore();
 
   const doctorsList = React.useMemo(() => {
-    const docs = store.staff.filter(
-      (s) =>
-        s.role === "doctor" ||
-        s.role.includes("doctor") ||
-        s.role.includes("consultant") ||
-        s.role.includes("specialist")
-    );
-    if (docs.length === 0) {
+    const baseDocs =
+      doctors && doctors.length > 0
+        ? doctors
+        : store.staff
+            .filter(
+              (s) =>
+                s.role === "doctor" ||
+                s.role.includes("doctor") ||
+                s.role.includes("consultant") ||
+                s.role.includes("specialist")
+            )
+            .map((d) => ({
+              id: d.id,
+              name: d.name,
+              dept: d.department || "General",
+            }));
+
+    const result = [...baseDocs];
+    const seenIds = new Set(result.map((d) => d.id));
+    const seenNames = new Set(result.map((d) => d.name.toLowerCase()));
+
+    for (const a of appointments) {
+      if (a.appointmentDate !== selectedDate || !a.doctorId) continue;
+      const dName = a.doctorName || "Assigned Doctor";
+      if (!seenIds.has(a.doctorId) && !seenNames.has(dName.toLowerCase())) {
+        seenIds.add(a.doctorId);
+        seenNames.add(dName.toLowerCase());
+        result.push({
+          id: a.doctorId,
+          name: dName,
+          dept: a.department || "General",
+        });
+      }
+    }
+
+    if (result.length === 0) {
       return [{ id: "doc-gen", name: "General Physician", dept: "General OPD" }];
     }
-    return docs.map((d) => ({
-      id: d.id,
-      name: d.name,
-      dept: d.department || "General",
-    }));
-  }, [store.staff]);
+    return result;
+  }, [doctors, store.staff, appointments, selectedDate]);
 
   const visibleDoctors = React.useMemo(() => {
     if (selectedDoctorId === "all") return doctorsList;
@@ -94,7 +125,9 @@ export function AppointmentDayView({
 
       {/* Hourly Grid Rows */}
       <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-        {HOURS.map((slotTime) => (
+        {HOURS.map((slotTime, slotIdx) => {
+          const slotMins = parseSlotMinutes(slotTime);
+          return (
           <div key={slotTime} className="flex min-h-[50px] group">
             {/* Time Axis Column */}
             <div className="w-24 border-r border-slate-200 p-2 text-[11px] font-mono text-slate-400 bg-slate-50/50 flex items-center justify-center">
@@ -107,8 +140,8 @@ export function AppointmentDayView({
               style={{ gridTemplateColumns: `repeat(${visibleDoctors.length}, minmax(0, 1fr))` }}
             >
               {visibleDoctors.map((doc) => {
-                // Check if slot has an appointment
-                const apt = appointments.find(
+                // Match all DB & local appointments in this 30-minute bucket (handles 24h & 12h + :15/:45 slots)
+                const apts = appointments.filter(
                   (a) =>
                     a.appointmentDate === selectedDate &&
                     (a.doctorId === doc.id ||
@@ -116,22 +149,32 @@ export function AppointmentDayView({
                       (doc.id === "usr-1" && a.doctorId === "doc-1") ||
                       (doc.id === "usr-2" && a.doctorId === "doc-2") ||
                       (doc.id === "usr-3" && a.doctorId === "doc-3")) &&
-                    a.timeSlot === slotTime
+                    slotMatches30MinBucket(a.timeSlot, slotTime, {
+                      isFirstBucket: slotIdx === 0,
+                      isLastBucket: slotIdx === HOURS.length - 1,
+                    })
                 );
 
                 // Check if slot is blocked (e.g. Lunch break or OT)
-                const block = doctorBlocks.find(
-                  (b) =>
-                    (b.doctorId === "all" ||
-                      b.doctorId === doc.id ||
-                      b.doctorName?.toLowerCase() === doc.name.toLowerCase() ||
-                      (doc.id === "usr-1" && b.doctorId === "doc-1") ||
-                      (doc.id === "usr-2" && b.doctorId === "doc-2") ||
-                      (doc.id === "usr-3" && b.doctorId === "doc-3")) &&
-                    selectedDate >= b.startDate &&
-                    selectedDate <= b.endDate &&
-                    (!b.startTime || (slotTime >= b.startTime && slotTime <= (b.endTime || "")))
-                );
+                const block = doctorBlocks.find((b) => {
+                  const matchesDoc =
+                    b.doctorId === "all" ||
+                    b.doctorId === doc.id ||
+                    b.doctorName?.toLowerCase() === doc.name.toLowerCase() ||
+                    (doc.id === "usr-1" && b.doctorId === "doc-1") ||
+                    (doc.id === "usr-2" && b.doctorId === "doc-2") ||
+                    (doc.id === "usr-3" && b.doctorId === "doc-3");
+                  if (!matchesDoc || selectedDate < b.startDate || selectedDate > b.endDate) {
+                    return false;
+                  }
+                  if (!b.startTime) return true;
+                  const bStart = parseSlotMinutes(b.startTime);
+                  const bEnd = parseSlotMinutes(b.endTime || b.startTime);
+                  if (slotMins !== null && bStart !== null && bEnd !== null) {
+                    return slotMins >= bStart && slotMins <= bEnd;
+                  }
+                  return slotTime >= b.startTime && slotTime <= (b.endTime || "");
+                });
 
                 if (block) {
                   return (
@@ -152,30 +195,36 @@ export function AppointmentDayView({
                   );
                 }
 
-                if (apt) {
+                if (apts.length > 0) {
                   return (
-                    <div
-                      key={doc.id}
-                      onClick={() => onSelectAppointment(apt)}
-                      className={`p-1.5 m-1 rounded-lg border text-xs cursor-pointer transition-all ${
-                        apt.status === "in_consultation"
-                          ? "bg-blue-50 border-blue-300 text-blue-900 shadow-xs"
-                          : apt.status === "arrived"
-                          ? "bg-amber-50 border-amber-300 text-amber-900 shadow-xs"
-                          : apt.status === "completed"
-                          ? "bg-emerald-50 border-emerald-300 text-emerald-900"
-                          : "bg-white border-slate-200 hover:border-blue-400 shadow-2xs"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-xs">#{apt.tokenNumber} {apt.patientName}</span>
-                        <Badge variant="outline" className="text-[9px] py-0 capitalize">
-                          {apt.status}
-                        </Badge>
-                      </div>
-                      <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                        {apt.patientUhid} • {apt.patientPhone}
-                      </div>
+                    <div key={doc.id} className="p-1 space-y-1">
+                      {apts.map((apt) => (
+                        <div
+                          key={apt.id}
+                          onClick={() => onSelectAppointment(apt)}
+                          className={`p-1.5 rounded-lg border text-xs cursor-pointer transition-all ${
+                            apt.status === "in_consultation"
+                              ? "bg-blue-50 border-blue-300 text-blue-900 shadow-xs"
+                              : apt.status === "arrived"
+                              ? "bg-amber-50 border-amber-300 text-amber-900 shadow-xs"
+                              : apt.status === "completed"
+                              ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                              : "bg-white border-slate-200 hover:border-blue-400 shadow-2xs"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-bold text-xs truncate">
+                              #{apt.tokenNumber} {apt.patientName}
+                            </span>
+                            <Badge variant="outline" className="text-[9px] py-0 capitalize shrink-0">
+                              {apt.status.replace(/_/g, " ")}
+                            </Badge>
+                          </div>
+                          <div className="text-[10px] text-slate-500 font-mono mt-0.5 truncate">
+                            {formatSlot12h(apt.timeSlot)} • {apt.patientUhid}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   );
                 }
@@ -194,7 +243,8 @@ export function AppointmentDayView({
               })}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

@@ -197,6 +197,7 @@ export interface CreateAppointmentInput {
   communicationConsent?: boolean;
   approveImmediately?: boolean;
   enforceAdvanceNotice?: boolean;
+  isWalkIn?: boolean;
   department: string;
   appointmentDate: string; // YYYY-MM-DD
   timeSlot: string; // HH:mm
@@ -365,6 +366,7 @@ export class AppointmentDomainService {
       appointmentDate?: string;
       startDate?: string;
       endDate?: string;
+      sort?: "recent" | "token";
     } = {}
   ): Promise<AppointmentWithDetails[]> {
     const conditions = [eq(appointments.organizationId, clinicId)];
@@ -391,7 +393,11 @@ export class AppointmentDomainService {
       conditions.push(lte(appointments.appointmentDate, options.endDate));
     }
 
-    const limit = Math.max(1, Math.min(200, options.limit || 100));
+    const limit = Math.max(1, Math.min(500, options.limit || 200));
+    const orderClauses =
+      options.sort === "token" || options.appointmentDate
+        ? [asc(appointments.tokenNumber), desc(appointments.createdAt)]
+        : [desc(appointments.createdAt), asc(appointments.tokenNumber)];
 
     const rows = await db
       .select({
@@ -422,7 +428,7 @@ export class AppointmentDomainService {
       .leftJoin(branches, eq(appointments.branchId, branches.id))
       .leftJoin(appointmentTypes, eq(appointments.appointmentTypeId, appointmentTypes.id))
       .where(and(...conditions))
-      .orderBy(appointments.tokenNumber, desc(appointments.createdAt))
+      .orderBy(...orderClauses)
       .limit(limit);
 
     return rows.map((r) => ({
@@ -1819,39 +1825,171 @@ export class AppointmentDomainService {
     const now = input.now ?? new Date();
     const nowMs = now.getTime();
 
-    // 1. Idempotency Check
-    if (input.idempotencyKey && input.idempotencyKey.trim()) {
-      const trimmedKey = input.idempotencyKey.trim();
-      const [existing] = await db
-        .select()
-        .from(appointments)
-        .where(
-          and(
-            eq(appointments.organizationId, clinicId),
-            eq(appointments.idempotencyKey, trimmedKey)
-          )
-        )
-        .limit(1);
+    const trimmedKey = input.idempotencyKey?.trim() || null;
+    const providedEnquiryTicketId = input.enquiryTicketId?.trim() || null;
+    const providedWaitlistEntryId = input.waitlistEntryId?.trim() || null;
 
-      if (existing) {
-        return { appointment: existing, isDuplicate: true };
-      }
+    // 1-3. Single parallel DB round-trip for idempotency, entity validation, timezone, and schedule metadata
+    const [
+      existingIdempotentRows,
+      patientRows,
+      doctorRows,
+      branchRows,
+      docAssignments,
+      appointmentTypeRows,
+      ticketRows,
+      wlRows,
+      profileRows,
+      holidayRows,
+      allDoctorSchedules,
+      branchCalendars,
+    ] = await Promise.all([
+      trimmedKey
+        ? db
+            .select()
+            .from(appointments)
+            .where(
+              and(
+                eq(appointments.organizationId, clinicId),
+                eq(appointments.idempotencyKey, trimmedKey)
+              )
+            )
+            .limit(1)
+        : Promise.resolve([]),
+      db
+        .select({
+          id: patients.id,
+          fullName: patients.fullName,
+          phone: patients.phone,
+          phoneE164: patients.phoneE164,
+          communicationConsent: patients.communicationConsent,
+          referralSource: patients.referralSource,
+          referringDoctorName: patients.referringDoctorName,
+        })
+        .from(patients)
+        .where(and(eq(patients.organizationId, clinicId), eq(patients.id, input.patientId)))
+        .limit(1),
+      db
+        .select()
+        .from(doctors)
+        .where(and(eq(doctors.organizationId, clinicId), eq(doctors.id, input.doctorId)))
+        .limit(1),
+      input.branchId
+        ? db
+            .select()
+            .from(branches)
+            .where(and(eq(branches.organizationId, clinicId), eq(branches.id, input.branchId)))
+            .limit(1)
+        : Promise.resolve([]),
+      input.branchId
+        ? db
+            .select()
+            .from(doctorBranchAssignments)
+            .where(
+              and(
+                eq(doctorBranchAssignments.organizationId, clinicId),
+                eq(doctorBranchAssignments.doctorId, input.doctorId)
+              )
+            )
+        : Promise.resolve([]),
+      input.appointmentTypeId
+        ? db
+            .select()
+            .from(appointmentTypes)
+            .where(
+              and(
+                eq(appointmentTypes.organizationId, clinicId),
+                eq(appointmentTypes.id, input.appointmentTypeId)
+              )
+            )
+            .limit(1)
+        : Promise.resolve([]),
+      providedEnquiryTicketId
+        ? db
+            .select({ id: enquiryTickets.id })
+            .from(enquiryTickets)
+            .where(
+              and(
+                eq(enquiryTickets.organizationId, clinicId),
+                eq(enquiryTickets.id, providedEnquiryTicketId)
+              )
+            )
+            .limit(1)
+        : Promise.resolve([]),
+      providedWaitlistEntryId
+        ? db
+            .select({ id: waitlistEntries.id })
+            .from(waitlistEntries)
+            .where(
+              and(
+                eq(waitlistEntries.organizationId, clinicId),
+                eq(waitlistEntries.id, providedWaitlistEntryId)
+              )
+            )
+            .limit(1)
+        : Promise.resolve([]),
+      db
+        .select({ timezone: clinicProfiles.timezone })
+        .from(clinicProfiles)
+        .where(eq(clinicProfiles.organizationId, clinicId))
+        .limit(1),
+      input.branchId
+        ? db
+            .select()
+            .from(clinicHolidays)
+            .where(
+              and(
+                eq(clinicHolidays.organizationId, clinicId),
+                eq(clinicHolidays.holidayDate, input.appointmentDate),
+                eq(clinicHolidays.isActive, true),
+                or(eq(clinicHolidays.branchId, input.branchId), isNull(clinicHolidays.branchId))!
+              )
+            )
+            .limit(1)
+        : db
+            .select()
+            .from(clinicHolidays)
+            .where(
+              and(
+                eq(clinicHolidays.organizationId, clinicId),
+                eq(clinicHolidays.holidayDate, input.appointmentDate),
+                eq(clinicHolidays.isActive, true),
+                isNull(clinicHolidays.branchId)
+              )
+            )
+            .limit(1),
+      input.branchId || input.appointmentTypeId
+        ? db
+            .select()
+            .from(doctorSchedules)
+            .where(
+              and(
+                eq(doctorSchedules.organizationId, clinicId),
+                eq(doctorSchedules.doctorId, input.doctorId),
+                eq(doctorSchedules.isActive, true)
+              )
+            )
+            .orderBy(doctorSchedules.startTime)
+        : Promise.resolve([]),
+      input.branchId
+        ? db
+            .select()
+            .from(monthlyVisitCalendars)
+            .where(
+              and(
+                eq(monthlyVisitCalendars.organizationId, clinicId),
+                eq(monthlyVisitCalendars.doctorId, input.doctorId),
+                eq(monthlyVisitCalendars.branchId, input.branchId)
+              )
+            )
+        : Promise.resolve([]),
+    ]);
+
+    if (existingIdempotentRows[0]) {
+      return { appointment: existingIdempotentRows[0], isDuplicate: true };
     }
 
-    // 2. Verify patient & doctor belong to this clinic (IDOR prevention)
-    const [patientRow] = await db
-      .select({
-        id: patients.id,
-        fullName: patients.fullName,
-        phone: patients.phone,
-        phoneE164: patients.phoneE164,
-        communicationConsent: patients.communicationConsent,
-        referralSource: patients.referralSource,
-        referringDoctorName: patients.referringDoctorName,
-      })
-      .from(patients)
-      .where(and(eq(patients.organizationId, clinicId), eq(patients.id, input.patientId)))
-      .limit(1);
+    const patientRow = patientRows[0];
     if (!patientRow) {
       throw new AppointmentReferenceError("Selected patient does not belong to this clinic.");
     }
@@ -1884,25 +2022,16 @@ export class AppointmentDomainService {
       input.hasReferral || resolvedReferralSource === "DOCTOR_REFERRAL"
     );
 
-    const [doctorRow] = await db
-      .select()
-      .from(doctors)
-      .where(and(eq(doctors.organizationId, clinicId), eq(doctors.id, input.doctorId)))
-      .limit(1);
+    const doctorRow = doctorRows[0];
     if (!doctorRow || !doctorRow.isActive) {
       throw new AppointmentReferenceError("Selected practitioner is inactive or does not belong to this clinic.");
     }
 
-    // 3. Verify optional branchId & appointmentTypeId belong to this clinic
     let branchRow: typeof branches.$inferSelect | null = null;
     let branchAssign: typeof doctorBranchAssignments.$inferSelect | null = null;
 
     if (input.branchId) {
-      const [br] = await db
-        .select()
-        .from(branches)
-        .where(and(eq(branches.organizationId, clinicId), eq(branches.id, input.branchId)))
-        .limit(1);
+      const br = branchRows[0];
       if (!br) {
         throw new AppointmentReferenceError("Selected branch does not belong to this clinic.");
       }
@@ -1911,15 +2040,6 @@ export class AppointmentDomainService {
       }
       branchRow = br;
 
-      const docAssignments = await db
-        .select()
-        .from(doctorBranchAssignments)
-        .where(
-          and(
-            eq(doctorBranchAssignments.organizationId, clinicId),
-            eq(doctorBranchAssignments.doctorId, input.doctorId)
-          )
-        );
       branchAssign = docAssignments.find((a) => a.branchId === br.id) || null;
       if (branchAssign) {
         if (!branchAssign.isActive || branchAssign.assignmentMode === "UNAVAILABLE") {
@@ -1940,16 +2060,7 @@ export class AppointmentDomainService {
 
     let appointmentTypeRow: AppointmentTypeEntity | null = null;
     if (input.appointmentTypeId) {
-      const [at] = await db
-        .select()
-        .from(appointmentTypes)
-        .where(
-          and(
-            eq(appointmentTypes.organizationId, clinicId),
-            eq(appointmentTypes.id, input.appointmentTypeId)
-          )
-        )
-        .limit(1);
+      const at = appointmentTypeRows[0];
       if (!at) {
         throw new AppointmentReferenceError("Selected appointment type does not belong to this clinic.");
       }
@@ -1963,38 +2074,12 @@ export class AppointmentDomainService {
       appointmentTypeRow = at;
     }
 
-    const providedEnquiryTicketId = input.enquiryTicketId?.trim() || null;
-    if (providedEnquiryTicketId) {
-      const [ticketRow] = await db
-        .select({ id: enquiryTickets.id })
-        .from(enquiryTickets)
-        .where(
-          and(
-            eq(enquiryTickets.organizationId, clinicId),
-            eq(enquiryTickets.id, providedEnquiryTicketId)
-          )
-        )
-        .limit(1);
-      if (!ticketRow) {
-        throw new AppointmentReferenceError("Selected enquiry ticket does not belong to this clinic.");
-      }
+    if (providedEnquiryTicketId && !ticketRows[0]) {
+      throw new AppointmentReferenceError("Selected enquiry ticket does not belong to this clinic.");
     }
 
-    const providedWaitlistEntryId = input.waitlistEntryId?.trim() || null;
-    if (providedWaitlistEntryId) {
-      const [wlRow] = await db
-        .select({ id: waitlistEntries.id })
-        .from(waitlistEntries)
-        .where(
-          and(
-            eq(waitlistEntries.organizationId, clinicId),
-            eq(waitlistEntries.id, providedWaitlistEntryId)
-          )
-        )
-        .limit(1);
-      if (!wlRow) {
-        throw new AppointmentReferenceError("Selected waitlist entry does not belong to this clinic.");
-      }
+    if (providedWaitlistEntryId && !wlRows[0]) {
+      throw new AppointmentReferenceError("Selected waitlist entry does not belong to this clinic.");
     }
 
     // 4. Enforce AppointmentType eligibility, referral/existing rules, duration overrides & approval status
@@ -2003,7 +2088,7 @@ export class AppointmentDomainService {
     let durationOverrideMinutes: number | null = null;
     let durationOverrideByUserId: string | null = null;
     let durationOverrideReason: string | null = null;
-    let initialStatus: AppointmentEntity["status"] = "scheduled";
+    let initialStatus: AppointmentEntity["status"] = input.isWalkIn ? "arrived" : "scheduled";
     let approvalStatus: AppointmentEntity["approvalStatus"] = "NOT_REQUIRED";
     let approvedByUserId: string | null = null;
     let approvedAt: Date | null = null;
@@ -2163,7 +2248,7 @@ export class AppointmentDomainService {
         }
 
         if (canAutoApprove && actor) {
-          initialStatus = "scheduled";
+          initialStatus = input.isWalkIn ? "arrived" : "scheduled";
           approvalStatus = "APPROVED";
           approvedByUserId = actor.userId;
           approvedAt = now;
@@ -2185,13 +2270,9 @@ export class AppointmentDomainService {
       durationOverrideReason = input.durationOverrideReason.trim();
     }
 
-    // 5. Fetch clinic/branch timezone for slot normalization
-    const [profile] = await db
-      .select({ timezone: clinicProfiles.timezone })
-      .from(clinicProfiles)
-      .where(eq(clinicProfiles.organizationId, clinicId))
-      .limit(1);
-    const timeZone = branchRow?.timezone || profile?.timezone || "Asia/Kolkata";
+    // 5. Resolve clinic/branch timezone for slot normalization
+    const clinicTimeZone = profileRows[0]?.timezone || "Asia/Kolkata";
+    const timeZone = branchRow?.timezone || clinicTimeZone;
 
     // Normalize timestamps (accounting for duration + post-slot buffer occupancy)
     let parsedStart: Date | null = null;
@@ -2217,22 +2298,27 @@ export class AppointmentDomainService {
       parsedEnd = new Date(parsedStart.getTime() + totalOccupancyMinutes * 60 * 1000);
     }
 
-    // 6. Branch-aware scheduling rules enforcement (Holidays, Sunday closure, Booking window, Visit Calendars, 48h Notice)
+    // 6. In-memory branch-aware scheduling rules enforcement (uses single-batch metadata above)
     if (branchRow || appointmentTypeRow) {
-      const slotCheck = await this.getAvailableSlotsWithContext({
+      const resolution = this.resolveDayScheduleAndContext({
         organizationId: clinicId,
-        doctorId: input.doctorId,
-        date: input.appointmentDate,
+        dateStr: input.appointmentDate,
+        docRow: doctorRow,
+        clinicTimeZone,
         branchId: input.branchId,
+        branchRow,
+        holiday: holidayRows[0] ?? null,
+        docAssignments,
         appointmentTypeId: input.appointmentTypeId,
+        appointmentTypeRow,
+        allDoctorSchedules,
+        branchCalendars,
         durationOverrideMinutes: durationOverrideMinutes ?? effectiveDurationMinutes,
-        maxSlots: 50,
-        filterPastSlots: false,
-        enforceAdvanceNotice: false, // We check exact parsedStart notice explicitly below
         now,
       });
 
-      if (slotCheck.unavailableCode && slotCheck.unavailableCode !== "NO_SCHEDULE_FOR_DATE") {
+      if ("unavailable" in resolution) {
+        const unavailableCode = resolution.unavailable.unavailableCode;
         const recs = await this.getSchedulingRecommendations({
           organizationId: clinicId,
           doctorId: input.doctorId,
@@ -2243,28 +2329,12 @@ export class AppointmentDomainService {
           now,
         });
         throw new SchedulingRuleError(
-          slotCheck.unavailableReason || "Selected date is unavailable for booking.",
-          slotCheck.unavailableCode === "BOOKING_WINDOW_EXCEEDED" ? 400 : 409,
-          slotCheck.unavailableCode,
-          recs.nextBranchSlots.map((n) => n.slot),
-          recs.alternateBranches
-        );
-      }
-
-      if (slotCheck.unavailableCode === "NO_SCHEDULE_FOR_DATE") {
-        const recs = await this.getSchedulingRecommendations({
-          organizationId: clinicId,
-          doctorId: input.doctorId,
-          date: input.appointmentDate,
-          branchId: input.branchId,
-          appointmentTypeId: input.appointmentTypeId,
-          durationOverrideMinutes: durationOverrideMinutes ?? effectiveDurationMinutes,
-          now,
-        });
-        throw new SchedulingRuleError(
-          slotCheck.unavailableReason || "Practitioner has no scheduled shift on this date.",
-          409,
-          "NO_SCHEDULE_FOR_DATE",
+          resolution.unavailable.unavailableReason ||
+            (unavailableCode === "NO_SCHEDULE_FOR_DATE"
+              ? "Practitioner has no scheduled shift on this date."
+              : "Selected date is unavailable for booking."),
+          unavailableCode === "BOOKING_WINDOW_EXCEEDED" ? 400 : 409,
+          unavailableCode || "SCHEDULING_RULE_VIOLATION",
           recs.nextBranchSlots.map((n) => n.slot),
           recs.alternateBranches
         );
@@ -2299,33 +2369,15 @@ export class AppointmentDomainService {
           recs.alternateBranches
         );
       }
-    } else if (parsedStart) {
-      // Even in legacy non-branch mode, still respect clinic-wide national holidays
-      const [globalHoliday] = await db
-        .select()
-        .from(clinicHolidays)
-        .where(
-          and(
-            eq(clinicHolidays.organizationId, clinicId),
-            eq(clinicHolidays.holidayDate, input.appointmentDate),
-            eq(clinicHolidays.isActive, true),
-            isNull(clinicHolidays.branchId)
-          )
-        )
-        .limit(1);
-      if (globalHoliday) {
-        throw new SchedulingRuleError(
-          `Clinic is closed on ${input.appointmentDate} (${globalHoliday.name}).`,
-          409,
-          "HOLIDAY_CLOSED"
-        );
-      }
+    } else if (parsedStart && holidayRows[0]) {
+      throw new SchedulingRuleError(
+        `Clinic is closed on ${input.appointmentDate} (${holidayRows[0].name}).`,
+        409,
+        "HOLIDAY_CLOSED"
+      );
     }
 
-    // 7. Calculate sequential token number if not supplied
-    const tokenNumber = input.tokenNumber || Math.floor(Math.random() * 90 + 10);
-
-    // 8. Atomic write with per-doctor advisory lock, block & overlap checks, partial unique index, and Transactional Outbox
+    // 7 & 8. Atomic write with per-doctor advisory lock, sequential token, block/overlap checks, and Transactional Outbox
     try {
       return await db.transaction(async (tx) => {
         // Serialize concurrent bookings for same (clinicId, doctorId) to prevent variable-duration overlap races
@@ -2333,78 +2385,111 @@ export class AppointmentDomainService {
           sql`SELECT pg_advisory_xact_lock(hashtext(${`${clinicId}:${input.doctorId}`}))`
         );
 
-        if (parsedStart && parsedEnd) {
-          // A. Check doctor_slot_blocks
-          const blockWhere = [
-            eq(doctorSlotBlocks.organizationId, clinicId),
-            eq(doctorSlotBlocks.doctorId, input.doctorId),
-            lt(doctorSlotBlocks.startAt, parsedEnd),
-            gt(doctorSlotBlocks.endAt, parsedStart),
-          ];
-          if (input.branchId) {
-            blockWhere.push(
-              or(eq(doctorSlotBlocks.branchId, input.branchId), isNull(doctorSlotBlocks.branchId))!
-            );
-          }
-          const conflictingBlocks = await tx
-            .select()
-            .from(doctorSlotBlocks)
-            .where(and(...blockWhere))
-            .limit(1);
+        const blockPromise =
+          parsedStart && parsedEnd
+            ? (() => {
+                const blockWhere = [
+                  eq(doctorSlotBlocks.organizationId, clinicId),
+                  eq(doctorSlotBlocks.doctorId, input.doctorId),
+                  lt(doctorSlotBlocks.startAt, parsedEnd),
+                  gt(doctorSlotBlocks.endAt, parsedStart),
+                ];
+                if (input.branchId) {
+                  blockWhere.push(
+                    or(eq(doctorSlotBlocks.branchId, input.branchId), isNull(doctorSlotBlocks.branchId))!
+                  );
+                }
+                return tx.select().from(doctorSlotBlocks).where(and(...blockWhere)).limit(1);
+              })()
+            : Promise.resolve([]);
 
-          if (conflictingBlocks.length > 0) {
-            throw new SlotBlockedError(conflictingBlocks[0].reason || undefined);
-          }
-
-          // B. Check overlapping active appointments (catches 45m+15m buffer & variable-length overlaps!)
-          const overlappingApts = await tx
-            .select({
-              id: appointments.id,
-              timeSlot: appointments.timeSlot,
-              slotStart: appointments.slotStart,
-              slotEnd: appointments.slotEnd,
-            })
-            .from(appointments)
-            .where(
-              and(
-                eq(appointments.organizationId, clinicId),
-                eq(appointments.doctorId, input.doctorId),
-                inArray(appointments.status, [
-                  "pending_approval",
-                  "scheduled",
-                  "arrived",
-                  "in_consultation",
-                ]),
-                lt(appointments.slotStart, parsedEnd),
-                gt(
-                  sql`COALESCE(${appointments.slotEnd}, ${appointments.slotStart} + (COALESCE(${appointments.durationMinutes}, 15) + COALESCE(${appointments.bufferMinutes}, 0)) * INTERVAL '1 minute')`,
-                  parsedStart.toISOString()
+        const overlapPromise =
+          parsedStart && parsedEnd
+            ? tx
+                .select({
+                  id: appointments.id,
+                  timeSlot: appointments.timeSlot,
+                  slotStart: appointments.slotStart,
+                  slotEnd: appointments.slotEnd,
+                })
+                .from(appointments)
+                .where(
+                  and(
+                    eq(appointments.organizationId, clinicId),
+                    eq(appointments.doctorId, input.doctorId),
+                    inArray(appointments.status, [
+                      "pending_approval",
+                      "scheduled",
+                      "arrived",
+                      "in_consultation",
+                    ]),
+                    lt(appointments.slotStart, parsedEnd),
+                    gt(
+                      sql`COALESCE(${appointments.slotEnd}, ${appointments.slotStart} + (COALESCE(${appointments.durationMinutes}, 15) + COALESCE(${appointments.bufferMinutes}, 0)) * INTERVAL '1 minute')`,
+                      parsedStart.toISOString()
+                    )
+                  )
                 )
-              )
-            )
-            .limit(1);
+                .limit(1)
+            : Promise.resolve([]);
 
-          if (overlappingApts.length > 0) {
-            throw new SlotConflictError(
-              `Dr. slot at ${input.timeSlot} (${input.appointmentDate}) overlaps an existing ${overlappingApts[0].timeSlot} booking.`
-            );
-          }
+        const maxTokenPromise = input.tokenNumber
+          ? Promise.resolve([])
+          : tx
+              .select({
+                maxToken: sql<number>`COALESCE(MAX(${appointments.tokenNumber}), 0)::int`,
+              })
+              .from(appointments)
+              .where(
+                and(
+                  eq(appointments.organizationId, clinicId),
+                  eq(appointments.appointmentDate, input.appointmentDate)
+                )
+              );
+
+        const [conflictingBlocks, overlappingApts, maxTokenRows] = await Promise.all([
+          blockPromise,
+          overlapPromise,
+          maxTokenPromise,
+        ]);
+
+        if (conflictingBlocks.length > 0) {
+          throw new SlotBlockedError(conflictingBlocks[0].reason || undefined);
         }
 
+        if (overlappingApts.length > 0) {
+          throw new SlotConflictError(
+            `Dr. slot at ${input.timeSlot} (${input.appointmentDate}) overlaps an existing ${overlappingApts[0].timeSlot} booking.`
+          );
+        }
+
+        const tokenNumber = input.tokenNumber || Number(maxTokenRows[0]?.maxToken || 0) + 1;
         const preVisitRequired = appointmentTypeRow?.preRegMode === "REQUIRED";
         const preVisitFormStatus: AppointmentEntity["preVisitFormStatus"] = preVisitRequired
           ? "PENDING"
           : "NOT_REQUIRED";
         const preVisitFormToken = preVisitRequired ? crypto.randomUUID() : null;
-        const confirmedAt = initialStatus === "scheduled" ? now : null;
-        const confirmationSentAt = initialStatus === "scheduled" ? now : null;
-        const confirmationChannelsJson =
-          initialStatus === "scheduled" ? ["WHATSAPP", "SMS", "EMAIL"] : [];
-        const resolvedBookingChannel = input.bookingChannel || input.source || "WEB";
+        const isConfirmedImmediately =
+          initialStatus === "scheduled" || initialStatus === "arrived";
+        const confirmedAt = isConfirmedImmediately ? now : null;
+        const confirmationSentAt = isConfirmedImmediately ? now : null;
+        const arrivalRecordedAt = initialStatus === "arrived" ? now : null;
+        const confirmationChannelsJson = isConfirmedImmediately
+          ? ["WHATSAPP", "SMS", "EMAIL"]
+          : [];
+        const resolvedBookingChannel =
+          input.bookingChannel ||
+          (input.isWalkIn ? "WALK_IN" : undefined) ||
+          input.source ||
+          "WEB";
 
-        const [newAppointment] = await tx
+        const preAssignedApptId = crypto.randomUUID();
+        const preAssignedTicketId = providedEnquiryTicketId ?? crypto.randomUUID();
+
+        const [finalAppointment] = await tx
           .insert(appointments)
           .values({
+            id: preAssignedApptId,
             organizationId: clinicId,
             branchId: input.branchId || null,
             appointmentTypeId: input.appointmentTypeId || null,
@@ -2419,9 +2504,9 @@ export class AppointmentDomainService {
             slotEnd: parsedEnd,
             source: input.source || "WEB",
             bookingChannel: resolvedBookingChannel,
-            enquiryTicketId: providedEnquiryTicketId,
+            enquiryTicketId: preAssignedTicketId,
             waitlistEntryId: providedWaitlistEntryId,
-            idempotencyKey: input.idempotencyKey?.trim() || null,
+            idempotencyKey: trimmedKey,
             tokenNumber,
             priority: input.priority || "normal",
             chiefComplaints: input.chiefComplaints?.trim() || null,
@@ -2431,6 +2516,7 @@ export class AppointmentDomainService {
             approvedByUserId,
             approvedAt,
             approvalNotes,
+            arrivalRecordedAt,
             durationOverrideMinutes,
             durationOverrideByUserId,
             durationOverrideReason,
@@ -2449,22 +2535,25 @@ export class AppointmentDomainService {
           .returning();
 
         // SOP Step 1: Every enquiry/booking must have a linked CRM enquiry ticket (no bookings outside the system)
-        let finalAppointment = newAppointment;
+        const postInsertOps: Promise<unknown>[] = [];
+
         if (providedEnquiryTicketId) {
-          await tx
-            .update(enquiryTickets)
-            .set({
-              status: "CONVERTED",
-              patientId: input.patientId,
-              appointmentId: newAppointment.id,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(enquiryTickets.organizationId, clinicId),
-                eq(enquiryTickets.id, providedEnquiryTicketId)
+          postInsertOps.push(
+            tx
+              .update(enquiryTickets)
+              .set({
+                status: "CONVERTED",
+                patientId: input.patientId,
+                appointmentId: finalAppointment.id,
+                updatedAt: now,
+              })
+              .where(
+                and(
+                  eq(enquiryTickets.organizationId, clinicId),
+                  eq(enquiryTickets.id, providedEnquiryTicketId)
+                )
               )
-            );
+          );
         } else {
           const validReferralSources: ReadonlySet<string> = new Set([
             "WALK_IN",
@@ -2483,9 +2572,9 @@ export class AppointmentDomainService {
           const enquiryChannel: EnquiryTicketEntity["channel"] =
             resolvedBookingChannel === "WEB" ? "WALK_IN" : resolvedBookingChannel;
 
-          const [autoTicket] = await tx
-            .insert(enquiryTickets)
-            .values({
+          postInsertOps.push(
+            tx.insert(enquiryTickets).values({
+              id: preAssignedTicketId,
               organizationId: clinicId,
               branchId: input.branchId || null,
               ticketNumber: `ENQ-${now.getUTCFullYear()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
@@ -2503,66 +2592,55 @@ export class AppointmentDomainService {
               status: "CONVERTED",
               isAfterHours: false,
               isMissedCall: false,
-              appointmentId: newAppointment.id,
+              appointmentId: finalAppointment.id,
               waitlistEntryId: providedWaitlistEntryId,
               createdByUserId: actor?.userId || null,
               notes: "Auto-created CRM enquiry ticket on direct booking (SOP Step 1).",
               createdAt: now,
               updatedAt: now,
             })
-            .returning();
-
-          const [linkedAppt] = await tx
-            .update(appointments)
-            .set({
-              enquiryTicketId: autoTicket.id,
-              updatedAt: now,
-            })
-            .where(
-              and(eq(appointments.organizationId, clinicId), eq(appointments.id, newAppointment.id))
-            )
-            .returning();
-
-          if (linkedAppt) {
-            finalAppointment = linkedAppt;
-          }
+          );
         }
 
         // Persist explicit opt-in consent on patient master if previously false/unset
         if (input.communicationConsent === true && patientRow.communicationConsent !== true) {
-          await tx
-            .update(patients)
-            .set({
-              communicationConsent: true,
-              communicationConsentAt: now,
-              updatedAt: now,
-            })
-            .where(and(eq(patients.organizationId, clinicId), eq(patients.id, input.patientId)));
+          postInsertOps.push(
+            tx
+              .update(patients)
+              .set({
+                communicationConsent: true,
+                communicationConsentAt: now,
+                updatedAt: now,
+              })
+              .where(and(eq(patients.organizationId, clinicId), eq(patients.id, input.patientId)))
+          );
         }
 
         // Immutable audit trail for Branch Incharge slot duration overrides
         if (durationOverrideMinutes !== null && actor) {
-          await tx.insert(auditLogs).values({
-            organizationId: clinicId,
-            branchId: input.branchId || null,
-            actorUserId: actor.userId,
-            userEmail: actor.userEmail || "staff@clinic.local",
-            userRole: actor.role,
-            action: "SLOT_DURATION_OVERRIDE",
-            module: "appointments",
-            entityType: "appointment",
-            entityId: finalAppointment.id,
-            oldData: {
-              durationMinutes: appointmentTypeRow?.durationMinutes ?? null,
-              bufferMinutes,
-            },
-            newData: {
-              durationOverrideMinutes,
-              bufferMinutes,
-              totalOccupancyMinutes,
-              reason: durationOverrideReason,
-            },
-          });
+          postInsertOps.push(
+            tx.insert(auditLogs).values({
+              organizationId: clinicId,
+              branchId: input.branchId || null,
+              actorUserId: actor.userId,
+              userEmail: actor.userEmail || "staff@clinic.local",
+              userRole: actor.role,
+              action: "SLOT_DURATION_OVERRIDE",
+              module: "appointments",
+              entityType: "appointment",
+              entityId: finalAppointment.id,
+              oldData: {
+                durationMinutes: appointmentTypeRow?.durationMinutes ?? null,
+                bufferMinutes,
+              },
+              newData: {
+                durationOverrideMinutes,
+                bufferMinutes,
+                totalOccupancyMinutes,
+                reason: durationOverrideReason,
+              },
+            })
+          );
         }
 
         const branchAddress = branchRow
@@ -2576,55 +2654,62 @@ export class AppointmentDomainService {
           preVisitRequired && preVisitFormToken
             ? `${appBaseUrl}/appointments?preVisitAppointmentId=${finalAppointment.id}&token=${encodeURIComponent(preVisitFormToken)}`
             : null;
+        const senderWabaPhone = branchRow?.wabaPhoneNumber || branchRow?.phone || undefined;
 
         // Step 8: Enqueue multi-channel confirmation (WhatsApp + SMS + Email simultaneously, SMS fallback)
-        await enqueueWebhookEvent(tx, {
-          organizationId: clinicId,
-          eventType:
-            initialStatus === "pending_approval"
-              ? "appointment.pending_approval"
-              : "appointment.confirmed",
-          payload: {
-            appointmentId: finalAppointment.id,
-            enquiryTicketId: finalAppointment.enquiryTicketId,
-            branchId: finalAppointment.branchId,
-            branchCode: branchRow?.branchCode ?? null,
-            branchName: branchRow?.name ?? null,
-            branchPhone: branchRow?.phone ?? null,
-            addressLine1: branchRow?.addressLine1 ?? null,
-            addressLine2: branchRow?.addressLine2 ?? null,
-            city: branchRow?.city ?? null,
-            pincode: branchRow?.pincode ?? null,
-            branchAddress,
-            mapsLink,
-            formLink,
-            appointmentTypeId: finalAppointment.appointmentTypeId,
-            appointmentTypeName: appointmentTypeRow?.name ?? null,
-            department: finalAppointment.department,
-            doctorId: finalAppointment.doctorId,
-            doctorName: doctorRow.fullName,
-            patientId: finalAppointment.patientId,
-            patientName: patientRow.fullName,
-            recipientPhone: patientRow.phoneE164,
-            appointmentDate: finalAppointment.appointmentDate,
-            timeSlot: finalAppointment.timeSlot,
-            tokenNumber: finalAppointment.tokenNumber,
-            durationMinutes: finalAppointment.durationMinutes,
-            bufferMinutes: finalAppointment.bufferMinutes,
-            approvalStatus: finalAppointment.approvalStatus,
-            slotStart: finalAppointment.slotStart ? finalAppointment.slotStart.toISOString() : null,
-            slotEnd: finalAppointment.slotEnd ? finalAppointment.slotEnd.toISOString() : null,
-            source: finalAppointment.source,
-            bookingChannel: finalAppointment.bookingChannel,
-            channels: initialStatus === "scheduled" ? ["WHATSAPP", "SMS", "EMAIL"] : ["WHATSAPP"],
-            smsFallbackOnWhatsAppFailure: true,
-            preVisitFormRequired: preVisitRequired,
-            preVisitFormToken,
-            preVisitInstructions: preVisitRequired
-              ? "Please complete the digital pre-visit patient history form prior to your appointment."
-              : "Arrive 10 minutes before your scheduled slot.",
-          },
-        });
+        postInsertOps.push(
+          enqueueWebhookEvent(tx, {
+            organizationId: clinicId,
+            eventType:
+              initialStatus === "pending_approval"
+                ? "appointment.pending_approval"
+                : "appointment.confirmed",
+            payload: {
+              appointmentId: finalAppointment.id,
+              enquiryTicketId: finalAppointment.enquiryTicketId,
+              branchId: finalAppointment.branchId,
+              branchCode: branchRow?.branchCode ?? null,
+              branchName: branchRow?.name ?? null,
+              branchPhone: branchRow?.phone ?? null,
+              addressLine1: branchRow?.addressLine1 ?? null,
+              addressLine2: branchRow?.addressLine2 ?? null,
+              city: branchRow?.city ?? null,
+              pincode: branchRow?.pincode ?? null,
+              branchAddress,
+              mapsLink,
+              formLink,
+              senderWabaPhone,
+              senderBranchCode: branchRow?.branchCode ?? null,
+              appointmentTypeId: finalAppointment.appointmentTypeId,
+              appointmentTypeName: appointmentTypeRow?.name ?? null,
+              department: finalAppointment.department,
+              doctorId: finalAppointment.doctorId,
+              doctorName: doctorRow.fullName,
+              patientId: finalAppointment.patientId,
+              patientName: patientRow.fullName,
+              recipientPhone: patientRow.phoneE164,
+              appointmentDate: finalAppointment.appointmentDate,
+              timeSlot: finalAppointment.timeSlot,
+              tokenNumber: finalAppointment.tokenNumber,
+              durationMinutes: finalAppointment.durationMinutes,
+              bufferMinutes: finalAppointment.bufferMinutes,
+              approvalStatus: finalAppointment.approvalStatus,
+              slotStart: finalAppointment.slotStart ? finalAppointment.slotStart.toISOString() : null,
+              slotEnd: finalAppointment.slotEnd ? finalAppointment.slotEnd.toISOString() : null,
+              source: finalAppointment.source,
+              bookingChannel: finalAppointment.bookingChannel,
+              channels: isConfirmedImmediately ? ["WHATSAPP", "SMS", "EMAIL"] : ["WHATSAPP"],
+              smsFallbackOnWhatsAppFailure: true,
+              preVisitFormRequired: preVisitRequired,
+              preVisitFormToken,
+              preVisitInstructions: preVisitRequired
+                ? "Please complete the digital pre-visit patient history form prior to your appointment."
+                : "Arrive 10 minutes before your scheduled slot.",
+            },
+          })
+        );
+
+        await Promise.all(postInsertOps);
 
         return { appointment: finalAppointment, isDuplicate: false };
       });

@@ -3,8 +3,10 @@ import { organizations } from "./organizations";
 import { branches } from "./branches";
 import { patients } from "./patients";
 import { profiles } from "./profiles";
+import { doctors } from "./doctors";
 import { appointments } from "./appointments";
 import type { PrescriptionItem, DiagnosisEntry } from "@/types/hms";
+import type { OpdWorkupReason } from "@/lib/validations/opd-workup";
 
 export const opdConsultations = pgTable(
   "opd_consultations",
@@ -14,17 +16,18 @@ export const opdConsultations = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
-    branchId: uuid("branch_id")
-      .notNull()
-      .references(() => branches.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
     patientId: uuid("patient_id")
       .notNull()
       .references(() => patients.id, { onDelete: "cascade" }),
-    doctorId: uuid("doctor_id")
-      .notNull()
-      .references(() => profiles.id, { onDelete: "cascade" }),
+    doctorId: uuid("doctor_id").references(() => profiles.id, { onDelete: "set null" }),
+    doctorRecordId: uuid("doctor_record_id").references(() => doctors.id, { onDelete: "set null" }),
     appointmentId: uuid("appointment_id").references(() => appointments.id, { onDelete: "set null" }),
     consultationDate: text("consultation_date").notNull(), // YYYY-MM-DD
+    workupReason: text("workup_reason").$type<OpdWorkupReason>().default("GENERAL_OPD").notNull(),
+    workupDataJson: jsonb("workup_data_json").$type<Record<string, unknown>>().default({}).notNull(),
+    status: text("status", { enum: ["DRAFT", "FINALIZED"] }).default("DRAFT").notNull(),
+    finalizedAt: timestamp("finalized_at", { withTimezone: true }),
     // Vitals recorded during triage or OPD
     systolicBp: integer("systolic_bp"),
     diastolicBp: integer("diastolic_bp"),
@@ -51,7 +54,11 @@ export const opdConsultations = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("opd_consultations_organization_id_idx").on(table.organizationId)]
+  (table) => [
+    index("opd_consultations_organization_id_idx").on(table.organizationId),
+    index("opd_consultations_org_appt_idx").on(table.organizationId, table.appointmentId),
+    index("opd_consultations_org_patient_idx").on(table.organizationId, table.patientId),
+  ]
 );
 
 export type OpdConsultationEntity = typeof opdConsultations.$inferSelect;

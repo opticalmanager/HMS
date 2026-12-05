@@ -199,6 +199,7 @@ static listAppointments(
     appointmentDate?: string;
     startDate?: string;
     endDate?: string;
+    sort?: "recent" | "token";
   }
 ): Promise<AppointmentWithDetails[]>;
 
@@ -590,11 +591,11 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 
 ### 16. `GET / POST /api/crm/appointments`
 - **Purpose**:
-  - `GET`: List appointments scoped to the active clinic organization (optionally filtered by `branchId`, `doctorId`, `patientId`, `status`, `date`, `startDate`, `endDate`, `limit`).
-  - `POST`: Atomically schedule an appointment with per-doctor advisory locking (`pg_advisory_xact_lock`), branch/practitioner/appointment-type eligibility enforcement, contiguous buffer overlap detection, `pending_approval` gating (`requiresDoctorApproval`), `Branch Incharge` duration override auditing (`audit_logs`), and transactional outbox event creation.
+  - `GET`: List appointments scoped to the active clinic organization (optionally filtered by `branchId`, `doctorId`, `patientId`, `status`, `date`, `startDate`, `endDate`, `sort=recent|token`, `limit` up to 500).
+  - `POST`: Atomically schedule or walk-in check-in an appointment using single-batch metadata loading + in-memory schedule rule evaluation, per-doctor advisory locking (`pg_advisory_xact_lock`), sequential daily token assignment, contiguous buffer overlap detection, `isWalkIn` immediate `"arrived"` check-in (unless `pending_approval` is required by `requiresDoctorApproval`), `Branch Incharge` duration override auditing (`audit_logs`), and transactional outbox event creation.
 - **RBAC Requirement**: `{ appointment: ["read"] }` (`GET`), `{ appointment: ["create"] }` (`POST`), `{ appointment: ["override_duration"] }` (when overriding appointment type duration)
-- **Query Params (`GET`)**: `doctorId?`, `branchId?`, `patientId?`, `status?`, `date?`, `startDate?`, `endDate?`, `limit?`
-- **Payload (`POST`)**: `{ patientId, doctorId, branchId?, appointmentTypeId?, durationMinutes?, durationOverrideReason?, hasReferral?, approveImmediately?, department, appointmentDate, timeSlot, slotStart?, slotEnd?, source?, idempotencyKey?, tokenNumber?, priority?, chiefComplaints?, consultationFee? }`
+- **Query Params (`GET`)**: `doctorId?`, `branchId?`, `patientId?`, `status?`, `date?`, `startDate?`, `endDate?`, `sort?`, `limit?`
+- **Payload (`POST`)**: `{ patientId, doctorId, branchId?, appointmentTypeId?, durationMinutes?, durationOverrideReason?, hasReferral?, approveImmediately?, isWalkIn?, department, appointmentDate, timeSlot, slotStart?, slotEnd?, source?, bookingChannel?, idempotencyKey?, tokenNumber?, priority?, chiefComplaints?, consultationFee? }`
 - **Response (`POST`)**: HTTP 201 `{ success: true, appointment: {...}, duplicate: false }`; HTTP 200 on idempotent replay; HTTP 409/400/403 with `code`, `suggestedSlots`, and `alternateBranches` on conflict or scheduling rule rejection.
 
 ### 16b. `PATCH /api/crm/appointments/:id` & `POST /api/crm/appointments/:id/approve`
@@ -833,3 +834,10 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **Authorization**: `Authorization: Bearer <INTERNAL_CRON_SECRET>` (`401 { ok: false, error: "invalid_token" }` when missing or invalid).
 - **Security & Auditing**: Sets `Cache-Control: no-store`, enforces a **10 req/min/source** sliding-window rate limit (`429 rate_limited`) backed by `agent_audit_log`, logs only `doctorId` + `"token issued"` (never the token), and writes one `agent_audit_log` row per allowed call (`action: "agent_token_sync"`, `doctor_id: null`, `payload_json: { count }`, `ip_address` from `x-forwarded-for`).
 - **Response (`200`)**: `{ generatedAt, doctors: [{ doctorId, fullName, whatsappPhone, agentToken, agentEnabled, branchCode, timezone }] }` (returns `doctors: []` when none are enabled).
+
+### 46. `GET / POST /api/crm/opd/consultations` & `POST /api/crm/opd/consultations/:id/finalize`
+- **Purpose**:
+  - `GET /api/crm/opd/consultations?appointmentId=<uuid>` or `?patientId=<uuid>`: Loads the saved OPD consultation workup (`workupReason`, `workupDataJson`, `status`) and inferred workup reason from the appointment's `AppointmentType`, or lists patient workup history.
+  - `POST /api/crm/opd/consultations`: Validates `workupData` against the discriminated Zod schema for `workupReason` (`ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`, `GENERAL_OPD`) and upserts into `opd_consultations` via `OpdDomainService`.
+  - `POST /api/crm/opd/consultations/:id/finalize`: Marks the consultation `FINALIZED`, sets `finalizedAt`, and marks the linked appointment `completed`.
+- **RBAC Requirement**: `GET` `{ prescription: ["read"] }`; `POST` `{ prescription: ["draft"] }`; `POST /finalize` `{ prescription: ["approve"] }`.

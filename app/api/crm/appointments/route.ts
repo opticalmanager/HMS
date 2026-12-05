@@ -26,6 +26,7 @@ const createAppointmentSchema = z.object({
   referralNotes: z.string().trim().nullable().optional(),
   communicationConsent: z.boolean().optional(),
   approveImmediately: z.boolean().optional(),
+  isWalkIn: z.boolean().optional(),
   department: z.string().min(1, "Department is required"),
   appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD"),
   timeSlot: z.string().min(1, "Time slot is required"),
@@ -57,7 +58,9 @@ export async function GET(request: NextRequest) {
     const appointmentDate = searchParams.get("date") || undefined;
     const startDate = searchParams.get("startDate") || undefined;
     const endDate = searchParams.get("endDate") || undefined;
-    const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 100;
+    const sortParam = searchParams.get("sort");
+    const sort = sortParam === "token" || sortParam === "recent" ? sortParam : undefined;
+    const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 200;
 
     if (doctorId && doctorId !== "all" && !z.string().uuid().safeParse(doctorId).success) {
       return NextResponse.json({ success: false, error: "Invalid doctorId UUID" }, { status: 400 });
@@ -79,6 +82,7 @@ export async function GET(request: NextRequest) {
       startDate,
       endDate,
       limit,
+      sort,
     });
 
     return NextResponse.json({

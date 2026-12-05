@@ -4,6 +4,7 @@ import * as React from "react";
 import type { Appointment } from "@/types/hms";
 import { Badge } from "@/components/ui/badge";
 import { Clock, User, Stethoscope } from "lucide-react";
+import { getLocalDateStr } from "@/utils/appointment-time";
 
 interface AppointmentMatrixGridProps {
   year: number;
@@ -79,7 +80,7 @@ export function AppointmentMatrixGrid({
 
           const dayApts = appointmentsByDate[cell.dateStr] || [];
           const isSelected = cell.dateStr === selectedDate;
-          const isToday = cell.dateStr === new Date().toISOString().split("T")[0];
+          const isToday = cell.dateStr === getLocalDateStr();
 
           // Compute count breakdown by status
           const totalCount = dayApts.length;

@@ -22,7 +22,14 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatCurrencyINR } from "@/utils/formatting";
+import {
+  formatSlot12h,
+  getLocalDateStr,
+  mapDbAppointmentToUi,
+  mergeAppointments,
+} from "@/utils/appointment-time";
 import { useClinicalStore } from "@/services/clinical-store";
+import type { Appointment } from "@/types/hms";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -38,23 +45,67 @@ import {
 export default function DashboardPage() {
   const store = useClinicalStore();
   const [selectedKpi, setSelectedKpi] = React.useState<string>("all");
+  const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
+  const [clinicDoctors, setClinicDoctors] = React.useState<
+    Array<{ id: string; name: string; department: string }>
+  >([]);
 
-  const todayAppointments = store.appointments;
-  const activeConsults = store.appointments.filter((a) => a.status === "in_consultation");
+  React.useEffect(() => {
+    let active = true;
+    Promise.all([
+      fetch("/api/crm/appointments?limit=200&sort=recent").then((r) => r.json()).catch(() => ({})),
+      fetch("/api/crm/doctors").then((r) => r.json()).catch(() => ({})),
+    ]).then(([apptData, docData]) => {
+      if (!active) return;
+      if (apptData?.success && Array.isArray(apptData.appointments)) {
+        setDbAppointments(
+          apptData.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a))
+        );
+      }
+      if (docData?.success && Array.isArray(docData.doctors)) {
+        setClinicDoctors(
+          docData.doctors.map((d: Record<string, unknown>) => ({
+            id: String(d.id),
+            name: String(d.fullName || "Doctor"),
+            department: String(d.specialty || "General"),
+          }))
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const allAppointments = React.useMemo(
+    () => mergeAppointments(dbAppointments, store.appointments),
+    [dbAppointments, store.appointments]
+  );
+
+  const todayAppointments = React.useMemo(() => {
+    const todayStr = getLocalDateStr();
+    const todayMatches = allAppointments.filter((a) => a.appointmentDate === todayStr);
+    return todayMatches.length > 0 ? todayMatches : allAppointments;
+  }, [allAppointments]);
+
+  const activeConsults = React.useMemo(
+    () => allAppointments.filter((a) => a.status === "in_consultation"),
+    [allAppointments]
+  );
   const occupiedBeds = store.beds.filter((b) => b.status === "occupied");
   const totalBeds = store.beds.length;
   const occupancyPercent = totalBeds > 0 ? Math.round((occupiedBeds.length / totalBeds) * 100) : 0;
   const totalBilling = store.invoices.reduce((sum, inv) => sum + inv.grandTotal, 0);
 
-  // Dynamic 7-day revenue & footfall calculation from store
+  // Dynamic 7-day revenue & footfall calculation from DB + store
   const revenueData = React.useMemo(() => {
     const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const allDates = [
       ...store.invoices.map((inv) => inv.createdAt?.slice(0, 10)),
-      ...store.appointments.map((apt) => apt.appointmentDate || apt.createdAt?.slice(0, 10)),
+      ...allAppointments.map((apt) => apt.appointmentDate || apt.createdAt?.slice(0, 10)),
     ].filter(Boolean) as string[];
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getLocalDateStr();
     const anchorStr =
       allDates.length > 0
         ? allDates.includes(todayStr)
@@ -62,20 +113,24 @@ export default function DashboardPage() {
           : allDates.sort().slice(-1)[0]
         : todayStr;
 
-    const anchor = new Date(anchorStr);
+    const [yP, mP, dP] = anchorStr.split("-").map(Number);
+    const anchor =
+      Number.isFinite(yP) && Number.isFinite(mP) && Number.isFinite(dP)
+        ? new Date(yP, mP - 1, dP)
+        : new Date();
     const result: Array<{ day: string; revenue: number; footfall: number }> = [];
 
     for (let i = 6; i >= 0; i--) {
       const d = new Date(anchor);
       d.setDate(anchor.getDate() - i);
-      const dateStr = d.toISOString().slice(0, 10);
+      const dateStr = getLocalDateStr(d);
       const dayLabel = days[d.getDay()];
 
       const dayRevenue = store.invoices
         .filter((inv) => inv.createdAt?.startsWith(dateStr))
         .reduce((sum, inv) => sum + (inv.grandTotal || 0), 0);
 
-      const dayFootfall = store.appointments
+      const dayFootfall = allAppointments
         .filter((apt) => (apt.appointmentDate || apt.createdAt?.slice(0, 10)) === dateStr)
         .length;
 
@@ -86,20 +141,23 @@ export default function DashboardPage() {
       });
     }
     return result;
-  }, [store.invoices, store.appointments]);
+  }, [store.invoices, allAppointments]);
 
-  // Dynamic doctor productivity aggregation from store
+  // Dynamic doctor productivity aggregation from live DB + store
   const doctorsProductivity = React.useMemo(() => {
-    const doctors = store.staff.filter(
-      (s) =>
-        s.role === "doctor" ||
-        s.role.includes("doctor") ||
-        s.role.includes("consultant") ||
-        s.role.includes("specialist")
-    );
+    const doctors =
+      clinicDoctors.length > 0
+        ? clinicDoctors
+        : store.staff.filter(
+            (s) =>
+              s.role === "doctor" ||
+              s.role.includes("doctor") ||
+              s.role.includes("consultant") ||
+              s.role.includes("specialist")
+          );
 
     return doctors.map((doc) => {
-      const docAppointments = store.appointments.filter(
+      const docAppointments = allAppointments.filter(
         (a) => a.doctorId === doc.id || a.doctorName?.toLowerCase() === doc.name.toLowerCase()
       );
       const consultCount = docAppointments.length;
@@ -122,7 +180,7 @@ export default function DashboardPage() {
         rating: "4.9 ★",
       };
     });
-  }, [store.staff, store.appointments, store.admissions]);
+  }, [clinicDoctors, store.staff, allAppointments, store.admissions]);
 
   const KPIS = [
     {
@@ -161,13 +219,13 @@ export default function DashboardPage() {
 
   const displayedAppointments = React.useMemo(() => {
     if (selectedKpi === "opd") {
-      return store.appointments.filter((a) => a.status === "in_consultation");
+      return allAppointments.filter((a) => a.status === "in_consultation");
     }
     if (selectedKpi === "appointments") {
-      return store.appointments;
+      return todayAppointments;
     }
-    return store.appointments;
-  }, [selectedKpi, store.appointments]);
+    return allAppointments;
+  }, [selectedKpi, allAppointments, todayAppointments]);
 
   return (
     <div className="space-y-6">
@@ -410,7 +468,7 @@ export default function DashboardPage() {
                             {item.status}
                           </Badge>
                           <span className="text-xs font-medium text-slate-500 flex items-center gap-1">
-                            <Clock className="h-3.5 w-3.5 text-slate-400" /> {item.timeSlot}
+                            <Clock className="h-3.5 w-3.5 text-slate-400" /> {formatSlot12h(item.timeSlot)}
                           </span>
                         </div>
                       </div>

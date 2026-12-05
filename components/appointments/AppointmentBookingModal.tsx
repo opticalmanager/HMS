@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { handleEnterNavigation } from "@/utils/form-navigation";
+import { getLocalDateStr } from "@/utils/appointment-time";
 import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
 import { AppointmentService } from "@/services/appointment.service";
 import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
@@ -279,7 +280,7 @@ export function AppointmentBookingModal({
     doctorId: "",
     doctorName: "",
     department: "",
-    appointmentDate: initialDate || new Date().toISOString().split("T")[0],
+    appointmentDate: initialDate || getLocalDateStr(),
     timeSlot: "",
     selectedSlotStart: "",
     selectedSlotEnd: "",
@@ -297,7 +298,7 @@ export function AppointmentBookingModal({
     const targetDate =
       initialEnquiryTicket?.preferredDate ||
       initialDate ||
-      new Date().toISOString().split("T")[0];
+      getLocalDateStr();
 
     const run = async () => {
       slotsCacheRef.current.clear();
@@ -1110,6 +1111,7 @@ export function AppointmentBookingModal({
           communicationConsent,
           enquiryTicketId: initialEnquiryTicket?.id || null,
           bookingChannel,
+          isWalkIn: isQuickWalkIn,
           department: selectedType?.name || selectedDoc.dept,
           appointmentDate: formData.appointmentDate,
           timeSlot: formData.timeSlot,
@@ -1164,13 +1166,20 @@ export function AppointmentBookingModal({
       );
       record.id = realAppointment.id;
       record.status = realAppointment.status;
+      record.source = isQuickWalkIn
+        ? "walk_in"
+        : bookingChannel === "WHATSAPP" || bookingChannel === "WEBSITE"
+        ? "online"
+        : "sys";
+      record.durationMinutes = realAppointment.durationMinutes ?? selectedType?.durationMinutes;
+      record.bufferMinutes = realAppointment.bufferMinutes ?? selectedType?.bufferAfterMinutes;
+      record.bookingChannel = realAppointment.bookingChannel || bookingChannel;
       record.branchName = selectedBranch?.name;
       record.branchCode = selectedBranch?.branchCode;
       record.appointmentTypeName = selectedType?.name;
       record.approvalStatus = realAppointment.approvalStatus;
 
-      if (isQuickWalkIn && realAppointment.status === "scheduled") {
-        record.status = "arrived";
+      if (isQuickWalkIn && realAppointment.status === "arrived") {
         record.isPaid = true;
       }
 
@@ -1764,7 +1773,7 @@ export function AppointmentBookingModal({
                   value={formData.appointmentDate}
                   onChange={(e) => setFormData({ ...formData, appointmentDate: e.target.value })}
                   className="text-xs h-9"
-                  min={new Date().toISOString().split("T")[0]}
+                  min={getLocalDateStr()}
                 />
               </div>
               <div>

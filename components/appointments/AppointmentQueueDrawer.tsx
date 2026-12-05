@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { clinicalStore } from "@/services/clinical-store";
+import { formatSlot12h } from "@/utils/appointment-time";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
 import { toast } from "sonner";
 
@@ -399,7 +400,7 @@ export function AppointmentQueueDrawer({
 
                 <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
                   <Clock className="h-3 w-3 text-slate-400" />
-                  {apt.timeSlot}
+                  {formatSlot12h(apt.timeSlot)}
                 </div>
               </div>
 

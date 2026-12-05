@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useClinicalStore, clinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR } from "@/utils/formatting";
+import { formatSlot12h, getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/utils/appointment-time";
 import type { Appointment, CalendarViewType, Patient, AppointmentStatus } from "@/types/hms";
 import { toast } from "sonner";
 
@@ -60,8 +61,8 @@ export default function AppointmentsPage() {
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
   const [isLoadingAppointments, setIsLoadingAppointments] = React.useState(true);
 
-  // Calendar Navigation State (Default to today's date)
-  const todayStr = React.useMemo(() => new Date().toISOString().split("T")[0], []);
+  // Calendar Navigation State (Default to today's local calendar date)
+  const todayStr = React.useMemo(() => getLocalDateStr(), []);
   const [selectedDate, setSelectedDate] = React.useState<string>(todayStr);
   const [currentYear, setCurrentYear] = React.useState<number>(new Date().getFullYear());
   const [currentMonth, setCurrentMonth] = React.useState<number>(new Date().getMonth()); // 0-indexed
@@ -127,77 +128,39 @@ export default function AppointmentsPage() {
     return list;
   }, [clinicDoctors, store.staff]);
 
-  // 2. Fetch real appointments from PostgreSQL database
-  const loadAppointments = React.useCallback(async () => {
+  // 2. Fetch real appointments from PostgreSQL database scoped around active month + selectedDate
+  const loadAppointments = React.useCallback(async (overrideDate?: string) => {
     try {
       setIsLoadingAppointments(true);
-      const res = await fetch("/api/crm/appointments?limit=200");
+      const monthFirst = new Date(currentYear, currentMonth, 1);
+      monthFirst.setDate(monthFirst.getDate() - 7);
+      const monthLast = new Date(currentYear, currentMonth + 1, 0);
+      monthLast.setDate(monthLast.getDate() + 7);
+      let startDate = getLocalDateStr(monthFirst);
+      let endDate = getLocalDateStr(monthLast);
+      const target = overrideDate || selectedDate;
+      if (target) {
+        if (target < startDate) startDate = target;
+        if (target > endDate) endDate = target;
+      }
+
+      const params = new URLSearchParams({
+        startDate,
+        endDate,
+        limit: "500",
+        sort: "recent",
+      });
+      const res = await fetch(`/api/crm/appointments?${params.toString()}`);
       const data = await res.json().catch(() => ({}));
       if (data.success && Array.isArray(data.appointments)) {
-        setDbAppointments(
-          data.appointments.map((a: any) => ({
-            id: a.id,
-            organizationId: a.organizationId,
-            branchId: a.branchId || "br-main-001",
-            branchName: a.branchName || undefined,
-            branchCode: a.branchCode || undefined,
-            appointmentTypeId: a.appointmentTypeId || undefined,
-            appointmentTypeName: a.appointmentTypeName || undefined,
-            appointmentTypeCode: a.appointmentTypeCode || undefined,
-            appointmentTypeCategory: a.appointmentTypeCategory || undefined,
-            appointmentTypePreRegMode: a.appointmentTypePreRegMode || undefined,
-            durationMinutes: a.durationMinutes ?? undefined,
-            bufferMinutes: a.bufferMinutes ?? undefined,
-            approvalStatus: a.approvalStatus || undefined,
-            requiresDoctorApproval: a.requiresDoctorApproval ?? undefined,
-            patientId: a.patientId,
-            patientName: a.patientName || "Unknown Patient",
-            patientPhone: a.patientPhone || "",
-            patientUhid: a.patientUhid || "UHID-GEN",
-            patientAgeGroup: a.patientAgeGroup || undefined,
-            patientIsFrequentRescheduler: Boolean(a.patientIsFrequentRescheduler),
-            patientRescheduleCount90d: a.patientRescheduleCount90d ?? 0,
-            patientSpecialRequirements: a.patientSpecialRequirements || undefined,
-            doctorId: a.doctorId,
-            doctorName: a.doctorName || "Assigned Doctor",
-            department: a.department || "General",
-            tokenNumber: a.tokenNumber || 1,
-            appointmentDate: a.appointmentDate,
-            timeSlot: a.timeSlot,
-            status: a.status as AppointmentStatus,
-            priority: a.priority || "normal",
-            source: a.source || "sys",
-            bookingChannel: a.bookingChannel || undefined,
-            hasReferral: Boolean(a.hasReferral),
-            referralSource: a.referralSource || undefined,
-            referringDoctorName: a.referringDoctorName || undefined,
-            confirmedAt: a.confirmedAt || undefined,
-            confirmationSentAt: a.confirmationSentAt || undefined,
-            preVisitFormStatus: a.preVisitFormStatus || undefined,
-            reminder48hSentAt: a.reminder48hSentAt || undefined,
-            reminder2hSentAt: a.reminder2hSentAt || undefined,
-            checkInWaitMinutes: a.checkInWaitMinutes ?? undefined,
-            consultationNotes: a.consultationNotes || undefined,
-            diagnosisSummary: a.diagnosisSummary || undefined,
-            treatmentPlan: a.treatmentPlan || undefined,
-            recommendedFollowUpDate: a.recommendedFollowUpDate || undefined,
-            rescheduleCount: a.rescheduleCount ?? 0,
-            rescheduleApprovalStatus: a.rescheduleApprovalStatus || undefined,
-            pendingRescheduleJson: a.pendingRescheduleJson || null,
-            chiefComplaints: a.chiefComplaints || "",
-            consultationFee: Number(a.consultationFee) || 500,
-            isPaid: Boolean(a.isPaid),
-            createdAt: a.createdAt || new Date().toISOString(),
-            updatedAt: a.updatedAt || new Date().toISOString(),
-          }))
-        );
+        setDbAppointments(data.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a)));
       }
     } catch (err) {
       console.error("Failed to load DB appointments:", err);
     } finally {
       setIsLoadingAppointments(false);
     }
-  }, []);
+  }, [currentYear, currentMonth, selectedDate]);
 
   React.useEffect(() => {
     const run = async () => {
@@ -207,19 +170,10 @@ export default function AppointmentsPage() {
   }, [loadAppointments]);
 
   // Merge DB appointments with local store for complete backwards compatibility
-  const activeAppointments = React.useMemo(() => {
-    if (dbAppointments.length > 0) {
-      const seen = new Set(dbAppointments.map((a) => a.id));
-      const merged = [...dbAppointments];
-      for (const a of store.appointments) {
-        if (!seen.has(a.id)) {
-          merged.push(a);
-        }
-      }
-      return merged;
-    }
-    return store.appointments;
-  }, [dbAppointments, store.appointments]);
+  const activeAppointments = React.useMemo(
+    () => mergeAppointments(dbAppointments, store.appointments),
+    [dbAppointments, store.appointments]
+  );
 
   // Modals state
   const [breakBlockModalOpen, setBreakBlockModalOpen] = React.useState(false);
@@ -782,6 +736,7 @@ export default function AppointmentsPage() {
               selectedDate={selectedDate}
               appointments={activeAppointments}
               doctorBlocks={store.doctorBlocks}
+              doctors={clinicDoctors}
               selectedDoctorId={selectedDoctorId}
               onSlotClick={handleSlotClickToBook}
               onSelectAppointment={handleAppointmentClick}
@@ -874,7 +829,7 @@ export default function AppointmentsPage() {
                     <TableCell>
                       <div className="text-xs font-semibold text-slate-900">{item.appointmentDate}</div>
                       <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                        <Clock className="h-3 w-3 text-slate-400" /> {item.timeSlot}
+                        <Clock className="h-3 w-3 text-slate-400" /> {formatSlot12h(item.timeSlot)}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -965,10 +920,33 @@ export default function AppointmentsPage() {
         initialPatient={selectedPatientForBooking}
         initialDate={selectedDate}
         initialEnquiryTicket={selectedEnquiryForBooking}
-        onBookSuccess={() => {
+        onBookSuccess={(booked) => {
           setSelectedPatientForBooking(null);
           setSelectedEnquiryForBooking(null);
-          loadAppointments();
+
+          if (booked) {
+            setDbAppointments((prev) => [booked, ...prev.filter((a) => a.id !== booked.id)]);
+            if (booked.appointmentDate && booked.appointmentDate !== selectedDate) {
+              setSelectedDate(booked.appointmentDate);
+              const [yStr, mStr] = booked.appointmentDate.split("-");
+              const yNum = Number(yStr);
+              const mNum = Number(mStr);
+              if (Number.isFinite(yNum) && Number.isFinite(mNum)) {
+                setCurrentYear(yNum);
+                setCurrentMonth(mNum - 1);
+              }
+            }
+            if (
+              selectedDoctorId !== "all" &&
+              booked.doctorId &&
+              booked.doctorId !== selectedDoctorId
+            ) {
+              setSelectedDoctorId("all");
+            }
+            void loadAppointments(booked.appointmentDate);
+          } else {
+            void loadAppointments();
+          }
         }}
       />
 
@@ -987,6 +965,7 @@ export default function AppointmentsPage() {
         onOpenChange={setPrintModalOpen}
         selectedDate={selectedDate}
         selectedDoctorId={selectedDoctorId}
+        appointments={activeAppointments}
       />
 
       {/* 7. Appointment Action / Details Popover */}

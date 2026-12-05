@@ -4,6 +4,7 @@ import * as React from "react";
 import type { Appointment, DoctorBlock } from "@/types/hms";
 import { Badge } from "@/components/ui/badge";
 import { Clock } from "lucide-react";
+import { getLocalDateStr, slotMatchesHourBucket } from "@/utils/appointment-time";
 
 interface AppointmentWeekViewProps {
   selectedDate: string; // "YYYY-MM-DD"
@@ -35,8 +36,12 @@ export function AppointmentWeekView({
   onSelectDate,
   onSelectAppointment,
 }: AppointmentWeekViewProps) {
-  // Compute start of current week (Sunday)
-  const current = new Date(selectedDate);
+  // Compute start of current week (Sunday) using local calendar date
+  const [yPart, mPart, dPart] = selectedDate.split("-").map(Number);
+  const current =
+    Number.isFinite(yPart) && Number.isFinite(mPart) && Number.isFinite(dPart)
+      ? new Date(yPart, mPart - 1, dPart)
+      : new Date();
   const dayOfWeek = current.getDay(); // 0 = Sunday
   const startOfWeek = new Date(current);
   startOfWeek.setDate(current.getDate() - dayOfWeek);
@@ -44,7 +49,7 @@ export function AppointmentWeekView({
   const weekDays = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(startOfWeek);
     d.setDate(startOfWeek.getDate() + i);
-    const dateStr = d.toISOString().split("T")[0];
+    const dateStr = getLocalDateStr(d);
     const dayName = d.toLocaleDateString("en-US", { weekday: "short" });
     const dayNum = d.getDate();
     return { dateStr, dayName, dayNum };
@@ -78,20 +83,20 @@ export function AppointmentWeekView({
 
       {/* Hourly Grid Rows */}
       <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-        {HOURS.map((h) => (
+        {HOURS.map((h, hIdx) => (
           <div key={h} className="grid grid-cols-8 min-h-[55px]">
             <div className="border-r border-slate-200 p-2 text-[11px] font-mono text-slate-400 bg-slate-50/40 flex items-center justify-center">
               {h}
             </div>
 
             {weekDays.map((d) => {
-              const hourPrefix = h.split(":")[0];
-              const hourPeriod = h.split(" ")[1];
-
               const apts = appointments.filter((a) => {
                 const matchesDate = a.appointmentDate === d.dateStr;
                 const matchesDoctor = selectedDoctorId === "all" || a.doctorId === selectedDoctorId;
-                const matchesHour = a.timeSlot?.includes(hourPeriod) && a.timeSlot?.startsWith(hourPrefix);
+                const matchesHour = slotMatchesHourBucket(a.timeSlot, h, {
+                  isFirstBucket: hIdx === 0,
+                  isLastBucket: hIdx === HOURS.length - 1,
+                });
                 return matchesDate && matchesDoctor && matchesHour;
               });
 

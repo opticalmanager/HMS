@@ -1,0 +1,429 @@
+"use client";
+
+import * as React from "react";
+import type { ScleralLensData } from "@/lib/validations/opd-workup";
+import {
+  FormSection,
+  FieldLabel,
+  CompactInput,
+  CompactSelect,
+  CompactTextarea,
+  SegmentedChoice,
+  EyeColumnHeader,
+  AddRowButton,
+  RemoveRowButton,
+  VA_OPTIONS,
+  NEAR_VA_OPTIONS,
+} from "./ClinicalFormPrimitives";
+
+interface ScleralLensFormProps {
+  data: ScleralLensData;
+  onChange: (next: ScleralLensData) => void;
+  readOnly?: boolean;
+}
+
+const WEARING_HRS_OPTIONS = ["< 2", "2-4", "4-6", "6-8", "8-10", "10-12", "12-14", "> 14"];
+const VISION_UNIT_OPTIONS = ["Feet", "Meters", "LogMAR"];
+const VAULT_OPTIONS = ["Less", "Adequate", "Good", "Generous"];
+const HAPTIC_OPTIONS = ["Tight", "Loose", "Acceptable", "Good"];
+const PRESENT_ABSENT = ["Present", "Absent"];
+
+export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormProps) {
+  const addParameterTrial = () => {
+    onChange({
+      ...data,
+      parameterTrials: [
+        ...data.parameterTrials,
+        {
+          id: `scl-${Date.now()}`,
+          od: {
+            lensNumber: "",
+            vault: "",
+            dia: "",
+            baseCurve: "",
+            power: "",
+            eccentricity: "",
+            hapticInnerSurface: "",
+            hapticOuterSurface: "",
+            toricity: "",
+            impression: "",
+          },
+          os: {
+            lensNumber: "",
+            vault: "",
+            dia: "",
+            baseCurve: "",
+            power: "",
+            eccentricity: "",
+            hapticInnerSurface: "",
+            hapticOuterSurface: "",
+            toricity: "",
+            impression: "",
+          },
+        },
+      ],
+    });
+  };
+
+  const removeParameterTrial = (id: string) => {
+    onChange({
+      ...data,
+      parameterTrials: data.parameterTrials.filter((t) => t.id !== id),
+    });
+  };
+
+  const updateTrialEye = (
+    idx: number,
+    eye: "od" | "os",
+    field: string,
+    val: string
+  ) => {
+    const next = [...data.parameterTrials];
+    next[idx] = {
+      ...next[idx],
+      [eye]: { ...next[idx][eye], [field]: val },
+    };
+    onChange({ ...data, parameterTrials: next });
+  };
+
+  return (
+    <div className="space-y-3.5">
+      {/* 1. Scleral Lens Fitting Assessment — Wear & Care History */}
+      <FormSection
+        title="Scleral Lens Fitting Assessment"
+        subtitle="Wearing schedule, saline & cleaner regimen"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div>
+            <FieldLabel>Average Wearing Time</FieldLabel>
+            <CompactSelect
+              value={data.averageWearingTimeHrs}
+              onChange={(v) => onChange({ ...data, averageWearingTimeHrs: v })}
+              options={WEARING_HRS_OPTIONS}
+              placeholder="- Select hrs -"
+              disabled={readOnly}
+            />
+          </div>
+          <div>
+            <FieldLabel>Waking Wearing Time</FieldLabel>
+            <CompactSelect
+              value={data.wakingWearingTimeHrs}
+              onChange={(v) => onChange({ ...data, wakingWearingTimeHrs: v })}
+              options={WEARING_HRS_OPTIONS}
+              placeholder="- Select hrs -"
+              disabled={readOnly}
+            />
+          </div>
+          <div>
+            <FieldLabel>Age of Contact Lens</FieldLabel>
+            <div className="grid grid-cols-2 gap-2">
+              <CompactInput
+                value={data.ageOfContactLensYears}
+                onChange={(v) => onChange({ ...data, ageOfContactLensYears: v })}
+                unit="Yrs"
+                disabled={readOnly}
+              />
+              <CompactInput
+                value={data.ageOfContactLensMonths}
+                onChange={(v) => onChange({ ...data, ageOfContactLensMonths: v })}
+                unit="Mos"
+                disabled={readOnly}
+              />
+            </div>
+          </div>
+
+          <div>
+            <FieldLabel>Usage of Saline</FieldLabel>
+            <SegmentedChoice
+              value={data.usageOfSaline}
+              onChange={(v) => onChange({ ...data, usageOfSaline: v })}
+              options={["Yes", "No"]}
+              disabled={readOnly}
+            />
+          </div>
+          <div>
+            <FieldLabel>Daily Cleaner</FieldLabel>
+            <CompactInput
+              value={data.dailyCleaner}
+              onChange={(v) => onChange({ ...data, dailyCleaner: v })}
+              placeholder="e.g. Menicon Progent / Boston..."
+              disabled={readOnly}
+            />
+          </div>
+          <div>
+            <FieldLabel>H/O Sleeping With CL</FieldLabel>
+            <SegmentedChoice
+              value={data.historySleepingWithCl}
+              onChange={(v) => onChange({ ...data, historySleepingWithCl: v })}
+              options={["Yes", "No"]}
+              disabled={readOnly}
+            />
+          </div>
+        </div>
+
+        <div>
+          <FieldLabel>Wearing Remarks</FieldLabel>
+          <CompactTextarea
+            value={data.wearingRemarks}
+            onChange={(v) => onChange({ ...data, wearingRemarks: v })}
+            disabled={readOnly}
+            rows={2}
+          />
+        </div>
+      </FormSection>
+
+      {/* 2. Scleral Lens Parameters (Repeatable #1, #2...) */}
+      <FormSection
+        title="Scleral Lens Parameters"
+        subtitle="Trial lens parameters for OD and OS"
+        action={
+          <AddRowButton label="Add Trial" onClick={addParameterTrial} disabled={readOnly} />
+        }
+      >
+        <div className="space-y-3">
+          {data.parameterTrials.map((trial, idx) => (
+            <div
+              key={trial.id || idx}
+              className="rounded-lg border border-slate-200/90 bg-slate-50/40 p-3 space-y-2.5"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800">
+                  Scleral Lens Parameters #{idx + 1}
+                </span>
+                {data.parameterTrials.length > 1 && (
+                  <RemoveRowButton
+                    onClick={() => removeParameterTrial(trial.id)}
+                    disabled={readOnly}
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {(["od", "os"] as const).map((eyeKey) => {
+                  const eye = eyeKey === "od" ? "OD" : "OS";
+                  const p = trial[eyeKey];
+                  return (
+                    <div key={eyeKey} className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+                      <EyeColumnHeader eye={eye} />
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div><FieldLabel>Lens Number</FieldLabel><CompactInput value={p.lensNumber} onChange={(v) => updateTrialEye(idx, eyeKey, "lensNumber", v)} disabled={readOnly} /></div>
+                        <div><FieldLabel>Vault</FieldLabel><CompactInput value={p.vault} onChange={(v) => updateTrialEye(idx, eyeKey, "vault", v)} disabled={readOnly} /></div>
+                        <div><FieldLabel>Dia</FieldLabel><CompactInput value={p.dia} onChange={(v) => updateTrialEye(idx, eyeKey, "dia", v)} disabled={readOnly} /></div>
+                        <div><FieldLabel>Base Curve</FieldLabel><CompactInput value={p.baseCurve} onChange={(v) => updateTrialEye(idx, eyeKey, "baseCurve", v)} disabled={readOnly} /></div>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div><FieldLabel>Power</FieldLabel><CompactInput value={p.power} onChange={(v) => updateTrialEye(idx, eyeKey, "power", v)} disabled={readOnly} /></div>
+                        <div><FieldLabel>Eccentricity</FieldLabel><CompactInput value={p.eccentricity} onChange={(v) => updateTrialEye(idx, eyeKey, "eccentricity", v)} disabled={readOnly} /></div>
+                        <div><FieldLabel>Haptic Inner</FieldLabel><CompactInput value={p.hapticInnerSurface} onChange={(v) => updateTrialEye(idx, eyeKey, "hapticInnerSurface", v)} disabled={readOnly} /></div>
+                        <div><FieldLabel>Haptic Outer</FieldLabel><CompactInput value={p.hapticOuterSurface} onChange={(v) => updateTrialEye(idx, eyeKey, "hapticOuterSurface", v)} disabled={readOnly} /></div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div><FieldLabel>Toricity</FieldLabel><CompactInput value={p.toricity} onChange={(v) => updateTrialEye(idx, eyeKey, "toricity", v)} disabled={readOnly} /></div>
+                        <div><FieldLabel>Impression</FieldLabel><CompactInput value={p.impression} onChange={(v) => updateTrialEye(idx, eyeKey, "impression", v)} disabled={readOnly} /></div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </FormSection>
+
+      {/* 3. Vision & Over Acceptance */}
+      <FormSection
+        title="Vision & Over Acceptance"
+        action={
+          <div className="w-28">
+            <CompactSelect
+              value={data.visionUnit}
+              onChange={(v) => onChange({ ...data, visionUnit: v })}
+              options={VISION_UNIT_OPTIONS}
+              disabled={readOnly}
+            />
+          </div>
+        }
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-lg border border-slate-200 p-3 space-y-2.5 bg-slate-50/30">
+            <EyeColumnHeader eye="OD" />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <FieldLabel>Distance Vision</FieldLabel>
+                <CompactSelect value={data.distanceVisionOd} onChange={(v) => onChange({ ...data, distanceVisionOd: v })} options={VA_OPTIONS} disabled={readOnly} />
+              </div>
+              <div>
+                <FieldLabel>Near Vision</FieldLabel>
+                <CompactSelect value={data.nearVisionOd} onChange={(v) => onChange({ ...data, nearVisionOd: v })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
+              </div>
+            </div>
+            <FieldLabel className="text-slate-700 pt-1">Over Acceptance (OD)</FieldLabel>
+            <div className="grid grid-cols-5 gap-1.5">
+              <CompactInput placeholder="Sph" value={data.overAcceptanceOd.sph} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, sph: v } })} disabled={readOnly} />
+              <CompactInput placeholder="Cyl" value={data.overAcceptanceOd.cyl} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, cyl: v } })} disabled={readOnly} />
+              <CompactInput placeholder="Axis" value={data.overAcceptanceOd.axis} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, axis: v } })} disabled={readOnly} />
+              <CompactSelect placeholder="BCVA" value={data.overAcceptanceOd.bcva} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
+              <CompactSelect placeholder="Add" value={data.overAcceptanceOd.addNear} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, addNear: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 p-3 space-y-2.5 bg-slate-50/30">
+            <EyeColumnHeader eye="OS" />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <FieldLabel>Distance Vision</FieldLabel>
+                <CompactSelect value={data.distanceVisionOs} onChange={(v) => onChange({ ...data, distanceVisionOs: v })} options={VA_OPTIONS} disabled={readOnly} />
+              </div>
+              <div>
+                <FieldLabel>Near Vision</FieldLabel>
+                <CompactSelect value={data.nearVisionOs} onChange={(v) => onChange({ ...data, nearVisionOs: v })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
+              </div>
+            </div>
+            <FieldLabel className="text-slate-700 pt-1">Over Acceptance (OS)</FieldLabel>
+            <div className="grid grid-cols-5 gap-1.5">
+              <CompactInput placeholder="Sph" value={data.overAcceptanceOs.sph} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, sph: v } })} disabled={readOnly} />
+              <CompactInput placeholder="Cyl" value={data.overAcceptanceOs.cyl} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, cyl: v } })} disabled={readOnly} />
+              <CompactInput placeholder="Axis" value={data.overAcceptanceOs.axis} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, axis: v } })} disabled={readOnly} />
+              <CompactSelect placeholder="BCVA" value={data.overAcceptanceOs.bcva} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
+              <CompactSelect placeholder="Add" value={data.overAcceptanceOs.addNear} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, addNear: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
+            </div>
+          </div>
+        </div>
+      </FormSection>
+
+      {/* 4. Fitting Assessment & Cornea Tools */}
+      <FormSection title="Fitting Assessment">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs border border-slate-200 rounded-lg overflow-hidden">
+            <thead className="bg-slate-50 text-slate-600">
+              <tr>
+                <th className="text-left px-3 py-2 font-semibold w-44">Parameter</th>
+                <th className="text-left px-3 py-2 font-semibold">OD (Right Eye)</th>
+                <th className="text-left px-3 py-2 font-semibold">OS (Left Eye)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 bg-white">
+              <tr>
+                <td className="px-3 py-2 font-semibold text-slate-800">Vault</td>
+                <td className="px-3 py-2">
+                  <SegmentedChoice value={data.fittingAssessmentOd.vault} onChange={(v) => onChange({ ...data, fittingAssessmentOd: { ...data.fittingAssessmentOd, vault: v } })} options={VAULT_OPTIONS} disabled={readOnly} />
+                </td>
+                <td className="px-3 py-2">
+                  <SegmentedChoice value={data.fittingAssessmentOs.vault} onChange={(v) => onChange({ ...data, fittingAssessmentOs: { ...data.fittingAssessmentOs, vault: v } })} options={VAULT_OPTIONS} disabled={readOnly} />
+                </td>
+              </tr>
+              <tr>
+                <td className="px-3 py-2 font-semibold text-slate-800">Haptic</td>
+                <td className="px-3 py-2">
+                  <SegmentedChoice value={data.fittingAssessmentOd.haptic} onChange={(v) => onChange({ ...data, fittingAssessmentOd: { ...data.fittingAssessmentOd, haptic: v } })} options={HAPTIC_OPTIONS} disabled={readOnly} />
+                </td>
+                <td className="px-3 py-2">
+                  <SegmentedChoice value={data.fittingAssessmentOs.haptic} onChange={(v) => onChange({ ...data, fittingAssessmentOs: { ...data.fittingAssessmentOs, haptic: v } })} options={HAPTIC_OPTIONS} disabled={readOnly} />
+                </td>
+              </tr>
+              {(
+                [
+                  { field: "mhc" as const, label: "MHC" },
+                  { field: "edgeLift" as const, label: "EDGE LIFT" },
+                  { field: "impingement" as const, label: "Impingement" },
+                  { field: "lensMovement" as const, label: "Lens Movement" },
+                  { field: "conjunctivalCrowding" as const, label: "Conjunctival Crowding" },
+                  { field: "frontSurfaceDebris" as const, label: "Front surface debris" },
+                  { field: "debriCollection" as const, label: "Debri collection" },
+                ] as const
+              ).map(({ field, label }) => (
+                <tr key={field}>
+                  <td className="px-3 py-2 font-semibold text-slate-800">{label}</td>
+                  <td className="px-3 py-2">
+                    <SegmentedChoice
+                      value={data.fittingAssessmentOd[field]}
+                      onChange={(v) =>
+                        onChange({ ...data, fittingAssessmentOd: { ...data.fittingAssessmentOd, [field]: v } })
+                      }
+                      options={PRESENT_ABSENT}
+                      disabled={readOnly}
+                    />
+                  </td>
+                  <td className="px-3 py-2">
+                    <SegmentedChoice
+                      value={data.fittingAssessmentOs[field]}
+                      onChange={(v) =>
+                        onChange({ ...data, fittingAssessmentOs: { ...data.fittingAssessmentOs, [field]: v } })
+                      }
+                      options={PRESENT_ABSENT}
+                      disabled={readOnly}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+          <div>
+            <FieldLabel>Cornea OD Tool Notes</FieldLabel>
+            <CompactTextarea
+              value={data.corneaOdNotes}
+              onChange={(v) => onChange({ ...data, corneaOdNotes: v })}
+              placeholder="Corneal clearance / staining / quadrant observations (OD)..."
+              disabled={readOnly}
+              rows={2}
+            />
+          </div>
+          <div>
+            <FieldLabel>Cornea OS Tool Notes</FieldLabel>
+            <CompactTextarea
+              value={data.corneaOsNotes}
+              onChange={(v) => onChange({ ...data, corneaOsNotes: v })}
+              placeholder="Corneal clearance / staining / quadrant observations (OS)..."
+              disabled={readOnly}
+              rows={2}
+            />
+          </div>
+        </div>
+      </FormSection>
+
+      {/* 5. Final Impression & Plan */}
+      <FormSection title="Impression, Final Adjustments & Advice">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <FieldLabel>Impression of the fit — OD</FieldLabel>
+            <CompactTextarea value={data.impressionOfFitOd} onChange={(v) => onChange({ ...data, impressionOfFitOd: v })} disabled={readOnly} rows={2} />
+          </div>
+          <div>
+            <FieldLabel>Impression of the fit — OS</FieldLabel>
+            <CompactTextarea value={data.impressionOfFitOs} onChange={(v) => onChange({ ...data, impressionOfFitOs: v })} disabled={readOnly} rows={2} />
+          </div>
+          <div>
+            <FieldLabel>Final Lens Parameters Adjustment — OD</FieldLabel>
+            <CompactTextarea value={data.finalAdjustmentOd} onChange={(v) => onChange({ ...data, finalAdjustmentOd: v })} disabled={readOnly} rows={2} />
+          </div>
+          <div>
+            <FieldLabel>Final Lens Parameters Adjustment — OS</FieldLabel>
+            <CompactTextarea value={data.finalAdjustmentOs} onChange={(v) => onChange({ ...data, finalAdjustmentOs: v })} disabled={readOnly} rows={2} />
+          </div>
+          <div>
+            <FieldLabel>Remarks — OD</FieldLabel>
+            <CompactInput value={data.remarksOd} onChange={(v) => onChange({ ...data, remarksOd: v })} disabled={readOnly} />
+          </div>
+          <div>
+            <FieldLabel>Remarks — OS</FieldLabel>
+            <CompactInput value={data.remarksOs} onChange={(v) => onChange({ ...data, remarksOs: v })} disabled={readOnly} />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+          <div>
+            <FieldLabel>Pre order training session</FieldLabel>
+            <CompactTextarea value={data.preOrderTrainingSession} onChange={(v) => onChange({ ...data, preOrderTrainingSession: v })} disabled={readOnly} rows={2} />
+          </div>
+          <div>
+            <FieldLabel>Advice</FieldLabel>
+            <CompactTextarea value={data.advice} onChange={(v) => onChange({ ...data, advice: v })} disabled={readOnly} rows={2} />
+          </div>
+        </div>
+      </FormSection>
+    </div>
+  );
+}

@@ -347,6 +347,16 @@ Branch waitlist & 2-hour auto-cascade offer queue.
 - **`print_settings`**: `id` (UUID PK), `organizationId` (UUID FK -> organizations.id, Indexed), `templateType` (TEXT: `opd_treatment`, `opd_case_paper`, `opd_consent_form`, `ipd_document`, `ipd_treatment`, `ipd_initial_assessment`, `lab_order`, `opd_billing`, `thermal_print`), `title`, `pageSize` (`A4`, `A5`, `3in`), `marginTop`, `marginBottom`, `marginLeft`, `marginRight` (Inches), `columnType` (`single`, `double`), `columnWidth` (10-100%), `fontSize` (8-15 pt), `lineSpacing` (0-10 pt), `fontFamily`, `displayHeader`, `displayFooter`, `includeLogo`, `displayDoctorDetails`, `displaySignature`, `patientKinSignature`, `displayBarcode`, `displayDateTime`, `displayVitals`, `displayPatientDetailsInColumns`, `headerHeight`, `headerImageUrl`, `footerImageUrl`, `footerText`, `billHeader`, `receiptHeader`, `depositHeader`, `refundHeader`, `displayOperatorName`, `displayHsnCode`, `displayGstNumber`, `hsnCodeLabel`, `printOrderJson` (JSONB), `visibleFieldsJson` (JSONB), `customConfigJson` (JSONB), `createdAt`, `updatedAt`.
 - **Unique Compound Index**: `print_settings_org_template_uidx` on (`organization_id`, `template_type`) ensures at most one customized configuration per template per clinic tenant.
 
+### 12. `opd_consultations` (`db/schema/clinical.ts`, Migration `0008_opd_reason_workups.sql`)
+Reason-driven outpatient consultation and specialty workup records:
+- `id` (UUID PK), `consultationNumber` (TEXT UNIQUE, e.g. `OPD-2026-A1B2C3`)
+- `organizationId` (UUID FK -> organizations.id, Indexed), `branchId` (nullable FK -> branches.id), `patientId` (UUID FK -> patients.id), `doctorId` (nullable FK -> profiles.id), `doctorRecordId` (nullable FK -> doctors.id), `appointmentId` (nullable FK -> appointments.id)
+- `consultationDate` (`YYYY-MM-DD`)
+- `workupReason` (TEXT: `ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`, `GENERAL_OPD`)
+- `workupDataJson` (JSONB: validated against discriminated Zod schemas per `workupReason`)
+- `status` (`DRAFT` | `FINALIZED`), `finalizedAt` (TIMESTAMPTZ, nullable)
+- **Indexes**: `opd_consultations_organization_id_idx` (`organization_id`), `opd_consultations_org_appt_idx` (`organization_id`, `appointment_id`), `opd_consultations_org_patient_idx` (`organization_id`, `patient_id`).
+
 ---
 
 ## 3. Concurrency & Integrity Invariants

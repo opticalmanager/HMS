@@ -18,6 +18,7 @@ import {
 } from "@/services/domain/appointment-type-service";
 import { DoctorService } from "@/services/domain/doctor-service";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
+import { getLocalDateString } from "@/services/domain/schedule-service";
 
 export async function GET(request: NextRequest) {
   try {
@@ -192,7 +193,7 @@ export async function GET(request: NextRequest) {
     // Helper: evaluate open slots for any eligible doctor 100% in memory
     const now = new Date();
     const nowMs = now.getTime();
-    const todayStr = now.toISOString().split("T")[0];
+    const todayStr = getLocalDateString(clinicTimeZone, now);
     const isToday = date === todayStr;
 
     const branchHoliday =
@@ -288,12 +289,10 @@ export async function GET(request: NextRequest) {
         if (cand.id === primaryDoctor.id) {
           slotsResult = res;
         }
-        if (res.slots.length > 0) {
-          prefetchedSlotsByDoctor[cand.id] = {
-            slots: res.slots,
-            unavailableReason: res.unavailableReason ?? null,
-          };
-        }
+        prefetchedSlotsByDoctor[cand.id] = {
+          slots: res.slots,
+          unavailableReason: res.unavailableReason ?? null,
+        };
       }
 
       // Smart Walk-In fallback: if first immediate doctor has 0 open slots today and type does not
