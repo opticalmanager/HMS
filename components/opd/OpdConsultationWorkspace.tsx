@@ -264,7 +264,7 @@ export function OpdConsultationWorkspace({
       />
 
       {/* 2. Scrollable Single-Form Canvas */}
-      <div className="flex-1 overflow-y-auto pr-1 pb-2 min-h-0">
+      <div className="flex-1 overflow-y-auto rounded-xl border border-slate-300/80 bg-slate-100/65 p-3 sm:p-4 min-h-0">
         {isLoading ? (
           <div className="h-48 flex items-center justify-center gap-2 text-xs text-slate-500 bg-white rounded-xl border border-slate-200">
             <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
@@ -319,7 +319,7 @@ export function OpdConsultationWorkspace({
       </div>
 
       {/* 3. Clean Sticky Bottom Action Bar */}
-      <div className="bg-white border border-slate-200 rounded-lg px-3.5 py-2 shadow-2xs flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="bg-white border border-slate-300/85 rounded-xl px-3.5 py-2 shadow-xs ring-1 ring-slate-900/[0.03] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           {status === "FINALIZED" ? (
             <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] gap-1">

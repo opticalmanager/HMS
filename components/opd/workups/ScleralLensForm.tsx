@@ -184,7 +184,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
           {data.parameterTrials.map((trial, idx) => (
             <div
               key={trial.id || idx}
-              className="rounded-lg border border-slate-200/90 bg-slate-50/40 p-3 space-y-2.5"
+              className="rounded-lg border border-slate-300/80 bg-slate-50/40 p-3 space-y-2.5"
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-800">
@@ -203,7 +203,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
                   const eye = eyeKey === "od" ? "OD" : "OS";
                   const p = trial[eyeKey];
                   return (
-                    <div key={eyeKey} className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+                    <div key={eyeKey} className="rounded-lg border border-slate-300/80 bg-white p-3 space-y-2">
                       <EyeColumnHeader eye={eye} />
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         <div><FieldLabel>Lens Number</FieldLabel><CompactInput value={p.lensNumber} onChange={(v) => updateTrialEye(idx, eyeKey, "lensNumber", v)} disabled={readOnly} /></div>
@@ -245,7 +245,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
         }
       >
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="rounded-lg border border-slate-200 p-3 space-y-2.5 bg-slate-50/30">
+          <div className="rounded-lg border border-slate-300/80 p-3 space-y-2.5 bg-slate-50/30">
             <EyeColumnHeader eye="OD" />
             <div className="grid grid-cols-2 gap-2">
               <div>
@@ -267,7 +267,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
             </div>
           </div>
 
-          <div className="rounded-lg border border-slate-200 p-3 space-y-2.5 bg-slate-50/30">
+          <div className="rounded-lg border border-slate-300/80 p-3 space-y-2.5 bg-slate-50/30">
             <EyeColumnHeader eye="OS" />
             <div className="grid grid-cols-2 gap-2">
               <div>
@@ -294,7 +294,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
       {/* 4. Fitting Assessment & Cornea Tools */}
       <FormSection title="Fitting Assessment">
         <div className="overflow-x-auto">
-          <table className="w-full text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <table className="w-full text-xs border border-slate-300/80 rounded-lg overflow-hidden">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
                 <th className="text-left px-3 py-2 font-semibold w-44">Parameter</th>

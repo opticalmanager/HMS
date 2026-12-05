@@ -83,7 +83,7 @@ export function RgpLensForm({ data, onChange, readOnly }: RgpLensFormProps) {
               return (
                 <div
                   key={trial.id || idx}
-                  className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 items-end rounded-lg border border-slate-200/80 bg-slate-50/40 p-2.5"
+                  className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 items-end rounded-lg border border-slate-300/80 bg-slate-50/40 p-2.5"
                 >
                   <div>
                     <FieldLabel>Base Curve</FieldLabel>
@@ -135,7 +135,7 @@ export function RgpLensForm({ data, onChange, readOnly }: RgpLensFormProps) {
               onChange({ ...data, [fitKey]: { ...fit, [field]: val } });
 
             return (
-              <div key={fitKey} className="rounded-lg border border-slate-200 p-3 space-y-2.5 bg-slate-50/30">
+              <div key={fitKey} className="rounded-lg border border-slate-300/80 p-3 space-y-2.5 bg-slate-50/30">
                 <div className="flex items-center justify-between gap-2">
                   <EyeColumnHeader eye={eye} />
                   <SegmentedChoice
@@ -218,7 +218,7 @@ export function RgpLensForm({ data, onChange, readOnly }: RgpLensFormProps) {
               },
             ] as const
           ).map(({ eye, refKey, accKey, seKey }) => (
-            <div key={eye} className="rounded-lg border border-slate-200 p-3 space-y-3 bg-slate-50/30">
+            <div key={eye} className="rounded-lg border border-slate-300/80 p-3 space-y-3 bg-slate-50/30">
               <EyeColumnHeader eye={eye} />
               <div>
                 <FieldLabel className="text-slate-700">Over Contact Lens Refraction</FieldLabel>
@@ -263,7 +263,7 @@ export function RgpLensForm({ data, onChange, readOnly }: RgpLensFormProps) {
               onChange({ ...data, [finalKey]: { ...fp, [field]: val } });
 
             return (
-              <div key={finalKey} className="rounded-lg border border-slate-200 p-3 space-y-2.5 bg-slate-50/30">
+              <div key={finalKey} className="rounded-lg border border-slate-300/80 p-3 space-y-2.5 bg-slate-50/30">
                 <EyeColumnHeader eye={eye} />
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   <div><FieldLabel>BC (mm)</FieldLabel><CompactInput value={fp.baseCurveMm} onChange={(v) => updateFp("baseCurveMm", v)} disabled={readOnly} /></div>

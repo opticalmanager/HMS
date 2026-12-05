@@ -90,8 +90,8 @@ The hospital monolith coordinates patient care through a seamless multi-departme
 4. Any critical vital elevates the patient's queue priority to `urgent` or `emergency`.
 
 ### Step 3: Doctor Consultation (OPD — Reason-Driven Workups)
-1. Doctor opens `/opd` master-detail split workspace; the active queue patient and real DB demographics are loaded.
-2. The **OPD Cause / Workup Form Selector** auto-infers the specialty form from the appointment's `AppointmentType` (or allows 1-click switching) and renders **only that selected form**:
+1. Doctor opens `/opd` master-detail split workspace; selecting any patient from the left **Patient Queue Drawer** automatically minimizes the drawer into a slim vertical rail (re-expandable anytime via the rail or header `Queue` button) to give the clinical form full canvas width.
+2. The top-right **OPD Cause Dropdown** auto-infers the specialty form from the appointment's `AppointmentType` (or allows 1-click switching) and renders **only that selected form**:
    - **Orthoptics & Vision Therapy (`ORTHOPTICS_BV`)**: Chief complaints, Dist/Near BCVA, repeatable Retinoscopy optical cross, NPA/NPC, Accommodative & Vergence Facility, Fusion Vergence Range (NFV/PFV with Prism Bar), VTS (BI/BO), NRA/PRA, Spherical Adds.
    - **Myopia Case Sheet (`MYOPIA_CASE_SHEET`)**: Onset/spectacle/CL years, current & repeatable historical spectacle powers, anti-myopia strategy, family history, environmental/lifestyle conditions, repeatable Axial Length (mm), Relative Peripheral Refraction, and Thorington Lead/Lag & Phoria.
    - **Rigid Gas Permeable Lens (`RGP_LENS`)**: Repeatable Inserted CL parameters OD/OS, Dynamic/Static Fitting Assessment, Over-CL Refraction & Acceptance, Spherical Equivalence, Final RGP parameters, Care Regimen & Advice.

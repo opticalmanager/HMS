@@ -94,7 +94,7 @@ export function GeneralOpdForm({ data, onChange, readOnly }: GeneralOpdFormProps
                     "px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer",
                     active
                       ? "bg-blue-50 text-blue-700 border-blue-200 font-semibold"
-                      : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                      : "bg-slate-50 text-slate-600 border-slate-300/80 hover:bg-slate-100"
                   )}
                 >
                   {active ? "✓ " : "+ "}

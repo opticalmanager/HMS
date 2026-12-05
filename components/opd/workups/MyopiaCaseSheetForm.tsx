@@ -153,7 +153,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <table className="w-full text-xs border border-slate-300/80 rounded-lg overflow-hidden">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
                 <th className="text-left px-2.5 py-2 font-semibold w-24">Eye</th>
@@ -203,7 +203,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           {data.historicalSpectaclePowers.map((hist, idx) => (
             <div
               key={hist.id || idx}
-              className="rounded-lg border border-slate-200/80 bg-slate-50/50 p-2.5 space-y-2"
+              className="rounded-lg border border-slate-300/80 bg-slate-50/50 p-2.5 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-slate-700">
@@ -274,7 +274,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
       {/* 3. Family History */}
       <FormSection title="Family History">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="space-y-2 rounded-lg border border-slate-200/80 p-3 bg-slate-50/40">
+          <div className="space-y-2 rounded-lg border border-slate-300/80 p-3 bg-slate-50/40">
             <FieldLabel>Number of myopic parents</FieldLabel>
             <div className="grid grid-cols-2 gap-2">
               <CompactInput
@@ -313,7 +313,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             />
           </div>
 
-          <div className="space-y-2 rounded-lg border border-slate-200/80 p-3 bg-slate-50/40">
+          <div className="space-y-2 rounded-lg border border-slate-300/80 p-3 bg-slate-50/40">
             <FieldLabel>Number of Myopic siblings / cousins</FieldLabel>
             <div className="grid grid-cols-2 gap-2">
               <CompactInput
@@ -358,7 +358,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
       <FormSection title="Environmental / Lifestyle Conditions">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           {/* Time Spent Outdoors */}
-          <div className="rounded-lg border border-slate-200/80 p-3 space-y-2 bg-slate-50/40">
+          <div className="rounded-lg border border-slate-300/80 p-3 space-y-2 bg-slate-50/40">
             <FieldLabel className="text-slate-800">Time Spent Outdoors</FieldLabel>
             <div className="grid grid-cols-3 gap-2 items-center">
               <CompactInput
@@ -403,7 +403,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           </div>
 
           {/* Total Near Work */}
-          <div className="rounded-lg border border-slate-200/80 p-3 space-y-2 bg-slate-50/40">
+          <div className="rounded-lg border border-slate-300/80 p-3 space-y-2 bg-slate-50/40">
             <FieldLabel className="text-slate-800">Total Near Work</FieldLabel>
             <div className="grid grid-cols-3 gap-2 items-center">
               <CompactInput

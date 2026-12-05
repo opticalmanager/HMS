@@ -81,7 +81,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
-          <div className="rounded-lg border border-slate-200/80 bg-slate-50/50 p-3">
+          <div className="rounded-lg border border-slate-300/80 bg-slate-50/50 p-3">
             <FieldLabel className="text-slate-800">Visual Acuity (Dist) BCVA</FieldLabel>
             <div className="grid grid-cols-3 gap-2">
               <div>
@@ -114,7 +114,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             </div>
           </div>
 
-          <div className="rounded-lg border border-slate-200/80 bg-slate-50/50 p-3">
+          <div className="rounded-lg border border-slate-300/80 bg-slate-50/50 p-3">
             <FieldLabel className="text-slate-800">Near BCVA</FieldLabel>
             <div className="grid grid-cols-3 gap-2">
               <div>
@@ -159,7 +159,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
           {data.retinoscopyEntries.map((entry, idx) => (
             <div
               key={entry.id || idx}
-              className="rounded-lg border border-slate-200/90 bg-slate-50/40 p-3 space-y-3"
+              className="rounded-lg border border-slate-300/80 bg-slate-50/40 p-3 space-y-3"
             >
               {data.retinoscopyEntries.length > 1 && (
                 <div className="flex items-center justify-between">
@@ -175,12 +175,12 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                   const eyeLabel = eyeKey === "rightEye" ? "OD" : "OS";
                   const eyeData = entry[eyeKey];
                   return (
-                    <div key={eyeKey} className="rounded-lg border border-slate-200 bg-white p-3 space-y-3">
+                    <div key={eyeKey} className="rounded-lg border border-slate-300/80 bg-white p-3 space-y-3">
                       <EyeColumnHeader eye={eyeLabel} />
 
                       {/* Optical Cross + Method */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                        <div className="flex flex-col items-center gap-1.5 bg-slate-50/70 rounded-lg p-2.5 border border-slate-200/70">
+                        <div className="flex flex-col items-center gap-1.5 bg-slate-50/70 rounded-lg p-2.5 border border-slate-300/80/70">
                           <CompactInput
                             value={eyeData.top}
                             onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "top", v)}
@@ -277,7 +277,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
       {/* 3. NPA & NPC */}
       <FormSection title="Near Point of Accommodation (NPA) & Convergence (NPC)">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="space-y-2 rounded-lg border border-slate-200/80 p-3 bg-slate-50/40">
+          <div className="space-y-2 rounded-lg border border-slate-300/80 p-3 bg-slate-50/40">
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
               <div>
                 <FieldLabel>NPA Method</FieldLabel>
@@ -318,7 +318,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             </div>
           </div>
 
-          <div className="space-y-2 rounded-lg border border-slate-200/80 p-3 bg-slate-50/40">
+          <div className="space-y-2 rounded-lg border border-slate-300/80 p-3 bg-slate-50/40">
             <FieldLabel className="text-slate-800">NPC (Break / Recovery)</FieldLabel>
             <div className="grid grid-cols-2 gap-2">
               <CompactInput
@@ -453,7 +453,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-xs border border-slate-200 rounded-lg overflow-hidden">
+          <table className="w-full text-xs border border-slate-300/80 rounded-lg overflow-hidden">
             <thead className="bg-slate-50 text-slate-600">
               <tr>
                 <th className="text-left px-3 py-2 font-semibold w-24">Range</th>
@@ -540,7 +540,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
         </div>
 
         {/* VTS */}
-        <div className="pt-2 border-t border-slate-200/80 space-y-2.5">
+        <div className="pt-2 border-t border-slate-300/80 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-800">VTS</span>
             <div className="flex items-center gap-2">
@@ -556,7 +556,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="rounded-lg border border-slate-200 p-2.5 space-y-2">
+            <div className="rounded-lg border border-slate-300/80 p-2.5 space-y-2">
               <span className="text-[11px] font-bold text-slate-700">BI (Base In)</span>
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -580,7 +580,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               </div>
             </div>
 
-            <div className="rounded-lg border border-slate-200 p-2.5 space-y-2">
+            <div className="rounded-lg border border-slate-300/80 p-2.5 space-y-2">
               <span className="text-[11px] font-bold text-slate-700">BO (Base Out)</span>
               <div className="grid grid-cols-2 gap-2">
                 <div>

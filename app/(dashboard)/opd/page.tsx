@@ -12,6 +12,7 @@ import {
   Sparkles,
   Calendar,
   UserCheck,
+  Users,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 
@@ -106,6 +107,12 @@ export default function OpdPage() {
 
   const [drawerCollapsed, setDrawerCollapsed] = React.useState(false);
 
+  // Smart auto-minimize: when a patient is selected, automatically collapse the left queue drawer
+  const handleSelectPatientFromQueue = React.useCallback((apt: Appointment) => {
+    setManualSelectedAppointment(apt);
+    setDrawerCollapsed(true);
+  }, []);
+
   // Modals state
   const [billingModalOpen, setBillingModalOpen] = React.useState(false);
   const [allergyModalOpen, setAllergyModalOpen] = React.useState(false);
@@ -164,8 +171,23 @@ export default function OpdPage() {
   return (
     <div className="flex flex-col h-full max-h-full gap-2 overflow-hidden min-w-0">
       {/* Clean Single-Row Clinical Patient Header */}
-      <header className="min-h-11 bg-white border border-slate-200 rounded-lg shadow-2xs px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+      <header className="min-h-11 bg-white border border-slate-300/85 rounded-xl shadow-xs ring-1 ring-slate-900/[0.03] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setDrawerCollapsed((v) => !v)}
+            className="h-7 px-2 rounded-md border border-slate-300/90 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-700 font-semibold text-[11px] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            title={drawerCollapsed ? "Show patient queue" : "Minimize patient queue"}
+          >
+            <Users className="h-3.5 w-3.5 text-blue-600" />
+            <span className="hidden sm:inline">Queue</span>
+            <span className="px-1 py-0.2 rounded bg-blue-100 text-blue-800 text-[10px] font-mono font-bold">
+              {mergedAppointments.length}
+            </span>
+          </button>
+
+          <div className="h-4 w-px bg-slate-200 shrink-0" />
+
           <div className="h-7 w-7 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-xs shrink-0">
             {initial}
           </div>
@@ -342,7 +364,7 @@ export default function OpdPage() {
         <OpdPatientQueueDrawer
           queue={mergedAppointments}
           activeAppointmentId={selectedAppointment.id}
-          onSelectAppointment={(apt) => setManualSelectedAppointment(apt)}
+          onSelectAppointment={handleSelectPatientFromQueue}
           collapsed={drawerCollapsed}
           onToggleCollapse={() => setDrawerCollapsed((v) => !v)}
           selectedDate={selectedDate}
