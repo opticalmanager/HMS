@@ -143,11 +143,12 @@ export class SlotBlockedError extends Error {
 }
 
 export class AppointmentReferenceError extends Error {
-  code = "APPOINTMENT_INVALID_REF";
+  code: string;
   status = 400;
-  constructor(message: string) {
+  constructor(message: string, code = "APPOINTMENT_INVALID_REF") {
     super(message);
     this.name = "AppointmentReferenceError";
+    this.code = code;
   }
 }
 
@@ -2888,8 +2889,8 @@ export class AppointmentDomainService {
   ): Promise<{ seriesId: string; appointments: AppointmentEntity[] }> {
     if (!sessions || sessions.length < 2 || sessions.length > 30) {
       throw new AppointmentReferenceError(
-        "INVALID_SERIES_COUNT",
-        "Recurring care plan must include between 2 and 30 sessions."
+        "Recurring care plan must include between 2 and 30 sessions.",
+        "INVALID_SERIES_COUNT"
       );
     }
 
@@ -2899,8 +2900,8 @@ export class AppointmentDomainService {
       const k = `${s.appointmentDate}|${s.timeSlot}`;
       if (seenKeys.has(k)) {
         throw new AppointmentReferenceError(
-          "DUPLICATE_SESSION_DATE",
-          `Duplicate session date & time in schedule (${s.appointmentDate} at ${s.timeSlot}).`
+          `Duplicate session date & time in schedule (${s.appointmentDate} at ${s.timeSlot}).`,
+          "DUPLICATE_SESSION_DATE"
         );
       }
       seenKeys.add(k);

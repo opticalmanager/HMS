@@ -1,6 +1,6 @@
 {
   "name": "hms-monolith",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Production-grade Monolithic Hospital Management System (HMS / EMR) with 12 Core Clinical Modules",
   "type": "module",

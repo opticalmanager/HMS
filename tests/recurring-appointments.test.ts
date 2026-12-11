@@ -41,6 +41,10 @@ describe("Recurring Care Plan / Therapy Session Booking", () => {
         branchCode: "MAIN",
         branchType: "PRIMARY",
         isPrimary: true,
+        addressLine1: "1 Clinic Road",
+        city: "Noida",
+        pincode: "201301",
+        phone: "+911122334455",
       })
       .returning();
 
