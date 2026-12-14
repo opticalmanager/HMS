@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   Users,
   Stethoscope,
-  BedDouble,
   Receipt,
   CalendarDays,
   Plus,
@@ -92,9 +91,6 @@ export default function DashboardPage() {
     () => allAppointments.filter((a) => a.status === "in_consultation"),
     [allAppointments]
   );
-  const occupiedBeds = store.beds.filter((b) => b.status === "occupied");
-  const totalBeds = store.beds.length;
-  const occupancyPercent = totalBeds > 0 ? Math.round((occupiedBeds.length / totalBeds) * 100) : 0;
   const totalBilling = store.invoices.reduce((sum, inv) => sum + inv.grandTotal, 0);
 
   // Dynamic 7-day revenue & footfall calculation from DB + store
@@ -162,12 +158,6 @@ export default function DashboardPage() {
       );
       const consultCount = docAppointments.length;
       const revenue = docAppointments.reduce((sum, a) => sum + (a.consultationFee || 0), 0);
-      const ipdRounds = (store.admissions || []).filter(
-        (adm) =>
-          adm.primaryDoctorId === doc.id ||
-          adm.primaryDoctorId === doc.name ||
-          (doc.id === "usr-1" && adm.primaryDoctorId === "doc-1")
-      ).length;
 
       return {
         id: doc.id,
@@ -175,12 +165,11 @@ export default function DashboardPage() {
         dept: doc.department || "General",
         todayConsults: consultCount,
         avgConsultMins: consultCount > 0 ? "10.5m" : "0m",
-        ipdRounds,
         revenueGenerated: revenue,
         rating: "4.9 ★",
       };
     });
-  }, [clinicDoctors, store.staff, allAppointments, store.admissions]);
+  }, [clinicDoctors, store.staff, allAppointments]);
 
   const KPIS = [
     {
@@ -198,14 +187,6 @@ export default function DashboardPage() {
       sub: "Avg consult time: 11 mins",
       icon: Stethoscope,
       color: "text-emerald-600 bg-emerald-50",
-    },
-    {
-      id: "ipd",
-      title: "IPD Bed Occupancy",
-      value: `${occupancyPercent}%`,
-      sub: `${occupiedBeds.length} of ${totalBeds} beds occupied`,
-      icon: BedDouble,
-      color: "text-amber-600 bg-amber-50",
     },
     {
       id: "billing",
@@ -233,7 +214,7 @@ export default function DashboardPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Clinical Executive Dashboard</h1>
-          <p className="text-xs text-slate-500">Live hospital census, OPD queue status, and ward throughput</p>
+          <p className="text-xs text-slate-500">Live clinic census and OPD queue status</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -261,7 +242,7 @@ export default function DashboardPage() {
       </div>
 
       {/* KPI Cards Grid with Interactive Outline Filter State */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {KPIS.map((kpi) => {
           const Icon = kpi.icon;
           const isSelected = selectedKpi === kpi.id;
@@ -375,15 +356,13 @@ export default function DashboardPage() {
                 <CardTitle className="text-sm font-bold text-slate-900">
                   {selectedKpi === "billing"
                     ? "Today's Hospital Invoices"
-                    : selectedKpi === "ipd"
-                    ? "Current Inpatient (IPD) Occupancy"
                     : "Today's Active OPD Triage Queue"}
                 </CardTitle>
                 <p className="text-xs text-slate-500">
                   {selectedKpi === "all" ? "Showing all real-time patient queue records" : `Filtered by: ${selectedKpi.toUpperCase()}`}
                 </p>
               </div>
-              <Link href={selectedKpi === "billing" ? "/billing" : selectedKpi === "ipd" ? "/ipd" : "/opd"} className="text-xs text-[#2563EB] font-semibold flex items-center hover:underline">
+              <Link href={selectedKpi === "billing" ? "/billing" : "/opd"} className="text-xs text-[#2563EB] font-semibold flex items-center hover:underline">
                 View Full Module <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
               </Link>
             </CardHeader>
@@ -408,33 +387,6 @@ export default function DashboardPage() {
                         <TableCell className="text-right font-bold text-slate-900 text-xs">{formatCurrencyINR(inv.grandTotal)}</TableCell>
                         <TableCell>
                           <Badge variant={inv.paymentStatus === "paid" ? "success" : "warning"}>{inv.paymentStatus}</Badge>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              ) : selectedKpi === "ipd" ? (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Bed #</TableHead>
-                      <TableHead>Ward</TableHead>
-                      <TableHead>Patient Name</TableHead>
-                      <TableHead className="text-right">Daily Rate</TableHead>
-                      <TableHead>Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {store.beds.map((b) => (
-                      <TableRow key={b.id}>
-                        <TableCell className="font-mono font-bold text-xs text-slate-900">{b.bedNumber}</TableCell>
-                        <TableCell className="text-xs text-slate-600">{b.wardName}</TableCell>
-                        <TableCell className="text-xs font-semibold text-slate-900">{b.patientName || "—"}</TableCell>
-                        <TableCell className="text-right font-mono text-xs text-slate-700">{formatCurrencyINR(b.dailyRate)}</TableCell>
-                        <TableCell>
-                          <Badge variant={b.status === "occupied" ? "danger" : b.status === "available" ? "success" : "warning"}>
-                            {b.status}
-                          </Badge>
                         </TableCell>
                       </TableRow>
                     ))}

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { AppointmentService } from "@/services/appointment.service";
 import { ClinicalService } from "@/services/clinical.service";
 import { InventoryService } from "@/services/inventory.service";
-import { IpdService } from "@/services/ipd.service";
 
 describe("Clinical Services Domain Workflows", () => {
   it("AppointmentService generates sequential token and appointment record", () => {
@@ -51,39 +50,6 @@ describe("Clinical Services Domain Workflows", () => {
     assert.equal(processed.spo2Status, "normal");
     assert.equal(processed.bmi, 24.2);
     assert.equal(processed.bmiInfo.category, "Normal");
-  });
-
-  it("IpdService admits patient and computes bed occupancy rate", () => {
-    const admission = IpdService.admitPatient(
-      {
-        organizationId: "org-1",
-        branchId: "br-1",
-        patientId: "pat-100",
-        primaryDoctorId: "doc-1",
-        wardId: "ward-icu",
-        bedId: "bed-01",
-        admissionReason: "Severe Acute Myocardial Infarction",
-        advanceDepositPaid: 15000,
-      },
-      1
-    );
-
-    assert.equal(admission.admissionNumber, "IPD-2026-000001");
-    assert.equal(admission.status, "admitted");
-    assert.equal(admission.totalAdvancePaid, 15000);
-
-    const beds = [
-      { id: "1", organizationId: "org", branchId: "br", wardId: "w", wardName: "ICU", wardType: "icu" as const, bedNumber: "B1", status: "occupied" as const, dailyRate: 5000 },
-      { id: "2", organizationId: "org", branchId: "br", wardId: "w", wardName: "ICU", wardType: "icu" as const, bedNumber: "B2", status: "available" as const, dailyRate: 5000 },
-      { id: "3", organizationId: "org", branchId: "br", wardId: "w", wardName: "ICU", wardType: "icu" as const, bedNumber: "B3", status: "available" as const, dailyRate: 5000 },
-      { id: "4", organizationId: "org", branchId: "br", wardId: "w", wardName: "ICU", wardType: "icu" as const, bedNumber: "B4", status: "occupied" as const, dailyRate: 5000 },
-    ];
-
-    const occ = IpdService.calculateOccupancy(beds);
-    assert.equal(occ.total, 4);
-    assert.equal(occ.occupied, 2);
-    assert.equal(occ.available, 2);
-    assert.equal(occ.occupancyRatePercent, 50.0);
   });
 
   it("InventoryService correctly dispenses stock and blocks insufficient quantity", () => {

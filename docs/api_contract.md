@@ -844,3 +844,14 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 
 ### 47. `POST /api/crm/appointments` — Recurring Care Plan Series Support
 - **Optional `sessions` Array (2–30 items)**: `{ appointmentDate, timeSlot, slotStart?, slotEnd? }[]`. When provided, calls `AppointmentDomainService.createRecurringAppointments(...)` which pre-validates all dates/slots against live schedules and blocks, assigns a shared `seriesId`, `sessionNumber` (`1..N`), and `totalSessions`, rolls back on concurrent conflicts, and returns `201 { success: true, appointment, appointments, seriesId, count }`.
+
+
+### 48. `GET /api/crm/doctors/:id`
+- **Purpose**: Loads a single clinic doctor's complete profile (`DoctorService.getDoctorById` without `agentToken`), branch assignments, clinic branches, weekly schedules, upcoming slot blocks, and recent/upcoming appointments scoped to `clinicId`.
+- **RBAC Requirement**: `{ clinic: ["read"] }`.
+- **Response (`200`)**: `{ success, clinicId, role, doctor, branches, schedules, blocks, appointments }` (`400` on invalid UUID, `404` if not found in `clinicId`).
+
+### 49. `GET /api/crm/staff`
+- **Purpose**: Loads verified Better Auth organization `member` + `user` rows and pending `invitation` rows scoped to `clinicId`, cross-linked with any matching `doctors.userId` practitioner record.
+- **RBAC Requirement**: `{ clinic: ["read"] }`.
+- **Response (`200`)**: `{ success, clinicId, role, staff, invitations }`.

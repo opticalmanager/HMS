@@ -286,3 +286,12 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
    - **IPD Wards (`/ipd`)**: Inpatient records toolbar allows 1-click generation of Discharge Summaries, Initial Nursing Assessments, and Medication Charts.
    - **Billing & POS (`/billing`)**: `ThermalReceiptModal` provides 1-click toggle between 80mm Thermal Receipt and A4 Tax Bill with dynamic totals calculation from line items.
    - **Print Isolation**: Strictly isolates document content via `print:hidden` on all workstation headers, sidebars, tabs, and zoom controls, while preserving custom margin padding and enforcing 1:1 print scaling with `print:transform-none`.
+
+
+### Doctors & Staff Directory (`/staff` & `/staff/doctors/[id]`)
+1. **Top-Level Section Switcher (`/staff`)**:
+   - Displays two primary tabs: **Doctors** (backed by `GET /api/crm/doctors?includeAssignments=true` + today's appointment counts) and **Staff** (backed by `GET /api/crm/staff` Better Auth organization members & pending invitations), with zero hardcoded dummy data.
+   - Includes quick navigation to **Schedule Rules** (`/settings/schedules`), **Configure Doctors** (`/settings/practitioners`), and **Manage Team** (`/settings/team`).
+2. **Dedicated Doctor Workspace (`/staff/doctors/[id]`)**:
+   - Clicking any doctor opens their dedicated profile page backed by `GET /api/crm/doctors/[id]` and `GET /api/crm/appointments/slots`.
+   - Displays personal/professional info, branch assignments, live available time slots (interactive Date & Branch selector), weekly recurring schedules, upcoming slot blocks, and booked/upcoming appointments with 1-click links to `/appointments`, `/opd`, and `/copilot`.

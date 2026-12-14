@@ -1,237 +1,692 @@
 "use client";
 
-import * as React from "react";
-import { useRouter } from "next/navigation";
-import { Users2, Plus, Search, ShieldCheck, Check, X, ShieldAlert, Award, Power, CalendarDays } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { AddStaffModal } from "@/components/staff/AddStaffModal";
-import { useClinicalStore, clinicalStore, type RbacRole, type RbacPermission } from "@/services/clinical-store";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  Stethoscope,
+  Users,
+  Search,
+  CalendarClock,
+  Building2,
+  Phone,
+  ChevronRight,
+  Sparkles,
+  ShieldCheck,
+  Clock,
+  UserPlus,
+  RefreshCw,
+  SlidersHorizontal,
+  Mail,
+  CheckCircle2,
+  AlertCircle,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
 
-const RBAC_ROLES_LIST: Array<{ role: RbacRole; label: string }> = [
-  { role: "super_admin", label: "Super Admin" },
-  { role: "hospital_admin", label: "Hospital Admin" },
-  { role: "medical_director", label: "Medical Director" },
-  { role: "senior_consultant", label: "Senior Consultant" },
-  { role: "junior_resident", label: "Junior Resident" },
-  { role: "chief_nursing_officer", label: "Chief Nursing Officer" },
-  { role: "staff_nurse", label: "Staff Nurse" },
-  { role: "pharmacist", label: "Pharmacist" },
-  { role: "chief_cashier", label: "Chief Cashier" },
-  { role: "receptionist", label: "Receptionist" },
-  { role: "lab_technician", label: "Lab Technician" },
-  { role: "radiologist", label: "Radiologist" },
-];
+interface BranchAssignment {
+  id: string;
+  branchId: string;
+  assignmentMode: "PRIMARY" | "SCHEDULED_VISITS" | "ON_CALL" | "UNAVAILABLE";
+  consultationFeeOverride: string | null;
+  isActive: boolean;
+}
 
-const RBAC_PERMISSIONS_LIST: Array<{ perm: RbacPermission; label: string }> = [
-  { perm: "view_phi", label: "View PHI" },
-  { perm: "edit_clinical_emr", label: "Edit EMR" },
-  { perm: "prescribe_medications", label: "Prescribe Rx" },
-  { perm: "ipd_admission_discharge", label: "Admit / Discharge" },
-  { perm: "dispense_pharmacy", label: "Dispense Meds" },
-  { perm: "billing_collections", label: "Bill & Collect" },
-  { perm: "issue_discounts", label: "Issue Discounts" },
-  { perm: "cancel_invoices", label: "Cancel Invoices" },
-  { perm: "view_financial_reports", label: "Financial Reports" },
-  { perm: "manage_staff", label: "Manage Staff" },
-  { perm: "system_configuration", label: "System Config" },
-  { perm: "export_audit_logs", label: "Audit Logs Export" },
-];
+interface DoctorRow {
+  id: string;
+  userId: string | null;
+  primaryBranchId: string | null;
+  fullName: string;
+  roleTitle: string | null;
+  specialty: string;
+  phoneE164: string | null;
+  consultationFee: string | number;
+  minAdvanceNoticeHours: number;
+  isVisitingConsultant: boolean;
+  coveredAppointmentTypeCodes: string[];
+  blockedAppointmentTypeCodes: string[];
+  isActive: boolean;
+  agentEnabled: boolean;
+  whatsappPhone: string | null;
+  branchAssignments: BranchAssignment[];
+}
 
-export default function StaffPage() {
+interface BranchRow {
+  id: string;
+  name: string;
+  code: string;
+  city: string | null;
+  isPrimary: boolean;
+}
+
+interface AppointmentSummary {
+  id: string;
+  doctorId: string;
+  status: string;
+  appointmentDate: string;
+}
+
+interface StaffMember {
+  memberId: string;
+  userId: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  role: string;
+  joinedAt: string;
+  isCurrentUser: boolean;
+  linkedDoctor: {
+    id: string;
+    fullName: string;
+    specialty: string;
+    isActive: boolean;
+  } | null;
+}
+
+interface PendingInvitation {
+  id: string;
+  email: string;
+  role: string | null;
+  status: string;
+  expiresAt: string;
+}
+
+const ROLE_STYLES: Record<string, string> = {
+  owner: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  admin: "bg-sky-50 text-sky-700 border-sky-200",
+  doctor: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  receptionist: "bg-amber-50 text-amber-700 border-amber-200",
+};
+
+const ASSIGNMENT_BADGE: Record<string, string> = {
+  PRIMARY: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  SCHEDULED_VISITS: "bg-blue-50 text-blue-700 border-blue-200",
+  ON_CALL: "bg-violet-50 text-violet-700 border-violet-200",
+  UNAVAILABLE: "bg-slate-100 text-slate-500 border-slate-200",
+};
+
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function getInitials(name: string): string {
+  const cleaned = name.replace(/^Dr\.?\s+/i, "").trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "DR";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export default function StaffAndDoctorsPage() {
   const router = useRouter();
-  const store = useClinicalStore();
-  const [activeTab, setActiveTab] = React.useState("directory");
-  const [search, setSearch] = React.useState("");
-  const [addModalOpen, setAddModalOpen] = React.useState(false);
+  const searchParams = useSearchParams();
+  const initialTab = searchParams.get("tab") === "staff" ? "staff" : "doctors";
 
-  const staffMembers = store.staff;
-  const rbacMatrix = store.rbacMatrix;
+  const [activeTab, setActiveTab] = useState<"doctors" | "staff">(initialTab);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showInactiveDoctors, setShowInactiveDoctors] = useState(false);
 
-  const handleTogglePermission = (role: RbacRole, perm: RbacPermission) => {
-    const currentValue = rbacMatrix[role]?.[perm] ?? false;
-    clinicalStore.updateRbacPermission(role, perm, !currentValue);
-  };
+  const [doctors, setDoctors] = useState<DoctorRow[]>([]);
+  const [branches, setBranches] = useState<BranchRow[]>([]);
+  const [todayAppointments, setTodayAppointments] = useState<AppointmentSummary[]>([]);
+  const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
+  const [invitations, setInvitations] = useState<PendingInvitation[]>([]);
+  const [currentRole, setCurrentRole] = useState<string>("");
 
-  const handleToggleStaffStatus = (id: string) => {
-    clinicalStore.toggleStaffStatus(id);
-  };
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const filtered = staffMembers.filter(
-    (s) =>
-      s.name.toLowerCase().includes(search.toLowerCase()) ||
-      s.department.toLowerCase().includes(search.toLowerCase()) ||
-      s.role.toLowerCase().includes(search.toLowerCase()) ||
-      s.license.toLowerCase().includes(search.toLowerCase())
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const today = getLocalTodayIso();
+    try {
+      const [docRes, branchRes, apptRes, staffRes] = await Promise.all([
+        fetch("/api/crm/doctors?includeAssignments=true"),
+        fetch("/api/crm/branches"),
+        fetch(`/api/crm/appointments?date=${today}&limit=200`),
+        fetch("/api/crm/staff"),
+      ]);
+
+      if (!docRes.ok) {
+        const errBody = await docRes.json().catch(() => ({}));
+        throw new Error(errBody.error || "Failed to load doctors");
+      }
+
+      const docData = await docRes.json();
+      setDoctors(docData.doctors || []);
+      setCurrentRole(docData.role || "");
+
+      if (branchRes.ok) {
+        const branchData = await branchRes.json();
+        setBranches(branchData.branches || []);
+      }
+
+      if (apptRes.ok) {
+        const apptData = await apptRes.json();
+        setTodayAppointments(apptData.appointments || []);
+      }
+
+      if (staffRes.ok) {
+        const staffData = await staffRes.json();
+        setStaffMembers(staffData.staff || []);
+        setInvitations(staffData.invitations || []);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load directory");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const branchMap = useMemo(() => {
+    return new Map(branches.map((b) => [b.id, b]));
+  }, [branches]);
+
+  const todayCountByDoctor = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const appt of todayAppointments) {
+      if (appt.status === "cancelled" || appt.status === "no_show") continue;
+      counts.set(appt.doctorId, (counts.get(appt.doctorId) || 0) + 1);
+    }
+    return counts;
+  }, [todayAppointments]);
+
+  const filteredDoctors = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return doctors.filter((doc) => {
+      if (!showInactiveDoctors && !doc.isActive) return false;
+      if (!q) return true;
+      const branchNames = doc.branchAssignments
+        .map((a) => branchMap.get(a.branchId)?.name || "")
+        .join(" ")
+        .toLowerCase();
+      return (
+        doc.fullName.toLowerCase().includes(q) ||
+        doc.specialty.toLowerCase().includes(q) ||
+        (doc.roleTitle || "").toLowerCase().includes(q) ||
+        branchNames.includes(q)
+      );
+    });
+  }, [doctors, searchQuery, showInactiveDoctors, branchMap]);
+
+  const filteredStaff = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return staffMembers;
+    return staffMembers.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.email.toLowerCase().includes(q) ||
+        s.role.toLowerCase().includes(q)
+    );
+  }, [staffMembers, searchQuery]);
+
+  const activeDoctorsCount = useMemo(
+    () => doctors.filter((d) => d.isActive).length,
+    [doctors]
   );
 
+  const switchTab = (tab: "doctors" | "staff") => {
+    setActiveTab(tab);
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("tab", tab);
+    router.replace(`/staff?${params.toString()}`, { scroll: false });
+  };
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Staff & RBAC Management</h1>
+    <div className="space-y-5 animate-fade-in">
+      {/* Header & Top Switcher */}
+      <div className="flex flex-col gap-4 rounded-xl border border-slate-200/80 bg-white p-5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+              Doctors &amp; Clinical Staff
+            </h1>
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+              <CheckCircle2 className="h-3 w-3" />
+              Live Clinic Directory
+            </span>
+          </div>
           <p className="text-xs text-slate-500">
-            Medical council licenses, practitioner credentials, and 12-role granular permission matrix
+            Select any doctor to view their dedicated profile, live available slots, weekly schedule, and booked appointments.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList>
-              <TabsTrigger value="directory">Staff Directory ({staffMembers.length})</TabsTrigger>
-              <TabsTrigger value="matrix">12-Role RBAC Matrix</TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => router.push("/settings/schedules")}
-            className="text-xs gap-1.5 h-8 font-medium text-slate-700 hover:text-blue-600"
-            title="Configure doctor weekly schedules and leaves"
+        {/* Two Primary Section Buttons: Doctors | Staff */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Directory section"
+            className="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1"
           >
-            <CalendarDays className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Doctor Schedules</span>
-          </Button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "doctors"}
+              onClick={() => switchTab("doctors")}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all",
+                activeTab === "doctors"
+                  ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/80"
+                  : "text-slate-600 hover:text-slate-900"
+              )}
+            >
+              <Stethoscope className="h-3.5 w-3.5" />
+              <span>Doctors</span>
+              <span
+                className={cn(
+                  "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
+                  activeTab === "doctors"
+                    ? "bg-blue-50 text-blue-700"
+                    : "bg-slate-200/80 text-slate-600"
+                )}
+              >
+                {activeDoctorsCount}
+              </span>
+            </button>
 
-          <Button
-            size="sm"
-            onClick={() => setAddModalOpen(true)}
-            className="bg-[#2563EB] hover:bg-blue-700 text-xs gap-1.5 font-semibold h-8"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add Staff Member
-          </Button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "staff"}
+              onClick={() => switchTab("staff")}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all",
+                activeTab === "staff"
+                  ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/80"
+                  : "text-slate-600 hover:text-slate-900"
+              )}
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>Staff</span>
+              <span
+                className={cn(
+                  "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
+                  activeTab === "staff"
+                    ? "bg-blue-50 text-blue-700"
+                    : "bg-slate-200/80 text-slate-600"
+                )}
+              >
+                {staffMembers.length}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Link
+              href="/settings/schedules"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-slate-300 hover:bg-slate-50"
+            >
+              <CalendarClock className="h-3.5 w-3.5 text-slate-500" />
+              Schedule Rules
+            </Link>
+            {(currentRole === "owner" || currentRole === "admin") && (
+              <>
+                <Link
+                  href="/settings/practitioners"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-slate-300 hover:bg-slate-50"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
+                  Configure Doctors
+                </Link>
+                <Link
+                  href="/settings/team"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Manage Team
+                </Link>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
-      {activeTab === "directory" ? (
-        <div className="space-y-4">
-          <div className="relative max-w-sm">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400 pointer-events-none" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by doctor name, department, role, or license..."
-              className="pl-9 text-xs h-9"
-            />
-          </div>
-
-          <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-xs">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Staff Name & Title</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Department</TableHead>
-                  <TableHead>Medical License / Council Reg No</TableHead>
-                  <TableHead>Qualification</TableHead>
-                  <TableHead>Contact Phone</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.map((member) => (
-                  <TableRow key={member.id}>
-                    <TableCell>
-                      <div className="font-semibold text-slate-900 text-xs">{member.name}</div>
-                      <div className="text-[11px] text-slate-400">{member.email}</div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="capitalize text-[10px] font-medium bg-slate-50">
-                        {member.role.replace(/_/g, " ")}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="font-medium text-slate-700 text-xs">{member.department}</TableCell>
-                    <TableCell className="font-mono text-xs font-bold text-[#2563EB]">
-                      {member.license}
-                    </TableCell>
-                    <TableCell className="text-xs text-slate-600">{member.qualification}</TableCell>
-                    <TableCell className="font-mono text-xs text-slate-600">{member.phone}</TableCell>
-                    <TableCell>
-                      <Badge variant={member.status === "active" ? "success" : "danger"}>
-                        {member.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleToggleStaffStatus(member.id)}
-                        className={`h-7 text-xs gap-1 ${
-                          member.status === "active" ? "text-rose-600 hover:bg-rose-50" : "text-emerald-600 hover:bg-emerald-50"
-                        }`}
-                      >
-                        <Power className="h-3 w-3" />
-                        {member.status === "active" ? "Deactivate" : "Activate"}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+      {/* Search & Filter Toolbar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative flex-1 max-w-md">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={
+              activeTab === "doctors"
+                ? "Search doctors by name, specialty, or branch..."
+                : "Search staff by name, email, or role..."
+            }
+            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+          />
         </div>
-      ) : (
-        /* Tab 2: 12-Role RBAC Matrix */
-        <Card className="border-slate-200">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-emerald-600" />
-              12-Role Granular Permission Security Matrix
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Click any checkbox to immediately grant or revoke granular permissions per clinical and administrative role
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="p-0 overflow-x-auto">
-            <table className="w-full text-xs text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-100 border-b border-slate-200 text-slate-700">
-                  <th className="p-3 font-bold sticky left-0 bg-slate-100 z-10 w-44">Hospital Role</th>
-                  {RBAC_PERMISSIONS_LIST.map((p) => (
-                    <th key={p.perm} className="p-2 text-center text-[10px] uppercase font-bold tracking-tight whitespace-nowrap">
-                      {p.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {RBAC_ROLES_LIST.map((r) => (
-                  <tr key={r.role} className="hover:bg-slate-50 transition-colors">
-                    <td className="p-3 font-semibold text-slate-900 sticky left-0 bg-white z-10 border-r border-slate-100 whitespace-nowrap">
-                      {r.label}
-                    </td>
-                    {RBAC_PERMISSIONS_LIST.map((p) => {
-                      const isChecked = rbacMatrix[r.role]?.[p.perm] ?? false;
-                      return (
-                        <td key={p.perm} className="p-2 text-center">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => handleTogglePermission(r.role, p.perm)}
-                            className="h-4 w-4 rounded text-blue-600 cursor-pointer focus:ring-blue-500"
-                          />
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </CardContent>
-        </Card>
+
+        <div className="flex items-center gap-2.5">
+          {activeTab === "doctors" && (
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600">
+              <input
+                type="checkbox"
+                checked={showInactiveDoctors}
+                onChange={(e) => setShowInactiveDoctors(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              Show inactive doctors
+            </label>
+          )}
+          <button
+            type="button"
+            onClick={loadData}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* Error State */}
+      {error && (
+        <div className="flex items-center gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
       )}
 
-      {/* Add Staff Modal */}
-      <AddStaffModal
-        open={addModalOpen}
-        onOpenChange={setAddModalOpen}
-      />
+      {/* DOCTORS PANEL */}
+      {activeTab === "doctors" && (
+        <div className="space-y-4">
+          {loading ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {[1, 2, 3, 4].map((idx) => (
+                <div
+                  key={idx}
+                  className="h-52 animate-pulse rounded-xl border border-slate-200 bg-white p-5"
+                />
+              ))}
+            </div>
+          ) : filteredDoctors.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+              <Stethoscope className="mx-auto h-8 w-8 text-slate-300" />
+              <p className="mt-2 text-sm font-semibold text-slate-800">
+                No doctors match your filter
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Try clearing the search query or configure practitioners in clinic settings.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {filteredDoctors.map((doc) => {
+                const todayBooked = todayCountByDoctor.get(doc.id) || 0;
+                const activeAssignments = doc.branchAssignments.filter(
+                  (a) => a.isActive && a.assignmentMode !== "UNAVAILABLE"
+                );
+                const feeNum = Number(doc.consultationFee || 0);
+
+                return (
+                  <Link
+                    key={doc.id}
+                    href={`/staff/doctors/${doc.id}`}
+                    className="group relative flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs transition-all hover:border-blue-300 hover:shadow-md"
+                  >
+                    <div>
+                      {/* Top row */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-3.5">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-sm font-bold text-white shadow-xs">
+                            {getInitials(doc.fullName)}
+                          </div>
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h2 className="text-base font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
+                                {doc.fullName}
+                              </h2>
+                              {!doc.isActive && (
+                                <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                                  Inactive
+                                </span>
+                              )}
+                              {doc.isVisitingConsultant && (
+                                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                                  Visiting Consultant
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-xs font-medium text-blue-700">
+                              {doc.roleTitle || "Consultant"}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 tabular-nums">
+                          <span>₹{feeNum.toLocaleString("en-IN")}</span>
+                        </div>
+                      </div>
+
+                      {/* Specialty */}
+                      <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-slate-600">
+                        {doc.specialty}
+                      </p>
+
+                      {/* Branch badges */}
+                      <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+                        {activeAssignments.length > 0 ? (
+                          activeAssignments.map((assign) => {
+                            const branch = branchMap.get(assign.branchId);
+                            return (
+                              <span
+                                key={assign.id}
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold",
+                                  ASSIGNMENT_BADGE[assign.assignmentMode] ||
+                                    "bg-slate-50 text-slate-600 border-slate-200"
+                                )}
+                              >
+                                <Building2 className="h-2.5 w-2.5" />
+                                {branch?.code || branch?.name || "Branch"}
+                                <span className="opacity-70">
+                                  · {assign.assignmentMode.replace("_", " ")}
+                                </span>
+                              </span>
+                            );
+                          })
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                            <Building2 className="h-2.5 w-2.5" />
+                            Clinic-wide
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Footer telemetry */}
+                    <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3.5 text-[11px] text-slate-500">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="inline-flex items-center gap-1 font-semibold text-slate-700 tabular-nums">
+                          <CalendarClock className="h-3.5 w-3.5 text-blue-600" />
+                          {todayBooked} booked today
+                        </span>
+                        {doc.phoneE164 && (
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Phone className="h-3 w-3 text-slate-400" />
+                            {doc.phoneE164}
+                          </span>
+                        )}
+                        {doc.minAdvanceNoticeHours > 0 && (
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Clock className="h-3 w-3 text-slate-400" />
+                            {doc.minAdvanceNoticeHours}h notice
+                          </span>
+                        )}
+                        {doc.agentEnabled && (
+                          <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                            <Sparkles className="h-3 w-3" />
+                            Agent Ready
+                          </span>
+                        )}
+                      </div>
+
+                      <span className="inline-flex items-center gap-1 font-semibold text-blue-600 group-hover:translate-x-0.5 transition-transform">
+                        View Slots &amp; Profile
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </span>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* STAFF PANEL */}
+      {activeTab === "staff" && (
+        <div className="space-y-4">
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Clinic Team &amp; Access Roles
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Verified clinic members from Better Auth organization membership
+                </p>
+              </div>
+              <Link
+                href="/settings/team"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-blue-600" />
+                Edit Roles &amp; Invites
+              </Link>
+            </div>
+
+            {loading ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                Loading clinic staff...
+              </div>
+            ) : filteredStaff.length === 0 ? (
+              <div className="p-10 text-center">
+                <Users className="mx-auto h-8 w-8 text-slate-300" />
+                <p className="mt-2 text-sm font-semibold text-slate-800">
+                  No staff members found
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Invite doctors or receptionists from Team Management.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      <th className="px-5 py-3">Member</th>
+                      <th className="px-5 py-3">Email</th>
+                      <th className="px-5 py-3">RBAC Role</th>
+                      <th className="px-5 py-3">Linked Practitioner</th>
+                      <th className="px-5 py-3">Joined</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredStaff.map((member) => (
+                      <tr key={member.memberId} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3.5">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold text-slate-700">
+                              {getInitials(member.name)}
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                                <span>{member.name}</span>
+                                {member.isCurrentUser && (
+                                  <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                                    You
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-600">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Mail className="h-3.5 w-3.5 text-slate-400" />
+                            {member.email}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <span
+                            className={cn(
+                              "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize",
+                              ROLE_STYLES[member.role] ||
+                                "bg-slate-100 text-slate-700 border-slate-200"
+                            )}
+                          >
+                            {member.role}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          {member.linkedDoctor ? (
+                            <Link
+                              href={`/staff/doctors/${member.linkedDoctor.id}`}
+                              className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
+                            >
+                              <Stethoscope className="h-3.5 w-3.5" />
+                              {member.linkedDoctor.fullName}
+                            </Link>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-500 tabular-nums">
+                          {new Date(member.joinedAt).toLocaleDateString("en-IN", {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {invitations.length > 0 && (
+            <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-4">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                Pending Invitations ({invitations.length})
+              </h3>
+              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {invitations.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="flex items-center justify-between rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
+                  >
+                    <div className="truncate">
+                      <p className="truncate font-semibold text-slate-800">
+                        {inv.email}
+                      </p>
+                      <p className="text-[11px] capitalize text-slate-500">
+                        Role: {inv.role || "member"}
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                      Pending
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
