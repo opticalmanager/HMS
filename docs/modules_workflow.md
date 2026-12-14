@@ -295,3 +295,7 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 2. **Dedicated Doctor Workspace (`/staff/doctors/[id]`)**:
    - Clicking any doctor opens their dedicated profile page backed by `GET /api/crm/doctors/[id]` and `GET /api/crm/appointments/slots`.
    - Displays personal/professional info, branch assignments, live available time slots (interactive Date & Branch selector), weekly recurring schedules, upcoming slot blocks, and booked/upcoming appointments with 1-click links to `/appointments`, `/opd`, and `/copilot`.
+
+3. **Doctor Time Slots & Availability Studio (`/staff/doctors/[id]/availability`)**:
+   - Interactive 7-day quick strip + date/branch selector showing every slot (`Available`, `Booked`, `Not Available`, `Past`) from `GET /api/crm/doctors/:id/slots`.
+   - Allows marking individual slots, custom time ranges, or an entire day as Not Available (`POST /api/crm/schedules/blocks` with `dryRun` conflict check) and reopening blocked slots (`DELETE /api/crm/schedules/blocks?id=...`), propagating immediately across Web, Walk-In, and WhatsApp bookings at all centres.

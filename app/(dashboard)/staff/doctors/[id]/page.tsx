@@ -100,6 +100,17 @@ interface AvailableSlot {
   timeSlot: string;
   slotStart: string;
   slotEnd: string;
+  status: "AVAILABLE" | "BOOKED" | "BLOCKED" | "PAST";
+  block?: {
+    id: string;
+    reason: string | null;
+  } | null;
+  appointment?: {
+    id: string;
+    patientName: string;
+    tokenNumber: number | null;
+    branchCode: string | null;
+  } | null;
 }
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -200,7 +211,7 @@ export default function DoctorDetailPage() {
       });
       if (selectedBranchId) qs.set("branchId", selectedBranchId);
 
-      const res = await fetch(`/api/crm/appointments/slots?${qs.toString()}`);
+      const res = await fetch(`/api/crm/doctors/${doctorId}/slots?${qs.toString()}`);
       if (!res.ok) {
         setSlots([]);
         setSlotsUnavailableReason("Unable to load slots for this date");
@@ -325,6 +336,13 @@ export default function DoctorDetailPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <Link
+            href={`/staff/doctors/${doctorId}/availability`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700"
+          >
+            <Clock className="h-3.5 w-3.5" />
+            Manage Time Slots &amp; Availability
+          </Link>
+          <Link
             href="/appointments"
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
           >
@@ -447,7 +465,7 @@ export default function DoctorDetailPage() {
                 Open Slots
               </p>
               <p className="mt-0.5 text-lg font-bold text-emerald-700 tabular-nums">
-                {slots.length}
+                {slots.filter((s) => s.status === "AVAILABLE").length}
               </p>
             </div>
           </div>
@@ -500,21 +518,29 @@ export default function DoctorDetailPage() {
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                   <Clock className="h-4 w-4 text-emerald-600" />
-                  Available Time Slots
+                  Date-Wise Time Slots
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Live slots ({slotDuration}m duration) excluding booked &amp; blocked times
+                  Live slots ({slotDuration}m) — Available, Booked &amp; Not Available
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={loadAvailableSlots}
-                disabled={loadingSlots}
-                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
-                title="Refresh slots"
-              >
-                <RefreshCw className={cn("h-3.5 w-3.5", loadingSlots && "animate-spin")} />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <Link
+                  href={`/staff/doctors/${doctorId}/availability`}
+                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                >
+                  Edit Availability
+                </Link>
+                <button
+                  type="button"
+                  onClick={loadAvailableSlots}
+                  disabled={loadingSlots}
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
+                  title="Refresh slots"
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", loadingSlots && "animate-spin")} />
+                </button>
+              </div>
             </div>
 
             <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -573,16 +599,56 @@ export default function DoctorDetailPage() {
                 </div>
               ) : (
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                  {slots.map((slot) => (
-                    <Link
-                      key={slot.timeSlot}
-                      href="/appointments"
-                      className="inline-flex items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 py-1.5 text-[11px] font-semibold text-emerald-800 tabular-nums transition hover:border-emerald-400 hover:bg-emerald-100"
-                      title={`Available at ${slot.timeSlot} — click to book`}
-                    >
-                      {slot.timeSlot}
-                    </Link>
-                  ))}
+                  {slots.map((slot) => {
+                    if (slot.status === "AVAILABLE") {
+                      return (
+                        <Link
+                          key={slot.timeSlot}
+                          href={`/staff/doctors/${doctorId}/availability`}
+                          className="inline-flex items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 py-1.5 text-[11px] font-semibold text-emerald-800 tabular-nums transition hover:border-emerald-400 hover:bg-emerald-100"
+                          title={`Available at ${slot.timeSlot} — click to manage`}
+                        >
+                          {slot.timeSlot}
+                        </Link>
+                      );
+                    }
+                    if (slot.status === "BOOKED") {
+                      return (
+                        <div
+                          key={slot.timeSlot}
+                          className="inline-flex flex-col items-center justify-center rounded-lg border border-blue-200 bg-blue-50/70 px-2 py-1 text-center text-[10px] font-semibold text-blue-800 tabular-nums"
+                          title={`Booked: ${slot.appointment?.patientName || "Patient"}`}
+                        >
+                          <span>{slot.timeSlot}</span>
+                          <span className="max-w-full truncate text-[9px] font-normal text-blue-700">
+                            {slot.appointment?.patientName || "Booked"}
+                          </span>
+                        </div>
+                      );
+                    }
+                    if (slot.status === "BLOCKED") {
+                      return (
+                        <Link
+                          key={slot.timeSlot}
+                          href={`/staff/doctors/${doctorId}/availability`}
+                          className="inline-flex flex-col items-center justify-center rounded-lg border border-rose-200 bg-rose-50/70 px-2 py-1 text-center text-[10px] font-semibold text-rose-700 tabular-nums hover:bg-rose-100"
+                          title={`Not Available: ${slot.block?.reason || "Blocked"}`}
+                        >
+                          <span className="line-through">{slot.timeSlot}</span>
+                          <span className="text-[9px] font-normal">Busy</span>
+                        </Link>
+                      );
+                    }
+                    return (
+                      <div
+                        key={slot.timeSlot}
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-400 tabular-nums"
+                        title="Past slot"
+                      >
+                        {slot.timeSlot}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

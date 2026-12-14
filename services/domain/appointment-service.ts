@@ -1204,11 +1204,6 @@ export class AppointmentDomainService {
       lt(doctorSlotBlocks.startAt, wideEndUtc),
       gt(doctorSlotBlocks.endAt, wideStartUtc),
     ];
-    if (branchId) {
-      blockConditions.push(
-        or(eq(doctorSlotBlocks.branchId, branchId), isNull(doctorSlotBlocks.branchId))!
-      );
-    }
 
     // Single parallel DB batch (1 network RTT instead of 2 sequential batches / 10 sequential queries)
     const [
@@ -1398,6 +1393,393 @@ export class AppointmentDomainService {
   }): Promise<AvailableSlot[]> {
     const res = await this.getAvailableSlotsWithContext(options);
     return res.slots;
+  }
+
+  /**
+   * Returns the complete date-wise slot matrix for a doctor (AVAILABLE, BOOKED, BLOCKED, PAST),
+   * unifying cross-centre blocks and cross-centre bookings into a single source of truth.
+   */
+  static async getDoctorDateSlotMatrix(options: {
+    organizationId: string;
+    doctorId: string;
+    date: string;
+    branchId?: string | null;
+    durationOverrideMinutes?: number | null;
+    now?: Date;
+  }): Promise<{
+    date: string;
+    branchId: string | null;
+    timeZone: string;
+    effectiveDurationMinutes: number;
+    unavailableCode: string | null;
+    unavailableReason: string | null;
+    summary: {
+      total: number;
+      available: number;
+      booked: number;
+      blocked: number;
+      past: number;
+    };
+    activeBlocks: Array<{
+      id: string;
+      branchId: string | null;
+      startAt: string;
+      endAt: string;
+      reason: string | null;
+      createdVia: string;
+    }>;
+    slots: Array<{
+      timeSlot: string;
+      slotStart: string;
+      slotEnd: string;
+      status: "AVAILABLE" | "BOOKED" | "BLOCKED" | "PAST";
+      block: {
+        id: string;
+        branchId: string | null;
+        reason: string | null;
+        createdVia: string;
+        startAt: string;
+        endAt: string;
+      } | null;
+      appointment: {
+        id: string;
+        patientId: string;
+        patientName: string;
+        patientUhid: string | null;
+        tokenNumber: number | null;
+        status: string;
+        branchId: string | null;
+        branchName: string | null;
+        branchCode: string | null;
+        chiefComplaints: string | null;
+      } | null;
+    }>;
+  }> {
+    const { organizationId, doctorId, date: dateStr, branchId } = options;
+    const now = options.now ?? new Date();
+    const nowMs = now.getTime();
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      return {
+        date: dateStr,
+        branchId: branchId ?? null,
+        timeZone: "Asia/Kolkata",
+        effectiveDurationMinutes: 15,
+        unavailableCode: "INVALID_DATE",
+        unavailableReason: "Invalid date format (expected YYYY-MM-DD)",
+        summary: { total: 0, available: 0, booked: 0, blocked: 0, past: 0 },
+        activeBlocks: [],
+        slots: [],
+      };
+    }
+
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const utcMidnightMs = Date.UTC(y, m - 1, d, 0, 0, 0);
+    const wideStartUtc = new Date(utcMidnightMs - 14 * 3_600_000);
+    const wideEndUtc = new Date(utcMidnightMs + 38 * 3_600_000);
+
+    const [
+      docRows,
+      profileRows,
+      branchRows,
+      holidayRows,
+      docAssignments,
+      allDoctorSchedules,
+      branchCalendars,
+      wideSlotBlocks,
+      activeAppointments,
+    ] = await Promise.all([
+      db
+        .select()
+        .from(doctors)
+        .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
+        .limit(1),
+      db
+        .select({ timezone: clinicProfiles.timezone })
+        .from(clinicProfiles)
+        .where(eq(clinicProfiles.organizationId, organizationId))
+        .limit(1),
+      branchId
+        ? db
+            .select()
+            .from(branches)
+            .where(and(eq(branches.organizationId, organizationId), eq(branches.id, branchId)))
+            .limit(1)
+        : Promise.resolve([]),
+      db
+        .select()
+        .from(clinicHolidays)
+        .where(
+          and(
+            eq(clinicHolidays.organizationId, organizationId),
+            eq(clinicHolidays.holidayDate, dateStr),
+            branchId
+              ? or(eq(clinicHolidays.branchId, branchId), isNull(clinicHolidays.branchId))!
+              : isNull(clinicHolidays.branchId)
+          )
+        )
+        .limit(1),
+      db
+        .select()
+        .from(doctorBranchAssignments)
+        .where(
+          and(
+            eq(doctorBranchAssignments.organizationId, organizationId),
+            eq(doctorBranchAssignments.doctorId, doctorId)
+          )
+        ),
+      db
+        .select()
+        .from(doctorSchedules)
+        .where(
+          and(
+            eq(doctorSchedules.organizationId, organizationId),
+            eq(doctorSchedules.doctorId, doctorId),
+            eq(doctorSchedules.isActive, true)
+          )
+        ),
+      branchId
+        ? db
+            .select()
+            .from(monthlyVisitCalendars)
+            .where(
+              and(
+                eq(monthlyVisitCalendars.organizationId, organizationId),
+                eq(monthlyVisitCalendars.doctorId, doctorId),
+                eq(monthlyVisitCalendars.branchId, branchId),
+                eq(monthlyVisitCalendars.calendarMonth, dateStr.slice(0, 7)),
+                eq(monthlyVisitCalendars.status, "PUBLISHED")
+              )
+            )
+            .limit(1)
+        : Promise.resolve([]),
+      db
+        .select()
+        .from(doctorSlotBlocks)
+        .where(
+          and(
+            eq(doctorSlotBlocks.organizationId, organizationId),
+            eq(doctorSlotBlocks.doctorId, doctorId),
+            lt(doctorSlotBlocks.startAt, wideEndUtc),
+            gt(doctorSlotBlocks.endAt, wideStartUtc)
+          )
+        ),
+      db
+        .select({
+          id: appointments.id,
+          patientId: appointments.patientId,
+          patientName: patients.fullName,
+          patientUhid: patients.uhid,
+          tokenNumber: appointments.tokenNumber,
+          status: appointments.status,
+          branchId: appointments.branchId,
+          branchName: branches.name,
+          branchCode: branches.branchCode,
+          chiefComplaints: appointments.chiefComplaints,
+          appointmentDate: appointments.appointmentDate,
+          timeSlot: appointments.timeSlot,
+          slotStart: appointments.slotStart,
+          slotEnd: appointments.slotEnd,
+          durationMinutes: appointments.durationMinutes,
+          bufferMinutes: appointments.bufferMinutes,
+        })
+        .from(appointments)
+        .innerJoin(patients, eq(appointments.patientId, patients.id))
+        .leftJoin(branches, eq(appointments.branchId, branches.id))
+        .where(
+          and(
+            eq(appointments.organizationId, organizationId),
+            eq(appointments.doctorId, doctorId),
+            inArray(appointments.status, [
+              "pending_approval",
+              "scheduled",
+              "arrived",
+              "in_consultation",
+              "completed",
+            ]),
+            or(
+              eq(appointments.appointmentDate, dateStr),
+              and(
+                lt(appointments.slotStart, wideEndUtc),
+                gt(appointments.slotEnd, wideStartUtc)
+              )
+            )
+          )
+        ),
+    ]);
+
+    const clinicTimeZone = profileRows[0]?.timezone || "Asia/Kolkata";
+    const resolution = this.resolveDayScheduleAndContext({
+      organizationId,
+      dateStr,
+      docRow: docRows[0] ?? null,
+      clinicTimeZone,
+      branchId,
+      branchRow: branchRows[0] ?? null,
+      holiday: holidayRows[0] ?? null,
+      docAssignments,
+      appointmentTypeRow: null,
+      allDoctorSchedules,
+      branchCalendars,
+      durationOverrideMinutes: options.durationOverrideMinutes,
+      now,
+    });
+
+    if ("unavailable" in resolution) {
+      const u = resolution.unavailable;
+      return {
+        date: dateStr,
+        branchId: branchId ?? null,
+        timeZone: clinicTimeZone,
+        effectiveDurationMinutes: u.effectiveDurationMinutes,
+        unavailableCode: u.unavailableCode ?? null,
+        unavailableReason: u.unavailableReason ?? null,
+        summary: { total: 0, available: 0, booked: 0, blocked: 0, past: 0 },
+        activeBlocks: [],
+        slots: [],
+      };
+    }
+
+    const { ready } = resolution;
+    const { timeZone, scheduleList, effectiveDurationMinutes, bufferMinutes, hasDurationOrType, dayStartUtc, dayEndUtc } = ready;
+    const dayBlocks = wideSlotBlocks.filter(
+      (b) => b.startAt < dayEndUtc && b.endAt > dayStartUtc
+    );
+
+    const matrixSlots: Array<{
+      timeSlot: string;
+      slotStart: string;
+      slotEnd: string;
+      status: "AVAILABLE" | "BOOKED" | "BLOCKED" | "PAST";
+      block: {
+        id: string;
+        branchId: string | null;
+        reason: string | null;
+        createdVia: string;
+        startAt: string;
+        endAt: string;
+      } | null;
+      appointment: {
+        id: string;
+        patientId: string;
+        patientName: string;
+        patientUhid: string | null;
+        tokenNumber: number | null;
+        status: string;
+        branchId: string | null;
+        branchName: string | null;
+        branchCode: string | null;
+        chiefComplaints: string | null;
+      } | null;
+    }> = [];
+
+    const summary = { total: 0, available: 0, booked: 0, blocked: 0, past: 0 };
+    const seenTimes = new Set<string>();
+
+    for (const sched of scheduleList) {
+      const stepMins = sched.slotDurationMins || 15;
+      const requiredDurationMins = hasDurationOrType ? effectiveDurationMinutes : stepMins;
+      const totalOccupiedMins = requiredDurationMins + bufferMinutes;
+      const startMins = parseMinutes(sched.startTime);
+      const endMins = parseMinutes(sched.endTime);
+
+      for (let cur = startMins; cur + totalOccupiedMins <= endMins; cur += stepMins) {
+        const slotTimeStr = formatMinutes(cur);
+        if (seenTimes.has(slotTimeStr)) continue;
+        seenTimes.add(slotTimeStr);
+
+        const slotStart = localToUtc(dateStr, slotTimeStr, timeZone);
+        const slotEnd = new Date(slotStart.getTime() + totalOccupiedMins * 60 * 1000);
+
+        const matchedApt = activeAppointments.find((apt) => {
+          if (apt.slotStart && apt.slotEnd) {
+            return apt.slotStart < slotEnd && apt.slotEnd > slotStart;
+          }
+          if (apt.slotStart) {
+            const fallbackMins = (apt.durationMinutes ?? 15) + (apt.bufferMinutes ?? 0);
+            const fallbackEnd = new Date(apt.slotStart.getTime() + fallbackMins * 60 * 1000);
+            return apt.slotStart < slotEnd && fallbackEnd > slotStart;
+          }
+          if (apt.appointmentDate === dateStr && apt.timeSlot) {
+            const aptStart = localToUtc(apt.appointmentDate, apt.timeSlot, timeZone);
+            const fallbackMins = (apt.durationMinutes ?? 15) + (apt.bufferMinutes ?? 0);
+            const aptEnd = new Date(aptStart.getTime() + fallbackMins * 60 * 1000);
+            return aptStart < slotEnd && aptEnd > slotStart;
+          }
+          return false;
+        });
+
+        const matchedBlock = dayBlocks.find(
+          (b) => b.startAt < slotEnd && b.endAt > slotStart
+        );
+
+        let status: "AVAILABLE" | "BOOKED" | "BLOCKED" | "PAST" = "AVAILABLE";
+        if (matchedApt) {
+          status = "BOOKED";
+          summary.booked++;
+        } else if (matchedBlock) {
+          status = "BLOCKED";
+          summary.blocked++;
+        } else if (slotStart.getTime() <= nowMs) {
+          status = "PAST";
+          summary.past++;
+        } else {
+          status = "AVAILABLE";
+          summary.available++;
+        }
+
+        summary.total++;
+        matrixSlots.push({
+          timeSlot: slotTimeStr,
+          slotStart: slotStart.toISOString(),
+          slotEnd: slotEnd.toISOString(),
+          status,
+          block: matchedBlock
+            ? {
+                id: matchedBlock.id,
+                branchId: matchedBlock.branchId,
+                reason: matchedBlock.reason,
+                createdVia: matchedBlock.createdVia,
+                startAt: matchedBlock.startAt.toISOString(),
+                endAt: matchedBlock.endAt.toISOString(),
+              }
+            : null,
+          appointment: matchedApt
+            ? {
+                id: matchedApt.id,
+                patientId: matchedApt.patientId,
+                patientName: matchedApt.patientName,
+                patientUhid: matchedApt.patientUhid,
+                tokenNumber: matchedApt.tokenNumber,
+                status: matchedApt.status,
+                branchId: matchedApt.branchId,
+                branchName: matchedApt.branchName,
+                branchCode: matchedApt.branchCode,
+                chiefComplaints: matchedApt.chiefComplaints,
+              }
+            : null,
+        });
+      }
+    }
+
+    return {
+      date: dateStr,
+      branchId: branchId ?? null,
+      timeZone,
+      effectiveDurationMinutes,
+      unavailableCode: null,
+      unavailableReason: null,
+      summary,
+      activeBlocks: dayBlocks.map((b) => ({
+        id: b.id,
+        branchId: b.branchId,
+        startAt: b.startAt.toISOString(),
+        endAt: b.endAt.toISOString(),
+        reason: b.reason,
+        createdVia: b.createdVia,
+      })),
+      slots: matrixSlots,
+    };
   }
 
   /**
@@ -2398,11 +2780,6 @@ export class AppointmentDomainService {
                   lt(doctorSlotBlocks.startAt, parsedEnd),
                   gt(doctorSlotBlocks.endAt, parsedStart),
                 ];
-                if (input.branchId) {
-                  blockWhere.push(
-                    or(eq(doctorSlotBlocks.branchId, input.branchId), isNull(doctorSlotBlocks.branchId))!
-                  );
-                }
                 return tx.select().from(doctorSlotBlocks).where(and(...blockWhere)).limit(1);
               })()
             : Promise.resolve([]);
@@ -4092,11 +4469,6 @@ export class AppointmentDomainService {
             lt(doctorSlotBlocks.startAt, parsedEnd),
             gt(doctorSlotBlocks.endAt, parsedStart),
           ];
-          if (existing.branchId) {
-            blockWhere.push(
-              or(eq(doctorSlotBlocks.branchId, existing.branchId), isNull(doctorSlotBlocks.branchId))!
-            );
-          }
 
           const conflictingBlocks = await tx
             .select()

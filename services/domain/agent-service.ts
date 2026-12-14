@@ -359,11 +359,6 @@ export class DoctorAgentService {
       lt(doctorSlotBlocks.startAt, dayEndUtc),
       gt(doctorSlotBlocks.endAt, dayStartUtc),
     ];
-    if (ctx.branchId) {
-      blockConditions.push(
-        or(eq(doctorSlotBlocks.branchId, ctx.branchId), isNull(doctorSlotBlocks.branchId))!
-      );
-    }
 
     const [blocks, activeApts] = await Promise.all([
       db

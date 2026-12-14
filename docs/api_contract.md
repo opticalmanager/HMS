@@ -855,3 +855,9 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **Purpose**: Loads verified Better Auth organization `member` + `user` rows and pending `invitation` rows scoped to `clinicId`, cross-linked with any matching `doctors.userId` practitioner record.
 - **RBAC Requirement**: `{ clinic: ["read"] }`.
 - **Response (`200`)**: `{ success, clinicId, role, staff, invitations }`.
+
+
+### 50. `GET /api/crm/doctors/:id/slots` & Cross-Centre Unavailability
+- **Purpose**: Returns the complete date-wise slot matrix for a doctor (`AVAILABLE`, `BOOKED`, `BLOCKED`, `PAST`) via `AppointmentDomainService.getDoctorDateSlotMatrix`, unifying cross-centre `doctor_slot_blocks` and cross-centre bookings into a single source of truth.
+- **Cross-Centre Propagation**: Both `AppointmentDomainService` (Web & Walk-In) and `DoctorAgentService` (WhatsApp) check `doctor_slot_blocks` for a `doctorId` across **all clinic branches** during `[startAt, endAt]`, ensuring a doctor marked unavailable at one centre is blocked at every centre during that time.
+- **RBAC Requirement**: `{ clinic: ["read"] }` (`POST /api/crm/schedules/blocks` & `DELETE /api/crm/schedules/blocks` require `{ schedule: ["manage_own"] }`).
