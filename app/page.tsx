@@ -13,7 +13,6 @@ import {
   Lock,
   Mail,
   User,
-  ArrowRight,
   Sparkles,
   CheckCircle2,
   Users,
@@ -467,18 +466,6 @@ export default function LandingPage() {
                   </form>
                 </TabsContent>
               </Tabs>
-
-              {/* Quick Jump Links */}
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                <Link href="/onboarding" className="hover:text-[#2563EB] flex items-center gap-1">
-                  <span>Clinic Onboarding</span>
-                  <ArrowRight className="h-3 w-3" />
-                </Link>
-                <Link href="/dashboard" className="hover:text-[#2563EB] flex items-center gap-1">
-                  <span>Direct Dashboard</span>
-                  <ArrowRight className="h-3 w-3" />
-                </Link>
-              </div>
             </CardContent>
           </Card>
         </div>
