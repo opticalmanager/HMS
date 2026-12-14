@@ -366,7 +366,7 @@ export class NotificationDomainService {
           AND attempts < max_attempts
           ${orgFilter}
           ${idFilter}
-        ORDER BY created_at ASC
+        ORDER BY CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END ASC, created_at DESC
         LIMIT ${batchSize}
         FOR UPDATE SKIP LOCKED
       `);
