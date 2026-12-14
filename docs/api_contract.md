@@ -837,9 +837,9 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 
 ### 46. `GET / POST /api/crm/opd/consultations` & `POST /api/crm/opd/consultations/:id/finalize`
 - **Purpose**:
-  - `GET /api/crm/opd/consultations?appointmentId=<uuid>` or `?patientId=<uuid>`: Loads the saved OPD consultation workup (`workupReason`, `workupDataJson`, `status`) and inferred workup reason from the appointment's `AppointmentType`, or lists patient workup history.
-  - `POST /api/crm/opd/consultations`: Validates `workupData` against the discriminated Zod schema for `workupReason` (`ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`, `GENERAL_OPD`) and upserts into `opd_consultations` via `OpdDomainService`.
-  - `POST /api/crm/opd/consultations/:id/finalize`: Marks the consultation `FINALIZED`, sets `finalizedAt`, and marks the linked appointment `completed`.
+  - `GET /api/crm/opd/consultations?appointmentId=<uuid>` or `?patientId=<uuid>`: Loads all saved OPD consultation workup sheets (`consultations` + latest `consultation`) for an appointment along with the inferred workup reason from its `AppointmentType`, or lists patient workup history.
+  - `POST /api/crm/opd/consultations`: Validates `workupData` against the discriminated Zod schema for `workupReason` (`ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`, `GENERAL_OPD`) and upserts independently per `(organizationId, appointmentId, workupReason)` into `opd_consultations` via `OpdDomainService` so multiple sheets on one visit never overwrite each other.
+  - `POST /api/crm/opd/consultations/:id/finalize`: Marks the consultation and any sibling `DRAFT` workup sheets on the same appointment `FINALIZED`, sets `finalizedAt`, and marks the linked appointment `completed`.
 - **RBAC Requirement**: `GET` `{ prescription: ["read"] }`; `POST` `{ prescription: ["draft"] }`; `POST /finalize` `{ prescription: ["approve"] }`.
 
 ### 47. `POST /api/crm/appointments` — Recurring Care Plan Series Support

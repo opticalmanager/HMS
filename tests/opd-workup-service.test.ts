@@ -128,6 +128,24 @@ describe("OPD Reason-Driven Clinical Workups", () => {
     assert.equal(saved.status, "DRAFT");
     assert.equal((saved.workupDataJson as any).ageOfApparentOnsetYears, "9");
 
+    // 2b. Save a second workup page (GENERAL_OPD) for the same appointment without overwriting Myopia
+    const generalData = createEmptyWorkupData("GENERAL_OPD");
+    if ("chiefComplaint" in generalData) {
+      generalData.chiefComplaint = "Blurred distance vision";
+    }
+    const savedGeneral = await OpdDomainService.upsertConsultationWorkup(orgA, {
+      appointmentId: appt.id,
+      patientId: patient.id,
+      doctorId: doctor.id,
+      workupReason: "GENERAL_OPD",
+      workupData: generalData as unknown as Record<string, unknown>,
+    });
+
+    const multiLoaded = await OpdDomainService.getConsultationByAppointment(orgA, appt.id);
+    assert.equal(multiLoaded.consultations.length, 2);
+    assert.ok(multiLoaded.consultations.some((c) => c.workupReason === "MYOPIA_CASE_SHEET"));
+    assert.ok(multiLoaded.consultations.some((c) => c.workupReason === "GENERAL_OPD"));
+
     // 3. Tenant B cannot access or finalize Clinic A's records
     await assert.rejects(
       () => OpdDomainService.getConsultationByAppointment(orgB, appt.id),
@@ -138,10 +156,13 @@ describe("OPD Reason-Driven Clinical Workups", () => {
       OpdNotFoundError
     );
 
-    // 4. Finalize marks consultation FINALIZED and appointment completed
+    // 4. Finalize marks consultation & sibling sheets FINALIZED and appointment completed
     const finalized = await OpdDomainService.finalizeConsultationWorkup(orgA, saved.id);
     assert.equal(finalized.status, "FINALIZED");
     assert.ok(finalized.finalizedAt);
+
+    const afterFinalize = await OpdDomainService.getConsultationByAppointment(orgA, appt.id);
+    assert.ok(afterFinalize.consultations.every((c) => c.status === "FINALIZED"));
 
     const [updatedAppt] = await db
       .select({ status: appointments.status })
@@ -149,10 +170,11 @@ describe("OPD Reason-Driven Clinical Workups", () => {
       .where(eq(appointments.id, appt.id));
     assert.equal(updatedAppt.status, "completed");
 
-    // 5. History returns saved workup
+    // 5. History returns saved workup sheets
     const history = await OpdDomainService.listPatientWorkupHistory(orgA, patient.id);
-    assert.equal(history.length, 1);
-    assert.equal(history[0].id, saved.id);
+    assert.equal(history.length, 2);
+    assert.ok(history.some((h) => h.id === saved.id));
+    assert.ok(history.some((h) => h.id === savedGeneral.id));
 
     // Explicit cleanup check
     await db.delete(opdConsultations).where(eq(opdConsultations.organizationId, orgA));

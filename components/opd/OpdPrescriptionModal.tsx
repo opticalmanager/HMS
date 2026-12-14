@@ -115,50 +115,55 @@ export function OpdPrescriptionModal({
   // Hydrate per-patient draft Rx and DB prescription history when opened or patient changes
   React.useEffect(() => {
     if (!open || !appointment) return;
-    isHydratingRef.current = true;
-    setFeedback(null);
-
-    const cached = readCachedRxDraft(scopeKey);
-    if (cached) {
-      setChiefComplaint(cached.chiefComplaint || initialChiefComplaint || "");
-      setDiagnosis(cached.diagnosis || initialDiagnosis || "");
-      setFollowUpDays(cached.followUpDays || "7");
-      setItems(Array.isArray(cached.items) ? cached.items : []);
-    } else {
-      setChiefComplaint(initialChiefComplaint || appointment.chiefComplaints || "");
-      setDiagnosis(initialDiagnosis || appointment.diagnosisSummary || "");
-      setFollowUpDays("7");
-      setItems([]);
-    }
-
-    const releaseTimer = window.setTimeout(() => {
-      isHydratingRef.current = false;
-    }, 0);
-
-    const patId = patient?.id || appointment.patientId;
-    if (!patId || !UUID_RE.test(patId)) {
-      setSavedRxList([]);
-      return () => window.clearTimeout(releaseTimer);
-    }
-
     let active = true;
-    setLoadingSaved(true);
-    fetch(`/api/crm/prescriptions?patientId=${encodeURIComponent(patId)}&limit=15`)
-      .then((res) => res.json())
-      .then((data) => {
+
+    const hydrate = async () => {
+      isHydratingRef.current = true;
+      await Promise.resolve();
+      if (!active) return;
+
+      setFeedback(null);
+      const cached = readCachedRxDraft(scopeKey);
+      if (cached) {
+        setChiefComplaint(cached.chiefComplaint || initialChiefComplaint || "");
+        setDiagnosis(cached.diagnosis || initialDiagnosis || "");
+        setFollowUpDays(cached.followUpDays || "7");
+        setItems(Array.isArray(cached.items) ? cached.items : []);
+      } else {
+        setChiefComplaint(initialChiefComplaint || appointment.chiefComplaints || "");
+        setDiagnosis(initialDiagnosis || appointment.diagnosisSummary || "");
+        setFollowUpDays("7");
+        setItems([]);
+      }
+      isHydratingRef.current = false;
+
+      const patId = patient?.id || appointment.patientId;
+      if (!patId || !UUID_RE.test(patId)) {
+        setSavedRxList([]);
+        return;
+      }
+
+      setLoadingSaved(true);
+      try {
+        const res = await fetch(
+          `/api/crm/prescriptions?patientId=${encodeURIComponent(patId)}&limit=15`
+        );
+        const data = await res.json().catch(() => ({}));
         if (!active) return;
         if (data.success && Array.isArray(data.prescriptions)) {
           setSavedRxList(data.prescriptions);
         }
-      })
-      .catch(() => {})
-      .finally(() => {
+      } catch {
+        // Ignore load failure
+      } finally {
         if (active) setLoadingSaved(false);
-      });
+      }
+    };
+
+    void hydrate();
 
     return () => {
       active = false;
-      window.clearTimeout(releaseTimer);
     };
   }, [open, appointment, patient, scopeKey, initialChiefComplaint, initialDiagnosis]);
 
@@ -178,7 +183,6 @@ export function OpdPrescriptionModal({
   React.useEffect(() => {
     const q = medQuery.trim();
     if (!open || q.length < 2) {
-      setCatalogSuggestions([]);
       return;
     }
 
@@ -197,6 +201,9 @@ export function OpdPrescriptionModal({
 
     return () => window.clearTimeout(timer);
   }, [open, medQuery]);
+
+  const visibleCatalogSuggestions =
+    medQuery.trim().length >= 2 ? catalogSuggestions : [];
 
   const handleSelectCatalogMedicine = (med: CatalogMedicineOption) => {
     setMedQuery(med.brandName);
@@ -455,9 +462,9 @@ export function OpdPrescriptionModal({
                   <Loader2 className="h-3.5 w-3.5 text-slate-400 animate-spin absolute right-2.5 top-2.5" />
                 )}
 
-                {catalogSuggestions.length > 0 && (
+                {visibleCatalogSuggestions.length > 0 && (
                   <div className="absolute left-0 right-0 top-full mt-1 z-40 rounded-lg border border-slate-200 bg-white shadow-xl p-1 max-h-48 overflow-y-auto divide-y divide-slate-100">
-                    {catalogSuggestions.map((med) => (
+                    {visibleCatalogSuggestions.map((med) => (
                       <button
                         key={med.id}
                         type="button"

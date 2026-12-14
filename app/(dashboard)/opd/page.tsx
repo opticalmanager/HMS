@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { OpdPatientQueueDrawer } from "@/components/opd/OpdPatientQueueDrawer";
 import { OpdConsultationWorkspace } from "@/components/opd/OpdConsultationWorkspace";
 import { OpdBillingModal } from "@/components/opd/OpdBillingModal";
+import { OpdPrescriptionModal } from "@/components/opd/OpdPrescriptionModal";
 import { PatientAllergyModal } from "@/components/opd/PatientAllergyModal";
 import { ComprehensivePatientReportModal } from "@/components/opd/ComprehensivePatientReportModal";
 import { UploadAttachmentModal } from "@/components/opd/UploadAttachmentModal";
@@ -115,6 +116,14 @@ export default function OpdPage() {
 
   // Modals state
   const [billingModalOpen, setBillingModalOpen] = React.useState(false);
+  const [rxModalOpen, setRxModalOpen] = React.useState(false);
+  const [rxSeedContext, setRxSeedContext] = React.useState<{
+    chiefComplaint?: string;
+    diagnosis?: string;
+  }>({});
+  const [patientRxItems, setPatientRxItems] = React.useState<PrescriptionItem[]>([]);
+  const [patientRxCount, setPatientRxCount] = React.useState(0);
+  const [patientDiagnoses, setPatientDiagnoses] = React.useState<DiagnosisEntry[]>([]);
   const [allergyModalOpen, setAllergyModalOpen] = React.useState(false);
   const [reportModalOpen, setReportModalOpen] = React.useState(false);
   const [uploadModalOpen, setUploadModalOpen] = React.useState(false);
@@ -145,8 +154,59 @@ export default function OpdPage() {
     patientId: selectedAppointment?.patientId || "",
     recordedAt: new Date().toISOString(),
   };
-  const emptyDiagnoses: DiagnosisEntry[] = [];
-  const emptyPrescriptions: PrescriptionItem[] = [];
+
+  // Load live DB prescription count/items & bill count for active selected patient
+  React.useEffect(() => {
+    const patId = selectedAppointment?.patientId;
+    if (
+      !patId ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patId)
+    ) {
+      return;
+    }
+    let active = true;
+    fetch(`/api/crm/prescriptions?patientId=${encodeURIComponent(patId)}&limit=10`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        if (data.success && Array.isArray(data.prescriptions)) {
+          setPatientRxCount(data.prescriptions.length);
+          const latest = data.prescriptions[0];
+          if (latest && Array.isArray(latest.itemsJson)) {
+            setPatientRxItems(
+              latest.itemsJson.map((i: Record<string, unknown>, idx: number) => ({
+                id: `db-rx-${idx}`,
+                medicineName: String(i.brandName || "Medicine"),
+                dosage: String(i.dosage || ""),
+                frequency: String(i.frequency || ""),
+                timing: "after_food" as const,
+                durationDays: Number(i.durationDays) || 5,
+                instructions: String(i.instructions || ""),
+                quantity: Number(i.durationDays) || 5,
+              }))
+            );
+            setPatientDiagnoses(
+              latest.diagnosis
+                ? [{ icdCode: "OPD", description: String(latest.diagnosis), type: "provisional" }]
+                : []
+            );
+          } else {
+            setPatientRxItems([]);
+            setPatientDiagnoses([]);
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [selectedAppointment?.patientId]);
+
+  const patientBillCount = React.useMemo(() => {
+    if (!selectedAppointment) return 0;
+    return store.invoices.filter((inv) => inv.patientId === selectedAppointment.patientId).length;
+  }, [store.invoices, selectedAppointment]);
 
   if (!selectedAppointment) {
     return (
@@ -375,11 +435,17 @@ export default function OpdPage() {
           appointment={selectedAppointment}
           patient={currentPatient}
           onOpenBillingModal={() => setBillingModalOpen(true)}
+          onOpenPrescriptionModal={(ctx) => {
+            setRxSeedContext(ctx || {});
+            setRxModalOpen(true);
+          }}
           onOpenPrintModal={() => {
             setPrintOpdTemplate("opd_case_paper");
             setPrintUniversalModalOpen(true);
           }}
           onAppointmentUpdated={() => void loadOpdAppointments()}
+          rxCount={patientRxCount}
+          billCount={patientBillCount}
         />
       </div>
 
@@ -388,6 +454,30 @@ export default function OpdPage() {
         open={billingModalOpen}
         onOpenChange={setBillingModalOpen}
         appointment={selectedAppointment}
+      />
+
+      <OpdPrescriptionModal
+        open={rxModalOpen}
+        onOpenChange={setRxModalOpen}
+        appointment={selectedAppointment}
+        patient={currentPatient}
+        initialChiefComplaint={rxSeedContext.chiefComplaint}
+        initialDiagnosis={rxSeedContext.diagnosis}
+        onSavedPrescription={(items, diag) => {
+          setPatientRxItems(items);
+          setPatientRxCount((c) => c + 1);
+          if (diag) {
+            setPatientDiagnoses([{ icdCode: "OPD", description: diag, type: "provisional" }]);
+          }
+        }}
+        onOpenPrintRx={(items, diag) => {
+          setPatientRxItems(items);
+          if (diag) {
+            setPatientDiagnoses([{ icdCode: "OPD", description: diag, type: "provisional" }]);
+          }
+          setRxModalOpen(false);
+          setPrintRxModalOpen(true);
+        }}
       />
 
       <PatientAllergyModal
@@ -403,8 +493,8 @@ export default function OpdPage() {
         patient={currentPatient}
         appointment={selectedAppointment}
         vitals={fallbackVitals}
-        diagnoses={emptyDiagnoses}
-        prescriptions={emptyPrescriptions}
+        diagnoses={patientDiagnoses}
+        prescriptions={patientRxItems}
         allergies={patientAllergies}
       />
 
@@ -420,8 +510,8 @@ export default function OpdPage() {
         open={printRxModalOpen}
         onOpenChange={setPrintRxModalOpen}
         patient={selectedAppointment}
-        diagnoses={emptyDiagnoses}
-        prescriptions={emptyPrescriptions}
+        diagnoses={patientDiagnoses}
+        prescriptions={patientRxItems}
         vitals={fallbackVitals}
         clinicalNotes={selectedAppointment.notes || ""}
         settings={store.settings}

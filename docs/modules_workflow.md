@@ -91,14 +91,15 @@ The hospital monolith coordinates patient care through a seamless multi-departme
 
 ### Step 3: Doctor Consultation (OPD — Reason-Driven Workups)
 1. Doctor opens `/opd` master-detail split workspace; selecting any patient from the left **Patient Queue Drawer** automatically minimizes the drawer into a slim vertical rail (re-expandable anytime via the rail or header `Queue` button) to give the clinical form full canvas width.
-2. The top-right **OPD Cause Dropdown** auto-infers the specialty form from the appointment's `AppointmentType` (or allows 1-click switching) and renders **only that selected form**:
+2. The upper OPD consultation header provides quick **Prescription** (`OpdPrescriptionModal` backed by `/api/crm/prescriptions` + formulary search), **Bills** (`OpdBillingModal`), a **`+ Add Page`** dropdown listing all 6 OPD medical sheets, an **Added Pages** switcher strip, and the **OPD Cause** selector (`App` auto-infers the initial sheet from `AppointmentType`):
+   - Doctors can add multiple medical pages for a single patient visit (e.g., `General OPD` + `Myopia Sheet`) and switch back and forth without clearing entered fields; unsaved drafts persist per patient/appointment (`utils/opd-workup-cache.ts`) even across queue patient switches and reloads.
    - **Orthoptics & Vision Therapy (`ORTHOPTICS_BV`)**: Chief complaints, Dist/Near BCVA, repeatable Retinoscopy optical cross, NPA/NPC, Accommodative & Vergence Facility, Fusion Vergence Range (NFV/PFV with Prism Bar), VTS (BI/BO), NRA/PRA, Spherical Adds.
    - **Myopia Case Sheet (`MYOPIA_CASE_SHEET`)**: Onset/spectacle/CL years, current & repeatable historical spectacle powers, anti-myopia strategy, family history, environmental/lifestyle conditions, repeatable Axial Length (mm), Relative Peripheral Refraction, and Thorington Lead/Lag & Phoria.
    - **Rigid Gas Permeable Lens (`RGP_LENS`)**: Repeatable Inserted CL parameters OD/OS, Dynamic/Static Fitting Assessment, Over-CL Refraction & Acceptance, Spherical Equivalence, Final RGP parameters, Care Regimen & Advice.
    - **Scleral Lens Fitting Assessment (`SCLERAL_LENS`)**: Wearing & care history, repeatable Scleral Lens parameters OD/OS, Vision & Over Acceptance, Fitting Assessment (Vault, Haptic, MHC, Edge Lift, Impingement, Lens Movement, Conjunctival Crowding, Debris), Cornea OD/OS Tool notes, Fit Impression & Final Adjustments.
    - **Soft Contact Lens (`SOFT_CONTACT_LENS`)**: Repeatable Inserted CL parameters OD/OS, Fitting Assessment (Coverage, Centration X/Y, Displacement, Movement, Lag, Tightness %, Fluting, Rotation R/L, Impression), Over-CL Refraction/Acceptance, Spherical Equivalence, Final CL parameters & Care Regimen.
    - **General OPD (`GENERAL_OPD`)**: Chief complaint, history tags, ocular examination, diagnosis summary, advice & follow-up.
-3. Doctor clicks **Save Draft** (`POST /api/crm/opd/consultations`) or **Finalize & Complete** (`POST /api/crm/opd/consultations/:id/finalize`), persisting strictly tenant-scoped records to PostgreSQL and marking the appointment completed.
+3. Doctor clicks **Save Draft** (or **Save All Drafts**, persisting each dirty workup sheet independently to `opd_consultations` via `POST /api/crm/opd/consultations`) or **Finalize & Complete** (`POST /api/crm/opd/consultations/:id/finalize`), marking all visit sheets `FINALIZED` and the appointment completed.
 
 ### Step 4: Pharmacy Dispensing & GRN Inward
 1. Pharmacist opens `/inventory`.
