@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   Plus,
+  Pencil,
   Trash2,
   Ban,
   CalendarDays,
@@ -134,6 +135,63 @@ export default function DoctorSchedulesPage() {
   const [newEndTime, setNewEndTime] = React.useState("19:00");
   const [newSlotDuration, setNewSlotDuration] = React.useState(15);
   const [savingSchedule, setSavingSchedule] = React.useState(false);
+
+  // Edit Weekly Schedule state
+  const [editingSchedule, setEditingSchedule] = React.useState<ScheduleRecord | null>(null);
+  const [editBranchId, setEditBranchId] = React.useState("");
+  const [editDayOfWeek, setEditDayOfWeek] = React.useState<number>(1);
+  const [editStartTime, setEditStartTime] = React.useState("09:30");
+  const [editEndTime, setEditEndTime] = React.useState("19:00");
+  const [editSlotDuration, setEditSlotDuration] = React.useState<number>(15);
+  const [editIsActive, setEditIsActive] = React.useState<boolean>(true);
+  const [savingEditSchedule, setSavingEditSchedule] = React.useState(false);
+
+  const openEditSchedule = (s: ScheduleRecord) => {
+    setEditingSchedule(s);
+    setEditBranchId(s.branchId || "");
+    setEditDayOfWeek(s.dayOfWeek);
+    setEditStartTime(s.startTime);
+    setEditEndTime(s.endTime);
+    setEditSlotDuration(s.slotDurationMins);
+    setEditIsActive(s.isActive);
+  };
+
+  const handleUpdateSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSchedule) return;
+    if (editStartTime >= editEndTime) {
+      toast.error("Start time must be strictly before end time");
+      return;
+    }
+
+    try {
+      setSavingEditSchedule(true);
+      const res = await fetch("/api/crm/schedules", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingSchedule.id,
+          branchId: editBranchId || null,
+          dayOfWeek: Number(editDayOfWeek),
+          startTime: editStartTime,
+          endTime: editEndTime,
+          slotDurationMins: Number(editSlotDuration),
+          isActive: editIsActive,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to update schedule");
+      }
+      toast.success("Doctor schedule updated successfully");
+      setEditingSchedule(null);
+      void fetchData();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Error updating schedule");
+    } finally {
+      setSavingEditSchedule(false);
+    }
+  };
 
   // Block modal state (with 2-step dryRun)
   const [isAddBlockOpen, setIsAddBlockOpen] = React.useState(false);
@@ -809,15 +867,26 @@ export default function DoctorSchedulesPage() {
                           </Badge>
                         </div>
                       </div>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDeleteSchedule(s.id)}
-                        className="h-9 w-9 p-0 text-red-500 hover:text-red-700 hover:bg-red-50 cursor-pointer shrink-0"
-                        title="Delete recurring schedule"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openEditSchedule(s)}
+                          className="h-9 w-9 p-0 text-blue-600 hover:text-blue-800 hover:bg-blue-50 cursor-pointer"
+                          title="Edit schedule timing & slot cadence"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleDeleteSchedule(s.id)}
+                          className="h-9 w-9 p-0 text-red-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                          title="Delete recurring schedule"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
                     </div>
                   );
                 })
@@ -883,15 +952,26 @@ export default function DoctorSchedulesPage() {
                             )}
                           </TableCell>
                           <TableCell className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleDeleteSchedule(s.id)}
-                              className="h-7 w-7 p-0 text-red-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
-                              title="Delete recurring schedule"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => openEditSchedule(s)}
+                                className="h-7 w-7 p-0 text-blue-600 hover:text-blue-800 hover:bg-blue-50 cursor-pointer"
+                                title="Edit schedule timing & slot cadence"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleDeleteSchedule(s.id)}
+                                className="h-7 w-7 p-0 text-red-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                                title="Delete recurring schedule"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       );
@@ -1468,6 +1548,142 @@ export default function DoctorSchedulesPage() {
               </Button>
               <Button type="submit" disabled={savingSchedule} className="h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white">
                 {savingSchedule ? "Saving..." : "Create Schedule"}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* 1b. Edit Schedule Modal */}
+      <Dialog
+        open={Boolean(editingSchedule)}
+        onOpenChange={(open) => {
+          if (!open) setEditingSchedule(null);
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md max-h-[90vh] overflow-y-auto p-4">
+          <DialogHeader className="pb-2">
+            <DialogTitle className="text-base font-semibold text-slate-900">
+              Edit Weekly Schedule Timing
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              {editingSchedule
+                ? `Update hours, slot cadence, or status for ${
+                    doctorMap.get(editingSchedule.doctorId)?.fullName || "Practitioner"
+                  }`
+                : "Update weekly schedule"}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={handleUpdateSchedule}
+            onKeyDown={(e) => handleEnterNavigation(e)}
+            className="space-y-3"
+          >
+            {branches.length > 0 && (
+              <div>
+                <label className="text-xs font-medium text-slate-700 block mb-1">
+                  Branch
+                </label>
+                <select
+                  value={editBranchId}
+                  onChange={(e) => setEditBranchId(e.target.value)}
+                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-[13px] text-slate-800"
+                >
+                  <option value="">All Branches (Global)</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.branchCode} — {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-medium text-slate-700 block mb-1">
+                  Day of Week
+                </label>
+                <select
+                  value={editDayOfWeek}
+                  onChange={(e) => setEditDayOfWeek(Number(e.target.value))}
+                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-[13px] text-slate-800"
+                >
+                  {DAY_NAMES.map((name, idx) => (
+                    <option key={idx} value={idx}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-slate-700 block mb-1">
+                  Slot Cadence (Mins)
+                </label>
+                <Input
+                  type="number"
+                  min={5}
+                  max={120}
+                  value={editSlotDuration}
+                  onChange={(e) => setEditSlotDuration(Number(e.target.value))}
+                  className="h-9 text-[13px]"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-medium text-slate-700 block mb-1">
+                  Start Time (24h)
+                </label>
+                <Input
+                  type="time"
+                  value={editStartTime}
+                  onChange={(e) => setEditStartTime(e.target.value)}
+                  className="h-9 text-[13px] font-mono"
+                  required
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-slate-700 block mb-1">
+                  End Time (24h)
+                </label>
+                <Input
+                  type="time"
+                  value={editEndTime}
+                  onChange={(e) => setEditEndTime(e.target.value)}
+                  className="h-9 text-[13px] font-mono"
+                  required
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 pt-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editIsActive}
+                onChange={(e) => setEditIsActive(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              />
+              Schedule Active (visible for live slot booking)
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditingSchedule(null)}
+                className="h-8 text-xs"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={savingEditSchedule}
+                className="h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white"
+              >
+                {savingEditSchedule ? "Saving..." : "Save Changes"}
               </Button>
             </div>
           </form>

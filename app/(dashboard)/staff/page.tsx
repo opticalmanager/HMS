@@ -27,6 +27,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useActiveBranch } from "@/hooks/useActiveBranch";
 
 interface BranchAssignment {
   id: string;
@@ -136,6 +137,7 @@ function getInitials(name: string): string {
 function StaffAndDoctorsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { activeBranchId } = useActiveBranch();
   const initialTab = searchParams.get("tab") === "staff" ? "staff" : "doctors";
 
   const [activeTab, setActiveTab] = useState<"doctors" | "staff">(initialTab);
@@ -181,11 +183,12 @@ function StaffAndDoctorsContent() {
     setLoading(true);
     setError(null);
     const today = getLocalTodayIso();
+    const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
     try {
       const [docRes, branchRes, apptRes, staffRes] = await Promise.all([
         fetch("/api/crm/doctors?includeAssignments=true"),
         fetch("/api/crm/branches"),
-        fetch(`/api/crm/appointments?date=${today}&limit=200`),
+        fetch(`/api/crm/appointments?date=${today}&limit=200${branchQs}`),
         fetch("/api/crm/staff"),
       ]);
 
@@ -218,7 +221,7 @@ function StaffAndDoctorsContent() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeBranchId]);
 
   useEffect(() => {
     loadData();
@@ -237,9 +240,20 @@ function StaffAndDoctorsContent() {
     return counts;
   }, [todayAppointments]);
 
+  const branchScopedDoctors = useMemo(() => {
+    if (!activeBranchId) return doctors;
+    return doctors.filter((doc) => {
+      if (doc.primaryBranchId === activeBranchId) return true;
+      if (doc.branchAssignments.length === 0) return true;
+      return doc.branchAssignments.some(
+        (a) => a.branchId === activeBranchId && a.isActive && a.assignmentMode !== "UNAVAILABLE"
+      );
+    });
+  }, [doctors, activeBranchId]);
+
   const filteredDoctors = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return doctors.filter((doc) => {
+    return branchScopedDoctors.filter((doc) => {
       if (!showInactiveDoctors && !doc.isActive) return false;
       if (!q) return true;
       const branchNames = doc.branchAssignments
@@ -253,7 +267,7 @@ function StaffAndDoctorsContent() {
         branchNames.includes(q)
       );
     });
-  }, [doctors, searchQuery, showInactiveDoctors, branchMap]);
+  }, [branchScopedDoctors, searchQuery, showInactiveDoctors, branchMap]);
 
   const filteredStaff = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -267,8 +281,8 @@ function StaffAndDoctorsContent() {
   }, [staffMembers, searchQuery]);
 
   const activeDoctorsCount = useMemo(
-    () => doctors.filter((d) => d.isActive).length,
-    [doctors]
+    () => branchScopedDoctors.filter((d) => d.isActive).length,
+    [branchScopedDoctors]
   );
 
   const switchTab = (tab: "doctors" | "staff") => {

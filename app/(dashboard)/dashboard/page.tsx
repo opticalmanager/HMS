@@ -21,11 +21,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatCurrencyINR } from "@/utils/formatting";
-import {
-  formatSlot12h,
-  getLocalDateStr,
-  mapDbAppointmentToUi,
-} from "@/utils/appointment-time";
+import { mapDbAppointmentToUi, formatSlot12h, getLocalDateStr } from "@/utils/appointment-time";
+import { useActiveBranch } from "@/hooks/useActiveBranch";
 import type { Appointment } from "@/types/hms";
 import {
   ResponsiveContainer,
@@ -49,6 +46,7 @@ interface DbInvoiceRow {
 }
 
 export default function DashboardPage() {
+  const { activeBranchId, activeBranch, isAllBranches } = useActiveBranch();
   const [selectedKpi, setSelectedKpi] = React.useState<string>("all");
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
   const [dbInvoices, setDbInvoices] = React.useState<DbInvoiceRow[]>([]);
@@ -58,9 +56,11 @@ export default function DashboardPage() {
 
   React.useEffect(() => {
     let active = true;
+    const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
+    const docQs = activeBranchId ? `?branchId=${encodeURIComponent(activeBranchId)}` : "";
     Promise.all([
-      fetch("/api/crm/appointments?limit=200&sort=recent").then((r) => r.json()).catch(() => ({})),
-      fetch("/api/crm/doctors").then((r) => r.json()).catch(() => ({})),
+      fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`).then((r) => r.json()).catch(() => ({})),
+      fetch(`/api/crm/doctors${docQs}`).then((r) => r.json()).catch(() => ({})),
       fetch("/api/crm/invoices?limit=100").then((r) => r.json()).catch(() => ({})),
     ]).then(([apptData, docData, invData]) => {
       if (!active) return;
@@ -85,7 +85,7 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeBranchId]);
 
   const allAppointments = dbAppointments;
 
@@ -210,7 +210,14 @@ export default function DashboardPage() {
       {/* Top Header & Quick Action Row */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Clinical Executive Dashboard</h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Clinical Executive Dashboard</h1>
+            {!isAllBranches && activeBranch?.name && (
+              <Badge variant="outline" className="text-[11px] font-semibold bg-blue-50 text-blue-700 border-blue-200">
+                {activeBranch.name}
+              </Badge>
+            )}
+          </div>
           <p className="text-xs text-slate-500">Live clinic census and OPD queue status</p>
         </div>
 

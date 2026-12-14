@@ -30,17 +30,20 @@ import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import type { PrintTemplateType } from "@/db/schema/print-settings";
 
 import { useClinicalStore } from "@/services/clinical-store";
+import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/utils/appointment-time";
 import type { Appointment, Patient, VitalRecord, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
 
 export default function OpdPage() {
   const store = useClinicalStore();
+  const { activeBranchId } = useActiveBranch();
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
   const [dbPatients, setDbPatients] = React.useState<Patient[]>([]);
 
   const loadOpdAppointments = React.useCallback(async () => {
     try {
-      const res = await fetch("/api/crm/appointments?limit=200&sort=recent");
+      const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
+      const res = await fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`);
       const data = await res.json().catch(() => ({}));
       if (data.success && Array.isArray(data.appointments)) {
         setDbAppointments(
@@ -50,11 +53,12 @@ export default function OpdPage() {
     } catch (err) {
       console.error("Failed to load OPD DB appointments:", err);
     }
-  }, []);
+  }, [activeBranchId]);
 
   React.useEffect(() => {
     let active = true;
-    fetch("/api/crm/appointments?limit=200&sort=recent")
+    const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
+    fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`)
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;
@@ -79,7 +83,7 @@ export default function OpdPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeBranchId]);
 
   const mergedAppointments = dbAppointments;
 

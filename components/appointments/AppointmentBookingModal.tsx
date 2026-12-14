@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { handleEnterNavigation } from "@/utils/form-navigation";
 import { getLocalDateStr } from "@/utils/appointment-time";
 import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
+import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { AppointmentService } from "@/services/appointment.service";
 import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
 import {
@@ -221,6 +222,7 @@ export function AppointmentBookingModal({
   initialEnquiryTicket = null,
 }: AppointmentBookingModalProps) {
   const store = useClinicalStore();
+  const { activeBranchId } = useActiveBranch();
 
   const [branches, setBranches] = React.useState<BranchOption[]>(
     () => bookingMetadataCache?.branches || []
@@ -521,7 +523,10 @@ export function AppointmentBookingModal({
           const loadedDoctors: DoctorOption[] = Array.isArray(data.allDoctors)
             ? data.allDoctors
             : [];
-          const initBranchId: string = data.selectedBranchId || "";
+          const initBranchId: string =
+            (activeBranchId && loadedBranches.some((b) => b.id === activeBranchId)
+              ? activeBranchId
+              : data.selectedBranchId) || "";
           const initTypeId: string = data.selectedTypeId || "";
           const initDoctorId: string = data.selectedDoctorId || "";
           const initSlots: LiveSlot[] = Array.isArray(data.slots) ? data.slots : [];

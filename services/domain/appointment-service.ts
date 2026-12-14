@@ -2609,8 +2609,11 @@ export class AppointmentDomainService {
         effectiveDurationMinutes = appointmentTypeRow.durationMinutes;
       }
 
-      // Doctor Approval workflow (e.g. Custom Made Ocular Prosthesis)
-      if (appointmentTypeRow.requiresDoctorApproval) {
+      // Doctor Approval workflow applies only to non-walk-in bookings (e.g. WhatsApp, online, phone)
+      const isWalkInBooking =
+        Boolean(input.isWalkIn) || input.bookingChannel === "WALK_IN";
+
+      if (appointmentTypeRow.requiresDoctorApproval && !isWalkInBooking) {
         let canAutoApprove = false;
         if (
           input.approveImmediately &&
@@ -3111,6 +3114,39 @@ export class AppointmentDomainService {
           })
         );
 
+        const doctorNotifyPhone = doctorRow.whatsappPhone || doctorRow.phoneE164 || null;
+        if (isConfirmedImmediately && doctorNotifyPhone) {
+          postInsertOps.push(
+            enqueueWebhookEvent(tx, {
+              organizationId: clinicId,
+              eventType: "appointment.doctor_notified",
+              payload: {
+                appointmentId: finalAppointment.id,
+                recipientRole: "DOCTOR",
+                recipientPhone: doctorNotifyPhone,
+                doctorId: finalAppointment.doctorId,
+                doctorName: doctorRow.fullName,
+                patientId: finalAppointment.patientId,
+                patientName: patientRow.fullName,
+                patientPhone: patientRow.phoneE164,
+                branchId: finalAppointment.branchId,
+                branchCode: branchRow?.branchCode ?? null,
+                branchName: branchRow?.name ?? null,
+                appointmentDate: finalAppointment.appointmentDate,
+                timeSlot: finalAppointment.timeSlot,
+                timeRange,
+                tokenNumber: finalAppointment.tokenNumber,
+                department: finalAppointment.department,
+                chiefComplaints: finalAppointment.chiefComplaints ?? null,
+                isWalkIn: finalAppointment.bookingChannel === "WALK_IN",
+                approvalStatus: finalAppointment.approvalStatus,
+                senderWabaPhone,
+                channels: ["WHATSAPP"],
+              },
+            })
+          );
+        }
+
         await Promise.all(postInsertOps);
 
         return { appointment: finalAppointment, isDuplicate: false };
@@ -3494,6 +3530,8 @@ export class AppointmentDomainService {
           branchAddress: existing.branchAddress ?? null,
           appointmentDate: updated.appointmentDate,
           timeSlot: updated.timeSlot,
+          tokenNumber: updated.tokenNumber,
+          department: updated.department,
           approvalStatus: updated.approvalStatus,
           channels: isApprove ? ["WHATSAPP", "SMS", "EMAIL"] : ["WHATSAPP"],
           smsFallbackOnWhatsAppFailure: isApprove,
@@ -3501,6 +3539,53 @@ export class AppointmentDomainService {
           reason: input.reason?.trim() || null,
         },
       });
+
+      if (isApprove) {
+        const [docContact] = await tx
+          .select({
+            fullName: doctors.fullName,
+            whatsappPhone: doctors.whatsappPhone,
+            phoneE164: doctors.phoneE164,
+          })
+          .from(doctors)
+          .where(
+            and(
+              eq(doctors.organizationId, clinicId),
+              eq(doctors.id, updated.doctorId)
+            )
+          )
+          .limit(1);
+
+        const doctorNotifyPhone = docContact?.whatsappPhone || docContact?.phoneE164 || null;
+        if (doctorNotifyPhone) {
+          await enqueueWebhookEvent(tx, {
+            organizationId: clinicId,
+            eventType: "appointment.doctor_notified",
+            payload: {
+              appointmentId: updated.id,
+              recipientRole: "DOCTOR",
+              recipientPhone: doctorNotifyPhone,
+              doctorId: updated.doctorId,
+              doctorName: docContact?.fullName || existing.doctorName || null,
+              patientId: updated.patientId,
+              patientName: existing.patientName ?? null,
+              patientPhone: existing.patientPhoneE164 ?? null,
+              branchId: updated.branchId,
+              branchCode: existing.branchCode ?? null,
+              branchName: existing.branchName ?? null,
+              branchAddress: existing.branchAddress ?? null,
+              appointmentDate: updated.appointmentDate,
+              timeSlot: updated.timeSlot,
+              tokenNumber: updated.tokenNumber,
+              department: updated.department,
+              chiefComplaints: updated.chiefComplaints ?? null,
+              approvalStatus: updated.approvalStatus,
+              notes: input.notes?.trim() || null,
+              channels: ["WHATSAPP"],
+            },
+          });
+        }
+      }
 
       if (!isApprove && existing.branchId && existing.slotStart && existing.slotEnd) {
         await WaitlistService.triggerCascadeForFreedSlot(tx, clinicId, {

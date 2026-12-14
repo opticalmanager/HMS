@@ -6,7 +6,11 @@ import { webhookOutbox, type WebhookOutboxEntity } from "@/db/schema/outbox";
 import { clinicProfiles } from "@/db/schema/clinic-profiles";
 import { branches } from "@/db/schema/branches";
 import { doctors } from "@/db/schema/doctors";
+import { appointments } from "@/db/schema/appointments";
+import { patients } from "@/db/schema/patients";
+import { whatsappMessages } from "@/db/schema/whatsapp";
 import { auditLogs } from "@/db/schema/audit";
+import { MetaWabaClient } from "@/lib/whatsapp/waba-client";
 import { decryptBroadcastApiKey } from "@/lib/crypto";
 import { normalizeClinicPhoneE164, normalizePhoneE164 } from "@/lib/phone";
 import { env } from "@/lib/env";
@@ -589,5 +593,187 @@ export class NotificationDomainService {
       skipped,
       permanentFailed,
     };
+  }
+
+  /**
+   * Sends WhatsApp approval/confirmation notifications to BOTH the patient and the assigned doctor
+   * with full appointment details, and logs each dispatch into whatsapp_messages.
+   */
+  static async sendAppointmentApprovalWhatsAppNotifications(options: {
+    organizationId: string;
+    appointmentId: string;
+  }): Promise<{
+    patientSent: boolean;
+    doctorSent: boolean;
+  }> {
+    const { organizationId, appointmentId } = options;
+
+    const [row] = await db
+      .select({
+        appointmentId: appointments.id,
+        branchId: appointments.branchId,
+        patientId: appointments.patientId,
+        doctorId: appointments.doctorId,
+        appointmentDate: appointments.appointmentDate,
+        timeSlot: appointments.timeSlot,
+        tokenNumber: appointments.tokenNumber,
+        department: appointments.department,
+        chiefComplaints: appointments.chiefComplaints,
+        bookingChannel: appointments.bookingChannel,
+        approvalStatus: appointments.approvalStatus,
+        patientName: patients.fullName,
+        patientPhone: patients.phoneE164,
+        patientUhid: patients.uhid,
+        doctorName: doctors.fullName,
+        doctorWhatsappPhone: doctors.whatsappPhone,
+        doctorPhone: doctors.phoneE164,
+        branchName: branches.name,
+        branchCode: branches.branchCode,
+        branchAddress: branches.addressLine1,
+        branchCity: branches.city,
+        branchWabaPhoneNumberId: branches.wabaPhoneNumberId,
+      })
+      .from(appointments)
+      .innerJoin(patients, eq(appointments.patientId, patients.id))
+      .innerJoin(doctors, eq(appointments.doctorId, doctors.id))
+      .leftJoin(branches, eq(appointments.branchId, branches.id))
+      .where(
+        and(
+          eq(appointments.organizationId, organizationId),
+          eq(appointments.id, appointmentId)
+        )
+      )
+      .limit(1);
+
+    if (!row || row.approvalStatus !== "APPROVED") {
+      return { patientSent: false, doctorSent: false };
+    }
+
+    const waba = new MetaWabaClient(row.branchWabaPhoneNumberId || undefined);
+    const branchDisplay = row.branchName
+      ? [row.branchName, row.branchAddress, row.branchCity].filter(Boolean).join(", ")
+      : "Main Clinic";
+    const tokenDisplay = row.tokenNumber ? `#${row.tokenNumber}` : "Assigned at Desk";
+
+    let patientSent = false;
+    let doctorSent = false;
+
+    const normalizedPatientPhone =
+      normalizePhoneE164(row.patientPhone) || row.patientPhone;
+    if (normalizedPatientPhone) {
+      const patientPayload = {
+        messaging_product: "whatsapp" as const,
+        recipient_type: "individual" as const,
+        to: normalizedPatientPhone.replace(/^\+/, ""),
+        type: "template" as const,
+        template: {
+          name: "appointment_confirmed",
+          language: { code: "en" },
+          components: [
+            {
+              type: "body" as const,
+              parameters: [
+                { type: "text" as const, text: row.patientName },
+                { type: "text" as const, text: row.doctorName },
+                { type: "text" as const, text: row.appointmentDate },
+                { type: "text" as const, text: `${row.timeSlot} (Token ${tokenDisplay})` },
+                { type: "text" as const, text: branchDisplay },
+              ],
+            },
+          ],
+        },
+      };
+
+      const res = await waba.sendTemplateMessage(patientPayload);
+      patientSent = res.success;
+      await db.insert(whatsappMessages).values({
+        organizationId,
+        branchId: row.branchId ?? null,
+        patientId: row.patientId,
+        recipientPhone: normalizedPatientPhone,
+        wabaMessageId: res.data?.messages?.[0]?.id ?? null,
+        templateName: "appointment_confirmed",
+        messageType: "template",
+        payloadSent: {
+          recipientRole: "PATIENT",
+          appointmentId: row.appointmentId,
+          patientName: row.patientName,
+          doctorName: row.doctorName,
+          appointmentDate: row.appointmentDate,
+          timeSlot: row.timeSlot,
+          tokenNumber: row.tokenNumber,
+          branch: branchDisplay,
+          department: row.department,
+          isWalkIn: row.bookingChannel === "WALK_IN",
+          ...patientPayload,
+        },
+        status: res.success ? "sent" : "failed",
+        errorMessage: res.error ?? null,
+        sentAt: res.success ? new Date() : null,
+      });
+    }
+
+    const rawDoctorPhone = row.doctorWhatsappPhone || row.doctorPhone;
+    const normalizedDoctorPhone = rawDoctorPhone
+      ? normalizePhoneE164(rawDoctorPhone) || rawDoctorPhone
+      : null;
+    if (normalizedDoctorPhone) {
+      const doctorPayload = {
+        messaging_product: "whatsapp" as const,
+        recipient_type: "individual" as const,
+        to: normalizedDoctorPhone.replace(/^\+/, ""),
+        type: "template" as const,
+        template: {
+          name: "doctor_appointment_approved",
+          language: { code: "en" },
+          components: [
+            {
+              type: "body" as const,
+              parameters: [
+                { type: "text" as const, text: row.doctorName },
+                { type: "text" as const, text: `${row.patientName} (${row.patientUhid})` },
+                { type: "text" as const, text: `${row.appointmentDate} at ${row.timeSlot}` },
+                { type: "text" as const, text: `Token ${tokenDisplay} • ${row.department}` },
+                { type: "text" as const, text: branchDisplay },
+              ],
+            },
+          ],
+        },
+      };
+
+      const res = await waba.sendTemplateMessage(doctorPayload);
+      doctorSent = res.success;
+      await db.insert(whatsappMessages).values({
+        organizationId,
+        branchId: row.branchId ?? null,
+        patientId: row.patientId,
+        recipientPhone: normalizedDoctorPhone,
+        wabaMessageId: res.data?.messages?.[0]?.id ?? null,
+        templateName: "doctor_appointment_approved",
+        messageType: "template",
+        payloadSent: {
+          recipientRole: "DOCTOR",
+          appointmentId: row.appointmentId,
+          doctorId: row.doctorId,
+          doctorName: row.doctorName,
+          patientName: row.patientName,
+          patientPhone: normalizedPatientPhone,
+          patientUhid: row.patientUhid,
+          appointmentDate: row.appointmentDate,
+          timeSlot: row.timeSlot,
+          tokenNumber: row.tokenNumber,
+          branch: branchDisplay,
+          department: row.department,
+          chiefComplaints: row.chiefComplaints,
+          isWalkIn: row.bookingChannel === "WALK_IN",
+          ...doctorPayload,
+        },
+        status: res.success ? "sent" : "failed",
+        errorMessage: res.error ?? null,
+        sentAt: res.success ? new Date() : null,
+      });
+    }
+
+    return { patientSent, doctorSent };
   }
 }

@@ -23,6 +23,7 @@ import { RxPrintModal } from "./RxPrintModal";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { useActiveBranch } from "@/hooks/useActiveBranch";
 import {
   Sparkles,
   Mic,
@@ -177,6 +178,7 @@ export function CopilotWorkspace() {
 
   const dictationRef = React.useRef<DictationWorkspaceRef | null>(null);
   const messagesEndRef = React.useRef<HTMLDivElement | null>(null);
+  const { activeBranchId } = useActiveBranch();
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -202,6 +204,7 @@ export function CopilotWorkspace() {
         const params = new URLSearchParams();
         if (patientId) params.set("patientId", patientId);
         if (doctorId) params.set("doctorId", doctorId);
+        if (activeBranchId) params.set("branchId", activeBranchId);
         const effectiveAppointmentId =
           appointmentId !== undefined ? appointmentId : activeAppointmentIdRef.current;
         if (effectiveAppointmentId) params.set("appointmentId", effectiveAppointmentId);
@@ -236,7 +239,7 @@ export function CopilotWorkspace() {
         setIsLoadingContext(false);
       }
     },
-    []
+    [activeBranchId]
   );
 
   React.useEffect(() => {

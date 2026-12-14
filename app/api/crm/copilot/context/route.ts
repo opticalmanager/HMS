@@ -18,6 +18,7 @@ export async function GET(request: NextRequest) {
     const patientId = searchParams.get("patientId") || undefined;
     const requestedDoctorId = searchParams.get("doctorId") || undefined;
     const appointmentId = searchParams.get("appointmentId") || undefined;
+    const branchId = searchParams.get("branchId") || undefined;
     const dateParam = searchParams.get("date") || undefined;
 
     // 1. Resolve clinic timezone and today's date
@@ -67,6 +68,9 @@ export async function GET(request: NextRequest) {
     ];
     if (effectiveDoctorFilter) {
       queueConditions.push(eq(appointments.doctorId, effectiveDoctorFilter));
+    }
+    if (branchId && UUID_REGEX.test(branchId)) {
+      queueConditions.push(eq(appointments.branchId, branchId));
     }
 
     const todayQueue = await db

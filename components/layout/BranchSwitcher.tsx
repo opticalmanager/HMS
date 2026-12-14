@@ -14,6 +14,13 @@ export interface BranchItem {
 }
 
 const STORAGE_KEY_PREFIX = "hms_active_branch_id";
+const STORAGE_META_PREFIX = "hms_active_branch_meta";
+
+const ALL_CENTRES_OPTION: BranchItem = {
+  id: "all",
+  name: "All Centres",
+  branchCode: "ALL",
+};
 
 export function BranchSwitcher() {
   const { data: activeOrg } = useActiveOrganization();
@@ -24,6 +31,28 @@ export function BranchSwitcher() {
   const storageKey = activeOrg?.id
     ? `${STORAGE_KEY_PREFIX}_${activeOrg.id}`
     : STORAGE_KEY_PREFIX;
+  const metaStorageKey = activeOrg?.id
+    ? `${STORAGE_META_PREFIX}_${activeOrg.id}`
+    : STORAGE_META_PREFIX;
+
+  const persistSelection = React.useCallback(
+    (branch: BranchItem, dispatchEvent: boolean) => {
+      if (typeof window === "undefined") return;
+      window.localStorage.setItem(storageKey, branch.id);
+      window.localStorage.setItem(
+        metaStorageKey,
+        JSON.stringify({
+          id: branch.id,
+          name: branch.name,
+          branchCode: branch.branchCode,
+        })
+      );
+      if (dispatchEvent) {
+        window.dispatchEvent(new CustomEvent("hms-branch-changed", { detail: branch }));
+      }
+    },
+    [storageKey, metaStorageKey]
+  );
 
   const fetchActiveBranches = React.useCallback(async (key: string) => {
     try {
@@ -34,11 +63,17 @@ export function BranchSwitcher() {
         setBranches(data.branches);
         const storedId =
           typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
+        if (storedId === "all") {
+          setSelectedBranch(ALL_CENTRES_OPTION);
+          persistSelection(ALL_CENTRES_OPTION, true);
+          return;
+        }
         const match =
           data.branches.find((b: BranchItem) => b.id === storedId) ||
           data.branches.find((b: BranchItem) => b.isPrimary) ||
           data.branches[0];
         setSelectedBranch(match);
+        persistSelection(match, true);
       } else {
         setBranches([]);
         setSelectedBranch(null);
@@ -46,7 +81,7 @@ export function BranchSwitcher() {
     } catch {
       // Silently ignore when unauthenticated or offline
     }
-  }, []);
+  }, [persistSelection]);
 
   React.useEffect(() => {
     let active = true;
@@ -78,10 +113,7 @@ export function BranchSwitcher() {
   const handleSelect = (branch: BranchItem) => {
     setSelectedBranch(branch);
     setIsOpen(false);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(storageKey, branch.id);
-      window.dispatchEvent(new CustomEvent("hms-branch-changed", { detail: branch }));
-    }
+    persistSelection(branch, true);
   };
 
   if (branches.length === 0 || !selectedBranch) {
@@ -111,6 +143,19 @@ export function BranchSwitcher() {
               <span>Clinic Branches ({branches.length})</span>
             </div>
             <div className="max-h-60 overflow-y-auto py-1">
+              {branches.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => handleSelect(ALL_CENTRES_OPTION)}
+                  className="flex items-center justify-between w-full px-3 py-2 text-xs text-left hover:bg-slate-50 text-slate-700 cursor-pointer border-b border-slate-100"
+                >
+                  <div className="min-w-0 pr-2">
+                    <div className="font-semibold text-slate-900 truncate">All Centres (Clinic-Wide)</div>
+                    <div className="text-[10px] text-slate-400 font-mono">Combined view across all branches</div>
+                  </div>
+                  {selectedBranch.id === "all" && <Check className="h-4 w-4 text-blue-600 shrink-0" />}
+                </button>
+              )}
               {branches.map((b) => (
                 <button
                   key={b.id}

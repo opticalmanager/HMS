@@ -176,6 +176,16 @@ export async function POST(request: NextRequest) {
         userEmail: user.email,
       });
 
+      // Trigger non-blocking WhatsApp patient + doctor notifications when appointment is already approved (incl. walk-ins)
+      if (!result.isDuplicate && result.appointment.approvalStatus === "APPROVED") {
+        void NotificationDomainService.sendAppointmentApprovalWhatsAppNotifications({
+          organizationId: clinicId,
+          appointmentId: result.appointment.id,
+        }).catch((err) => {
+          console.warn("[WHATSAPP_APPROVAL_NOTIFY_DEFERRED]", err);
+        });
+      }
+
       // Trigger non-blocking Hermes WhatsApp outbox dispatch after DB commit
       void NotificationDomainService.dispatchPendingOutboxEvents({
         organizationId: clinicId,

@@ -44,6 +44,7 @@ import { DoctorBreakBlockModal } from "@/components/appointments/DoctorBreakBloc
 import { DoctorAvailabilityModal } from "@/components/appointments/DoctorAvailabilityModal";
 import { QuickPatientRegistrationModal } from "@/components/appointments/QuickPatientRegistrationModal";
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
+import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { PrintDayScheduleModal } from "@/components/appointments/PrintDayScheduleModal";
 import { AppointmentDetailsPopover } from "@/components/appointments/AppointmentDetailsPopover";
 import {
@@ -55,6 +56,7 @@ import { PatientMergeModal } from "@/components/appointments/PatientMergeModal";
 export default function AppointmentsPage() {
   const router = useRouter();
   const store = useClinicalStore();
+  const { activeBranchId } = useActiveBranch();
 
   const [clinicDoctors, setClinicDoctors] = React.useState<{ id: string; name: string; dept: string }[]>([]);
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
@@ -85,7 +87,10 @@ export default function AppointmentsPage() {
   // 1. Fetch real active clinic doctors from PostgreSQL
   React.useEffect(() => {
     let isCurrent = true;
-    fetch("/api/crm/doctors")
+    const docUrl = activeBranchId
+      ? `/api/crm/doctors?branchId=${encodeURIComponent(activeBranchId)}`
+      : "/api/crm/doctors";
+    fetch(docUrl)
       .then((res) => res.json())
       .then((data) => {
         if (!isCurrent) return;
@@ -104,7 +109,7 @@ export default function AppointmentsPage() {
     return () => {
       isCurrent = false;
     };
-  }, []);
+  }, [activeBranchId]);
 
   const doctorList = React.useMemo(() => {
     const list = [{ id: "all", name: "All Doctors & Clinics" }];
@@ -136,6 +141,9 @@ export default function AppointmentsPage() {
         limit: "500",
         sort: "recent",
       });
+      if (activeBranchId) {
+        params.set("branchId", activeBranchId);
+      }
       const res = await fetch(`/api/crm/appointments?${params.toString()}`);
       const data = await res.json().catch(() => ({}));
       if (data.success && Array.isArray(data.appointments)) {
@@ -146,7 +154,7 @@ export default function AppointmentsPage() {
     } finally {
       setIsLoadingAppointments(false);
     }
-  }, [currentYear, currentMonth, selectedDate]);
+  }, [currentYear, currentMonth, selectedDate, activeBranchId]);
 
   React.useEffect(() => {
     const run = async () => {
@@ -156,6 +164,20 @@ export default function AppointmentsPage() {
   }, [loadAppointments]);
 
   const activeAppointments = dbAppointments;
+
+  // Only show real, non-demo, non-walk-in appointments (e.g. WhatsApp / online / phone) awaiting doctor approval
+  const pendingApprovalAppointments = React.useMemo(
+    () =>
+      activeAppointments.filter((a) => {
+        if (a.status !== "pending_approval") return false;
+        const name = (a.patientName || "").toLowerCase();
+        if (name.includes("(demo)") || a.patientId?.startsWith("pat-demo")) return false;
+        const channel = (a.bookingChannel || "").toUpperCase();
+        if (a.source === "walk_in" || channel === "WALK_IN") return false;
+        return true;
+      }),
+    [activeAppointments]
+  );
 
   // Modals state
   const [breakBlockModalOpen, setBreakBlockModalOpen] = React.useState(false);
@@ -606,29 +628,26 @@ export default function AppointmentsPage() {
         </button>
       </div>
 
-      {/* Pending Doctor Approval Queue Banner (e.g., Custom Made Ocular Prosthesis) */}
-      {activeAppointments.some((a) => a.status === "pending_approval") && (
+      {/* Pending Doctor Approval Queue Banner (real non-walk-in bookings e.g. WhatsApp/Online) */}
+      {pendingApprovalAppointments.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-amber-900">
             <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
             <span className="font-bold">
-              {activeAppointments.filter((a) => a.status === "pending_approval").length} Appointment(s) Awaiting Doctor Approval
+              {pendingApprovalAppointments.length} Appointment(s) Awaiting Doctor Approval
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            {activeAppointments
-              .filter((a) => a.status === "pending_approval")
-              .slice(0, 4)
-              .map((pa) => (
-                <button
-                  key={pa.id}
-                  type="button"
-                  onClick={() => handleAppointmentClick(pa)}
-                  className="px-2.5 py-1 rounded-md bg-white border border-amber-300 text-amber-900 font-medium hover:bg-amber-100 cursor-pointer"
-                >
-                  {pa.patientName} • {pa.appointmentTypeName || pa.department} ({pa.appointmentDate})
-                </button>
-              ))}
+            {pendingApprovalAppointments.slice(0, 4).map((pa) => (
+              <button
+                key={pa.id}
+                type="button"
+                onClick={() => handleAppointmentClick(pa)}
+                className="px-2.5 py-1 rounded-md bg-white border border-amber-300 text-amber-900 font-medium hover:bg-amber-100 cursor-pointer"
+              >
+                {pa.patientName} • {pa.appointmentTypeName || pa.department} ({pa.appointmentDate})
+              </button>
+            ))}
           </div>
         </div>
       )}
