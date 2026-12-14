@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -120,7 +120,7 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export default function StaffAndDoctorsPage() {
+function StaffAndDoctorsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialTab = searchParams.get("tab") === "staff" ? "staff" : "doctors";
@@ -688,5 +688,27 @@ export default function StaffAndDoctorsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function StaffAndDoctorsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-4">
+          <div className="h-24 animate-pulse rounded-xl border border-slate-200 bg-white" />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {[1, 2, 3, 4].map((idx) => (
+              <div
+                key={idx}
+                className="h-48 animate-pulse rounded-xl border border-slate-200 bg-white"
+              />
+            ))}
+          </div>
+        </div>
+      }
+    >
+      <StaffAndDoctorsContent />
+    </Suspense>
   );
 }
