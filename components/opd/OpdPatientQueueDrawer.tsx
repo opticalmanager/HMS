@@ -37,8 +37,13 @@ export function OpdPatientQueueDrawer({
   onDateChange,
 }: OpdPatientQueueDrawerProps) {
   const [consultMode, setConsultMode] = React.useState<"walk_in" | "teleconsult">("walk_in");
-  const [queueFilter, setQueueFilter] = React.useState<"today" | "all">("all");
+  const [queueFilter, setQueueFilter] = React.useState<"arrived_today" | "today_all" | "all">(
+    "arrived_today"
+  );
   const [search, setSearch] = React.useState("");
+
+  const todayStr = getLocalDateStr();
+  const activeDate = selectedDate || todayStr;
 
   const filteredQueue = React.useMemo(() => {
     const list = queue.filter((a) => {
@@ -46,9 +51,15 @@ export function OpdPatientQueueDrawer({
         return false;
       }
 
-      if (queueFilter === "today") {
-        const todayStr = getLocalDateStr();
-        if (a.appointmentDate !== todayStr && a.appointmentDate !== selectedDate) {
+      if (queueFilter === "arrived_today") {
+        if (
+          a.appointmentDate !== activeDate ||
+          (a.status !== "arrived" && a.status !== "in_consultation")
+        ) {
+          return false;
+        }
+      } else if (queueFilter === "today_all") {
+        if (a.appointmentDate !== activeDate || a.status === "cancelled") {
           return false;
         }
       }
@@ -66,14 +77,21 @@ export function OpdPatientQueueDrawer({
     });
 
     return list.sort((a, b) => (b.tokenNumber || 0) - (a.tokenNumber || 0));
-  }, [queue, consultMode, queueFilter, search, selectedDate]);
+  }, [queue, consultMode, queueFilter, search, activeDate]);
 
-  const todayCount = React.useMemo(() => {
-    const todayStr = getLocalDateStr();
+  const arrivedTodayCount = React.useMemo(() => {
     return queue.filter(
-      (a) => a.appointmentDate === todayStr || a.appointmentDate === selectedDate
+      (a) =>
+        a.appointmentDate === activeDate &&
+        (a.status === "arrived" || a.status === "in_consultation")
     ).length;
-  }, [queue, selectedDate]);
+  }, [queue, activeDate]);
+
+  const todayAllCount = React.useMemo(() => {
+    return queue.filter(
+      (a) => a.appointmentDate === activeDate && a.status !== "cancelled"
+    ).length;
+  }, [queue, activeDate]);
 
   if (collapsed) {
     return (
@@ -154,28 +172,41 @@ export function OpdPatientQueueDrawer({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => setQueueFilter("today")}
-            className={`flex-1 py-1 rounded-md text-[11px] font-semibold border transition-all cursor-pointer ${
-              queueFilter === "today"
+            onClick={() => setQueueFilter("arrived_today")}
+            className={`flex-1 py-1 px-1.5 rounded-md text-[10px] font-semibold border transition-all cursor-pointer truncate ${
+              queueFilter === "arrived_today"
+                ? "border-blue-600 bg-blue-600 text-white"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            }`}
+            title={`Arrived patients for ${activeDate}`}
+          >
+            Arrived ({arrivedTodayCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setQueueFilter("today_all")}
+            className={`flex-1 py-1 px-1.5 rounded-md text-[10px] font-semibold border transition-all cursor-pointer truncate ${
+              queueFilter === "today_all"
                 ? "border-blue-300 bg-blue-50 text-blue-700"
                 : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             }`}
+            title={`All appointments for ${activeDate}`}
           >
-            Today ({todayCount})
+            Day All ({todayAllCount})
           </button>
           <button
             type="button"
             onClick={() => setQueueFilter("all")}
-            className={`flex-1 py-1 rounded-md text-[11px] font-semibold border transition-all cursor-pointer ${
+            className={`px-2 py-1 rounded-md text-[10px] font-semibold border transition-all cursor-pointer shrink-0 ${
               queueFilter === "all"
-                ? "border-blue-600 bg-blue-600 text-white"
+                ? "border-blue-300 bg-blue-50 text-blue-700"
                 : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             }`}
           >
-            All ({queue.length})
+            All
           </button>
           <div className="relative shrink-0">
             <input
@@ -251,9 +282,21 @@ export function OpdPatientQueueDrawer({
                     <Clock className="h-3 w-3 text-slate-400 shrink-0" />
                     {apt.appointmentDate} · {apt.timeSlot}
                   </span>
-                  <span className="capitalize text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded shrink-0">
+                  <span
+                    className={`capitalize text-[10px] font-semibold border px-1.5 py-0.2 rounded shrink-0 ${
+                      apt.status === "in_consultation"
+                        ? "text-blue-700 bg-blue-50 border-blue-200"
+                        : apt.status === "arrived"
+                        ? "text-amber-700 bg-amber-50 border-amber-200"
+                        : apt.status === "completed"
+                        ? "text-emerald-700 bg-emerald-50 border-emerald-200"
+                        : "text-slate-600 bg-slate-100 border-slate-200"
+                    }`}
+                  >
                     {apt.status === "in_consultation"
                       ? "In Consult"
+                      : apt.status === "pending_approval"
+                      ? "Pending"
                       : apt.status || "Scheduled"}
                   </span>
                 </div>

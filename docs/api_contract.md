@@ -592,7 +592,7 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 ### 16. `GET / POST /api/crm/appointments`
 - **Purpose**:
   - `GET`: List appointments scoped to the active clinic organization (optionally filtered by `branchId`, `doctorId`, `patientId`, `status`, `date`, `startDate`, `endDate`, `sort=recent|token`, `limit` up to 500).
-  - `POST`: Atomically schedule or walk-in check-in an appointment using single-batch metadata loading + in-memory schedule rule evaluation, per-doctor advisory locking (`pg_advisory_xact_lock`), sequential daily token assignment, contiguous buffer overlap detection, `isWalkIn` immediate `"arrived"` check-in (unless `pending_approval` is required by `requiresDoctorApproval`), `Branch Incharge` duration override auditing (`audit_logs`), and transactional outbox event creation.
+  - `POST`: Atomically schedule or walk-in book an appointment using single-batch metadata loading + in-memory schedule rule evaluation, per-doctor advisory locking (`pg_advisory_xact_lock`), sequential daily token assignment, contiguous buffer overlap detection, initial `"scheduled"` (or `"pending_approval"` when `requiresDoctorApproval` is true) lifecycle status until explicitly checked in as `"arrived"`, `Branch Incharge` duration override auditing (`audit_logs`), and transactional outbox event creation.
 - **RBAC Requirement**: `{ appointment: ["read"] }` (`GET`), `{ appointment: ["create"] }` (`POST`), `{ appointment: ["override_duration"] }` (when overriding appointment type duration)
 - **Query Params (`GET`)**: `doctorId?`, `branchId?`, `patientId?`, `status?`, `date?`, `startDate?`, `endDate?`, `sort?`, `limit?`
 - **Payload (`POST`)**: `{ patientId, doctorId, branchId?, appointmentTypeId?, durationMinutes?, durationOverrideReason?, hasReferral?, approveImmediately?, isWalkIn?, department, appointmentDate, timeSlot, slotStart?, slotEnd?, source?, bookingChannel?, idempotencyKey?, tokenNumber?, priority?, chiefComplaints?, consultationFee? }`
@@ -861,3 +861,8 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **Purpose**: Returns the complete date-wise slot matrix for a doctor (`AVAILABLE`, `BOOKED`, `BLOCKED`, `PAST`) via `AppointmentDomainService.getDoctorDateSlotMatrix`, unifying cross-centre `doctor_slot_blocks` and cross-centre bookings into a single source of truth.
 - **Cross-Centre Propagation**: Both `AppointmentDomainService` (Web & Walk-In) and `DoctorAgentService` (WhatsApp) check `doctor_slot_blocks` for a `doctorId` across **all clinic branches** during `[startAt, endAt]`, ensuring a doctor marked unavailable at one centre is blocked at every centre during that time.
 - **RBAC Requirement**: `{ clinic: ["read"] }` (`POST /api/crm/schedules/blocks` & `DELETE /api/crm/schedules/blocks` require `{ schedule: ["manage_own"] }`).
+
+
+### 51. `GET /api/crm/patients/:id?include=records`
+- **Purpose**: Loads a patient's profile along with tenant-scoped `appointments`, `opdConsultations` (medical workup sheets), `prescriptions`, and `invoices` from PostgreSQL for `/patients/[id]`.
+- **RBAC Requirement**: `{ patient: ["read"] }`.

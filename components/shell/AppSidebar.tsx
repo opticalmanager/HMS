@@ -23,17 +23,17 @@ import {
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
-  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { label: "AI Copilot", href: "/dashboard/copilot", icon: Sparkles, badge: "AI" },
-  { label: "Appointments", href: "/appointments", icon: CalendarDays },
-  { label: "OPD Clinical", href: "/opd", icon: Stethoscope },
-  { label: "Billing & Invoicing", href: "/billing", icon: ReceiptText },
-  { label: "Pharmacy Stock", href: "/inventory", icon: Pill },
-  { label: "Reports & Analytics", href: "/reports", icon: BarChart3 },
-  { label: "WhatsApp Alerts", href: "/whatsapp", icon: MessageSquare },
-  { label: "Staff & Doctors", href: "/staff", icon: Users2 },
-  { label: "Audit Logs", href: "/audit-logs", icon: ShieldAlert },
-  { label: "System Settings", href: "/settings", icon: Settings },
+  { key: "dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+  { key: "copilot", label: "AI Copilot", href: "/dashboard/copilot", icon: Sparkles, badge: "AI" },
+  { key: "appointments", label: "Appointments", href: "/appointments", icon: CalendarDays },
+  { key: "opd", label: "OPD Clinical", href: "/opd", icon: Stethoscope },
+  { key: "billing", label: "Billing & Invoicing", href: "/billing", icon: ReceiptText },
+  { key: "inventory", label: "Pharmacy Stock", href: "/inventory", icon: Pill },
+  { key: "reports", label: "Reports & Analytics", href: "/reports", icon: BarChart3 },
+  { key: "whatsapp", label: "WhatsApp Alerts", href: "/whatsapp", icon: MessageSquare },
+  { key: "staff", label: "Staff & Doctors", href: "/staff", icon: Users2 },
+  { key: "audit_logs", label: "Audit Logs", href: "/audit-logs", icon: ShieldAlert },
+  { key: "settings", label: "System Settings", href: "/settings", icon: Settings },
 ];
 
 interface AppSidebarProps {
@@ -50,6 +50,30 @@ export function AppSidebar({
   onCloseMobile,
 }: AppSidebarProps) {
   const pathname = usePathname();
+  const [allowedPages, setAllowedPages] = React.useState<string[] | null>(null);
+  const [userRole, setUserRole] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    let active = true;
+    fetch("/api/crm/me/access")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.success) return;
+        setUserRole(data.role || null);
+        if (Array.isArray(data.allowedPages)) {
+          setAllowedPages(data.allowedPages);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const visibleNavItems = React.useMemo(() => {
+    if (!allowedPages || userRole === "owner") return NAV_ITEMS;
+    return NAV_ITEMS.filter((item) => allowedPages.includes(item.key));
+  }, [allowedPages, userRole]);
 
   React.useEffect(() => {
     if (!mobileOpen || !onCloseMobile) return;
@@ -122,7 +146,7 @@ export function AppSidebar({
               <ChevronRight className="h-4 w-4" />
             </button>
           )}
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const isDashboard = item.href === "/dashboard";
             const isSettings = item.href === "/settings";
             const isActive = isDashboard

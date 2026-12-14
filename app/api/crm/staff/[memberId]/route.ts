@@ -1,0 +1,606 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { and, asc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { hashPassword } from "better-auth/crypto";
+import { db } from "@/lib/drizzle";
+import { account, member, session, user } from "@/db/schema/auth";
+import { branches } from "@/db/schema/branches";
+import { doctors } from "@/db/schema/doctors";
+import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
+import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import {
+  ALL_STAFF_PAGE_KEYS,
+  getDefaultAccessForRole,
+  staffOperationalControlsSchema,
+} from "@/lib/staff-access";
+
+const optionalTrimmedString = z
+  .string()
+  .trim()
+  .optional()
+  .nullable()
+  .transform((v) => (v && v.length > 0 ? v : null));
+
+const personalDetailsSchema = z.object({
+  fullName: z.string().trim().min(2, "Full name must be at least 2 characters"),
+  employeeCode: optionalTrimmedString,
+  designation: optionalTrimmedString,
+  department: optionalTrimmedString,
+  phone: optionalTrimmedString,
+  alternatePhone: optionalTrimmedString,
+  gender: z
+    .enum(["male", "female", "other", "prefer_not_to_say"])
+    .optional()
+    .nullable(),
+  dateOfBirth: optionalTrimmedString,
+  joiningDate: optionalTrimmedString,
+  address: optionalTrimmedString,
+  city: optionalTrimmedString,
+  state: optionalTrimmedString,
+  pincode: optionalTrimmedString,
+  emergencyContactName: optionalTrimmedString,
+  emergencyContactPhone: optionalTrimmedString,
+  qualification: optionalTrimmedString,
+  registrationNumber: optionalTrimmedString,
+  notes: optionalTrimmedString,
+  isActive: z.boolean().optional(),
+});
+
+const accessControlsSchema = z.object({
+  role: z
+    .enum(["owner", "admin", "branch_incharge", "doctor", "receptionist"])
+    .optional(),
+  allowedPages: z.array(z.string()),
+  dataScopeMode: z.enum(["ALL_BRANCHES", "ASSIGNED_BRANCHES"]),
+  allowedBranchIds: z.array(z.string().uuid()),
+  canAccessAllClinicPatients: z.boolean(),
+  controls: staffOperationalControlsSchema,
+  loginEnabled: z.boolean().optional(),
+});
+
+const credentialsSchema = z
+  .object({
+    loginId: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .email("Login ID must be a valid email address"),
+    password: z.string().optional(),
+    confirmPassword: z.string().optional(),
+    loginEnabled: z.boolean(),
+    revokeSessions: z.boolean().optional().default(false),
+  })
+  .superRefine((data, ctx) => {
+    const hasPassword = Boolean(data.password && data.password.length > 0);
+    const hasConfirm = Boolean(
+      data.confirmPassword && data.confirmPassword.length > 0
+    );
+    if (hasPassword || hasConfirm) {
+      if (!data.password || data.password.length < 8) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Password must be at least 8 characters",
+          path: ["password"],
+        });
+      }
+      if (data.password !== data.confirmPassword) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Password and Confirm Password do not match",
+          path: ["confirmPassword"],
+        });
+      }
+    }
+  });
+
+const updateStaffPatchSchema = z.object({
+  personalDetails: personalDetailsSchema.optional(),
+  accessControls: accessControlsSchema.optional(),
+  credentials: credentialsSchema.optional(),
+});
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ memberId: string }> }
+) {
+  try {
+    const { clinicId, role: viewerRole, user: viewerUser } =
+      await requireClinicSession(
+        { clinic: ["read"] },
+        { headers: request.headers, redirectIfUnauthorized: false }
+      );
+
+    const { memberId } = await context.params;
+
+    const [memberRow] = await db
+      .select({
+        memberId: member.id,
+        userId: member.userId,
+        role: member.role,
+        joinedAt: member.createdAt,
+        name: user.name,
+        email: user.email,
+        emailVerified: user.emailVerified,
+      })
+      .from(member)
+      .innerJoin(user, eq(member.userId, user.id))
+      .where(and(eq(member.id, memberId), eq(member.organizationId, clinicId)))
+      .limit(1);
+
+    if (!memberRow) {
+      return NextResponse.json(
+        { success: false, error: "Staff member not found in this clinic" },
+        { status: 404 }
+      );
+    }
+
+    const [profileRow, accessRow, credentialAccounts, clinicBranches, linkedDoctor] =
+      await Promise.all([
+        db
+          .select()
+          .from(staffProfiles)
+          .where(
+            and(
+              eq(staffProfiles.memberId, memberId),
+              eq(staffProfiles.organizationId, clinicId)
+            )
+          )
+          .limit(1),
+        db
+          .select()
+          .from(staffAccessControls)
+          .where(
+            and(
+              eq(staffAccessControls.memberId, memberId),
+              eq(staffAccessControls.organizationId, clinicId)
+            )
+          )
+          .limit(1),
+        db
+          .select({
+            id: account.id,
+            providerId: account.providerId,
+            password: account.password,
+            updatedAt: account.updatedAt,
+          })
+          .from(account)
+          .where(
+            and(
+              eq(account.userId, memberRow.userId),
+              eq(account.providerId, "credential")
+            )
+          )
+          .limit(1),
+        db
+          .select({
+            id: branches.id,
+            name: branches.name,
+            branchCode: branches.branchCode,
+            city: branches.city,
+            isPrimary: branches.isPrimary,
+            isActive: branches.isActive,
+          })
+          .from(branches)
+          .where(eq(branches.organizationId, clinicId))
+          .orderBy(asc(branches.createdAt)),
+        db
+          .select({
+            id: doctors.id,
+            fullName: doctors.fullName,
+            specialty: doctors.specialty,
+            isActive: doctors.isActive,
+          })
+          .from(doctors)
+          .where(
+            and(
+              eq(doctors.organizationId, clinicId),
+              eq(doctors.userId, memberRow.userId)
+            )
+          )
+          .limit(1),
+      ]);
+
+    const defaults = getDefaultAccessForRole(memberRow.role);
+    const profile = profileRow[0] ?? null;
+    const access = accessRow[0] ?? null;
+    const credAccount = credentialAccounts[0] ?? null;
+
+    return NextResponse.json({
+      success: true,
+      viewerRole,
+      staff: {
+        memberId: memberRow.memberId,
+        userId: memberRow.userId,
+        role: memberRow.role,
+        joinedAt: memberRow.joinedAt,
+        isCurrentUser: memberRow.userId === viewerUser.id,
+        name: profile?.fullName || memberRow.name,
+        email: memberRow.email,
+        emailVerified: memberRow.emailVerified,
+        linkedDoctor: linkedDoctor[0] ?? null,
+        personalDetails: {
+          fullName: profile?.fullName || memberRow.name,
+          employeeCode: profile?.employeeCode ?? "",
+          designation: profile?.designation ?? "",
+          department: profile?.department ?? "",
+          phone: profile?.phone ?? "",
+          alternatePhone: profile?.alternatePhone ?? "",
+          gender: profile?.gender ?? "",
+          dateOfBirth: profile?.dateOfBirth ?? "",
+          joiningDate: profile?.joiningDate ?? "",
+          address: profile?.address ?? "",
+          city: profile?.city ?? "",
+          state: profile?.state ?? "",
+          pincode: profile?.pincode ?? "",
+          emergencyContactName: profile?.emergencyContactName ?? "",
+          emergencyContactPhone: profile?.emergencyContactPhone ?? "",
+          qualification: profile?.qualification ?? "",
+          registrationNumber: profile?.registrationNumber ?? "",
+          notes: profile?.notes ?? "",
+          isActive: profile?.isActive ?? true,
+        },
+        accessControls: {
+          allowedPages: access ? access.allowedPages : defaults.allowedPages,
+          dataScopeMode: access ? access.dataScopeMode : defaults.dataScopeMode,
+          allowedBranchIds: access
+            ? access.allowedBranchIds
+            : defaults.allowedBranchIds,
+          canAccessAllClinicPatients: access
+            ? access.canAccessAllClinicPatients
+            : defaults.canAccessAllClinicPatients,
+          controls: access
+            ? { ...defaults.controls, ...(access.controls || {}) }
+            : defaults.controls,
+          loginEnabled: access ? access.loginEnabled : defaults.loginEnabled,
+        },
+        credentials: {
+          loginId: memberRow.email,
+          hasPasswordAccount: Boolean(credAccount?.password),
+          loginEnabled: access ? access.loginEnabled : defaults.loginEnabled,
+          lastUpdatedAt: credAccount?.updatedAt ?? null,
+        },
+      },
+      branches: clinicBranches,
+    });
+  } catch (error) {
+    return handleAuthError(error);
+  }
+}
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ memberId: string }> }
+) {
+  try {
+    const { clinicId, role: viewerRole, user: viewerUser } =
+      await requireClinicSession(
+        { team: ["update_role"] },
+        { headers: request.headers, redirectIfUnauthorized: false }
+      );
+
+    const { memberId } = await context.params;
+    const body = await request.json().catch(() => null);
+    const parsed = updateStaffPatchSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: parsed.error.issues[0]?.message || "Invalid update payload",
+          issues: parsed.error.issues,
+        },
+        { status: 400 }
+      );
+    }
+
+    const [targetMember] = await db
+      .select({
+        memberId: member.id,
+        userId: member.userId,
+        role: member.role,
+        email: user.email,
+      })
+      .from(member)
+      .innerJoin(user, eq(member.userId, user.id))
+      .where(and(eq(member.id, memberId), eq(member.organizationId, clinicId)))
+      .limit(1);
+
+    if (!targetMember) {
+      return NextResponse.json(
+        { success: false, error: "Staff member not found in this clinic" },
+        { status: 404 }
+      );
+    }
+
+    if (targetMember.role === "owner" && viewerRole !== "owner") {
+      return NextResponse.json(
+        { success: false, error: "Only clinic owners can modify an owner account" },
+        { status: 403 }
+      );
+    }
+
+    const payload = parsed.data;
+    const now = new Date();
+
+    if (payload.credentials) {
+      const newEmail = payload.credentials.loginId.toLowerCase();
+      if (newEmail !== targetMember.email.toLowerCase()) {
+        const [conflictUser] = await db
+          .select({ id: user.id })
+          .from(user)
+          .where(eq(user.email, newEmail))
+          .limit(1);
+        if (conflictUser && conflictUser.id !== targetMember.userId) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: "Another user already uses this Login ID / Email",
+            },
+            { status: 409 }
+          );
+        }
+      }
+    }
+
+    const hashedPassword =
+      payload.credentials?.password && payload.credentials.password.length >= 8
+        ? await hashPassword(payload.credentials.password)
+        : null;
+
+    await db.transaction(async (tx) => {
+      if (payload.personalDetails) {
+        const pd = payload.personalDetails;
+        await tx
+          .update(user)
+          .set({ name: pd.fullName, updatedAt: now })
+          .where(eq(user.id, targetMember.userId));
+
+        await tx
+          .insert(staffProfiles)
+          .values({
+            organizationId: clinicId,
+            memberId,
+            userId: targetMember.userId,
+            fullName: pd.fullName,
+            employeeCode: pd.employeeCode ?? null,
+            designation: pd.designation ?? null,
+            department: pd.department ?? null,
+            phone: pd.phone ?? null,
+            alternatePhone: pd.alternatePhone ?? null,
+            gender: pd.gender ?? null,
+            dateOfBirth: pd.dateOfBirth ?? null,
+            joiningDate: pd.joiningDate ?? null,
+            address: pd.address ?? null,
+            city: pd.city ?? null,
+            state: pd.state ?? null,
+            pincode: pd.pincode ?? null,
+            emergencyContactName: pd.emergencyContactName ?? null,
+            emergencyContactPhone: pd.emergencyContactPhone ?? null,
+            qualification: pd.qualification ?? null,
+            registrationNumber: pd.registrationNumber ?? null,
+            notes: pd.notes ?? null,
+            isActive: pd.isActive ?? true,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: staffProfiles.memberId,
+            set: {
+              fullName: pd.fullName,
+              employeeCode: pd.employeeCode ?? null,
+              designation: pd.designation ?? null,
+              department: pd.department ?? null,
+              phone: pd.phone ?? null,
+              alternatePhone: pd.alternatePhone ?? null,
+              gender: pd.gender ?? null,
+              dateOfBirth: pd.dateOfBirth ?? null,
+              joiningDate: pd.joiningDate ?? null,
+              address: pd.address ?? null,
+              city: pd.city ?? null,
+              state: pd.state ?? null,
+              pincode: pd.pincode ?? null,
+              emergencyContactName: pd.emergencyContactName ?? null,
+              emergencyContactPhone: pd.emergencyContactPhone ?? null,
+              qualification: pd.qualification ?? null,
+              registrationNumber: pd.registrationNumber ?? null,
+              notes: pd.notes ?? null,
+              isActive: pd.isActive ?? true,
+              updatedAt: now,
+            },
+          });
+      }
+
+      if (payload.accessControls) {
+        const ac = payload.accessControls;
+        if (
+          ac.role &&
+          ac.role !== targetMember.role &&
+          targetMember.role !== "owner" &&
+          (viewerRole === "owner" || ac.role !== "owner")
+        ) {
+          await tx
+            .update(member)
+            .set({ role: ac.role })
+            .where(
+              and(eq(member.id, memberId), eq(member.organizationId, clinicId))
+            );
+        }
+
+        const sanitizedPages = ac.allowedPages.filter((p) =>
+          ALL_STAFF_PAGE_KEYS.includes(p)
+        );
+        const defaults = getDefaultAccessForRole(ac.role || targetMember.role);
+
+        await tx
+          .insert(staffAccessControls)
+          .values({
+            organizationId: clinicId,
+            memberId,
+            userId: targetMember.userId,
+            allowedPages: sanitizedPages,
+            dataScopeMode: ac.dataScopeMode,
+            allowedBranchIds: ac.allowedBranchIds,
+            canAccessAllClinicPatients: ac.canAccessAllClinicPatients,
+            controls: ac.controls,
+            loginEnabled: ac.loginEnabled ?? defaults.loginEnabled,
+            updatedBy: viewerUser.id,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: staffAccessControls.memberId,
+            set: {
+              allowedPages: sanitizedPages,
+              dataScopeMode: ac.dataScopeMode,
+              allowedBranchIds: ac.allowedBranchIds,
+              canAccessAllClinicPatients: ac.canAccessAllClinicPatients,
+              controls: ac.controls,
+              ...(typeof ac.loginEnabled === "boolean"
+                ? { loginEnabled: ac.loginEnabled }
+                : {}),
+              updatedBy: viewerUser.id,
+              updatedAt: now,
+            },
+          });
+      }
+
+      if (payload.credentials) {
+        const cred = payload.credentials;
+        const normalizedEmail = cred.loginId.toLowerCase();
+
+        await tx
+          .update(user)
+          .set({
+            email: normalizedEmail,
+            emailVerified: true,
+            updatedAt: now,
+          })
+          .where(eq(user.id, targetMember.userId));
+
+        if (hashedPassword) {
+          const [existingAccount] = await tx
+            .select({ id: account.id })
+            .from(account)
+            .where(
+              and(
+                eq(account.userId, targetMember.userId),
+                eq(account.providerId, "credential")
+              )
+            )
+            .limit(1);
+
+          if (existingAccount) {
+            await tx
+              .update(account)
+              .set({ password: hashedPassword, updatedAt: now })
+              .where(eq(account.id, existingAccount.id));
+          } else {
+            await tx.insert(account).values({
+              id: crypto.randomUUID(),
+              accountId: targetMember.userId,
+              providerId: "credential",
+              userId: targetMember.userId,
+              password: hashedPassword,
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+        }
+
+        const effectiveLoginEnabled =
+          targetMember.role === "owner" ? true : cred.loginEnabled;
+        const defaults = getDefaultAccessForRole(targetMember.role);
+
+        await tx
+          .insert(staffAccessControls)
+          .values({
+            organizationId: clinicId,
+            memberId,
+            userId: targetMember.userId,
+            allowedPages: defaults.allowedPages,
+            dataScopeMode: defaults.dataScopeMode,
+            allowedBranchIds: defaults.allowedBranchIds,
+            canAccessAllClinicPatients: defaults.canAccessAllClinicPatients,
+            controls: defaults.controls,
+            loginEnabled: effectiveLoginEnabled,
+            updatedBy: viewerUser.id,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: staffAccessControls.memberId,
+            set: {
+              loginEnabled: effectiveLoginEnabled,
+              updatedBy: viewerUser.id,
+              updatedAt: now,
+            },
+          });
+
+        if (!effectiveLoginEnabled || cred.revokeSessions) {
+          await tx
+            .delete(session)
+            .where(eq(session.userId, targetMember.userId));
+        }
+      }
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: "Staff details updated successfully",
+    });
+  } catch (error) {
+    return handleAuthError(error);
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ memberId: string }> }
+) {
+  try {
+    const { clinicId, user: viewerUser } = await requireClinicSession(
+      { team: ["remove"] },
+      { headers: request.headers, redirectIfUnauthorized: false }
+    );
+
+    const { memberId } = await context.params;
+    const [target] = await db
+      .select({
+        id: member.id,
+        userId: member.userId,
+        role: member.role,
+      })
+      .from(member)
+      .where(and(eq(member.id, memberId), eq(member.organizationId, clinicId)))
+      .limit(1);
+
+    if (!target) {
+      return NextResponse.json(
+        { success: false, error: "Staff member not found" },
+        { status: 404 }
+      );
+    }
+    if (target.userId === viewerUser.id) {
+      return NextResponse.json(
+        { success: false, error: "You cannot remove your own account" },
+        { status: 400 }
+      );
+    }
+    if (target.role === "owner") {
+      return NextResponse.json(
+        { success: false, error: "Clinic owner account cannot be removed" },
+        { status: 403 }
+      );
+    }
+
+    await db
+      .delete(member)
+      .where(and(eq(member.id, memberId), eq(member.organizationId, clinicId)));
+
+    return NextResponse.json({
+      success: true,
+      message: "Staff member removed from clinic",
+    });
+  } catch (error) {
+    return handleAuthError(error);
+  }
+}

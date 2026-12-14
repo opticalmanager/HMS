@@ -2474,7 +2474,7 @@ export class AppointmentDomainService {
     let durationOverrideMinutes: number | null = null;
     let durationOverrideByUserId: string | null = null;
     let durationOverrideReason: string | null = null;
-    let initialStatus: AppointmentEntity["status"] = input.isWalkIn ? "arrived" : "scheduled";
+    let initialStatus: AppointmentEntity["status"] = "scheduled";
     let approvalStatus: AppointmentEntity["approvalStatus"] = "NOT_REQUIRED";
     let approvedByUserId: string | null = null;
     let approvedAt: Date | null = null;
@@ -2634,7 +2634,7 @@ export class AppointmentDomainService {
         }
 
         if (canAutoApprove && actor) {
-          initialStatus = input.isWalkIn ? "arrived" : "scheduled";
+          initialStatus = "scheduled";
           approvalStatus = "APPROVED";
           approvedByUserId = actor.userId;
           approvedAt = now;
@@ -2850,11 +2850,10 @@ export class AppointmentDomainService {
           ? "PENDING"
           : "NOT_REQUIRED";
         const preVisitFormToken = preVisitRequired ? crypto.randomUUID() : null;
-        const isConfirmedImmediately =
-          initialStatus === "scheduled" || initialStatus === "arrived";
+        const isConfirmedImmediately = initialStatus === "scheduled";
         const confirmedAt = isConfirmedImmediately ? now : null;
         const confirmationSentAt = isConfirmedImmediately ? now : null;
-        const arrivalRecordedAt = initialStatus === "arrived" ? now : null;
+        const arrivalRecordedAt: Date | null = null;
         const confirmationChannelsJson = isConfirmedImmediately
           ? ["WHATSAPP", "SMS", "EMAIL"]
           : [];

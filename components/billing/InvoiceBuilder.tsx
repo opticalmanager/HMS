@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Plus, Trash2, Printer, CheckCircle, QrCode, CreditCard, Banknote, ShieldAlert, Sparkles, Search, UserCheck } from "lucide-react";
+import { Plus, Trash2, Printer, CheckCircle, QrCode, CreditCard, Banknote, ShieldAlert, Sparkles, Search, UserCheck, Loader2, CornerDownLeft } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +10,7 @@ import { formatCurrencyINR } from "@/utils/formatting";
 import { BillingService } from "@/services/billing.service";
 import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
 import { ThermalReceiptModal } from "@/components/billing/ThermalReceiptModal";
+import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import type { InvoiceItem, Invoice, PaymentMode } from "@/types/hms";
 
 interface InvoiceBuilderProps {
@@ -17,6 +18,12 @@ interface InvoiceBuilderProps {
   patientName?: string;
   patientPhone?: string;
   uhid?: string;
+  patientAge?: number | string;
+  patientGender?: string;
+  patientAddress?: string;
+  appointmentId?: string;
+  doctorName?: string;
+  initialConsultationFee?: number;
   onInvoiceCreated?: (invoice: Invoice) => void;
 }
 
@@ -25,6 +32,12 @@ export function InvoiceBuilder({
   patientName = "",
   patientPhone = "",
   uhid = "",
+  patientAge = "",
+  patientGender = "",
+  patientAddress = "",
+  appointmentId = "",
+  doctorName = "",
+  initialConsultationFee,
   onInvoiceCreated,
 }: InvoiceBuilderProps) {
   const store = useClinicalStore();
@@ -33,30 +46,156 @@ export function InvoiceBuilder({
   const [currentPatientName, setCurrentPatientName] = React.useState(patientName);
   const [currentPatientPhone, setCurrentPatientPhone] = React.useState(patientPhone);
   const [currentUhid, setCurrentUhid] = React.useState(uhid);
+  const [currentAge, setCurrentAge] = React.useState<number | string>(patientAge);
+  const [currentGender, setCurrentGender] = React.useState(patientGender);
+  const [currentAddress, setCurrentAddress] = React.useState(patientAddress);
   const [patientSearch, setPatientSearch] = React.useState("");
   const [showPatientSearch, setShowPatientSearch] = React.useState(!patientName);
+  const [dbPatientResults, setDbPatientResults] = React.useState<typeof store.patients>([]);
+  const [searchingPatients, setSearchingPatients] = React.useState(false);
+  const [highlightedIdx, setHighlightedIdx] = React.useState(0);
+  const [searchFocused, setSearchFocused] = React.useState(false);
+  const [templatePrintOpen, setTemplatePrintOpen] = React.useState(false);
+
+  // Fetch matching registered patients from PostgreSQL as cashier/receptionist types (or on focus)
+  React.useEffect(() => {
+    if (!showPatientSearch) return;
+    const q = patientSearch.trim();
+    if (!q && !searchFocused) return;
+
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setSearchingPatients(true);
+      const url = q
+        ? `/api/crm/patients?query=${encodeURIComponent(q)}`
+        : "/api/crm/patients";
+      fetch(url)
+        .then((res) => res.json())
+        .then((data) => {
+          if (!active) return;
+          if (data.success && Array.isArray(data.patients)) {
+            setDbPatientResults(data.patients);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setSearchingPatients(false);
+        });
+    }, q ? 150 : 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [patientSearch, showPatientSearch, searchFocused]);
 
   const patientSuggestions = React.useMemo(() => {
-    if (!patientSearch.trim()) return [];
-    const clean = patientSearch.toLowerCase();
-    return store.patients.filter(
-      (p) =>
-        p.fullName.toLowerCase().includes(clean) ||
-        p.phone.includes(clean) ||
-        p.uhid.toLowerCase().includes(clean)
-    );
-  }, [patientSearch, store.patients]);
+    const q = patientSearch.trim().toLowerCase();
+    const combined: typeof store.patients = [];
+    const seenIds = new Set<string>();
+    const seenKeys = new Set<string>();
+
+    const pushIfNew = (p: typeof store.patients[number]) => {
+      const dedupeKey = `${(p.uhid || "").toLowerCase()}|${(p.phone || "").replace(/\D/g, "").slice(-10)}`;
+      if (seenIds.has(p.id) || (dedupeKey !== "|" && seenKeys.has(dedupeKey))) return;
+      seenIds.add(p.id);
+      if (dedupeKey !== "|") seenKeys.add(dedupeKey);
+      combined.push(p);
+    };
+
+    for (const p of dbPatientResults) pushIfNew(p);
+    for (const p of store.patients) pushIfNew(p);
+
+    if (!q) {
+      return searchFocused ? combined.slice(0, 8) : [];
+    }
+
+    return combined
+      .filter(
+        (p) =>
+          p.fullName?.toLowerCase().includes(q) ||
+          p.phone?.toLowerCase().includes(q) ||
+          p.uhid?.toLowerCase().includes(q)
+      )
+      .slice(0, 10);
+  }, [patientSearch, dbPatientResults, store.patients, searchFocused]);
+
+  const activeHighlightIdx =
+    patientSuggestions.length > 0
+      ? Math.min(highlightedIdx, patientSuggestions.length - 1)
+      : 0;
 
   const selectPatient = (p: typeof store.patients[0]) => {
     setCurrentPatientId(p.id);
     setCurrentPatientName(p.fullName);
-    setCurrentPatientPhone(p.phone);
-    setCurrentUhid(p.uhid);
+    setCurrentPatientPhone(p.phone || "");
+    setCurrentUhid(p.uhid || "");
+    setCurrentAge(p.age ?? "");
+    setCurrentGender(p.gender || "");
+    setCurrentAddress(p.address || "");
     setPatientSearch("");
+    setHighlightedIdx(0);
+    setSearchFocused(false);
+    setShowPatientSearch(false);
+  };
+
+  const assignWalkInPatient = (rawName: string) => {
+    const clean = rawName.trim();
+    if (!clean) return;
+    setCurrentPatientId(`pat-walkin-${Date.now().toString(36)}`);
+    setCurrentPatientName(clean);
+    setCurrentPatientPhone("");
+    setCurrentUhid("WALK-IN");
+    setCurrentAge("");
+    setCurrentGender("");
+    setCurrentAddress("");
+    setPatientSearch("");
+    setHighlightedIdx(0);
+    setSearchFocused(false);
     setShowPatientSearch(false);
   };
 
   const [items, setItems] = React.useState<InvoiceItem[]>([]);
+
+  React.useEffect(() => {
+    if (!patientId && !patientName) return;
+    setCurrentPatientId(patientId);
+    setCurrentPatientName(patientName);
+    setCurrentPatientPhone(patientPhone);
+    setCurrentUhid(uhid);
+    setCurrentAge(patientAge);
+    setCurrentGender(patientGender);
+    setCurrentAddress(patientAddress);
+    setShowPatientSearch(!patientName);
+  }, [
+    patientId,
+    patientName,
+    patientPhone,
+    uhid,
+    patientAge,
+    patientGender,
+    patientAddress,
+  ]);
+
+  React.useEffect(() => {
+    if (!patientId || !initialConsultationFee) return;
+    setItems((prev) => {
+      if (prev.length > 0) return prev;
+      return [
+        {
+          id: `consult-${patientId}`,
+          description: doctorName
+            ? `OPD Consultation — ${doctorName}`
+            : "OPD Consultation Fee",
+          category: "consultation",
+          quantity: 1,
+          unitPrice: initialConsultationFee,
+          gstRate: 0,
+          amount: initialConsultationFee,
+        },
+      ];
+    });
+  }, [patientId, doctorName, initialConsultationFee]);
 
   const [newItem, setNewItem] = React.useState<InvoiceItem>({
     description: "",
@@ -152,7 +291,7 @@ export function InvoiceBuilder({
     setItems(items.filter((_, i) => i !== idx));
   };
 
-  const handleCreateAndCollect = () => {
+  const handleCreateAndCollect = async () => {
     const invNumber = `INV-2026-000${Math.floor(100 + Math.random() * 900)}`;
     const invoice: Invoice = {
       id: `inv-${Date.now()}`,
@@ -176,6 +315,48 @@ export function InvoiceBuilder({
       createdAt: new Date().toISOString(),
     };
 
+    const isUuid =
+      currentPatientId &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        currentPatientId
+      );
+
+    if (isUuid && items.length > 0) {
+      try {
+        const res = await fetch("/api/crm/invoices", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            patientId: currentPatientId,
+            appointmentId: appointmentId || null,
+            items: items.map((it) => ({
+              description: it.description,
+              category:
+                it.category === "medicine"
+                  ? "PHARMACY"
+                  : it.category === "lab_test"
+                  ? "LAB"
+                  : it.category === "procedure"
+                  ? "PROCEDURE"
+                  : it.category === "consultation"
+                  ? "CONSULTATION"
+                  : "OTHER",
+              quantity: it.quantity,
+              unitPrice: it.unitPrice,
+            })),
+            notes: `Payment Mode: ${paymentMode.toUpperCase()}`,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.invoice?.invoiceNumber) {
+          invoice.invoiceNumber = data.invoice.invoiceNumber;
+          invoice.id = data.invoice.id;
+        }
+      } catch {
+        // fallback to local clinicalStore
+      }
+    }
+
     clinicalStore.addInvoice(invoice);
     setCreatedInvoice(invoice);
     setSuccessToast(`Invoice ${invoice.invoiceNumber} created and collected successfully!`);
@@ -194,81 +375,167 @@ export function InvoiceBuilder({
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
               Billed Patient Details
             </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowPatientSearch(!showPatientSearch)}
-              className="h-6 text-[11px] text-blue-600 hover:text-blue-800 p-0"
-            >
-              {showPatientSearch ? "Cancel Change" : "Change Patient"}
-            </Button>
+            {currentPatientName ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setShowPatientSearch((v) => !v);
+                  setHighlightedIdx(0);
+                }}
+                className="h-6 text-[11px] text-blue-600 hover:text-blue-800 p-0 cursor-pointer"
+              >
+                {showPatientSearch ? "Cancel Change" : "Change Patient"}
+              </Button>
+            ) : (
+              !showPatientSearch && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowPatientSearch(true)}
+                  className="h-6 text-[11px] text-blue-600 hover:text-blue-800 p-0 cursor-pointer"
+                >
+                  Search Patient
+                </Button>
+              )
+            )}
           </div>
 
-          {showPatientSearch ? (
+          {showPatientSearch || !currentPatientName ? (
             <div className="relative mt-2">
               <div className="relative">
-                <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
                 <Input
                   value={patientSearch}
-                  onChange={(e) => setPatientSearch(e.target.value)}
-                  placeholder="Search patient name, phone, or UHID..."
-                  className="pl-8 h-8 text-xs bg-slate-50"
-                  autoFocus
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => {
+                    window.setTimeout(() => setSearchFocused(false), 180);
+                  }}
+                  onChange={(e) => {
+                    setPatientSearch(e.target.value);
+                    setHighlightedIdx(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown") {
+                      if (patientSuggestions.length > 0) {
+                        e.preventDefault();
+                        setHighlightedIdx((prev) =>
+                          Math.min(prev + 1, patientSuggestions.length - 1)
+                        );
+                      }
+                    } else if (e.key === "ArrowUp") {
+                      if (patientSuggestions.length > 0) {
+                        e.preventDefault();
+                        setHighlightedIdx((prev) => Math.max(prev - 1, 0));
+                      }
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (patientSuggestions.length > 0) {
+                        selectPatient(
+                          patientSuggestions[activeHighlightIdx] || patientSuggestions[0]
+                        );
+                      } else if (patientSearch.trim().length > 0) {
+                        assignWalkInPatient(patientSearch);
+                      }
+                    } else if (e.key === "Escape" && currentPatientName) {
+                      setShowPatientSearch(false);
+                    }
+                  }}
+                  placeholder="Type patient name, phone, or UHID — press Enter to select top match..."
+                  className="pl-8 pr-8 h-9 text-xs bg-slate-50 focus:bg-white"
+                  autoFocus={showPatientSearch}
                 />
+                {searchingPatients && (
+                  <Loader2 className="absolute right-2.5 top-2.5 h-3.5 w-3.5 text-slate-400 animate-spin" />
+                )}
               </div>
 
               {patientSuggestions.length > 0 ? (
-                <div className="absolute top-full left-0 right-0 z-30 mt-1 max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg p-1 divide-y divide-slate-100">
-                  {patientSuggestions.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => selectPatient(p)}
-                      className="w-full p-2 text-left hover:bg-blue-50 rounded flex items-center justify-between text-xs"
-                    >
-                      <div>
-                        <span className="font-semibold text-slate-900">{p.fullName}</span>
-                        <span className="text-slate-400 ml-2 font-mono">({p.uhid})</span>
-                      </div>
-                      <span className="font-mono text-slate-600">{p.phone}</span>
-                    </button>
-                  ))}
+                <div className="absolute top-full left-0 right-0 z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl p-1 divide-y divide-slate-100">
+                  {patientSuggestions.map((p, idx) => {
+                    const isHighlighted = idx === activeHighlightIdx;
+                    return (
+                      <button
+                        key={p.id || `${p.uhid}-${idx}`}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          selectPatient(p);
+                        }}
+                        onMouseEnter={() => setHighlightedIdx(idx)}
+                        className={`w-full p-2 text-left rounded-lg flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                          isHighlighted
+                            ? "bg-blue-50 text-blue-950 ring-1 ring-blue-200"
+                            : "hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-slate-900 truncate">
+                              {p.fullName}
+                            </span>
+                            {p.uhid && (
+                              <span className="text-slate-500 font-mono text-[11px]">
+                                ({p.uhid})
+                              </span>
+                            )}
+                            {(p.age || p.gender) && (
+                              <span className="text-[10px] text-slate-500 capitalize">
+                                {[p.gender, p.age ? `${p.age}Y` : ""].filter(Boolean).join(" · ")}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-mono text-slate-600 text-[11px]">{p.phone}</span>
+                          {isHighlighted && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-700 bg-white border border-blue-200 px-1.5 py-0.5 rounded">
+                              <CornerDownLeft className="h-2.5 w-2.5" />
+                              Enter
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-              ) : patientSearch.trim().length > 0 ? (
-                <div className="absolute top-full left-0 right-0 z-30 mt-1 rounded-lg border border-slate-200 bg-white shadow-lg p-2">
-                  <div className="text-[11px] text-slate-500 mb-1">No registered patient matched.</div>
+              ) : patientSearch.trim().length > 0 && !searchingPatients ? (
+                <div className="absolute top-full left-0 right-0 z-30 mt-1 rounded-xl border border-slate-200 bg-white shadow-xl p-2">
+                  <div className="text-[11px] text-slate-500 mb-1">
+                    No registered patient matched.
+                  </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setCurrentPatientId(`pat-walkin-${Date.now().toString(36)}`);
-                      setCurrentPatientName(patientSearch.trim());
-                      setCurrentPatientPhone("");
-                      setCurrentUhid("WALK-IN");
-                      setShowPatientSearch(false);
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      assignWalkInPatient(patientSearch);
                     }}
-                    className="w-full text-left px-2.5 py-1.5 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium text-xs flex items-center justify-between transition-colors"
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium text-xs flex items-center justify-between transition-colors cursor-pointer"
                   >
                     <span>Use &quot;{patientSearch.trim()}&quot; as Walk-in Patient</span>
-                    <span className="text-[10px] uppercase font-bold text-blue-600">Walk-in</span>
+                    <span className="text-[10px] uppercase font-bold text-blue-600">
+                      Press Enter
+                    </span>
                   </button>
                 </div>
               ) : null}
             </div>
           ) : (
-            <div className="mt-1">
-              {currentPatientName ? (
-                <>
-                  <div className="text-base font-bold text-slate-900">{currentPatientName}</div>
-                  <div className="text-xs text-slate-500 font-mono">
-                    UHID: {currentUhid || "—"} | Mobile: {currentPatientPhone || "—"}
-                  </div>
-                </>
-              ) : (
-                <div className="text-xs text-slate-400 italic">
-                  No patient selected. Click &quot;Change Patient&quot; above to search or assign.
-                </div>
-              )}
+            <div className="mt-1.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-base font-bold text-slate-900">{currentPatientName}</span>
+                {(currentGender || currentAge) && (
+                  <Badge variant="outline" className="text-[10px] capitalize bg-slate-50">
+                    {[currentGender, currentAge ? `${currentAge}Y` : ""].filter(Boolean).join(" · ")}
+                  </Badge>
+                )}
+              </div>
+              <div className="text-xs text-slate-500 font-mono mt-0.5">
+                UHID: {currentUhid || "—"} | Mobile: {currentPatientPhone || "—"}
+                {currentAddress ? ` | ${currentAddress}` : ""}
+              </div>
             </div>
           )}
         </div>
@@ -553,19 +820,41 @@ export function InvoiceBuilder({
               </div>
             </div>
 
-            <div className="pt-3">
+            <div className="pt-3 space-y-2">
               {successToast ? (
-                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold text-xs flex items-center gap-1.5">
-                  <CheckCircle className="h-4 w-4 text-emerald-600" /> {successToast}
+                <div className="space-y-2">
+                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold text-xs flex items-center gap-1.5">
+                    <CheckCircle className="h-4 w-4 text-emerald-600" /> {successToast}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setTemplatePrintOpen(true)}
+                    className="w-full h-9 text-xs font-bold gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50"
+                  >
+                    <Printer className="h-4 w-4" /> Print Bill (Clinic Template)
+                  </Button>
                 </div>
               ) : (
-                <Button
-                  type="button"
-                  onClick={handleCreateAndCollect}
-                  className="w-full bg-[#2563EB] hover:bg-blue-700 h-9 font-bold text-xs gap-1.5"
-                >
-                  <CheckCircle className="h-4 w-4" /> Collect & Generate Tax Invoice
-                </Button>
+                <div className="space-y-2">
+                  <Button
+                    type="button"
+                    onClick={handleCreateAndCollect}
+                    disabled={items.length === 0}
+                    className="w-full bg-[#2563EB] hover:bg-blue-700 h-9 font-bold text-xs gap-1.5"
+                  >
+                    <CheckCircle className="h-4 w-4" /> Collect &amp; Generate Tax Invoice
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setTemplatePrintOpen(true)}
+                    disabled={items.length === 0}
+                    className="w-full h-8 text-xs font-semibold gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50"
+                  >
+                    <Printer className="h-3.5 w-3.5 text-blue-600" /> Preview &amp; Print Template Bill
+                  </Button>
+                </div>
               )}
             </div>
           </div>
@@ -577,6 +866,40 @@ export function InvoiceBuilder({
         open={thermalModalOpen}
         onOpenChange={setThermalModalOpen}
         invoice={createdInvoice}
+      />
+
+      {/* Template-Based Clinic Bill Print Modal */}
+      <UniversalPrintModal
+        open={templatePrintOpen}
+        onOpenChange={setTemplatePrintOpen}
+        templateType="opd_billing"
+        title="Print Patient Bill (Clinic Template)"
+        availableTemplates={[
+          { id: "opd_billing", label: "OPD Bill (A4)" },
+          { id: "thermal_print", label: "80mm Thermal Bill" },
+        ]}
+        data={{
+          patientName: currentPatientName || "Walk-in Patient",
+          uhid: currentUhid || "",
+          phone: currentPatientPhone || "",
+          age: currentAge || "",
+          gender: currentGender || "",
+          address: currentAddress || "",
+          doctorName: doctorName || "",
+          billNo: createdInvoice?.invoiceNumber || "DRAFT-BILL",
+          invoiceNo: createdInvoice?.invoiceNumber || "DRAFT-BILL",
+          date: new Date().toLocaleDateString("en-IN"),
+          billingItems: items.map((it, idx) => ({
+            srNo: idx + 1,
+            description: it.description,
+            hsn: "999311",
+            qty: it.quantity,
+            rate: it.unitPrice,
+            discount: 0,
+            tax: it.gstRate,
+            amount: it.amount,
+          })),
+        }}
       />
     </div>
   );

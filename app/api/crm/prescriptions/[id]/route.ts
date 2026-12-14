@@ -1,0 +1,136 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import {
+  PrescriptionDomainService,
+  AlreadyApprovedError,
+  PrescriptionNotFoundError,
+} from "@/services/domain/prescription-service";
+
+const patchPrescriptionSchema = z.object({
+  chiefComplaint: z.string().nullable().optional(),
+  diagnosis: z.string().nullable().optional(),
+  followUpDate: z.string().nullable().optional(),
+  items: z
+    .array(
+      z.object({
+        spokenName: z.string().optional(),
+        brandName: z.string().min(1),
+        genericName: z.string().nullable().optional(),
+        medicineMasterId: z.string().nullable().optional(),
+        strength: z.string().nullable().optional(),
+        dosage: z.string().min(1),
+        frequency: z.string().min(1),
+        durationDays: z.number().int().min(1).max(365),
+        instructions: z.string().optional(),
+        confidence: z.number().optional(),
+        matchScore: z.number().optional(),
+        needsReview: z.boolean().optional(),
+      })
+    )
+    .optional(),
+});
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { clinicId } = await requireClinicSession(
+      { prescription: ["read"] },
+      { headers: request.headers, redirectIfUnauthorized: false }
+    );
+
+    const { id } = await context.params;
+    const prescription = await PrescriptionDomainService.getPrescriptionById(
+      clinicId,
+      id
+    );
+    if (!prescription) {
+      return NextResponse.json(
+        { success: false, error: "Prescription not found" },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      prescription,
+    });
+  } catch (error) {
+    return handleAuthError(error);
+  }
+}
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { clinicId } = await requireClinicSession(
+      { prescription: ["draft"] },
+      { headers: request.headers, redirectIfUnauthorized: false }
+    );
+
+    const { id } = await context.params;
+    const body = await request.json().catch(() => null);
+    const parsed = patchPrescriptionSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: parsed.error.issues[0]?.message || "Invalid prescription update",
+        },
+        { status: 400 }
+      );
+    }
+
+    const updated = await PrescriptionDomainService.updateDraftPrescription(
+      clinicId,
+      id,
+      {
+        chiefComplaint: parsed.data.chiefComplaint,
+        diagnosis: parsed.data.diagnosis,
+        followUpDate:
+          parsed.data.followUpDate === undefined
+            ? undefined
+            : parsed.data.followUpDate
+            ? new Date(parsed.data.followUpDate)
+            : null,
+        items: parsed.data.items?.map((item) => ({
+          spokenName: item.spokenName || item.brandName,
+          brandName: item.brandName,
+          genericName: item.genericName ?? null,
+          medicineMasterId: item.medicineMasterId ?? null,
+          strength: item.strength ?? null,
+          dosage: item.dosage,
+          frequency: item.frequency,
+          durationDays: item.durationDays,
+          instructions: item.instructions,
+          confidence: item.confidence ?? 1,
+          matchScore: item.matchScore ?? 1,
+          needsReview: item.needsReview ?? false,
+        })),
+      }
+    );
+
+    return NextResponse.json({
+      success: true,
+      prescription: updated,
+    });
+  } catch (error) {
+    if (error instanceof PrescriptionNotFoundError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 404 }
+      );
+    }
+    if (error instanceof AlreadyApprovedError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 409 }
+      );
+    }
+    return handleAuthError(error);
+  }
+}

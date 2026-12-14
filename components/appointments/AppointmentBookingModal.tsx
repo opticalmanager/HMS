@@ -18,6 +18,7 @@ import {
   RecurringSessionScheduler,
   type VisitBookingMode,
   type RecurringSessionDraft,
+  type MatrixSlotOption,
 } from "@/components/appointments/RecurringSessionScheduler";
 import type { Appointment, Patient } from "@/types/hms";
 import {
@@ -246,6 +247,7 @@ export function AppointmentBookingModal({
       string,
       {
         slots: LiveSlot[];
+        matrixSlots?: MatrixSlotOption[];
         unavailableReason: string | null;
         recommendations: SlotRecommendation | null;
       }
@@ -261,6 +263,7 @@ export function AppointmentBookingModal({
 
   // Live dynamic slot availability state (zero fake fallback slots)
   const [liveSlots, setLiveSlots] = React.useState<LiveSlot[]>([]);
+  const [matrixSlots, setMatrixSlots] = React.useState<MatrixSlotOption[]>([]);
   const [unavailableReason, setUnavailableReason] = React.useState<string | null>(null);
   const [recommendations, setRecommendations] = React.useState<SlotRecommendation | null>(null);
   const [loadingSlots, setLoadingSlots] = React.useState(false);
@@ -728,10 +731,12 @@ export function AppointmentBookingModal({
 
     const applySlotResult = (payload: {
       slots: LiveSlot[];
+      matrixSlots?: MatrixSlotOption[];
       unavailableReason: string | null;
       recommendations: SlotRecommendation | null;
     }) => {
       setLiveSlots(payload.slots);
+      setMatrixSlots(payload.matrixSlots ?? []);
       setUnavailableReason(payload.unavailableReason);
       setRecommendations(payload.recommendations);
       if (payload.slots.length > 0) {
@@ -766,6 +771,7 @@ export function AppointmentBookingModal({
     const run = async () => {
       if (!effectiveDoctorId || !formData.appointmentDate) {
         setLiveSlots([]);
+        setMatrixSlots([]);
         setUnavailableReason(null);
         setRecommendations(null);
         setLoadingSlots(false);
@@ -788,7 +794,7 @@ export function AppointmentBookingModal({
       ].join("|");
 
       const cached = slotsCacheRef.current.get(cacheKey);
-      if (cached) {
+      if (cached && Array.isArray(cached.matrixSlots)) {
         setLoadingSlots(false);
         applySlotResult(cached);
         return;
@@ -797,6 +803,7 @@ export function AppointmentBookingModal({
       const params = new URLSearchParams({
         doctorId: effectiveDoctorId,
         date: formData.appointmentDate,
+        includeMatrix: "true",
       });
       if (selectedBranchId) params.set("branchId", selectedBranchId);
       if (effectiveTypeId) params.set("appointmentTypeId", effectiveTypeId);
@@ -815,6 +822,9 @@ export function AppointmentBookingModal({
         if (data.success && Array.isArray(data.slots)) {
           const entry = {
             slots: data.slots as LiveSlot[],
+            matrixSlots: Array.isArray(data.matrixSlots)
+              ? (data.matrixSlots as MatrixSlotOption[])
+              : [],
             unavailableReason: (data.unavailableReason || null) as string | null,
             recommendations: (data.recommendations || null) as SlotRecommendation | null,
           };
@@ -1157,6 +1167,13 @@ export function AppointmentBookingModal({
         showValidationError("Please resolve conflicting session slots in the Care Plan preview before booking.");
         return;
       }
+      const hasUnchecked = recurringSessions.some(
+        (s) => s.availabilityStatus === "checking" || s.availabilityStatus === "unchecked"
+      );
+      if (hasUnchecked) {
+        showValidationError("Please wait for all session dates to finish checking availability.");
+        return;
+      }
     } else if (!formData.timeSlot) {
       showValidationError(
         unavailableReason ||
@@ -1329,10 +1346,6 @@ export function AppointmentBookingModal({
         record.branchCode = selectedBranch?.branchCode;
         record.appointmentTypeName = selectedType?.name;
         record.approvalStatus = realAppointment.approvalStatus;
-
-        if (isQuickWalkIn && realAppointment.status === "arrived") {
-          record.isPaid = true;
-        }
 
         clinicalStore.addAppointment(record);
         if (!firstRecord) firstRecord = record;
@@ -1951,6 +1964,7 @@ export function AppointmentBookingModal({
                   setFormData((prev) => ({ ...prev, appointmentDate: d }))
                 }
                 liveSlotsOnStartDate={liveSlots}
+                matrixSlotsOnStartDate={matrixSlots}
                 selectedTimeSlot={formData.timeSlot}
                 selectedTimeRangeLabel={selectedTimeRangeLabel}
                 onSelectPreferredTimeSlot={(slot) => {
@@ -2104,22 +2118,43 @@ export function AppointmentBookingModal({
                     </div>
                   )}
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                    {liveSlots.map((slot) => {
-                      const isSelected = selectedSlotRange.some(
-                        (s) => s.slotStart === slot.slotStart
-                      );
+                    {(matrixSlots.length > 0
+                      ? matrixSlots
+                      : liveSlots.map((s) => ({
+                          ...s,
+                          status: "AVAILABLE" as const,
+                          unavailableLabel: null,
+                        }))
+                    ).map((slot) => {
+                      const isAvailable = slot.status === "AVAILABLE";
+                      const isSelected =
+                        isAvailable &&
+                        selectedSlotRange.some((s) => s.slotStart === slot.slotStart);
                       return (
                         <button
-                          key={slot.slotStart}
+                          key={`${slot.slotStart}-${slot.timeSlot}`}
                           type="button"
-                          onClick={() => handleSlotClick(slot)}
-                          className={`py-2 px-2 rounded-lg text-xs font-mono font-medium transition-all cursor-pointer ${
-                            isSelected
-                              ? "bg-[#2563EB] text-white shadow-xs font-bold ring-2 ring-blue-300"
-                              : "bg-white border border-slate-200 text-slate-700 hover:border-blue-400 hover:bg-blue-50/30"
+                          disabled={!isAvailable}
+                          onClick={() => isAvailable && handleSlotClick(slot)}
+                          title={
+                            isAvailable
+                              ? `Select ${slot.localDisplay}`
+                              : `${slot.localDisplay} — ${slot.unavailableLabel || slot.status}`
+                          }
+                          className={`py-2 px-2 rounded-lg text-xs font-mono font-medium transition-all flex flex-col items-center justify-center ${
+                            !isAvailable
+                              ? "bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed line-through opacity-75"
+                              : isSelected
+                              ? "bg-[#2563EB] text-white shadow-xs font-bold ring-2 ring-blue-300 cursor-pointer"
+                              : "bg-white border border-slate-200 text-slate-700 hover:border-blue-400 hover:bg-blue-50/30 cursor-pointer"
                           }`}
                         >
-                          {slot.localDisplay}
+                          <span>{slot.localDisplay}</span>
+                          {!isAvailable && (
+                            <span className="text-[9px] font-sans not-italic no-underline text-rose-500 font-semibold mt-0.5">
+                              {slot.unavailableLabel || slot.status}
+                            </span>
+                          )}
                         </button>
                       );
                     })}

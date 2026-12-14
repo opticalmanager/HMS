@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
   Save,
   CheckCircle2,
@@ -10,9 +11,18 @@ import {
   AlertCircle,
   Lock,
   Sparkles,
+  ArrowRight,
+  User,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { OpdReasonSelector } from "@/components/opd/OpdReasonSelector";
 import { OrthopticsBvForm } from "@/components/opd/workups/OrthopticsBvForm";
 import { MyopiaCaseSheetForm } from "@/components/opd/workups/MyopiaCaseSheetForm";
@@ -49,6 +59,8 @@ interface OpdConsultationWorkspaceProps {
   onOpenBillingModal: () => void;
   onOpenPrescriptionModal?: (context?: { chiefComplaint?: string; diagnosis?: string }) => void;
   onOpenPrintModal: () => void;
+  onOpenPrintRx?: () => void;
+  onOpenPrintBill?: () => void;
   onAppointmentUpdated?: () => void;
   rxCount?: number;
   billCount?: number;
@@ -60,6 +72,8 @@ export function OpdConsultationWorkspace({
   onOpenBillingModal,
   onOpenPrescriptionModal,
   onOpenPrintModal,
+  onOpenPrintRx,
+  onOpenPrintBill,
   onAppointmentUpdated,
   rxCount = 0,
   billCount = 0,
@@ -86,6 +100,7 @@ export function OpdConsultationWorkspace({
   const [isLoading, setIsLoading] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
   const [isFinalizing, setIsFinalizing] = React.useState(false);
+  const [completionModalOpen, setCompletionModalOpen] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{
     type: "success" | "error";
     message: string;
@@ -389,6 +404,14 @@ export function OpdConsultationWorkspace({
   };
 
   const handleFinalize = async () => {
+    if (!isUuid) {
+      setFeedback({
+        type: "error",
+        message: "This appointment is not synced with PostgreSQL yet.",
+      });
+      return;
+    }
+
     let targetId = consultationIdsByReason[selectedReason] || null;
     if (!targetId || dirtyReasons.length > 0) {
       targetId = await handleSave();
@@ -397,9 +420,12 @@ export function OpdConsultationWorkspace({
 
     setIsFinalizing(true);
     setFeedback(null);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 20000);
     try {
       const res = await fetch(`/api/crm/opd/consultations/${targetId}/finalize`, {
         method: "POST",
+        signal: controller.signal,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
@@ -428,15 +454,20 @@ export function OpdConsultationWorkspace({
       });
       setFeedback({
         type: "success",
-        message: "Consultation finalized and appointment marked completed.",
+        message: "Patient records added successfully & consultation finalized.",
       });
+      setCompletionModalOpen(true);
       onAppointmentUpdated?.();
-    } catch {
+    } catch (err) {
+      const isAbort = err instanceof DOMException && err.name === "AbortError";
       setFeedback({
         type: "error",
-        message: "Network error while finalizing consultation.",
+        message: isAbort
+          ? "Finalization timed out. Please check your connection and try again."
+          : "Network error while finalizing consultation.",
       });
     } finally {
+      window.clearTimeout(timeoutId);
       setIsFinalizing(false);
     }
   };
@@ -579,24 +610,16 @@ export function OpdConsultationWorkspace({
 
         <div className="flex items-center gap-2">
           <Button
+            asChild
             type="button"
             variant="outline"
             size="sm"
-            onClick={onOpenBillingModal}
-            className="h-8 text-xs gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+            className="h-8 text-xs gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50"
           >
-            <Receipt className="h-3.5 w-3.5 text-rose-600" />
-            Bill
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onOpenPrintModal}
-            className="h-8 text-xs gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            <Printer className="h-3.5 w-3.5 text-blue-600" />
-            Print
+            <Link href={`/patients/${appointment.patientId}`}>
+              <User className="h-3.5 w-3.5 text-blue-600" />
+              Patient Detail
+            </Link>
           </Button>
           {!isReadOnly && (
             <>
@@ -635,6 +658,98 @@ export function OpdConsultationWorkspace({
           )}
         </div>
       </div>
+
+      {/* Post-Finalization Completion Modal */}
+      <Dialog open={completionModalOpen} onOpenChange={setCompletionModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+              Patient Records Added Successfully
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Consultation for <strong>{appointment.patientName}</strong> has been finalized and saved to their clinical record.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
+              <p className="text-[11px] font-semibold text-emerald-800">
+                Finalized Medical Pages ({addedPages.length}):
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {addedPages.map((reason) => (
+                  <Badge
+                    key={reason}
+                    variant="outline"
+                    className="border-emerald-300 bg-white text-[11px] font-semibold text-emerald-800"
+                  >
+                    {OPD_WORKUP_META[reason].shortLabel}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+
+            {(rxCount > 0 || billCount > 0) && (
+              <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <p className="text-[11px] font-semibold text-slate-700">
+                  Finalized Printouts (using Clinic Print Settings):
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {rxCount > 0 && onOpenPrintRx && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setCompletionModalOpen(false);
+                        onOpenPrintRx();
+                      }}
+                      className="h-8 text-xs gap-1.5 border-blue-200 bg-white text-blue-700 hover:bg-blue-50"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      Print Finalized Rx
+                    </Button>
+                  )}
+                  {billCount > 0 && onOpenPrintBill && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setCompletionModalOpen(false);
+                        onOpenPrintBill();
+                      }}
+                      className="h-8 text-xs gap-1.5 border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50"
+                    >
+                      <Receipt className="h-3.5 w-3.5" />
+                      Print Finalized Bill
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setCompletionModalOpen(false)}
+              className="h-8 text-xs"
+            >
+              Stay in OPD
+            </Button>
+            <Button asChild type="button" size="sm" className="h-8 text-xs gap-1.5 bg-blue-600 hover:bg-blue-700">
+              <Link href={`/patients/${appointment.patientId}`}>
+                <span>Go to Patient Detail Page</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Receipt,
   Plus,
@@ -27,11 +28,84 @@ import { useClinicalStore, clinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR, formatClinicalDate } from "@/utils/formatting";
 import type { Invoice } from "@/types/hms";
 
-export default function BillingPage() {
+function BillingPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const patientIdParam = searchParams.get("patientId") || "";
+  const appointmentIdParam = searchParams.get("appointmentId") || "";
+  const doctorIdParam = searchParams.get("doctorId") || "";
+
   const store = useClinicalStore();
   const [activeTab, setActiveTab] = React.useState("create");
   const [search, setSearch] = React.useState("");
+  const [prefillPatient, setPrefillPatient] = React.useState<{
+    patientId: string;
+    patientName: string;
+    patientPhone: string;
+    uhid: string;
+    patientAge?: number | string;
+    patientGender?: string;
+    patientAddress?: string;
+    appointmentId?: string;
+    doctorName?: string;
+    initialConsultationFee?: number;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (!patientIdParam) {
+      setPrefillPatient(null);
+      return;
+    }
+    let active = true;
+    const loadBillingContext = async () => {
+      try {
+        const [patRes, docRes] = await Promise.all([
+          fetch(`/api/crm/patients/${patientIdParam}`),
+          doctorIdParam ? fetch("/api/crm/doctors") : Promise.resolve(null),
+        ]);
+        if (!active) return;
+
+        let doctorName = "";
+        let fee = 500;
+        if (docRes && docRes.ok) {
+          const docData = await docRes.json();
+          const matchedDoc = (docData?.doctors || []).find(
+            (d: { id: string; fullName: string; consultationFee?: string | number }) =>
+              d.id === doctorIdParam
+          );
+          if (matchedDoc) {
+            doctorName = matchedDoc.fullName;
+            fee = Number(matchedDoc.consultationFee) || 500;
+          }
+        }
+
+        if (patRes.ok) {
+          const patData = await patRes.json();
+          const p = patData?.patient;
+          if (p) {
+            setPrefillPatient({
+              patientId: p.id,
+              patientName: p.fullName || "",
+              patientPhone: p.phone || "",
+              uhid: p.uhid || "",
+              patientAge: p.age ?? "",
+              patientGender: p.gender || "",
+              patientAddress: p.address || "",
+              appointmentId: appointmentIdParam || undefined,
+              doctorName,
+              initialConsultationFee: fee,
+            });
+          }
+        }
+      } catch {
+        // ignore fallback to manual search
+      }
+    };
+    void loadBillingContext();
+    return () => {
+      active = false;
+    };
+  }, [patientIdParam, appointmentIdParam, doctorIdParam]);
 
   const [selectedInvoiceForThermal, setSelectedInvoiceForThermal] = React.useState<Invoice | null>(null);
   const [thermalOpen, setThermalOpen] = React.useState(false);
@@ -105,7 +179,18 @@ export default function BillingPage() {
       </div>
 
       {activeTab === "create" ? (
-        <InvoiceBuilder />
+        <InvoiceBuilder
+          patientId={prefillPatient?.patientId}
+          patientName={prefillPatient?.patientName}
+          patientPhone={prefillPatient?.patientPhone}
+          uhid={prefillPatient?.uhid}
+          patientAge={prefillPatient?.patientAge}
+          patientGender={prefillPatient?.patientGender}
+          patientAddress={prefillPatient?.patientAddress}
+          appointmentId={prefillPatient?.appointmentId}
+          doctorName={prefillPatient?.doctorName}
+          initialConsultationFee={prefillPatient?.initialConsultationFee}
+        />
       ) : activeTab === "history" ? (
         <Card className="border-slate-200">
           <CardHeader className="flex flex-row items-center justify-between pb-3">
@@ -308,5 +393,19 @@ export default function BillingPage() {
         invoice={selectedInvoiceForThermal}
       />
     </div>
+  );
+}
+
+export default function BillingPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-6 text-xs text-slate-500">
+          Loading Billing &amp; Invoicing...
+        </div>
+      }
+    >
+      <BillingPageContent />
+    </Suspense>
   );
 }

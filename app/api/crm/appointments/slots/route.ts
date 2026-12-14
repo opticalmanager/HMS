@@ -16,6 +16,7 @@ export async function GET(request: NextRequest) {
     const appointmentTypeId = searchParams.get("appointmentTypeId") || undefined;
     const durationOverrideParam = searchParams.get("durationOverrideMinutes");
     const includeAlternatives = searchParams.get("includeAlternatives") === "true";
+    const includeMatrix = searchParams.get("includeMatrix") === "true";
     const date = searchParams.get("date") || new Date().toISOString().split("T")[0];
 
     if (!doctorId || !z.string().uuid().safeParse(doctorId).success) {
@@ -58,18 +59,74 @@ export async function GET(request: NextRequest) {
     const todayStr = new Date().toISOString().split("T")[0];
     const isToday = date === todayStr;
 
-    // Fetch verified available slots against holidays, operating hours, monthly calendars,
-    // appointment type buffers, advance notice, slot blocks & active appointments
-    const contextResult = await AppointmentDomainService.getAvailableSlotsWithContext({
-      organizationId: clinicId,
-      doctorId,
-      date,
-      branchId,
-      appointmentTypeId,
-      durationOverrideMinutes,
-      maxSlots: 50,
-      filterPastSlots: isToday,
-    });
+    const [contextResult, matrixResult] = await Promise.all([
+      AppointmentDomainService.getAvailableSlotsWithContext({
+        organizationId: clinicId,
+        doctorId,
+        date,
+        branchId,
+        appointmentTypeId,
+        durationOverrideMinutes,
+        maxSlots: 50,
+        filterPastSlots: isToday,
+      }),
+      includeMatrix
+        ? AppointmentDomainService.getDoctorDateSlotMatrix({
+            organizationId: clinicId,
+            doctorId,
+            date,
+            branchId,
+            durationOverrideMinutes,
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const openByTimeSlot = new Map(
+      contextResult.slots.map((s) => [s.timeSlot, s])
+    );
+
+    const matrixSlots = matrixResult
+      ? matrixResult.slots.map((m) => {
+          const openMatch = openByTimeSlot.get(m.timeSlot);
+          const isAvailable = Boolean(openMatch);
+          let status: "AVAILABLE" | "BOOKED" | "BLOCKED" | "PAST" | "RESTRICTED" =
+            m.status;
+          let unavailableLabel: string | null = null;
+
+          if (!isAvailable) {
+            if (m.status === "BOOKED") {
+              unavailableLabel = "Booked";
+            } else if (m.status === "BLOCKED") {
+              unavailableLabel = "Blocked";
+            } else if (m.status === "PAST") {
+              unavailableLabel = "Past";
+            } else {
+              status = "RESTRICTED";
+              unavailableLabel =
+                contextResult.unavailableCode === "MIN_ADVANCE_NOTICE"
+                  ? "Notice Window"
+                  : "Unavailable";
+            }
+          }
+
+          const [hStr, mStr] = m.timeSlot.split(":");
+          const h = Number(hStr);
+          const period = h >= 12 ? "PM" : "AM";
+          const h12 = h % 12 === 0 ? 12 : h % 12;
+          const localDisplay =
+            openMatch?.localDisplay ||
+            (Number.isNaN(h) ? m.timeSlot : `${h12}:${mStr || "00"} ${period}`);
+
+          return {
+            timeSlot: m.timeSlot,
+            slotStart: openMatch?.slotStart || m.slotStart,
+            slotEnd: openMatch?.slotEnd || m.slotEnd,
+            localDisplay,
+            status: isAvailable ? ("AVAILABLE" as const) : status,
+            unavailableLabel,
+          };
+        })
+      : undefined;
 
     let recommendations = undefined;
     if (includeAlternatives || contextResult.slots.length === 0) {
@@ -90,6 +147,7 @@ export async function GET(request: NextRequest) {
       appointmentTypeId: appointmentTypeId ?? null,
       date,
       slots: contextResult.slots,
+      ...(matrixSlots ? { matrixSlots } : {}),
       unavailableCode: contextResult.unavailableCode ?? null,
       unavailableReason: contextResult.unavailableReason ?? null,
       effectiveDurationMinutes: contextResult.effectiveDurationMinutes,

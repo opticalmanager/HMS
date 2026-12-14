@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Info,
   AlertTriangle,
@@ -87,11 +88,27 @@ export default function OpdPage() {
 
   const [selectedDate, setSelectedDate] = React.useState<string>(() => getLocalDateStr());
 
+  const arrivedTodayCount = React.useMemo(
+    () =>
+      mergedAppointments.filter(
+        (a) =>
+          a.appointmentDate === selectedDate &&
+          (a.status === "arrived" || a.status === "in_consultation")
+      ).length,
+    [mergedAppointments, selectedDate]
+  );
+
   const defaultAppointment = React.useMemo(() => {
-    const todayMatch = mergedAppointments.find(
-      (a) => a.appointmentDate === selectedDate && a.status !== "cancelled"
+    const activeToday = mergedAppointments.filter(
+      (a) =>
+        a.appointmentDate === selectedDate &&
+        (a.status === "arrived" || a.status === "in_consultation")
     );
-    return todayMatch || mergedAppointments[0] || null;
+    return (
+      activeToday.find((a) => a.status === "in_consultation") ||
+      activeToday[0] ||
+      null
+    );
   }, [mergedAppointments, selectedDate]);
 
   const [manualSelectedAppointment, setManualSelectedAppointment] =
@@ -114,6 +131,8 @@ export default function OpdPage() {
     setDrawerCollapsed(true);
   }, []);
 
+  const router = useRouter();
+
   // Modals state
   const [billingModalOpen, setBillingModalOpen] = React.useState(false);
   const [rxModalOpen, setRxModalOpen] = React.useState(false);
@@ -124,6 +143,7 @@ export default function OpdPage() {
   const [patientRxItems, setPatientRxItems] = React.useState<PrescriptionItem[]>([]);
   const [patientRxCount, setPatientRxCount] = React.useState(0);
   const [patientDiagnoses, setPatientDiagnoses] = React.useState<DiagnosisEntry[]>([]);
+  const [dbInvoices, setDbInvoices] = React.useState<Array<Record<string, unknown>>>([]);
   const [allergyModalOpen, setAllergyModalOpen] = React.useState(false);
   const [reportModalOpen, setReportModalOpen] = React.useState(false);
   const [uploadModalOpen, setUploadModalOpen] = React.useState(false);
@@ -198,25 +218,29 @@ export default function OpdPage() {
       })
       .catch(() => {});
 
+    fetch(`/api/crm/invoices?patientId=${encodeURIComponent(patId)}&limit=10`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        if (data.success && Array.isArray(data.invoices)) {
+          setDbInvoices(data.invoices);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       active = false;
     };
   }, [selectedAppointment?.patientId]);
 
-  const patientBillCount = React.useMemo(() => {
-    if (!selectedAppointment) return 0;
-    return store.invoices.filter((inv) => inv.patientId === selectedAppointment.patientId).length;
+  const patientStoreInvoices = React.useMemo(() => {
+    if (!selectedAppointment) return [];
+    return store.invoices.filter((inv) => inv.patientId === selectedAppointment.patientId);
   }, [store.invoices, selectedAppointment]);
 
-  if (!selectedAppointment) {
-    return (
-      <div className="h-full flex items-center justify-center p-8 text-center text-slate-500 text-xs">
-        No outpatient appointments found in queue. Book or check in a patient from Appointments to begin.
-      </div>
-    );
-  }
+  const patientBillCount = dbInvoices.length + patientStoreInvoices.length;
 
-  const cleanName = (selectedAppointment.patientName || "Patient")
+  const cleanName = (selectedAppointment?.patientName || "Patient")
     .replace(/^(MR\.|MS\.|MRS\.|MASTER)\s+/i, "")
     .trim();
   const initial = cleanName.charAt(0).toUpperCase() || "P";
@@ -240,91 +264,100 @@ export default function OpdPage() {
             title={drawerCollapsed ? "Show patient queue" : "Minimize patient queue"}
           >
             <Users className="h-3.5 w-3.5 text-blue-600" />
-            <span className="hidden sm:inline">Queue</span>
+            <span className="hidden sm:inline">Arrived Queue</span>
             <span className="px-1 py-0.2 rounded bg-blue-100 text-blue-800 text-[10px] font-mono font-bold">
-              {mergedAppointments.length}
+              {arrivedTodayCount}
             </span>
           </button>
 
           <div className="h-4 w-px bg-slate-200 shrink-0" />
 
-          <div className="h-7 w-7 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-xs shrink-0">
-            {initial}
-          </div>
-
-          <span className="font-bold text-blue-700 font-mono text-xs shrink-0">
-            #{selectedAppointment.tokenNumber}
-          </span>
-
-          <div className="font-bold text-slate-900 text-xs tracking-tight uppercase truncate max-w-[160px] sm:max-w-[240px]">
-            {selectedAppointment.patientName}
-          </div>
-
-          {demographicsLabel && (
-            <Badge
-              variant="outline"
-              className="text-[10px] font-semibold bg-slate-50 text-slate-700 border-slate-200 shrink-0"
-            >
-              {demographicsLabel}
-            </Badge>
-          )}
-
-          {selectedAppointment.patientUhid && (
-            <span className="text-[11px] font-mono text-slate-500 hidden md:inline shrink-0">
-              {selectedAppointment.patientUhid}
-            </span>
-          )}
-
-          <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-500 pl-2 border-l border-slate-200">
-            <span className="inline-flex items-center gap-1">
-              <Calendar className="h-3 w-3 text-slate-400" />
-              {selectedAppointment.appointmentDate} · {selectedAppointment.timeSlot}
-            </span>
-            {selectedAppointment.doctorName && (
-              <span className="inline-flex items-center gap-1 text-slate-700 font-medium">
-                <UserCheck className="h-3 w-3 text-slate-400" />
-                {selectedAppointment.doctorName}
-              </span>
-            )}
-          </div>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setInfoPopoverOpen((v) => !v)}
-              className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-              title="Patient details"
-            >
-              <Info className="h-3.5 w-3.5" />
-            </button>
-
-            {infoPopoverOpen && (
-              <div
-                className="absolute left-0 mt-1 w-64 bg-white rounded-lg shadow-xl border border-slate-200 p-3 z-50 text-[11px] text-slate-700 space-y-1.5"
-                onClick={() => setInfoPopoverOpen(false)}
-              >
-                <div className="font-bold text-slate-900 border-b pb-1">
-                  {selectedAppointment.patientName}
-                </div>
-                <div>
-                  <span className="text-slate-400">UHID:</span>{" "}
-                  {selectedAppointment.patientUhid || "N/A"}
-                </div>
-                <div>
-                  <span className="text-slate-400">Phone:</span>{" "}
-                  {selectedAppointment.patientPhone || currentPatient?.phone || "N/A"}
-                </div>
-                <div>
-                  <span className="text-slate-400">Department:</span>{" "}
-                  {selectedAppointment.department || "Ophthalmology"}
-                </div>
+          {selectedAppointment ? (
+            <>
+              <div className="h-7 w-7 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-xs shrink-0">
+                {initial}
               </div>
-            )}
-          </div>
+
+              <span className="font-bold text-blue-700 font-mono text-xs shrink-0">
+                #{selectedAppointment.tokenNumber}
+              </span>
+
+              <div className="font-bold text-slate-900 text-xs tracking-tight uppercase truncate max-w-[160px] sm:max-w-[240px]">
+                {selectedAppointment.patientName}
+              </div>
+
+              {demographicsLabel && (
+                <Badge
+                  variant="outline"
+                  className="text-[10px] font-semibold bg-slate-50 text-slate-700 border-slate-200 shrink-0"
+                >
+                  {demographicsLabel}
+                </Badge>
+              )}
+
+              {selectedAppointment.patientUhid && (
+                <span className="text-[11px] font-mono text-slate-500 hidden md:inline shrink-0">
+                  {selectedAppointment.patientUhid}
+                </span>
+              )}
+
+              <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-500 pl-2 border-l border-slate-200">
+                <span className="inline-flex items-center gap-1">
+                  <Calendar className="h-3 w-3 text-slate-400" />
+                  {selectedAppointment.appointmentDate} · {selectedAppointment.timeSlot}
+                </span>
+                {selectedAppointment.doctorName && (
+                  <span className="inline-flex items-center gap-1 text-slate-700 font-medium">
+                    <UserCheck className="h-3 w-3 text-slate-400" />
+                    {selectedAppointment.doctorName}
+                  </span>
+                )}
+              </div>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setInfoPopoverOpen((v) => !v)}
+                  className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                  title="Patient details"
+                >
+                  <Info className="h-3.5 w-3.5" />
+                </button>
+
+                {infoPopoverOpen && (
+                  <div
+                    className="absolute left-0 mt-1 w-64 bg-white rounded-lg shadow-xl border border-slate-200 p-3 z-50 text-[11px] text-slate-700 space-y-1.5"
+                    onClick={() => setInfoPopoverOpen(false)}
+                  >
+                    <div className="font-bold text-slate-900 border-b pb-1">
+                      {selectedAppointment.patientName}
+                    </div>
+                    <div>
+                      <span className="text-slate-400">UHID:</span>{" "}
+                      {selectedAppointment.patientUhid || "N/A"}
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Phone:</span>{" "}
+                      {selectedAppointment.patientPhone || currentPatient?.phone || "N/A"}
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Department:</span>{" "}
+                      {selectedAppointment.department || "Ophthalmology"}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="text-xs font-medium text-slate-500">
+              OPD Consultation Desk — {selectedDate} (Arrived Queue)
+            </div>
+          )}
         </div>
 
         {/* Right: Focused Clinical Actions */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {selectedAppointment ? (
+          <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => setAllergyModalOpen(true)}
@@ -348,6 +381,14 @@ export default function OpdPage() {
             <FileText className="h-3 w-3 text-slate-500" />
             <span>Case Report</span>
           </button>
+
+          <Link
+            href={`/patients/${selectedAppointment.patientId}`}
+            className="px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold text-[11px] transition-colors cursor-pointer flex items-center gap-1"
+          >
+            <FileText className="h-3 w-3 text-blue-600" />
+            <span>Patient Profile</span>
+          </Link>
 
           <Link
             href={`/dashboard/copilot?patientId=${selectedAppointment.patientId}&appointmentId=${selectedAppointment.id}&doctorId=${selectedAppointment.doctorId}`}
@@ -416,14 +457,22 @@ export default function OpdPage() {
               </div>
             )}
           </div>
-        </div>
+          </div>
+        ) : (
+          <Link
+            href="/appointments"
+            className="px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold text-[11px] transition-colors cursor-pointer"
+          >
+            Check In Patient in Appointments
+          </Link>
+        )}
       </header>
 
       {/* Main Workspace: Left Queue Drawer + Right Reason-Driven Workup Form */}
       <div className="flex-1 min-h-0 flex items-stretch gap-2 w-full overflow-hidden">
         <OpdPatientQueueDrawer
           queue={mergedAppointments}
-          activeAppointmentId={selectedAppointment.id}
+          activeAppointmentId={selectedAppointment?.id}
           onSelectAppointment={handleSelectPatientFromQueue}
           collapsed={drawerCollapsed}
           onToggleCollapse={() => setDrawerCollapsed((v) => !v)}
@@ -431,30 +480,78 @@ export default function OpdPage() {
           onDateChange={(d) => setSelectedDate(d)}
         />
 
-        <OpdConsultationWorkspace
-          appointment={selectedAppointment}
-          patient={currentPatient}
-          onOpenBillingModal={() => setBillingModalOpen(true)}
-          onOpenPrescriptionModal={(ctx) => {
-            setRxSeedContext(ctx || {});
-            setRxModalOpen(true);
-          }}
-          onOpenPrintModal={() => {
-            setPrintOpdTemplate("opd_case_paper");
-            setPrintUniversalModalOpen(true);
-          }}
-          onAppointmentUpdated={() => void loadOpdAppointments()}
-          rxCount={patientRxCount}
-          billCount={patientBillCount}
-        />
+        {selectedAppointment ? (
+          <OpdConsultationWorkspace
+            appointment={selectedAppointment}
+            patient={currentPatient}
+            onOpenBillingModal={() => {
+              const qs = new URLSearchParams({
+                patientId: selectedAppointment.patientId,
+                appointmentId: selectedAppointment.id,
+                ...(selectedAppointment.doctorId
+                  ? { doctorId: selectedAppointment.doctorId }
+                  : {}),
+              });
+              router.push(`/billing?${qs.toString()}`);
+            }}
+            onOpenPrescriptionModal={(ctx) => {
+              const qs = new URLSearchParams({
+                patientId: selectedAppointment.patientId,
+                appointmentId: selectedAppointment.id,
+                ...(selectedAppointment.doctorId
+                  ? { doctorId: selectedAppointment.doctorId }
+                  : {}),
+                ...(ctx?.chiefComplaint ? { chiefComplaint: ctx.chiefComplaint } : {}),
+                ...(ctx?.diagnosis ? { diagnosis: ctx.diagnosis } : {}),
+              });
+              router.push(`/opd/prescription?${qs.toString()}`);
+            }}
+            onOpenPrintModal={() => {
+              setPrintOpdTemplate("opd_case_paper");
+              setPrintUniversalModalOpen(true);
+            }}
+            onOpenPrintRx={() => {
+              setPrintOpdTemplate("opd_treatment");
+              setPrintUniversalModalOpen(true);
+            }}
+            onOpenPrintBill={() => {
+              setPrintOpdTemplate("opd_billing");
+              setPrintUniversalModalOpen(true);
+            }}
+            onAppointmentUpdated={() => void loadOpdAppointments()}
+            rxCount={patientRxCount}
+            billCount={patientBillCount}
+          />
+        ) : (
+          <div className="flex-1 flex flex-col items-center justify-center rounded-xl border border-slate-300/80 bg-white p-8 text-center gap-2">
+            <Users className="h-8 w-8 text-slate-300" />
+            <div className="text-sm font-bold text-slate-800">
+              No arrived patients in queue for {selectedDate}
+            </div>
+            <p className="text-xs text-slate-500 max-w-md">
+              Patients appear here automatically once their appointment for today is marked as{" "}
+              <span className="font-semibold text-amber-700">Arrived</span>. You can also inspect{" "}
+              <span className="font-semibold text-slate-700">Day All</span> /{" "}
+              <span className="font-semibold text-slate-700">All</span> in the queue drawer.
+            </p>
+            <Link
+              href="/appointments"
+              className="mt-2 px-3.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+            >
+              Open Appointments Queue
+            </Link>
+          </div>
+        )}
       </div>
 
       {/* Modals */}
-      <OpdBillingModal
-        open={billingModalOpen}
-        onOpenChange={setBillingModalOpen}
-        appointment={selectedAppointment}
-      />
+      {selectedAppointment && (
+        <>
+          <OpdBillingModal
+            open={billingModalOpen}
+            onOpenChange={setBillingModalOpen}
+            appointment={selectedAppointment}
+          />
 
       <OpdPrescriptionModal
         open={rxModalOpen}
@@ -522,21 +619,70 @@ export default function OpdPage() {
         onOpenChange={setPrintUniversalModalOpen}
         templateType={printOpdTemplate}
         title={`OPD Document - ${selectedAppointment.patientName}`}
-        data={{
-          patientName: selectedAppointment.patientName,
-          uhid: selectedAppointment.patientUhid || selectedAppointment.patientId,
-          phone: selectedAppointment.patientPhone,
-          doctorName: selectedAppointment.doctorName,
-          date: selectedAppointment.appointmentDate,
-          time: selectedAppointment.timeSlot,
-        }}
+        data={(() => {
+          const latestDbInv = dbInvoices[0] as
+            | { invoiceNumber?: string; itemsJson?: Array<Record<string, unknown>> }
+            | undefined;
+          const latestStoreInv = patientStoreInvoices[0];
+          const dbBillingItems = Array.isArray(latestDbInv?.itemsJson)
+            ? latestDbInv.itemsJson.map((item, idx) => {
+                const qty = Number(item.quantity ?? item.qty ?? 1);
+                const rate = Number(item.unitPrice ?? item.rate ?? 0);
+                const discount = Number(item.discount ?? 0);
+                const tax = Number(item.tax ?? 0);
+                return {
+                  srNo: idx + 1,
+                  description: String(item.description || item.tariffName || item.name || "Service"),
+                  hsn: "",
+                  qty,
+                  rate,
+                  discount,
+                  tax,
+                  amount: Number(item.totalPrice ?? item.amount ?? qty * rate - discount + tax),
+                };
+              })
+            : undefined;
+          const storeBillingItems = latestStoreInv?.items?.map((item, idx) => ({
+            srNo: idx + 1,
+            description: item.description,
+            hsn: "",
+            qty: item.quantity,
+            rate: item.unitPrice,
+            discount: 0,
+            tax: 0,
+            amount: item.amount ?? item.quantity * item.unitPrice,
+          }));
+          return {
+            patientName: selectedAppointment.patientName,
+            uhid: selectedAppointment.patientUhid || selectedAppointment.patientId,
+            phone: selectedAppointment.patientPhone,
+            doctorName: selectedAppointment.doctorName,
+            date: selectedAppointment.appointmentDate,
+            time: selectedAppointment.timeSlot,
+            diagnosis: patientDiagnoses.map((d) => d.description).join(", "),
+            medicines: patientRxItems.map((m) => ({
+              name: m.medicineName,
+              dosage: m.dosage,
+              frequency: m.frequency,
+              duration: `${m.durationDays} Days`,
+              instructions: m.instructions,
+            })),
+            billNo: latestDbInv?.invoiceNumber || latestStoreInv?.invoiceNumber,
+            invoiceNo: latestDbInv?.invoiceNumber || latestStoreInv?.invoiceNumber,
+            billingItems: dbBillingItems || storeBillingItems,
+          };
+        })()}
         availableTemplates={[
           { id: "opd_treatment", label: "OPD Treatment (Rx)" },
           { id: "opd_case_paper", label: "OPD Case Paper" },
+          { id: "opd_billing", label: "OPD Bill (A4)" },
+          { id: "thermal_print", label: "80mm Thermal Bill" },
           { id: "opd_consent_form", label: "Consent Form" },
           { id: "lab_order", label: "Lab / Order" },
         ]}
-      />
+          />
+        </>
+      )}
     </div>
   );
 }

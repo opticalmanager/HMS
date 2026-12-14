@@ -19,6 +19,15 @@ import { cn } from "@/lib/utils";
 export type VisitBookingMode = "CONSULTATION" | "CARE_PLAN";
 export type RecurrencePattern = "DAILY" | "WEEKDAYS" | "ALTERNATE" | "CUSTOM_DATES";
 
+export interface MatrixSlotOption {
+  slotStart: string;
+  slotEnd: string;
+  timeSlot: string;
+  localDisplay: string;
+  status: "AVAILABLE" | "BOOKED" | "BLOCKED" | "PAST" | "RESTRICTED";
+  unavailableLabel?: string | null;
+}
+
 export interface RecurringSessionDraft {
   id: string;
   appointmentDate: string; // YYYY-MM-DD
@@ -27,15 +36,11 @@ export interface RecurringSessionDraft {
   slotEnd?: string;
   availabilityStatus?: "unchecked" | "checking" | "available" | "conflict";
   conflictReason?: string;
-  alternateSlots?: Array<{
-    slotStart: string;
-    slotEnd: string;
-    timeSlot: string;
-    localDisplay: string;
-  }>;
+  alternateSlots?: LiveSlotOption[];
+  matrixSlots?: MatrixSlotOption[];
 }
 
-interface LiveSlotOption {
+export interface LiveSlotOption {
   slotStart: string;
   slotEnd: string;
   timeSlot: string;
@@ -46,6 +51,7 @@ interface RecurringSessionSchedulerProps {
   startDate: string;
   onStartDateChange: (date: string) => void;
   liveSlotsOnStartDate: LiveSlotOption[];
+  matrixSlotsOnStartDate?: MatrixSlotOption[];
   selectedTimeSlot: string;
   selectedTimeRangeLabel?: string;
   onSelectPreferredTimeSlot: (slot: LiveSlotOption) => void;
@@ -85,6 +91,7 @@ function formatWeekdayShort(ymd: string): string {
 }
 
 function formatTime24To12(hhmm: string): string {
+  if (!hhmm) return "";
   const [hStr, mStr] = hhmm.split(":");
   const h = Number(hStr);
   if (Number.isNaN(h)) return hhmm;
@@ -106,7 +113,8 @@ export function generateSessionDatesByRange(params: {
     return Array.from(new Set(customDates.filter(Boolean))).sort().slice(0, 30);
   }
 
-  const effectiveEnd = endDate && endDate >= startDate ? endDate : addDaysToYmd(startDate, 7);
+  const effectiveEnd =
+    endDate && endDate >= startDate ? endDate : addDaysToYmd(startDate, 7);
   const dates: string[] = [];
   const activeDays = weekdays.length > 0 ? new Set(weekdays) : new Set([1, 3, 5]);
   let cursorOffset = 0;
@@ -143,6 +151,7 @@ export function RecurringSessionScheduler({
   startDate,
   onStartDateChange,
   liveSlotsOnStartDate,
+  matrixSlotsOnStartDate,
   selectedTimeSlot,
   selectedTimeRangeLabel,
   onSelectPreferredTimeSlot,
@@ -153,15 +162,23 @@ export function RecurringSessionScheduler({
   appointmentTypeId,
   durationOverrideMinutes,
 }: RecurringSessionSchedulerProps) {
-  const [endDate, setEndDate] = React.useState<string>(() => addDaysToYmd(startDate, 6));
+  const [endDate, setEndDate] = React.useState<string>(() =>
+    addDaysToYmd(startDate, 6)
+  );
   const [pattern, setPattern] = React.useState<RecurrencePattern>("DAILY");
-  const [selectedWeekdays, setSelectedWeekdays] = React.useState<number[]>([1, 3, 5]);
+  const [selectedWeekdays, setSelectedWeekdays] = React.useState<number[]>([
+    1, 3, 5,
+  ]);
   const [customDateInput, setCustomDateInput] = React.useState<string>(startDate);
   const [customDates, setCustomDates] = React.useState<string[]>([
     startDate,
     addDaysToYmd(startDate, 1),
   ]);
   const [verifyingAll, setVerifyingAll] = React.useState(false);
+
+  const sessionsRef = React.useRef(sessions);
+  sessionsRef.current = sessions;
+  const fetchRunIdRef = React.useRef(0);
 
   // Keep endDate >= startDate
   React.useEffect(() => {
@@ -170,7 +187,191 @@ export function RecurringSessionScheduler({
     }
   }, [startDate, endDate]);
 
-  // Re-generate session drafts whenever range/pattern/time changes
+  const fetchDaySlots = React.useCallback(
+    async (
+      date: string,
+      preferredTimeSlot: string,
+      signal?: AbortSignal
+    ): Promise<{
+      openSlots: LiveSlotOption[];
+      matrixSlots: MatrixSlotOption[];
+      unavailableReason: string | null;
+    }> => {
+      const qs = new URLSearchParams({
+        doctorId,
+        date,
+        includeMatrix: "true",
+        ...(branchId ? { branchId } : {}),
+        ...(appointmentTypeId ? { appointmentTypeId } : {}),
+        ...(durationOverrideMinutes
+          ? { durationOverrideMinutes: String(durationOverrideMinutes) }
+          : {}),
+      });
+
+      const res = await fetch(`/api/crm/appointments/slots?${qs.toString()}`, {
+        signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      const openSlots: LiveSlotOption[] = Array.isArray(data.slots)
+        ? data.slots
+        : [];
+      const matrixSlots: MatrixSlotOption[] = Array.isArray(data.matrixSlots)
+        ? data.matrixSlots
+        : openSlots.map((s) => ({
+            ...s,
+            status: "AVAILABLE" as const,
+            unavailableLabel: null,
+          }));
+      return {
+        openSlots,
+        matrixSlots,
+        unavailableReason: data.unavailableReason || null,
+      };
+    },
+    [doctorId, branchId, appointmentTypeId, durationOverrideMinutes]
+  );
+
+  const evaluateSessionWithResult = React.useCallback(
+    (
+      sess: RecurringSessionDraft,
+      result: {
+        openSlots: LiveSlotOption[];
+        matrixSlots: MatrixSlotOption[];
+        unavailableReason: string | null;
+      },
+      preferredTimeSlot: string
+    ): RecurringSessionDraft => {
+      const { openSlots, matrixSlots, unavailableReason } = result;
+      const targetTime = preferredTimeSlot || sess.timeSlot;
+
+      if (targetTime) {
+        const match = openSlots.find((o) => o.timeSlot === targetTime);
+        if (match) {
+          return {
+            ...sess,
+            timeSlot: match.timeSlot,
+            slotStart: match.slotStart,
+            slotEnd: match.slotEnd,
+            availabilityStatus: "available",
+            conflictReason: undefined,
+            alternateSlots: openSlots,
+            matrixSlots,
+          };
+        }
+
+        // If user had not forced a common time and this day has open slots, auto-select the first open slot
+        if (!selectedTimeSlot && !sess.timeSlot && openSlots.length > 0) {
+          const first = openSlots[0];
+          return {
+            ...sess,
+            timeSlot: first.timeSlot,
+            slotStart: first.slotStart,
+            slotEnd: first.slotEnd,
+            availabilityStatus: "available",
+            conflictReason: undefined,
+            alternateSlots: openSlots,
+            matrixSlots,
+          };
+        }
+
+        const matrixMatch = matrixSlots.find((m) => m.timeSlot === targetTime);
+        const reasonSuffix = matrixMatch?.unavailableLabel
+          ? ` (${matrixMatch.unavailableLabel})`
+          : "";
+
+        return {
+          ...sess,
+          timeSlot: targetTime,
+          slotStart: undefined,
+          slotEnd: undefined,
+          availabilityStatus: "conflict",
+          conflictReason:
+            unavailableReason ||
+            (openSlots.length === 0
+              ? "No slots open on this date"
+              : `${formatTime24To12(targetTime)} unavailable${reasonSuffix}`),
+          alternateSlots: openSlots,
+          matrixSlots,
+        };
+      }
+
+      // No time chosen yet: auto-pick first available slot if open
+      if (openSlots.length > 0) {
+        const first = openSlots[0];
+        return {
+          ...sess,
+          timeSlot: first.timeSlot,
+          slotStart: first.slotStart,
+          slotEnd: first.slotEnd,
+          availabilityStatus: "available",
+          conflictReason: undefined,
+          alternateSlots: openSlots,
+          matrixSlots,
+        };
+      }
+
+      return {
+        ...sess,
+        timeSlot: "",
+        slotStart: undefined,
+        slotEnd: undefined,
+        availabilityStatus: "conflict",
+        conflictReason: unavailableReason || "No slots open on this date",
+        alternateSlots: openSlots,
+        matrixSlots,
+      };
+    },
+    [selectedTimeSlot]
+  );
+
+  const verifySessionsBatch = React.useCallback(
+    async (
+      targetSessions: RecurringSessionDraft[],
+      preferredTimeSlot: string,
+      signal?: AbortSignal
+    ) => {
+      if (!doctorId || targetSessions.length === 0) return;
+      const runId = ++fetchRunIdRef.current;
+      setVerifyingAll(true);
+
+      try {
+        const checked = await Promise.all(
+          targetSessions.map(async (sess) => {
+            try {
+              const result = await fetchDaySlots(
+                sess.appointmentDate,
+                preferredTimeSlot,
+                signal
+              );
+              return evaluateSessionWithResult(sess, result, preferredTimeSlot);
+            } catch (err) {
+              if (err instanceof DOMException && err.name === "AbortError") {
+                throw err;
+              }
+              return {
+                ...sess,
+                availabilityStatus: "conflict" as const,
+                conflictReason: "Slot lookup failed",
+              };
+            }
+          })
+        );
+
+        if (fetchRunIdRef.current === runId) {
+          onChangeSessions(checked);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      } finally {
+        if (fetchRunIdRef.current === runId) {
+          setVerifyingAll(false);
+        }
+      }
+    },
+    [doctorId, fetchDaySlots, evaluateSessionWithResult, onChangeSessions]
+  );
+
+  // Re-generate session drafts & auto-fetch per-day slot matrices whenever range/pattern/doctor/branch/type/time changes
   React.useEffect(() => {
     const dates = generateSessionDatesByRange({
       startDate,
@@ -180,19 +381,43 @@ export function RecurringSessionScheduler({
       customDates,
     });
 
-    const defaultTime =
-      selectedTimeSlot || liveSlotsOnStartDate[0]?.timeSlot || "";
+    const prevByDate = new Map(
+      sessionsRef.current.map((s) => [s.appointmentDate, s])
+    );
 
-    onChangeSessions(
-      dates.map((d, idx) => ({
+    const nextDrafts: RecurringSessionDraft[] = dates.map((d, idx) => {
+      const existing = prevByDate.get(d);
+      const timeSlot =
+        selectedTimeSlot || existing?.timeSlot || liveSlotsOnStartDate[0]?.timeSlot || "";
+      return {
         id: `sess-${d}-${idx}`,
         appointmentDate: d,
-        timeSlot: defaultTime,
-        availabilityStatus: "unchecked",
-      }))
-    );
+        timeSlot,
+        availabilityStatus: doctorId ? "checking" : "unchecked",
+        alternateSlots: existing?.alternateSlots,
+        matrixSlots: existing?.matrixSlots,
+      };
+    });
+
+    onChangeSessions(nextDrafts);
+
+    if (!doctorId || nextDrafts.length === 0) return;
+    const controller = new AbortController();
+    void verifySessionsBatch(nextDrafts, selectedTimeSlot, controller.signal);
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startDate, endDate, pattern, selectedWeekdays, customDates, selectedTimeSlot]);
+  }, [
+    startDate,
+    endDate,
+    pattern,
+    selectedWeekdays,
+    customDates,
+    selectedTimeSlot,
+    doctorId,
+    branchId,
+    appointmentTypeId,
+    durationOverrideMinutes,
+  ]);
 
   const toggleWeekday = (day: number) => {
     setSelectedWeekdays((prev) =>
@@ -215,66 +440,114 @@ export function RecurringSessionScheduler({
     onChangeSessions(sessions.filter((s) => s.id !== id));
   };
 
-  const handleVerifyAllSessions = async () => {
-    if (!doctorId || sessions.length === 0) return;
-    setVerifyingAll(true);
-    try {
-      const checked = await Promise.all(
-        sessions.map(async (sess) => {
-          const qs = new URLSearchParams({
-            doctorId,
-            date: sess.appointmentDate,
-            ...(branchId ? { branchId } : {}),
-            ...(appointmentTypeId ? { appointmentTypeId } : {}),
-            ...(durationOverrideMinutes
-              ? { durationMinutes: String(durationOverrideMinutes) }
-              : {}),
-          });
+  const handleDateRowChange = async (idx: number, newDate: string) => {
+    const sess = sessions[idx];
+    if (!sess) return;
+    const updated = [...sessions];
+    updated[idx] = {
+      ...sess,
+      appointmentDate: newDate,
+      availabilityStatus: doctorId ? "checking" : "unchecked",
+    };
+    onChangeSessions(updated);
 
-          try {
-            const res = await fetch(`/api/crm/appointments/slots?${qs.toString()}`);
-            const data = await res.json().catch(() => ({}));
-            const openSlots: LiveSlotOption[] = Array.isArray(data.slots) ? data.slots : [];
-            const match = openSlots.find((o) => o.timeSlot === sess.timeSlot);
-            if (match) {
-              return {
-                ...sess,
-                slotStart: match.slotStart,
-                slotEnd: match.slotEnd,
-                availabilityStatus: "available" as const,
-                conflictReason: undefined,
-                alternateSlots: openSlots,
-              };
-            }
-            return {
-              ...sess,
-              slotStart: undefined,
-              slotEnd: undefined,
-              availabilityStatus: "conflict" as const,
-              conflictReason:
-                data.unavailableReason ||
-                (openSlots.length === 0
-                  ? "No slots open on this date"
-                  : `${formatTime24To12(sess.timeSlot)} unavailable`),
-              alternateSlots: openSlots.slice(0, 6),
-            };
-          } catch {
-            return {
-              ...sess,
-              availabilityStatus: "conflict" as const,
-              conflictReason: "Slot lookup failed",
-            };
-          }
-        })
+    if (!doctorId || !newDate) return;
+    try {
+      const result = await fetchDaySlots(newDate, sess.timeSlot);
+      const evaluated = evaluateSessionWithResult(
+        updated[idx],
+        result,
+        sess.timeSlot
       );
-      onChangeSessions(checked);
-    } finally {
-      setVerifyingAll(false);
+      const latest = [...sessionsRef.current];
+      latest[idx] = evaluated;
+      onChangeSessions(latest);
+    } catch {
+      // ignore
     }
   };
 
-  const conflictCount = sessions.filter((s) => s.availabilityStatus === "conflict").length;
-  const availableCount = sessions.filter((s) => s.availabilityStatus === "available").length;
+  // Build unified options for "Same Time Each Day" across start date + fetched schedule dates
+  const commonTimeOptions = React.useMemo(() => {
+    const byTime = new Map<
+      string,
+      {
+        timeSlot: string;
+        localDisplay: string;
+        slotStart: string;
+        slotEnd: string;
+        openDaysCount: number;
+        unavailableLabel: string | null;
+      }
+    >();
+
+    const addOption = (
+      opt: {
+        timeSlot: string;
+        localDisplay: string;
+        slotStart: string;
+        slotEnd: string;
+      },
+      isOpen: boolean,
+      unavailableLabel: string | null
+    ) => {
+      const existing = byTime.get(opt.timeSlot);
+      if (!existing) {
+        byTime.set(opt.timeSlot, {
+          ...opt,
+          openDaysCount: isOpen ? 1 : 0,
+          unavailableLabel: isOpen ? null : unavailableLabel,
+        });
+      } else if (isOpen) {
+        existing.openDaysCount += 1;
+        existing.unavailableLabel = null;
+        existing.slotStart = opt.slotStart;
+        existing.slotEnd = opt.slotEnd;
+      }
+    };
+
+    if (matrixSlotsOnStartDate && matrixSlotsOnStartDate.length > 0) {
+      for (const m of matrixSlotsOnStartDate) {
+        addOption(
+          m,
+          m.status === "AVAILABLE",
+          m.unavailableLabel || m.status
+        );
+      }
+    } else {
+      for (const s of liveSlotsOnStartDate) {
+        addOption(s, true, null);
+      }
+    }
+
+    for (const sess of sessions) {
+      const matrix = sess.matrixSlots;
+      if (matrix && matrix.length > 0) {
+        for (const m of matrix) {
+          addOption(
+            m,
+            m.status === "AVAILABLE",
+            m.unavailableLabel || m.status
+          );
+        }
+      } else if (sess.alternateSlots) {
+        for (const s of sess.alternateSlots) {
+          addOption(s, true, null);
+        }
+      }
+    }
+
+    return Array.from(byTime.values()).sort((a, b) =>
+      a.timeSlot.localeCompare(b.timeSlot)
+    );
+  }, [liveSlotsOnStartDate, matrixSlotsOnStartDate, sessions]);
+
+  const conflictCount = sessions.filter(
+    (s) => s.availabilityStatus === "conflict"
+  ).length;
+  const availableCount = sessions.filter(
+    (s) => s.availabilityStatus === "available"
+  ).length;
 
   return (
     <div className="rounded-xl border border-indigo-200/90 bg-indigo-50/35 p-3 space-y-3">
@@ -353,21 +626,38 @@ export function RecurringSessionScheduler({
           <select
             value={selectedTimeSlot}
             onChange={(e) => {
-              const chosen = liveSlotsOnStartDate.find(
-                (s) => s.timeSlot === e.target.value
+              const chosen = commonTimeOptions.find(
+                (s) => s.timeSlot === e.target.value && s.openDaysCount > 0
               );
               if (chosen) {
-                onSelectPreferredTimeSlot(chosen);
+                onSelectPreferredTimeSlot({
+                  slotStart: chosen.slotStart,
+                  slotEnd: chosen.slotEnd,
+                  timeSlot: chosen.timeSlot,
+                  localDisplay: chosen.localDisplay,
+                });
               }
             }}
             className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-800 font-mono"
           >
             <option value="">- Select Slot -</option>
-            {liveSlotsOnStartDate.map((s) => (
-              <option key={s.slotStart} value={s.timeSlot}>
-                {s.localDisplay}
-              </option>
-            ))}
+            {commonTimeOptions.map((s) => {
+              const isAvailable = s.openDaysCount > 0;
+              return (
+                <option
+                  key={s.timeSlot}
+                  value={s.timeSlot}
+                  disabled={!isAvailable}
+                >
+                  {s.localDisplay}
+                  {isAvailable
+                    ? sessions.length > 1
+                      ? ` (${s.openDaysCount}/${sessions.length} days open)`
+                      : ""
+                    : ` — ${s.unavailableLabel || "Unavailable"}`}
+                </option>
+              );
+            })}
           </select>
         </div>
       </div>
@@ -453,7 +743,7 @@ export function RecurringSessionScheduler({
             size="sm"
             variant="outline"
             disabled={verifyingAll || !doctorId || sessions.length === 0}
-            onClick={handleVerifyAllSessions}
+            onClick={() => verifySessionsBatch(sessions, "")}
             className="h-7 text-[11px] gap-1 border-indigo-300 text-indigo-700 hover:bg-indigo-50 cursor-pointer"
           >
             {verifyingAll ? (
@@ -465,45 +755,57 @@ export function RecurringSessionScheduler({
           </Button>
         </div>
 
-        <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
-          {sessions.map((sess, idx) => (
-            <div
-              key={sess.id}
-              className={cn(
-                "px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs",
-                sess.availabilityStatus === "conflict" && "bg-rose-50/60"
-              )}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
-                  #{idx + 1}
-                </span>
-                <Input
-                  type="date"
-                  min={getLocalDateStr()}
-                  value={sess.appointmentDate}
-                  onChange={(e) => {
-                    const next = [...sessions];
-                    next[idx] = {
-                      ...sess,
-                      appointmentDate: e.target.value,
-                      availabilityStatus: "unchecked",
-                    };
-                    onChangeSessions(next);
-                  }}
-                  className="h-7 text-[11px] w-32 border-slate-200 px-1.5"
-                />
-                <span className="text-[11px] font-semibold text-slate-500 w-8">
-                  {formatWeekdayShort(sess.appointmentDate)}
-                </span>
-              </div>
+        <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+          {sessions.map((sess, idx) => {
+            const openSlots = sess.alternateSlots ?? [];
+            const matrixSlots =
+              sess.matrixSlots && sess.matrixSlots.length > 0
+                ? sess.matrixSlots
+                : openSlots.map((s) => ({
+                    ...s,
+                    status: "AVAILABLE" as const,
+                    unavailableLabel: null,
+                  }));
+            const availableOptions = matrixSlots.filter(
+              (m) => m.status === "AVAILABLE"
+            );
+            const unavailableOptions = matrixSlots.filter(
+              (m) => m.status !== "AVAILABLE"
+            );
+            const hasValidCurrentSelection = availableOptions.some(
+              (a) => a.timeSlot === sess.timeSlot
+            );
 
-              <div className="flex items-center gap-1.5">
-                {sess.alternateSlots && sess.alternateSlots.length > 0 ? (
+            return (
+              <div
+                key={sess.id}
+                className={cn(
+                  "px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs",
+                  sess.availabilityStatus === "conflict" && "bg-rose-50/60"
+                )}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
+                    #{idx + 1}
+                  </span>
+                  <Input
+                    type="date"
+                    min={getLocalDateStr()}
+                    value={sess.appointmentDate}
+                    onChange={(e) => handleDateRowChange(idx, e.target.value)}
+                    className="h-7 text-[11px] w-32 border-slate-200 px-1.5"
+                  />
+                  <span className="text-[11px] font-semibold text-slate-500 w-8">
+                    {formatWeekdayShort(sess.appointmentDate)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
                   <select
                     value={sess.timeSlot}
+                    disabled={sess.availabilityStatus === "checking"}
                     onChange={(e) => {
-                      const picked = sess.alternateSlots?.find(
+                      const picked = availableOptions.find(
                         (a) => a.timeSlot === e.target.value
                       );
                       const next = [...sessions];
@@ -513,56 +815,90 @@ export function RecurringSessionScheduler({
                         slotStart: picked?.slotStart,
                         slotEnd: picked?.slotEnd,
                         availabilityStatus: picked ? "available" : "conflict",
-                        conflictReason: picked ? undefined : sess.conflictReason,
+                        conflictReason: picked
+                          ? undefined
+                          : sess.conflictReason || "Select an available slot",
                       };
                       onChangeSessions(next);
                     }}
-                    className="h-7 rounded border border-slate-200 bg-white px-1.5 text-[11px] font-mono"
-                  >
-                    {!sess.alternateSlots.some((a) => a.timeSlot === sess.timeSlot) && (
-                      <option value={sess.timeSlot}>
-                        {formatTime24To12(sess.timeSlot)} (Conflict)
-                      </option>
+                    className={cn(
+                      "h-7 rounded border bg-white px-2 text-[11px] font-mono min-w-[140px]",
+                      sess.availabilityStatus === "conflict"
+                        ? "border-rose-300 text-rose-800"
+                        : "border-slate-200 text-slate-800"
                     )}
-                    {sess.alternateSlots.map((a) => (
-                      <option key={a.slotStart} value={a.timeSlot}>
-                        {a.localDisplay}
-                      </option>
-                    ))}
+                  >
+                    {sess.availabilityStatus === "checking" && (
+                      <option value={sess.timeSlot}>Loading slots...</option>
+                    )}
+
+                    {sess.availabilityStatus !== "checking" &&
+                      !hasValidCurrentSelection && (
+                        <option value={sess.timeSlot}>
+                          {sess.timeSlot
+                            ? `${formatTime24To12(sess.timeSlot)} (Unavailable)`
+                            : availableOptions.length === 0
+                            ? "-- No open slots --"
+                            : "-- Select time slot --"}
+                        </option>
+                      )}
+
+                    {availableOptions.length > 0 && (
+                      <optgroup label="Available Slots">
+                        {availableOptions.map((a) => (
+                          <option key={a.slotStart} value={a.timeSlot}>
+                            {a.localDisplay}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+
+                    {unavailableOptions.length > 0 && (
+                      <optgroup label="Unavailable (Unselectable)">
+                        {unavailableOptions.map((u) => (
+                          <option
+                            key={`${u.slotStart}-${u.timeSlot}`}
+                            value={u.timeSlot}
+                            disabled
+                          >
+                            {u.localDisplay} — {u.unavailableLabel || u.status}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
-                ) : (
-                  <span className="text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
-                    {sess.timeSlot ? formatTime24To12(sess.timeSlot) : "No slot"}
-                  </span>
-                )}
 
-                {sess.availabilityStatus === "available" && (
-                  <span title="Verified open" className="inline-flex">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                  </span>
-                )}
-                {sess.availabilityStatus === "conflict" && (
-                  <span
-                    className="inline-flex items-center gap-0.5 text-[10px] text-rose-600 font-semibold"
-                    title={sess.conflictReason}
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  </span>
-                )}
+                  {sess.availabilityStatus === "checking" && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500 shrink-0" />
+                  )}
+                  {sess.availabilityStatus === "available" && (
+                    <span title="Verified open" className="inline-flex">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                    </span>
+                  )}
+                  {sess.availabilityStatus === "conflict" && (
+                    <span
+                      className="inline-flex items-center gap-0.5 text-[10px] text-rose-600 font-semibold"
+                      title={sess.conflictReason}
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    </span>
+                  )}
 
-                {sessions.length > 2 && (
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveSession(sess.id)}
-                    className="p-0.5 rounded text-slate-400 hover:text-rose-600 cursor-pointer"
-                    title="Skip this session"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
+                  {sessions.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveSession(sess.id)}
+                      className="p-0.5 rounded text-slate-400 hover:text-rose-600 cursor-pointer"
+                      title="Skip this session"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

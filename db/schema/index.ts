@@ -28,6 +28,7 @@ export * from "./print-settings";
 export * from "./appointment-types";
 export * from "./enquiry-tickets";
 export * from "./waitlist";
+export * from "./staff";
 
 import { relations } from "drizzle-orm";
 import { organizations } from "./organizations";
@@ -58,6 +59,7 @@ import { webhookOutbox } from "./outbox";
 import { aiAuditLogs } from "./ai-audit";
 import { printSettings } from "./print-settings";
 import { appointmentTypes } from "./appointment-types";
+import { staffProfiles, staffAccessControls } from "./staff";
 import { enquiryTickets } from "./enquiry-tickets";
 import { waitlistEntries } from "./waitlist";
 
@@ -518,5 +520,35 @@ export const appointmentReschedulesRelations = relations(appointmentReschedules,
   patient: one(patients, {
     fields: [appointmentReschedules.patientId],
     references: [patients.id],
+  }),
+}));
+
+export const staffProfilesRelations = relations(staffProfiles, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [staffProfiles.organizationId],
+    references: [organizations.id],
+  }),
+  member: one(member, {
+    fields: [staffProfiles.memberId],
+    references: [member.id],
+  }),
+  user: one(user, {
+    fields: [staffProfiles.userId],
+    references: [user.id],
+  }),
+}));
+
+export const staffAccessControlsRelations = relations(staffAccessControls, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [staffAccessControls.organizationId],
+    references: [organizations.id],
+  }),
+  member: one(member, {
+    fields: [staffAccessControls.memberId],
+    references: [member.id],
+  }),
+  user: one(user, {
+    fields: [staffAccessControls.userId],
+    references: [user.id],
   }),
 }));

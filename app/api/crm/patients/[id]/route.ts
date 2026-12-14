@@ -1,8 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients } from "@/db/schema/patients";
+import { appointments } from "@/db/schema/appointments";
+import { doctors } from "@/db/schema/doctors";
+import { branches } from "@/db/schema/branches";
+import { opdConsultations } from "@/db/schema/clinical";
+import { prescriptions } from "@/db/schema/prescriptions";
+import { invoices } from "@/db/schema/billing";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
 
 const updatePatientSchema = z.object({
@@ -51,11 +57,90 @@ export async function GET(request: NextRequest, context: RouteContext) {
       );
     }
 
+    const { searchParams } = new URL(request.url);
+    const includeRecords = searchParams.get("include") === "records";
+
+    if (!includeRecords) {
+      return NextResponse.json({
+        success: true,
+        clinicId,
+        role,
+        patient,
+      });
+    }
+
+    const [patientAppointments, patientWorkups, patientPrescriptions, patientInvoices] =
+      await Promise.all([
+        db
+          .select({
+            id: appointments.id,
+            appointmentDate: appointments.appointmentDate,
+            timeSlot: appointments.timeSlot,
+            status: appointments.status,
+            tokenNumber: appointments.tokenNumber,
+            department: appointments.department,
+            chiefComplaints: appointments.chiefComplaints,
+            doctorId: appointments.doctorId,
+            doctorName: doctors.fullName,
+            branchId: appointments.branchId,
+            branchName: branches.name,
+            branchCode: branches.branchCode,
+          })
+          .from(appointments)
+          .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+          .leftJoin(branches, eq(appointments.branchId, branches.id))
+          .where(
+            and(
+              eq(appointments.organizationId, clinicId),
+              eq(appointments.patientId, id)
+            )
+          )
+          .orderBy(desc(appointments.appointmentDate), desc(appointments.createdAt))
+          .limit(50),
+        db
+          .select()
+          .from(opdConsultations)
+          .where(
+            and(
+              eq(opdConsultations.organizationId, clinicId),
+              eq(opdConsultations.patientId, id)
+            )
+          )
+          .orderBy(desc(opdConsultations.updatedAt))
+          .limit(50),
+        db
+          .select()
+          .from(prescriptions)
+          .where(
+            and(
+              eq(prescriptions.organizationId, clinicId),
+              eq(prescriptions.patientId, id)
+            )
+          )
+          .orderBy(desc(prescriptions.createdAt))
+          .limit(50),
+        db
+          .select()
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.organizationId, clinicId),
+              eq(invoices.patientId, id)
+            )
+          )
+          .orderBy(desc(invoices.createdAt))
+          .limit(50),
+      ]);
+
     return NextResponse.json({
       success: true,
       clinicId,
       role,
       patient,
+      appointments: patientAppointments,
+      opdConsultations: patientWorkups,
+      prescriptions: patientPrescriptions,
+      invoices: patientInvoices,
     });
   } catch (error) {
     return handleAuthError(error);

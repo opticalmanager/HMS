@@ -217,6 +217,32 @@ export async function requireClinicSession(
     throw new ForbiddenError(`Access forbidden: Invalid clinical role '${role}'`);
   }
 
+  // Enforce staff login kill-switch from staff_access_controls when DB-backed session is active
+  if (!options?.session && role !== "owner") {
+    const { staffAccessControls } = await import("@/db/schema/staff");
+    const { db } = await import("@/lib/drizzle");
+    const { eq, and } = await import("drizzle-orm");
+    const [accessRow] = await db
+      .select({ loginEnabled: staffAccessControls.loginEnabled })
+      .from(staffAccessControls)
+      .where(
+        and(
+          eq(staffAccessControls.organizationId, clinicId),
+          eq(staffAccessControls.userId, session.user.id)
+        )
+      )
+      .limit(1);
+
+    if (accessRow && accessRow.loginEnabled === false) {
+      if (shouldRedirect) {
+        redirect("/login?error=account_disabled");
+      }
+      throw new ForbiddenError(
+        "Your login access has been disabled by the clinic administrator."
+      );
+    }
+  }
+
   // 3. Validate permissions if required
   if (permission) {
     const roleDef = clinicRoles[role];
@@ -237,6 +263,55 @@ export async function requireClinicSession(
     clinicId: clinicId as string,
     role,
     memberId,
+  };
+}
+
+export async function getStaffAccessContext(
+  clinicId: string,
+  userId: string,
+  role: ClinicRole
+) {
+  const { getDefaultAccessForRole } = await import("./staff-access");
+  const defaults = getDefaultAccessForRole(role);
+
+  if (role === "owner") {
+    return defaults;
+  }
+
+  const { staffAccessControls } = await import("@/db/schema/staff");
+  const { db } = await import("@/lib/drizzle");
+  const { eq, and } = await import("drizzle-orm");
+
+  const [row] = await db
+    .select()
+    .from(staffAccessControls)
+    .where(
+      and(
+        eq(staffAccessControls.organizationId, clinicId),
+        eq(staffAccessControls.userId, userId)
+      )
+    )
+    .limit(1);
+
+  if (!row) {
+    return defaults;
+  }
+
+  return {
+    allowedPages:
+      Array.isArray(row.allowedPages) && row.allowedPages.length > 0
+        ? row.allowedPages
+        : defaults.allowedPages,
+    dataScopeMode: row.dataScopeMode,
+    allowedBranchIds: Array.isArray(row.allowedBranchIds)
+      ? row.allowedBranchIds
+      : [],
+    canAccessAllClinicPatients: row.canAccessAllClinicPatients,
+    controls: {
+      ...defaults.controls,
+      ...(row.controls || {}),
+    },
+    loginEnabled: row.loginEnabled,
   };
 }
 
