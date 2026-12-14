@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Search, User, LogOut, ChevronDown, Plus, Settings, Menu } from "lucide-react";
+import { Search, User, LogOut, ChevronDown, Settings, Menu } from "lucide-react";
 import { useSession, signOut } from "@/lib/auth-client";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
 
@@ -102,14 +102,6 @@ export function AppTopbar({ onOpenCommand, onOpenMobileMenu }: AppTopbarProps) {
               >
                 <Settings className="h-3.5 w-3.5 text-slate-400" />
                 <span>Clinic Settings</span>
-              </button>
-
-              <button
-                onClick={() => router.push("/onboarding")}
-                className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-slate-50 text-xs flex items-center gap-2 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5 text-slate-400" />
-                <span>Register New Clinic</span>
               </button>
 
               <div className="my-1 border-t border-slate-100" />
