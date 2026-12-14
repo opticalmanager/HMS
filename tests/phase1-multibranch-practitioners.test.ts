@@ -648,17 +648,14 @@ describe("Phase 1: Multi-Branch Infrastructure, Practitioner Matrix & Appointmen
       assert.strictEqual(noida.isPrimary, true);
 
       const orgDoctors = await DoctorService.listDoctorsWithAssignments(VISUAL_EYEZ_ORG_ID);
-      assert.strictEqual(orgDoctors.length, 4);
+      assert.strictEqual(orgDoctors.length, 3);
 
       const rajeev = orgDoctors.find((d) => d.id === DR_RAJEEV_DOCTOR_ID);
       assert.ok(rajeev, "Existing Dr. Rajeev doctor ID must be preserved");
       assert.strictEqual(rajeev.fullName, "Dr. Rajeev Prasad");
       assert.strictEqual(rajeev.minAdvanceNoticeHours, 48);
 
-      const kartik = orgDoctors.find((d) => d.fullName === "Kartik Varma")!;
-      assert.ok(kartik.blockedAppointmentTypeCodes.includes("NEURO_VISION_REHAB"));
-      assert.ok(kartik.blockedAppointmentTypeCodes.includes("CUSTOM_OCULAR_PROSTHESIS"));
-      assert.ok(kartik.blockedAppointmentTypeCodes.includes("LOW_VISION_REHAB"));
+      assert.strictEqual(orgDoctors.some((d) => d.fullName === "Kartik Varma"), false);
 
       const orgTypes = await AppointmentTypeService.listAppointmentTypes(VISUAL_EYEZ_ORG_ID);
       assert.strictEqual(orgTypes.length, 15);

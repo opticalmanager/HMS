@@ -11,7 +11,7 @@ import { BillingService } from "@/services/billing.service";
 import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
 import { ThermalReceiptModal } from "@/components/billing/ThermalReceiptModal";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
-import type { InvoiceItem, Invoice, PaymentMode } from "@/types/hms";
+import type { InvoiceItem, Invoice, PaymentMode, Patient } from "@/types/hms";
 
 interface InvoiceBuilderProps {
   patientId?: string;
@@ -51,7 +51,7 @@ export function InvoiceBuilder({
   const [currentAddress, setCurrentAddress] = React.useState(patientAddress);
   const [patientSearch, setPatientSearch] = React.useState("");
   const [showPatientSearch, setShowPatientSearch] = React.useState(!patientName);
-  const [dbPatientResults, setDbPatientResults] = React.useState<typeof store.patients>([]);
+  const [dbPatientResults, setDbPatientResults] = React.useState<Patient[]>([]);
   const [searchingPatients, setSearchingPatients] = React.useState(false);
   const [highlightedIdx, setHighlightedIdx] = React.useState(0);
   const [searchFocused, setSearchFocused] = React.useState(false);
@@ -91,11 +91,11 @@ export function InvoiceBuilder({
 
   const patientSuggestions = React.useMemo(() => {
     const q = patientSearch.trim().toLowerCase();
-    const combined: typeof store.patients = [];
+    const combined: Patient[] = [];
     const seenIds = new Set<string>();
     const seenKeys = new Set<string>();
 
-    const pushIfNew = (p: typeof store.patients[number]) => {
+    const pushIfNew = (p: Patient) => {
       const dedupeKey = `${(p.uhid || "").toLowerCase()}|${(p.phone || "").replace(/\D/g, "").slice(-10)}`;
       if (seenIds.has(p.id) || (dedupeKey !== "|" && seenKeys.has(dedupeKey))) return;
       seenIds.add(p.id);
@@ -125,7 +125,7 @@ export function InvoiceBuilder({
       ? Math.min(highlightedIdx, patientSuggestions.length - 1)
       : 0;
 
-  const selectPatient = (p: typeof store.patients[0]) => {
+  const selectPatient = (p: Patient) => {
     setCurrentPatientId(p.id);
     setCurrentPatientName(p.fullName);
     setCurrentPatientPhone(p.phone || "");

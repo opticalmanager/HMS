@@ -363,23 +363,6 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
       blockedAppointmentTypeCodes: ["NEURO_VISION_REHAB", "CUSTOM_OCULAR_PROSTHESIS", "OUTSTATION_CONSULT"],
       notes: "Lajpat Nagar full-time primary; Noida on-demand for Specialty CL & Myopia Management; not available in Patna/Jamshedpur.",
     },
-    {
-      fullName: "Kartik Varma",
-      roleTitle: "Optical & Optometrist - Support",
-      specialty: "General Consultation, Vision Therapy, Myopia, Amblyopia, Follow-up & Contact Lenses",
-      primaryBranchId: noida.id,
-      consultationFee: "700.00",
-      minAdvanceNoticeHours: 0,
-      isVisitingConsultant: false,
-      coveredAppointmentTypeCodes: [] as string[],
-      blockedAppointmentTypeCodes: [
-        "NEURO_VISION_REHAB",
-        "CUSTOM_OCULAR_PROSTHESIS",
-        "LOW_VISION_REHAB",
-        "OUTSTATION_CONSULT",
-      ],
-      notes: "Rostered support across Noida & Lajpat Nagar. Explicitly excluded from Neuro Rehab, Custom Ocular, and Low Vision.",
-    },
   ];
 
   const docByName = new Map<string, typeof doctors.$inferSelect>();
@@ -407,11 +390,10 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
       docByName.set(spec.fullName, created);
     }
   }
-  console.log("✔ Upserted 4 practitioners (Dr. Rajeev Prasad, Sumon K. Sarkar, Manish Bhagat, Kartik Varma)");
+  console.log("✔ Upserted 3 practitioners (Dr. Rajeev Prasad, Sumon K. Sarkar, Manish Bhagat)");
 
   const sumon = docByName.get("Sumon K. Sarkar")!;
   const manish = docByName.get("Manish Bhagat")!;
-  const kartik = docByName.get("Kartik Varma")!;
 
   // 4. Upsert Doctor-Branch Assignments Matrix
   const assignmentSpecs: Array<{
@@ -439,12 +421,6 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
     { doctorId: manish.id, branchId: noida.id, assignmentMode: "ON_DEMAND", allowedAppointmentTypeCodes: ["MYOPIA_MGMT", "SPECIALTY_CONTACT_LENS"], minNoticeHours: 0, notes: "Noida on-demand strictly for Specialty CL & Myopia Management" },
     { doctorId: manish.id, branchId: patna.id, assignmentMode: "UNAVAILABLE", allowedAppointmentTypeCodes: [], minNoticeHours: 0, notes: "Not available at Patna" },
     { doctorId: manish.id, branchId: jamshedpur.id, assignmentMode: "UNAVAILABLE", allowedAppointmentTypeCodes: [], minNoticeHours: 0, notes: "Not available at Jamshedpur" },
-
-    // Kartik Varma
-    { doctorId: kartik.id, branchId: noida.id, assignmentMode: "ROSTERED_SUPPORT", allowedAppointmentTypeCodes: [], minNoticeHours: 0, notes: "Rostered support at Noida (excludes Neuro Rehab, Custom Ocular, Low Vision)" },
-    { doctorId: kartik.id, branchId: lajpat.id, assignmentMode: "ROSTERED_SUPPORT", allowedAppointmentTypeCodes: [], minNoticeHours: 0, notes: "Rostered support at Lajpat Nagar (excludes Neuro Rehab, Custom Ocular, Low Vision)" },
-    { doctorId: kartik.id, branchId: patna.id, assignmentMode: "UNAVAILABLE", allowedAppointmentTypeCodes: [], minNoticeHours: 0, notes: "Not available at Patna" },
-    { doctorId: kartik.id, branchId: jamshedpur.id, assignmentMode: "UNAVAILABLE", allowedAppointmentTypeCodes: [], minNoticeHours: 0, notes: "Not available at Jamshedpur" },
   ];
 
   for (const a of assignmentSpecs) {
@@ -634,7 +610,7 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
       allowExistingOrReferral: false,
       requiresDoctorApproval: true,
       defaultTariffId: tariffByName.get("Low Vision Rehabilitation Assessment")?.id ?? null,
-      notes: "Dr. Rajeev Prasad preferred; confirm Dr. Rajeev availability before booking. Kartik Varma excluded.",
+      notes: "Dr. Rajeev Prasad preferred; confirm Dr. Rajeev availability before booking.",
     },
     {
       displayOrder: 6,
@@ -686,7 +662,7 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
       bufferAfterMinutes: 15,
       allowedBranchIds: primaryBranchIds,
       practitionerRule: "SPECIFIC_LIST" as const,
-      allowedDoctorIds: [manish.id, kartik.id],
+      allowedDoctorIds: [manish.id],
       preferredDoctorId: manish.id,
       preRegMode: "REQUIRED" as const,
       requiresReferral: false,
@@ -694,7 +670,7 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
       allowExistingOrReferral: false,
       requiresDoctorApproval: false,
       defaultTariffId: tariffByName.get("Specialty Contact Lens Fitting & Trial")?.id ?? null,
-      notes: "45 min consultation + mandatory 15-min post-slot buffer. Manish Bhagat / Kartik Varma.",
+      notes: "45 min consultation + mandatory 15-min post-slot buffer. Manish Bhagat.",
     },
     {
       displayOrder: 9,
@@ -880,7 +856,7 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
     .where(
       and(
         eq(doctorSchedules.organizationId, org.id),
-        inArray(doctorSchedules.doctorId, [rajeevDoc.id, sumon.id, manish.id, kartik.id]),
+        inArray(doctorSchedules.doctorId, [rajeevDoc.id, sumon.id, manish.id]),
         isNull(doctorSchedules.branchId)
       )
     );
@@ -897,9 +873,6 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
     { doctorId: sumon.id, branchId: noida.id, days: [1, 2, 3, 4, 5, 6], startTime: "09:30", endTime: "19:00", slotDurationMins: 15 },
     // Manish Bhagat: Lajpat Nagar full-time Mon-Sat 09:30-19:00
     { doctorId: manish.id, branchId: lajpat.id, days: [1, 2, 3, 4, 5, 6], startTime: "09:30", endTime: "19:00", slotDurationMins: 15 },
-    // Kartik Varma: Rostered support Mon/Wed/Fri Noida, Tue/Thu/Sat Lajpat Nagar
-    { doctorId: kartik.id, branchId: noida.id, days: [1, 3, 5], startTime: "09:30", endTime: "19:00", slotDurationMins: 15 },
-    { doctorId: kartik.id, branchId: lajpat.id, days: [2, 4, 6], startTime: "09:30", endTime: "19:00", slotDurationMins: 15 },
     // Dr. Rajeev Prasad: Scheduled visits Mon/Wed/Fri Noida, Tue/Thu/Sat Lajpat Nagar
     { doctorId: rajeevDoc.id, branchId: noida.id, days: [1, 3, 5], startTime: "10:00", endTime: "18:00", slotDurationMins: 15 },
     { doctorId: rajeevDoc.id, branchId: lajpat.id, days: [2, 4, 6], startTime: "10:00", endTime: "18:00", slotDurationMins: 15 },
@@ -1154,7 +1127,6 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
       rajeev: rajeevDoc.id,
       sumon: sumon.id,
       manish: manish.id,
-      kartik: kartik.id,
     },
   };
 }
