@@ -45,6 +45,7 @@ export interface UpsertOpdConsultationInput {
 
 export interface OpdConsultationResponse {
   consultation: OpdConsultationEntity | null;
+  consultations: OpdConsultationEntity[];
   inferredReason: OpdWorkupReason;
   appointmentTypeName: string | null;
   appointmentTypeCode: string | null;
@@ -114,7 +115,7 @@ export class OpdDomainService {
       appointmentTypeName || appt.department
     );
 
-    const [consultation] = await db
+    const consultationRows = await db
       .select()
       .from(opdConsultations)
       .where(
@@ -123,11 +124,13 @@ export class OpdDomainService {
           eq(opdConsultations.appointmentId, appointmentId)
         )
       )
-      .orderBy(desc(opdConsultations.updatedAt))
-      .limit(1);
+      .orderBy(desc(opdConsultations.updatedAt));
+
+    const consultation = consultationRows[0] || null;
 
     return {
-      consultation: consultation || null,
+      consultation,
+      consultations: consultationRows,
       inferredReason: consultation?.workupReason || inferredReason,
       appointmentTypeName,
       appointmentTypeCode,
@@ -242,7 +245,7 @@ export class OpdDomainService {
         resolvedBranchId = branch?.id || null;
       }
 
-      // 3. Check if a consultation already exists for this appointment
+      // 3. Check if a consultation already exists for this (appointmentId, workupReason)
       const existing = input.appointmentId
         ? (
             await tx
@@ -251,7 +254,8 @@ export class OpdDomainService {
               .where(
                 and(
                   eq(opdConsultations.organizationId, clinicId),
-                  eq(opdConsultations.appointmentId, input.appointmentId)
+                  eq(opdConsultations.appointmentId, input.appointmentId),
+                  eq(opdConsultations.workupReason, input.workupReason)
                 )
               )
               .limit(1)
@@ -354,6 +358,21 @@ export class OpdDomainService {
         .returning();
 
       if (existing.appointmentId) {
+        await tx
+          .update(opdConsultations)
+          .set({
+            status: "FINALIZED",
+            finalizedAt: now,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(opdConsultations.organizationId, clinicId),
+              eq(opdConsultations.appointmentId, existing.appointmentId),
+              eq(opdConsultations.status, "DRAFT")
+            )
+          );
+
         await tx
           .update(appointments)
           .set({

@@ -9,8 +9,6 @@ import {
   Loader2,
   Plus,
   X,
-  Repeat,
-  Stethoscope,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +17,7 @@ import { getLocalDateStr } from "@/utils/appointment-time";
 import { cn } from "@/lib/utils";
 
 export type VisitBookingMode = "CONSULTATION" | "CARE_PLAN";
-export type RecurrencePattern = "WEEKDAYS" | "DAILY" | "ALTERNATE" | "CUSTOM_DATES";
+export type RecurrencePattern = "DAILY" | "WEEKDAYS" | "ALTERNATE" | "CUSTOM_DATES";
 
 export interface RecurringSessionDraft {
   id: string;
@@ -45,12 +43,11 @@ interface LiveSlotOption {
 }
 
 interface RecurringSessionSchedulerProps {
-  visitMode: VisitBookingMode;
-  onVisitModeChange: (mode: VisitBookingMode) => void;
   startDate: string;
   onStartDateChange: (date: string) => void;
   liveSlotsOnStartDate: LiveSlotOption[];
   selectedTimeSlot: string;
+  selectedTimeRangeLabel?: string;
   onSelectPreferredTimeSlot: (slot: LiveSlotOption) => void;
   sessions: RecurringSessionDraft[];
   onChangeSessions: (sessions: RecurringSessionDraft[]) => void;
@@ -58,7 +55,6 @@ interface RecurringSessionSchedulerProps {
   branchId: string;
   appointmentTypeId: string;
   durationOverrideMinutes?: number;
-  disabled?: boolean;
 }
 
 const WEEKDAY_LABELS = [
@@ -97,26 +93,27 @@ function formatTime24To12(hhmm: string): string {
   return `${h12}:${mStr || "00"} ${period}`;
 }
 
-export function generateSessionDates(params: {
+export function generateSessionDatesByRange(params: {
   startDate: string;
+  endDate: string;
   pattern: RecurrencePattern;
   weekdays: number[];
-  count: number;
   customDates: string[];
 }): string[] {
-  const { startDate, pattern, weekdays, count, customDates } = params;
-  const safeCount = Math.max(2, Math.min(30, count || 6));
+  const { startDate, endDate, pattern, weekdays, customDates } = params;
 
   if (pattern === "CUSTOM_DATES") {
     return Array.from(new Set(customDates.filter(Boolean))).sort().slice(0, 30);
   }
 
+  const effectiveEnd = endDate && endDate >= startDate ? endDate : addDaysToYmd(startDate, 7);
   const dates: string[] = [];
   const activeDays = weekdays.length > 0 ? new Set(weekdays) : new Set([1, 3, 5]);
   let cursorOffset = 0;
 
-  while (dates.length < safeCount && cursorOffset < 180) {
+  while (dates.length < 30 && cursorOffset < 180) {
     const candidate = addDaysToYmd(startDate, cursorOffset);
+    if (candidate > effectiveEnd) break;
     const dow = getWeekdayNumber(candidate);
 
     if (pattern === "DAILY") {
@@ -132,7 +129,6 @@ export function generateSessionDates(params: {
         cursorOffset += 2;
       }
     } else {
-      // WEEKDAYS
       if (activeDays.has(dow)) {
         dates.push(candidate);
       }
@@ -144,12 +140,11 @@ export function generateSessionDates(params: {
 }
 
 export function RecurringSessionScheduler({
-  visitMode,
-  onVisitModeChange,
   startDate,
   onStartDateChange,
   liveSlotsOnStartDate,
   selectedTimeSlot,
+  selectedTimeRangeLabel,
   onSelectPreferredTimeSlot,
   sessions,
   onChangeSessions,
@@ -157,26 +152,31 @@ export function RecurringSessionScheduler({
   branchId,
   appointmentTypeId,
   durationOverrideMinutes,
-  disabled,
 }: RecurringSessionSchedulerProps) {
-  const [pattern, setPattern] = React.useState<RecurrencePattern>("WEEKDAYS");
+  const [endDate, setEndDate] = React.useState<string>(() => addDaysToYmd(startDate, 6));
+  const [pattern, setPattern] = React.useState<RecurrencePattern>("DAILY");
   const [selectedWeekdays, setSelectedWeekdays] = React.useState<number[]>([1, 3, 5]);
-  const [sessionCount, setSessionCount] = React.useState<number>(6);
   const [customDateInput, setCustomDateInput] = React.useState<string>(startDate);
   const [customDates, setCustomDates] = React.useState<string[]>([
     startDate,
-    addDaysToYmd(startDate, 2),
+    addDaysToYmd(startDate, 1),
   ]);
   const [verifyingAll, setVerifyingAll] = React.useState(false);
 
-  // Re-generate session drafts whenever recurrence inputs change while in CARE_PLAN mode
+  // Keep endDate >= startDate
   React.useEffect(() => {
-    if (visitMode !== "CARE_PLAN") return;
-    const dates = generateSessionDates({
+    if (endDate < startDate) {
+      setEndDate(addDaysToYmd(startDate, 6));
+    }
+  }, [startDate, endDate]);
+
+  // Re-generate session drafts whenever range/pattern/time changes
+  React.useEffect(() => {
+    const dates = generateSessionDatesByRange({
       startDate,
+      endDate,
       pattern,
       weekdays: selectedWeekdays,
-      count: sessionCount,
       customDates,
     });
 
@@ -192,15 +192,7 @@ export function RecurringSessionScheduler({
       }))
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    visitMode,
-    startDate,
-    pattern,
-    selectedWeekdays,
-    sessionCount,
-    customDates,
-    selectedTimeSlot,
-  ]);
+  }, [startDate, endDate, pattern, selectedWeekdays, customDates, selectedTimeSlot]);
 
   const toggleWeekday = (day: number) => {
     setSelectedWeekdays((prev) =>
@@ -285,382 +277,294 @@ export function RecurringSessionScheduler({
   const availableCount = sessions.filter((s) => s.availabilityStatus === "available").length;
 
   return (
-    <div className="space-y-3">
-      {/* Visit Type Selector: Consultation (One-Time) vs Care Plan (Recurring Sessions) */}
-      <div>
-        <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-          Visit Booking Mode
-        </label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => onVisitModeChange("CONSULTATION")}
-            className={cn(
-              "p-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-2.5",
-              visitMode === "CONSULTATION"
-                ? "border-blue-600 bg-blue-50/70 ring-1 ring-blue-500 shadow-2xs"
-                : "border-slate-200 bg-white hover:border-slate-300"
-            )}
-          >
-            <div
-              className={cn(
-                "h-7 w-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5",
-                visitMode === "CONSULTATION"
-                  ? "bg-blue-600 text-white"
-                  : "bg-slate-100 text-slate-500"
-              )}
+    <div className="rounded-xl border border-indigo-200/90 bg-indigo-50/35 p-3 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
+          <CalendarDays className="h-3.5 w-3.5 text-indigo-600" />
+          Service (Follow-ups) — Multi-Day Schedule
+        </span>
+        <div className="flex items-center gap-1.5">
+          {selectedTimeRangeLabel && (
+            <Badge
+              variant="outline"
+              className="bg-blue-50 border-blue-200 text-blue-700 text-[10px] font-mono font-semibold"
             >
-              <Stethoscope className="h-3.5 w-3.5" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900">
-                Consultation (Single Visit)
-              </div>
-              <div className="text-[10px] text-slate-500 leading-snug mt-0.5">
-                First-time or one-time checkup on a single date &amp; time slot
-              </div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => onVisitModeChange("CARE_PLAN")}
-            className={cn(
-              "p-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-2.5",
-              visitMode === "CARE_PLAN"
-                ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-500 shadow-2xs"
-                : "border-slate-200 bg-white hover:border-slate-300"
-            )}
+              {selectedTimeRangeLabel}
+            </Badge>
+          )}
+          <Badge
+            variant="outline"
+            className="bg-white border-indigo-200 text-indigo-700 text-[10px] font-semibold"
           >
-            <div
-              className={cn(
-                "h-7 w-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5",
-                visitMode === "CARE_PLAN"
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-100 text-slate-500"
-              )}
-            >
-              <Repeat className="h-3.5 w-3.5" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900">
-                Care Plan / Recurring Sessions
-              </div>
-              <div className="text-[10px] text-slate-500 leading-snug mt-0.5">
-                Regular therapy visits across chosen days, dates &amp; session count
-              </div>
-            </div>
-          </button>
+            {sessions.length} Days / Sessions
+          </Badge>
         </div>
       </div>
 
-      {/* Recurring Care Plan Builder */}
-      {visitMode === "CARE_PLAN" && (
-        <div className="rounded-xl border border-indigo-200/90 bg-indigo-50/35 p-3 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
-              <CalendarDays className="h-3.5 w-3.5 text-indigo-600" />
-              Recurring Session Schedule
-            </span>
-            <Badge
-              variant="outline"
-              className="bg-white border-indigo-200 text-indigo-700 text-[10px] font-semibold"
-            >
-              {sessions.length} Sessions Planned
-            </Badge>
-          </div>
+      {/* From Date -> To Date + Pattern + Preferred Time */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div>
+          <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+            From Date *
+          </label>
+          <Input
+            type="date"
+            min={getLocalDateStr()}
+            value={startDate}
+            onChange={(e) => onStartDateChange(e.target.value)}
+            className="h-8 text-xs bg-white border-slate-300"
+          />
+        </div>
 
-          {/* 1. Pattern + Count + Start Date + Preferred Time */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-            <div>
-              <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                Schedule Pattern
-              </label>
-              <select
-                value={pattern}
-                onChange={(e) => setPattern(e.target.value as RecurrencePattern)}
-                className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-800"
-              >
-                <option value="WEEKDAYS">Selected Weekdays</option>
-                <option value="DAILY">Daily (Mon–Sat)</option>
-                <option value="ALTERNATE">Alternate Days</option>
-                <option value="CUSTOM_DATES">Custom Specific Dates</option>
-              </select>
-            </div>
+        <div>
+          <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+            To Date *
+          </label>
+          <Input
+            type="date"
+            min={startDate}
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            disabled={pattern === "CUSTOM_DATES"}
+            className="h-8 text-xs bg-white border-slate-300"
+          />
+        </div>
 
-            {pattern !== "CUSTOM_DATES" && (
-              <div>
-                <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                  Total Sessions (2–30)
-                </label>
-                <div className="flex items-center gap-1">
-                  <Input
-                    type="number"
-                    min={2}
-                    max={30}
-                    value={sessionCount}
-                    onChange={(e) =>
-                      setSessionCount(
-                        Math.max(2, Math.min(30, Number(e.target.value) || 2))
-                      )
-                    }
-                    className="h-8 text-xs bg-white border-slate-300 w-16 text-center font-bold"
-                  />
-                  {[4, 6, 8, 12].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setSessionCount(preset)}
-                      className={cn(
-                        "px-2 h-8 rounded-md text-[11px] font-semibold border cursor-pointer",
-                        sessionCount === preset
-                          ? "bg-indigo-600 text-white border-indigo-600"
-                          : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                      )}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+        <div>
+          <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+            Day Pattern
+          </label>
+          <select
+            value={pattern}
+            onChange={(e) => setPattern(e.target.value as RecurrencePattern)}
+            className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-800"
+          >
+            <option value="DAILY">Every Day (Mon–Sat)</option>
+            <option value="WEEKDAYS">Selected Weekdays</option>
+            <option value="ALTERNATE">Alternate Days</option>
+            <option value="CUSTOM_DATES">Custom Specific Dates</option>
+          </select>
+        </div>
 
-            <div>
-              <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                Start Date
-              </label>
-              <Input
-                type="date"
-                min={getLocalDateStr()}
-                value={startDate}
-                onChange={(e) => onStartDateChange(e.target.value)}
-                className="h-8 text-xs bg-white border-slate-300"
-              />
-            </div>
+        <div>
+          <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+            Same Time Each Day
+          </label>
+          <select
+            value={selectedTimeSlot}
+            onChange={(e) => {
+              const chosen = liveSlotsOnStartDate.find(
+                (s) => s.timeSlot === e.target.value
+              );
+              if (chosen) {
+                onSelectPreferredTimeSlot(chosen);
+              }
+            }}
+            className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-800 font-mono"
+          >
+            <option value="">- Select Slot -</option>
+            {liveSlotsOnStartDate.map((s) => (
+              <option key={s.slotStart} value={s.timeSlot}>
+                {s.localDisplay}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
 
-            <div>
-              <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                Preferred Time Slot
-              </label>
-              <select
-                value={selectedTimeSlot}
-                onChange={(e) => {
-                  const chosen = liveSlotsOnStartDate.find(
-                    (s) => s.timeSlot === e.target.value
-                  );
-                  if (chosen) {
-                    onSelectPreferredTimeSlot(chosen);
-                  }
-                }}
-                className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-800 font-mono"
-              >
-                <option value="">- Select Slot -</option>
-                {liveSlotsOnStartDate.map((s) => (
-                  <option key={s.slotStart} value={s.timeSlot}>
-                    {s.localDisplay}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* 2. Weekday Multi-Select or Custom Date Picker */}
-          {pattern === "WEEKDAYS" && (
-            <div>
-              <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                Repeat On Days
-              </label>
-              <div className="flex flex-wrap gap-1.5">
-                {WEEKDAY_LABELS.map(({ day, label }) => {
-                  const active = selectedWeekdays.includes(day);
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      onClick={() => toggleWeekday(day)}
-                      className={cn(
-                        "px-2.5 py-1 rounded-md text-xs font-semibold border transition-all cursor-pointer",
-                        active
-                          ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
-                          : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
-                      )}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {pattern === "CUSTOM_DATES" && (
-            <div className="flex flex-wrap items-end gap-2">
-              <div>
-                <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                  Pick Custom Session Date
-                </label>
-                <Input
-                  type="date"
-                  min={getLocalDateStr()}
-                  value={customDateInput}
-                  onChange={(e) => setCustomDateInput(e.target.value)}
-                  className="h-8 text-xs bg-white border-slate-300 w-40"
-                />
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleAddCustomDate}
-                className="h-8 text-xs gap-1 border-indigo-300 text-indigo-700 bg-white hover:bg-indigo-50 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add Date
-              </Button>
-            </div>
-          )}
-
-          {/* 3. Preview & Live Availability Check */}
-          <div className="rounded-lg border border-slate-300/80 bg-white overflow-hidden">
-            <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-[11px]">
-                <CalendarClock className="h-3.5 w-3.5 text-indigo-600" />
-                <span className="font-bold text-slate-800">
-                  Session Preview ({sessions.length})
-                </span>
-                {availableCount > 0 && (
-                  <span className="text-emerald-700 font-semibold">
-                    • {availableCount} Open
-                  </span>
-                )}
-                {conflictCount > 0 && (
-                  <span className="text-rose-600 font-semibold">
-                    • {conflictCount} Conflict(s)
-                  </span>
-                )}
-              </div>
-
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={verifyingAll || !doctorId || sessions.length === 0}
-                onClick={handleVerifyAllSessions}
-                className="h-7 text-[11px] gap-1 border-indigo-300 text-indigo-700 hover:bg-indigo-50 cursor-pointer"
-              >
-                {verifyingAll ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="h-3 w-3" />
-                )}
-                Verify All Dates
-              </Button>
-            </div>
-
-            <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
-              {sessions.map((sess, idx) => (
-                <div
-                  key={sess.id}
+      {/* Weekday Multi-Select or Custom Date Picker */}
+      {pattern === "WEEKDAYS" && (
+        <div>
+          <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+            Repeat On Days
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            {WEEKDAY_LABELS.map(({ day, label }) => {
+              const active = selectedWeekdays.includes(day);
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  onClick={() => toggleWeekday(day)}
                   className={cn(
-                    "px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs",
-                    sess.availabilityStatus === "conflict" && "bg-rose-50/60"
+                    "px-2.5 py-1 rounded-md text-xs font-semibold border transition-all cursor-pointer",
+                    active
+                      ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
+                      : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
                   )}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
-                      #{idx + 1}
-                    </span>
-                    <Input
-                      type="date"
-                      min={getLocalDateStr()}
-                      value={sess.appointmentDate}
-                      onChange={(e) => {
-                        const next = [...sessions];
-                        next[idx] = {
-                          ...sess,
-                          appointmentDate: e.target.value,
-                          availabilityStatus: "unchecked",
-                        };
-                        onChangeSessions(next);
-                      }}
-                      className="h-7 text-[11px] w-32 border-slate-200 px-1.5"
-                    />
-                    <span className="text-[11px] font-semibold text-slate-500 w-8">
-                      {formatWeekdayShort(sess.appointmentDate)}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    {sess.alternateSlots && sess.alternateSlots.length > 0 ? (
-                      <select
-                        value={sess.timeSlot}
-                        onChange={(e) => {
-                          const picked = sess.alternateSlots?.find(
-                            (a) => a.timeSlot === e.target.value
-                          );
-                          const next = [...sessions];
-                          next[idx] = {
-                            ...sess,
-                            timeSlot: e.target.value,
-                            slotStart: picked?.slotStart,
-                            slotEnd: picked?.slotEnd,
-                            availabilityStatus: picked ? "available" : "conflict",
-                            conflictReason: picked ? undefined : sess.conflictReason,
-                          };
-                          onChangeSessions(next);
-                        }}
-                        className="h-7 rounded border border-slate-200 bg-white px-1.5 text-[11px] font-mono"
-                      >
-                        {!sess.alternateSlots.some((a) => a.timeSlot === sess.timeSlot) && (
-                          <option value={sess.timeSlot}>
-                            {formatTime24To12(sess.timeSlot)} (Conflict)
-                          </option>
-                        )}
-                        {sess.alternateSlots.map((a) => (
-                          <option key={a.slotStart} value={a.timeSlot}>
-                            {a.localDisplay}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
-                        {sess.timeSlot ? formatTime24To12(sess.timeSlot) : "No slot"}
-                      </span>
-                    )}
-
-                    {sess.availabilityStatus === "available" && (
-                      <span title="Verified open" className="inline-flex">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                      </span>
-                    )}
-                    {sess.availabilityStatus === "conflict" && (
-                      <span
-                        className="inline-flex items-center gap-0.5 text-[10px] text-rose-600 font-semibold"
-                        title={sess.conflictReason}
-                      >
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                      </span>
-                    )}
-
-                    {sessions.length > 2 && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveSession(sess.id)}
-                        className="p-0.5 rounded text-slate-400 hover:text-rose-600 cursor-pointer"
-                        title="Skip this session"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+                  {label}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
+
+      {pattern === "CUSTOM_DATES" && (
+        <div className="flex flex-wrap items-end gap-2">
+          <div>
+            <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+              Pick Custom Session Date
+            </label>
+            <Input
+              type="date"
+              min={getLocalDateStr()}
+              value={customDateInput}
+              onChange={(e) => setCustomDateInput(e.target.value)}
+              className="h-8 text-xs bg-white border-slate-300 w-40"
+            />
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleAddCustomDate}
+            className="h-8 text-xs gap-1 border-indigo-300 text-indigo-700 bg-white hover:bg-indigo-50 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Date
+          </Button>
+        </div>
+      )}
+
+      {/* Session Preview & Live Availability Check */}
+      <div className="rounded-lg border border-slate-300/80 bg-white overflow-hidden">
+        <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[11px]">
+            <CalendarClock className="h-3.5 w-3.5 text-indigo-600" />
+            <span className="font-bold text-slate-800">
+              Scheduled Dates ({sessions.length})
+            </span>
+            {availableCount > 0 && (
+              <span className="text-emerald-700 font-semibold">
+                • {availableCount} Open
+              </span>
+            )}
+            {conflictCount > 0 && (
+              <span className="text-rose-600 font-semibold">
+                • {conflictCount} Conflict(s)
+              </span>
+            )}
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={verifyingAll || !doctorId || sessions.length === 0}
+            onClick={handleVerifyAllSessions}
+            className="h-7 text-[11px] gap-1 border-indigo-300 text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+          >
+            {verifyingAll ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <CheckCircle2 className="h-3 w-3" />
+            )}
+            Verify All Dates
+          </Button>
+        </div>
+
+        <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
+          {sessions.map((sess, idx) => (
+            <div
+              key={sess.id}
+              className={cn(
+                "px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs",
+                sess.availabilityStatus === "conflict" && "bg-rose-50/60"
+              )}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
+                  #{idx + 1}
+                </span>
+                <Input
+                  type="date"
+                  min={getLocalDateStr()}
+                  value={sess.appointmentDate}
+                  onChange={(e) => {
+                    const next = [...sessions];
+                    next[idx] = {
+                      ...sess,
+                      appointmentDate: e.target.value,
+                      availabilityStatus: "unchecked",
+                    };
+                    onChangeSessions(next);
+                  }}
+                  className="h-7 text-[11px] w-32 border-slate-200 px-1.5"
+                />
+                <span className="text-[11px] font-semibold text-slate-500 w-8">
+                  {formatWeekdayShort(sess.appointmentDate)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {sess.alternateSlots && sess.alternateSlots.length > 0 ? (
+                  <select
+                    value={sess.timeSlot}
+                    onChange={(e) => {
+                      const picked = sess.alternateSlots?.find(
+                        (a) => a.timeSlot === e.target.value
+                      );
+                      const next = [...sessions];
+                      next[idx] = {
+                        ...sess,
+                        timeSlot: e.target.value,
+                        slotStart: picked?.slotStart,
+                        slotEnd: picked?.slotEnd,
+                        availabilityStatus: picked ? "available" : "conflict",
+                        conflictReason: picked ? undefined : sess.conflictReason,
+                      };
+                      onChangeSessions(next);
+                    }}
+                    className="h-7 rounded border border-slate-200 bg-white px-1.5 text-[11px] font-mono"
+                  >
+                    {!sess.alternateSlots.some((a) => a.timeSlot === sess.timeSlot) && (
+                      <option value={sess.timeSlot}>
+                        {formatTime24To12(sess.timeSlot)} (Conflict)
+                      </option>
+                    )}
+                    {sess.alternateSlots.map((a) => (
+                      <option key={a.slotStart} value={a.timeSlot}>
+                        {a.localDisplay}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                    {sess.timeSlot ? formatTime24To12(sess.timeSlot) : "No slot"}
+                  </span>
+                )}
+
+                {sess.availabilityStatus === "available" && (
+                  <span title="Verified open" className="inline-flex">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                  </span>
+                )}
+                {sess.availabilityStatus === "conflict" && (
+                  <span
+                    className="inline-flex items-center gap-0.5 text-[10px] text-rose-600 font-semibold"
+                    title={sess.conflictReason}
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  </span>
+                )}
+
+                {sessions.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveSession(sess.id)}
+                    className="p-0.5 rounded text-slate-400 hover:text-rose-600 cursor-pointer"
+                    title="Skip this session"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

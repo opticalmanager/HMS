@@ -33,46 +33,59 @@ import {
   type SoftContactLensData,
   type GeneralOpdData,
 } from "@/lib/validations/opd-workup";
+import {
+  buildEmptyWorkupMap,
+  buildWorkupScopeKey,
+  mergeServerAndCachedWorkups,
+  readCachedWorkupSession,
+  writeCachedWorkupSession,
+  type ServerOpdConsultationRecord,
+} from "@/utils/opd-workup-cache";
 import type { Appointment, Patient } from "@/types/hms";
 
 interface OpdConsultationWorkspaceProps {
   appointment: Appointment;
   patient: Patient | null;
   onOpenBillingModal: () => void;
+  onOpenPrescriptionModal?: (context?: { chiefComplaint?: string; diagnosis?: string }) => void;
   onOpenPrintModal: () => void;
   onAppointmentUpdated?: () => void;
-}
-
-function buildInitialMap(): Record<OpdWorkupReason, AnyOpdWorkupData> {
-  return {
-    ORTHOPTICS_BV: createEmptyWorkupData("ORTHOPTICS_BV"),
-    MYOPIA_CASE_SHEET: createEmptyWorkupData("MYOPIA_CASE_SHEET"),
-    RGP_LENS: createEmptyWorkupData("RGP_LENS"),
-    SCLERAL_LENS: createEmptyWorkupData("SCLERAL_LENS"),
-    SOFT_CONTACT_LENS: createEmptyWorkupData("SOFT_CONTACT_LENS"),
-    GENERAL_OPD: createEmptyWorkupData("GENERAL_OPD"),
-  };
+  rxCount?: number;
+  billCount?: number;
 }
 
 export function OpdConsultationWorkspace({
   appointment,
   patient,
   onOpenBillingModal,
+  onOpenPrescriptionModal,
   onOpenPrintModal,
   onAppointmentUpdated,
+  rxCount = 0,
+  billCount = 0,
 }: OpdConsultationWorkspaceProps) {
+  const scopeKey = React.useMemo(
+    () => buildWorkupScopeKey(appointment.organizationId, appointment.id),
+    [appointment.organizationId, appointment.id]
+  );
+
+  const [addedPages, setAddedPages] = React.useState<OpdWorkupReason[]>(["GENERAL_OPD"]);
   const [selectedReason, setSelectedReason] = React.useState<OpdWorkupReason>("GENERAL_OPD");
-  const [savedReason, setSavedReason] = React.useState<OpdWorkupReason | null>(null);
+  const [savedReasons, setSavedReasons] = React.useState<OpdWorkupReason[]>([]);
+  const [dirtyReasons, setDirtyReasons] = React.useState<OpdWorkupReason[]>([]);
+  const [consultationIdsByReason, setConsultationIdsByReason] = React.useState<
+    Partial<Record<OpdWorkupReason, string>>
+  >({});
+  const [statusByReason, setStatusByReason] = React.useState<
+    Partial<Record<OpdWorkupReason, "DRAFT" | "FINALIZED">>
+  >({});
   const [appointmentTypeName, setAppointmentTypeName] = React.useState<string | null>(null);
-  const [consultationId, setConsultationId] = React.useState<string | null>(null);
-  const [status, setStatus] = React.useState<"DRAFT" | "FINALIZED">("DRAFT");
   const [workupsByReason, setWorkupsByReason] =
-    React.useState<Record<OpdWorkupReason, AnyOpdWorkupData>>(buildInitialMap);
+    React.useState<Record<OpdWorkupReason, AnyOpdWorkupData>>(buildEmptyWorkupMap);
 
   const [isLoading, setIsLoading] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
   const [isFinalizing, setIsFinalizing] = React.useState(false);
-  const [isDirty, setIsDirty] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{
     type: "success" | "error";
     message: string;
@@ -86,74 +99,195 @@ export function OpdConsultationWorkspace({
     [appointment.id]
   );
 
-  // Load saved consultation & inferred OPD reason whenever active appointment changes
+  // Load saved consultations + per-patient local drafts whenever selected patient/appointment changes
   React.useEffect(() => {
     let active = true;
-    const fresh = buildInitialMap();
-    setWorkupsByReason(fresh);
-    setConsultationId(null);
-    setSavedReason(null);
-    setStatus("DRAFT");
-    setIsDirty(false);
-    setFeedback(null);
-    setAppointmentTypeName(null);
 
-    if (!isUuid) {
-      return;
-    }
+    const loadAppointmentWorkups = async () => {
+      const cached = readCachedWorkupSession(scopeKey);
+      const localMerged = mergeServerAndCachedWorkups({
+        serverConsultations: [],
+        inferredReason: "GENERAL_OPD",
+        cached,
+      });
 
-    setIsLoading(true);
-    fetch(`/api/crm/opd/consultations?appointmentId=${encodeURIComponent(appointment.id)}`)
-      .then((res) => res.json())
-      .then((data) => {
+      setAddedPages(localMerged.addedPages);
+      setSelectedReason(localMerged.selectedReason);
+      setWorkupsByReason(localMerged.workupsByReason);
+      setDirtyReasons(localMerged.dirtyReasons);
+      setSavedReasons([]);
+      setConsultationIdsByReason({});
+      setStatusByReason({});
+      setAppointmentTypeName(null);
+      setFeedback(null);
+
+      if (!isUuid) {
+        return;
+      }
+
+      setIsLoading(true);
+      try {
+        const res = await fetch(
+          `/api/crm/opd/consultations?appointmentId=${encodeURIComponent(appointment.id)}`
+        );
+        const data = await res.json().catch(() => ({}));
         if (!active) return;
+
         if (data.success) {
-          const reason: OpdWorkupReason = OPD_WORKUP_REASONS.includes(data.inferredReason)
+          const inferredReason: OpdWorkupReason = OPD_WORKUP_REASONS.includes(
+            data.inferredReason
+          )
             ? data.inferredReason
             : "GENERAL_OPD";
-          setSelectedReason(reason);
           setAppointmentTypeName(data.appointmentTypeName || null);
 
-          if (data.consultation) {
-            const c = data.consultation;
-            const cReason: OpdWorkupReason = OPD_WORKUP_REASONS.includes(c.workupReason)
-              ? c.workupReason
-              : reason;
-            setConsultationId(c.id);
-            setSavedReason(cReason);
-            setStatus(c.status === "FINALIZED" ? "FINALIZED" : "DRAFT");
-            if (c.workupDataJson && typeof c.workupDataJson === "object") {
-              setWorkupsByReason((prev) => ({
-                ...prev,
-                [cReason]: {
-                  ...createEmptyWorkupData(cReason),
-                  ...c.workupDataJson,
-                } as AnyOpdWorkupData,
-              }));
-            }
-          }
+          const serverConsultations: ServerOpdConsultationRecord[] = Array.isArray(
+            data.consultations
+          )
+            ? data.consultations
+            : data.consultation
+            ? [data.consultation]
+            : [];
+
+          const merged = mergeServerAndCachedWorkups({
+            serverConsultations,
+            inferredReason,
+            cached: readCachedWorkupSession(scopeKey),
+          });
+
+          setAddedPages(merged.addedPages);
+          setSelectedReason(merged.selectedReason);
+          setWorkupsByReason(merged.workupsByReason);
+          setDirtyReasons(merged.dirtyReasons);
+          setSavedReasons(merged.savedReasons);
+          setConsultationIdsByReason(merged.consultationIdsByReason);
+          setStatusByReason(merged.statusByReason);
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         if (!active) return;
         console.error("Failed to load OPD consultation:", err);
-      })
-      .finally(() => {
+      } finally {
         if (active) setIsLoading(false);
-      });
+      }
+    };
+
+    void loadAppointmentWorkups();
 
     return () => {
       active = false;
     };
-  }, [appointment.id, isUuid]);
+  }, [appointment.id, scopeKey, isUuid]);
+
+  const persistSnapshot = React.useCallback(
+    (params: {
+      nextAddedPages: OpdWorkupReason[];
+      nextSelectedReason: OpdWorkupReason;
+      nextWorkups: Record<OpdWorkupReason, AnyOpdWorkupData>;
+      nextDirtyReasons: OpdWorkupReason[];
+    }) => {
+      const partialWorkups: Partial<Record<OpdWorkupReason, AnyOpdWorkupData>> = {};
+      for (const reason of params.nextAddedPages) {
+        partialWorkups[reason] = params.nextWorkups[reason];
+      }
+      writeCachedWorkupSession(scopeKey, {
+        addedPages: params.nextAddedPages,
+        selectedReason: params.nextSelectedReason,
+        workupsByReason: partialWorkups,
+        dirtyReasons: params.nextDirtyReasons,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+    [scopeKey]
+  );
+
+  const handleSelectReason = (reason: OpdWorkupReason) => {
+    const nextAddedPages = addedPages.includes(reason)
+      ? addedPages
+      : [...addedPages, reason];
+    setAddedPages(nextAddedPages);
+    setSelectedReason(reason);
+    setFeedback(null);
+    persistSnapshot({
+      nextAddedPages,
+      nextSelectedReason: reason,
+      nextWorkups: workupsByReason,
+      nextDirtyReasons: dirtyReasons,
+    });
+  };
+
+  const handleAddPage = (reason: OpdWorkupReason) => {
+    const nextAddedPages = addedPages.includes(reason)
+      ? addedPages
+      : [...addedPages, reason];
+    setAddedPages(nextAddedPages);
+    setSelectedReason(reason);
+    setFeedback(null);
+    persistSnapshot({
+      nextAddedPages,
+      nextSelectedReason: reason,
+      nextWorkups: workupsByReason,
+      nextDirtyReasons: dirtyReasons,
+    });
+  };
+
+  const handleRemovePage = (reason: OpdWorkupReason) => {
+    if (addedPages.length <= 1) return;
+    if (savedReasons.includes(reason) || statusByReason[reason] === "FINALIZED") return;
+    if (
+      dirtyReasons.includes(reason) &&
+      !window.confirm(
+        `Remove "${OPD_WORKUP_META[reason].shortLabel}" and discard its unsaved entries?`
+      )
+    ) {
+      return;
+    }
+
+    const nextAddedPages = addedPages.filter((r) => r !== reason);
+    const nextSelectedReason =
+      selectedReason === reason ? nextAddedPages[0] : selectedReason;
+    const nextDirtyReasons = dirtyReasons.filter((r) => r !== reason);
+    const nextWorkups = {
+      ...workupsByReason,
+      [reason]: createEmptyWorkupData(reason),
+    };
+
+    setAddedPages(nextAddedPages);
+    setSelectedReason(nextSelectedReason);
+    setDirtyReasons(nextDirtyReasons);
+    setWorkupsByReason(nextWorkups);
+    setFeedback(null);
+
+    persistSnapshot({
+      nextAddedPages,
+      nextSelectedReason,
+      nextWorkups,
+      nextDirtyReasons,
+    });
+  };
 
   const updateCurrentWorkup = (nextData: AnyOpdWorkupData) => {
-    setWorkupsByReason((prev) => ({
-      ...prev,
+    const nextAddedPages = addedPages.includes(selectedReason)
+      ? addedPages
+      : [...addedPages, selectedReason];
+    const nextWorkups = {
+      ...workupsByReason,
       [selectedReason]: nextData,
-    }));
-    setIsDirty(true);
+    };
+    const nextDirtyReasons = dirtyReasons.includes(selectedReason)
+      ? dirtyReasons
+      : [...dirtyReasons, selectedReason];
+
+    setAddedPages(nextAddedPages);
+    setWorkupsByReason(nextWorkups);
+    setDirtyReasons(nextDirtyReasons);
     setFeedback(null);
+
+    persistSnapshot({
+      nextAddedPages,
+      nextSelectedReason: selectedReason,
+      nextWorkups,
+      nextDirtyReasons,
+    });
   };
 
   const handleSave = async (): Promise<string | null> => {
@@ -165,43 +299,88 @@ export function OpdConsultationWorkspace({
       return null;
     }
 
+    const candidateSet = new Set<OpdWorkupReason>();
+    for (const reason of dirtyReasons) {
+      if (statusByReason[reason] !== "FINALIZED") {
+        candidateSet.add(reason);
+      }
+    }
+    if (statusByReason[selectedReason] !== "FINALIZED") {
+      candidateSet.add(selectedReason);
+    }
+
+    const reasonsToSave = Array.from(candidateSet);
+    if (reasonsToSave.length === 0) {
+      return consultationIdsByReason[selectedReason] || null;
+    }
+
     setIsSaving(true);
     setFeedback(null);
     try {
-      const payload = {
-        appointmentId: appointment.id,
-        patientId: patient?.id || appointment.patientId,
-        doctorId: appointment.doctorId || null,
-        workupReason: selectedReason,
-        workupData: workupsByReason[selectedReason],
-      };
+      const results = await Promise.all(
+        reasonsToSave.map(async (reason) => {
+          const payload = {
+            appointmentId: appointment.id,
+            patientId: patient?.id || appointment.patientId,
+            doctorId: appointment.doctorId || null,
+            workupReason: reason,
+            workupData: workupsByReason[reason],
+          };
 
-      const res = await fetch("/api/crm/opd/consultations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        setFeedback({
-          type: "error",
-          message: data.error || "Failed to save OPD workup.",
-        });
-        return null;
+          const res = await fetch("/api/crm/opd/consultations", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.success || !data.consultation) {
+            throw new Error(
+              data.error || `Failed to save ${OPD_WORKUP_META[reason].shortLabel}.`
+            );
+          }
+          return { reason, consultation: data.consultation as ServerOpdConsultationRecord };
+        })
+      );
+
+      const nextIds = { ...consultationIdsByReason };
+      const nextSavedSet = new Set(savedReasons);
+      const nextStatusByReason = { ...statusByReason };
+
+      for (const { reason, consultation } of results) {
+        nextIds[reason] = consultation.id;
+        nextSavedSet.add(reason);
+        nextStatusByReason[reason] =
+          consultation.status === "FINALIZED" ? "FINALIZED" : "DRAFT";
       }
 
-      setConsultationId(data.consultation.id);
-      setSavedReason(selectedReason);
-      setIsDirty(false);
+      const savedThisCall = new Set(reasonsToSave);
+      const nextDirtyReasons = dirtyReasons.filter((r) => !savedThisCall.has(r));
+
+      setConsultationIdsByReason(nextIds);
+      setSavedReasons(Array.from(nextSavedSet));
+      setStatusByReason(nextStatusByReason);
+      setDirtyReasons(nextDirtyReasons);
+
+      persistSnapshot({
+        nextAddedPages: addedPages,
+        nextSelectedReason: selectedReason,
+        nextWorkups: workupsByReason,
+        nextDirtyReasons,
+      });
+
+      const savedLabels = reasonsToSave
+        .map((r) => OPD_WORKUP_META[r].shortLabel)
+        .join(" & ");
       setFeedback({
         type: "success",
-        message: `${OPD_WORKUP_META[selectedReason].shortLabel} saved to patient record.`,
+        message: `${savedLabels} saved to patient record.`,
       });
-      return data.consultation.id as string;
-    } catch {
+
+      return nextIds[selectedReason] || results[0]?.consultation.id || null;
+    } catch (err) {
       setFeedback({
         type: "error",
-        message: "Network error while saving OPD workup.",
+        message: err instanceof Error ? err.message : "Network error while saving OPD workup.",
       });
       return null;
     } finally {
@@ -210,8 +389,8 @@ export function OpdConsultationWorkspace({
   };
 
   const handleFinalize = async () => {
-    let targetId = consultationId;
-    if (!targetId || isDirty) {
+    let targetId = consultationIdsByReason[selectedReason] || null;
+    if (!targetId || dirtyReasons.length > 0) {
       targetId = await handleSave();
       if (!targetId) return;
     }
@@ -231,8 +410,22 @@ export function OpdConsultationWorkspace({
         return;
       }
 
-      setStatus("FINALIZED");
-      setIsDirty(false);
+      const nextStatusByReason: Partial<Record<OpdWorkupReason, "DRAFT" | "FINALIZED">> = {
+        ...statusByReason,
+      };
+      for (const reason of addedPages) {
+        if (savedReasons.includes(reason) || reason === selectedReason) {
+          nextStatusByReason[reason] = "FINALIZED";
+        }
+      }
+      setStatusByReason(nextStatusByReason);
+      setDirtyReasons([]);
+      persistSnapshot({
+        nextAddedPages: addedPages,
+        nextSelectedReason: selectedReason,
+        nextWorkups: workupsByReason,
+        nextDirtyReasons: [],
+      });
       setFeedback({
         type: "success",
         message: "Consultation finalized and appointment marked completed.",
@@ -248,27 +441,53 @@ export function OpdConsultationWorkspace({
     }
   };
 
-  const isReadOnly = status === "FINALIZED";
+  const activeStatus = statusByReason[selectedReason] || "DRAFT";
+  const isReadOnly = activeStatus === "FINALIZED";
+  const isActiveDirty = dirtyReasons.includes(selectedReason);
+  const activeConsultationId = consultationIdsByReason[selectedReason] || null;
+  const hasAnyDirty = dirtyReasons.length > 0;
+
+  const handleOpenPrescription = () => {
+    const generalData = workupsByReason.GENERAL_OPD as GeneralOpdData | undefined;
+    const myopiaData = workupsByReason.MYOPIA_CASE_SHEET as MyopiaCaseSheetData | undefined;
+    const chiefComplaint =
+      generalData?.chiefComplaint ||
+      (workupsByReason.ORTHOPTICS_BV as OrthopticsBvData | undefined)?.chiefComplaints ||
+      appointment.chiefComplaints ||
+      "";
+    const diagnosis =
+      generalData?.diagnosisSummary ||
+      myopiaData?.antiMyopiaStrategy ||
+      appointment.diagnosisSummary ||
+      "";
+    onOpenPrescriptionModal?.({ chiefComplaint, diagnosis });
+  };
 
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-2 overflow-hidden">
-      {/* 1. OPD Reason / Cause Selector (Only renders the selected form below) */}
+      {/* 1. Upper OPD Toolbar: Quick Rx/Bills + Add Medical Page (+) + Added Pages Switcher */}
       <OpdReasonSelector
         selectedReason={selectedReason}
-        onSelectReason={(reason) => {
-          setSelectedReason(reason);
-          setFeedback(null);
-        }}
-        savedReason={savedReason}
+        addedPages={addedPages}
+        onSelectReason={handleSelectReason}
+        onAddPage={handleAddPage}
+        onRemovePage={handleRemovePage}
+        savedReasons={savedReasons}
+        dirtyReasons={dirtyReasons}
+        statusByReason={statusByReason}
         appointmentTypeName={appointmentTypeName}
+        onOpenPrescriptionModal={onOpenPrescriptionModal ? handleOpenPrescription : undefined}
+        onOpenBillingModal={onOpenBillingModal}
+        rxCount={rxCount}
+        billCount={billCount}
       />
 
-      {/* 2. Scrollable Single-Form Canvas */}
+      {/* 2. Scrollable Active Workup Form Canvas */}
       <div className="flex-1 overflow-y-auto rounded-xl border border-slate-300/80 bg-slate-100/65 p-3 sm:p-4 min-h-0">
         {isLoading ? (
           <div className="h-48 flex items-center justify-center gap-2 text-xs text-slate-500 bg-white rounded-xl border border-slate-200">
             <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-            <span>Loading patient workup...</span>
+            <span>Loading patient workup pages...</span>
           </div>
         ) : (
           <>
@@ -321,18 +540,19 @@ export function OpdConsultationWorkspace({
       {/* 3. Clean Sticky Bottom Action Bar */}
       <div className="bg-white border border-slate-300/85 rounded-xl px-3.5 py-2 shadow-xs ring-1 ring-slate-900/[0.03] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          {status === "FINALIZED" ? (
+          {isReadOnly ? (
             <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] gap-1">
               <Lock className="h-3 w-3" />
               Finalized
             </Badge>
-          ) : isDirty ? (
+          ) : isActiveDirty || hasAnyDirty ? (
             <Badge className="bg-amber-50 text-amber-700 border border-amber-200 text-[11px]">
-              Unsaved Changes
+              Unsaved Changes{dirtyReasons.length > 1 ? ` (${dirtyReasons.length} pages)` : ""}
             </Badge>
-          ) : consultationId ? (
+          ) : activeConsultationId ? (
             <Badge className="bg-blue-50 text-blue-700 border border-blue-200 text-[11px]">
-              Draft Saved
+              Draft Saved ({savedReasons.length}{" "}
+              {savedReasons.length === 1 ? "page" : "pages"})
             </Badge>
           ) : (
             <Badge className="bg-slate-100 text-slate-600 border border-slate-200 text-[11px] gap-1">
@@ -393,7 +613,9 @@ export function OpdConsultationWorkspace({
                 ) : (
                   <Save className="h-3.5 w-3.5" />
                 )}
-                Save Draft
+                {dirtyReasons.length > 1
+                  ? `Save All Drafts (${dirtyReasons.length})`
+                  : "Save Draft"}
               </Button>
               <Button
                 type="button"

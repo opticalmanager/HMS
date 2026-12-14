@@ -1,0 +1,723 @@
+"use client";
+
+import * as React from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import {
+  CheckCircle2,
+  Loader2,
+  Pill,
+  Plus,
+  Printer,
+  Search,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+import { handleEnterNavigation } from "@/utils/form-navigation";
+import {
+  buildWorkupScopeKey,
+  clearCachedRxDraft,
+  readCachedRxDraft,
+  writeCachedRxDraft,
+  type CachedRxDraftItem,
+} from "@/utils/opd-workup-cache";
+import type { Appointment, Patient, PrescriptionItem } from "@/types/hms";
+
+export interface SavedRxRecord {
+  id: string;
+  appointmentId?: string | null;
+  status: "DRAFT" | "APPROVED";
+  chiefComplaint?: string | null;
+  diagnosis?: string | null;
+  itemsJson: Array<{
+    brandName: string;
+    genericName?: string | null;
+    dosage: string;
+    frequency: string;
+    durationDays: number;
+    instructions?: string;
+  }>;
+  createdAt: string;
+}
+
+interface CatalogMedicineOption {
+  id: string;
+  brandName: string;
+  genericName?: string | null;
+  strength?: string | null;
+  defaultFrequency?: string | null;
+  defaultDurationDays?: number | null;
+  instructions?: string | null;
+}
+
+interface OpdPrescriptionModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  appointment: Appointment | null;
+  patient: Patient | null;
+  initialChiefComplaint?: string;
+  initialDiagnosis?: string;
+  onSavedPrescription?: (items: PrescriptionItem[], diagnosis: string) => void;
+  onOpenPrintRx?: (items: PrescriptionItem[], diagnosis: string) => void;
+}
+
+const FREQ_PRESETS = ["1-0-1", "1-1-1", "0-0-1", "1-0-0", "OD", "BD", "TDS", "HS", "SOS"];
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function OpdPrescriptionModal({
+  open,
+  onOpenChange,
+  appointment,
+  patient,
+  initialChiefComplaint = "",
+  initialDiagnosis = "",
+  onSavedPrescription,
+  onOpenPrintRx,
+}: OpdPrescriptionModalProps) {
+  const [chiefComplaint, setChiefComplaint] = React.useState("");
+  const [diagnosis, setDiagnosis] = React.useState("");
+  const [followUpDays, setFollowUpDays] = React.useState("7");
+  const [items, setItems] = React.useState<CachedRxDraftItem[]>([]);
+
+  // Composer line-item state
+  const [medQuery, setMedQuery] = React.useState("");
+  const [dosage, setDosage] = React.useState("1 tab / 1 drop");
+  const [frequency, setFrequency] = React.useState("1-0-1");
+  const [durationDays, setDurationDays] = React.useState("5");
+  const [instructions, setInstructions] = React.useState("After food");
+
+  const [catalogSuggestions, setCatalogSuggestions] = React.useState<CatalogMedicineOption[]>([]);
+  const [searchingCatalog, setSearchingCatalog] = React.useState(false);
+
+  const [savedRxList, setSavedRxList] = React.useState<SavedRxRecord[]>([]);
+  const [loadingSaved, setLoadingSaved] = React.useState(false);
+  const [isSaving, setIsSaving] = React.useState(false);
+  const [approvingId, setApprovingId] = React.useState<string | null>(null);
+  const [feedback, setFeedback] = React.useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+
+  const scopeKey = appointment
+    ? buildWorkupScopeKey(appointment.organizationId, appointment.id)
+    : "";
+
+  const isHydratingRef = React.useRef(false);
+
+  // Hydrate per-patient draft Rx and DB prescription history when opened or patient changes
+  React.useEffect(() => {
+    if (!open || !appointment) return;
+    isHydratingRef.current = true;
+    setFeedback(null);
+
+    const cached = readCachedRxDraft(scopeKey);
+    if (cached) {
+      setChiefComplaint(cached.chiefComplaint || initialChiefComplaint || "");
+      setDiagnosis(cached.diagnosis || initialDiagnosis || "");
+      setFollowUpDays(cached.followUpDays || "7");
+      setItems(Array.isArray(cached.items) ? cached.items : []);
+    } else {
+      setChiefComplaint(initialChiefComplaint || appointment.chiefComplaints || "");
+      setDiagnosis(initialDiagnosis || appointment.diagnosisSummary || "");
+      setFollowUpDays("7");
+      setItems([]);
+    }
+
+    const releaseTimer = window.setTimeout(() => {
+      isHydratingRef.current = false;
+    }, 0);
+
+    const patId = patient?.id || appointment.patientId;
+    if (!patId || !UUID_RE.test(patId)) {
+      setSavedRxList([]);
+      return () => window.clearTimeout(releaseTimer);
+    }
+
+    let active = true;
+    setLoadingSaved(true);
+    fetch(`/api/crm/prescriptions?patientId=${encodeURIComponent(patId)}&limit=15`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        if (data.success && Array.isArray(data.prescriptions)) {
+          setSavedRxList(data.prescriptions);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingSaved(false);
+      });
+
+    return () => {
+      active = false;
+      window.clearTimeout(releaseTimer);
+    };
+  }, [open, appointment, patient, scopeKey, initialChiefComplaint, initialDiagnosis]);
+
+  // Persist unsaved Rx draft automatically per selected patient/appointment
+  React.useEffect(() => {
+    if (!open || !scopeKey || isHydratingRef.current) return;
+    writeCachedRxDraft(scopeKey, {
+      chiefComplaint,
+      diagnosis,
+      followUpDays,
+      items,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [open, scopeKey, chiefComplaint, diagnosis, followUpDays, items]);
+
+  // Debounced medicine catalog lookup
+  React.useEffect(() => {
+    const q = medQuery.trim();
+    if (!open || q.length < 2) {
+      setCatalogSuggestions([]);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setSearchingCatalog(true);
+      fetch(`/api/crm/catalog/medicines?q=${encodeURIComponent(q)}&limit=8`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (data.success && Array.isArray(data.medicines)) {
+            setCatalogSuggestions(data.medicines);
+          }
+        })
+        .catch(() => {})
+        .finally(() => setSearchingCatalog(false));
+    }, 180);
+
+    return () => window.clearTimeout(timer);
+  }, [open, medQuery]);
+
+  const handleSelectCatalogMedicine = (med: CatalogMedicineOption) => {
+    setMedQuery(med.brandName);
+    if (med.strength) setDosage(med.strength);
+    if (med.defaultFrequency) setFrequency(med.defaultFrequency);
+    if (med.defaultDurationDays) setDurationDays(String(med.defaultDurationDays));
+    if (med.instructions) setInstructions(med.instructions);
+    setCatalogSuggestions([]);
+  };
+
+  const handleAddLineItem = () => {
+    const cleanName = medQuery.trim();
+    if (!cleanName) return;
+    const daysNum = Math.max(1, parseInt(durationDays, 10) || 5);
+    const nextItem: CachedRxDraftItem = {
+      id: `rx-line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      spokenName: cleanName,
+      dosage: dosage.trim() || "As directed",
+      frequency: frequency.trim() || "1-0-1",
+      durationDays: daysNum,
+      instructions: instructions.trim() || "As advised",
+    };
+    setItems((prev) => [...prev, nextItem]);
+    setMedQuery("");
+    setCatalogSuggestions([]);
+  };
+
+  const handleRemoveLineItem = (id: string) => {
+    setItems((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const buildPrintItems = (): PrescriptionItem[] =>
+    items.map((item, idx) => ({
+      id: item.id || `rx-${idx + 1}`,
+      medicineName: item.spokenName,
+      dosage: item.dosage,
+      frequency: item.frequency,
+      timing: "after_food",
+      durationDays: item.durationDays,
+      instructions: item.instructions,
+      quantity: item.durationDays,
+    }));
+
+  const handleSavePrescription = async (approveImmediately = false) => {
+    if (!appointment) return;
+    if (items.length === 0) {
+      setFeedback({ type: "error", message: "Add at least one medicine before saving." });
+      return;
+    }
+
+    const patId = patient?.id || appointment.patientId;
+    const docId = appointment.doctorId;
+    const apptId = UUID_RE.test(appointment.id) ? appointment.id : null;
+
+    if (!UUID_RE.test(patId) || !UUID_RE.test(docId)) {
+      setFeedback({
+        type: "error",
+        message: "Patient or practitioner record is not linked to PostgreSQL yet.",
+      });
+      return;
+    }
+
+    setIsSaving(true);
+    setFeedback(null);
+    try {
+      const followUpNum = parseInt(followUpDays, 10);
+      const res = await fetch("/api/crm/prescriptions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          doctorId: docId,
+          patientId: patId,
+          appointmentId: apptId,
+          extraction: {
+            transcript: `Manual OPD Rx for ${appointment.patientName || "Patient"}`,
+            patientDetails: null,
+            chiefComplaint: chiefComplaint.trim() || null,
+            symptoms: [],
+            diagnosis: diagnosis.trim() || null,
+            medicines: items.map((i) => ({
+              spokenName: i.spokenName,
+              dosage: i.dosage,
+              frequency: i.frequency,
+              durationDays: i.durationDays,
+              instructions: i.instructions,
+              confidence: 1,
+            })),
+            billableItems: [],
+            followUpDays: Number.isFinite(followUpNum) && followUpNum > 0 ? followUpNum : null,
+            missingInfoWarnings: [],
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !data.prescription) {
+        throw new Error(data.error || "Failed to save prescription draft.");
+      }
+
+      let finalRecord: SavedRxRecord = data.prescription;
+
+      if (approveImmediately) {
+        const approveRes = await fetch(`/api/crm/prescriptions/${finalRecord.id}/approve`, {
+          method: "POST",
+        });
+        const approveData = await approveRes.json().catch(() => ({}));
+        if (approveRes.ok && approveData.success && approveData.prescription) {
+          finalRecord = approveData.prescription;
+        } else {
+          setFeedback({
+            type: "success",
+            message: `Saved as Draft Rx (Approval requires Doctor/Owner sign-off: ${
+              approveData.error || "Unauthorized"
+            }).`,
+          });
+        }
+      }
+
+      setSavedRxList((prev) => [finalRecord, ...prev]);
+      const printList = buildPrintItems();
+      onSavedPrescription?.(printList, diagnosis.trim());
+      clearCachedRxDraft(scopeKey);
+      setItems([]);
+      if (finalRecord.status === "APPROVED" || !approveImmediately) {
+        setFeedback({
+          type: "success",
+          message:
+            finalRecord.status === "APPROVED"
+              ? "Prescription approved & queued for WhatsApp dispatch."
+              : "Draft prescription saved to patient record.",
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err instanceof Error ? err.message : "Failed to save prescription.",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleApproveSaved = async (rxId: string) => {
+    setApprovingId(rxId);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/crm/prescriptions/${rxId}/approve`, {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Approval failed");
+      }
+      setSavedRxList((prev) =>
+        prev.map((rx) => (rx.id === rxId ? { ...rx, status: "APPROVED" } : rx))
+      );
+      setFeedback({ type: "success", message: "Prescription approved." });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err instanceof Error ? err.message : "Could not approve prescription.",
+      });
+    } finally {
+      setApprovingId(null);
+    }
+  };
+
+  if (!appointment) return null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-3xl max-h-[92vh] flex flex-col p-0 overflow-hidden sm:rounded-2xl">
+        <DialogHeader className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/80 shrink-0">
+          <div className="flex items-center justify-between gap-2 pr-6">
+            <div className="flex items-center gap-2.5">
+              <div className="h-8 w-8 rounded-lg bg-indigo-50 text-indigo-600 border border-indigo-200 flex items-center justify-center">
+                <Pill className="h-4 w-4" />
+              </div>
+              <div>
+                <DialogTitle className="text-sm font-bold text-slate-900">
+                  OPD Prescription (Rx) Composer
+                </DialogTitle>
+                <p className="text-[11px] text-slate-500">
+                  {appointment.patientName} • {appointment.patientUhid || "Walk-In"} •{" "}
+                  {appointment.doctorName}
+                </p>
+              </div>
+            </div>
+            <Badge variant="outline" className="font-mono text-[11px] bg-white">
+              Token #{appointment.tokenNumber}
+            </Badge>
+          </div>
+        </DialogHeader>
+
+        <div
+          onKeyDown={handleEnterNavigation}
+          className="flex-1 overflow-y-auto p-5 space-y-4 text-xs"
+        >
+          {/* Clinical Context Summary Inputs */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Chief Complaint
+              </label>
+              <Input
+                value={chiefComplaint}
+                onChange={(e) => setChiefComplaint(e.target.value)}
+                placeholder="e.g. Blurring distance vision"
+                className="h-8 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Provisional / Clinical Diagnosis
+              </label>
+              <Input
+                value={diagnosis}
+                onChange={(e) => setDiagnosis(e.target.value)}
+                placeholder="e.g. Progressive Myopia / Dry Eye"
+                className="h-8 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Follow-Up (Days)
+              </label>
+              <Input
+                type="number"
+                min={1}
+                max={365}
+                value={followUpDays}
+                onChange={(e) => setFollowUpDays(e.target.value)}
+                className="h-8 text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Medicine Quick-Add Box */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center justify-between">
+              <span>Add Medication / Eye Drops</span>
+              <span className="font-normal normal-case text-slate-500">
+                Draft auto-preserved per selected patient
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <div className="sm:col-span-5 relative">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                <Input
+                  value={medQuery}
+                  onChange={(e) => setMedQuery(e.target.value)}
+                  placeholder="Medicine / drop name (e.g. Refresh Tears)..."
+                  className="h-8 text-xs pl-8 bg-white"
+                />
+                {searchingCatalog && (
+                  <Loader2 className="h-3.5 w-3.5 text-slate-400 animate-spin absolute right-2.5 top-2.5" />
+                )}
+
+                {catalogSuggestions.length > 0 && (
+                  <div className="absolute left-0 right-0 top-full mt-1 z-40 rounded-lg border border-slate-200 bg-white shadow-xl p-1 max-h-48 overflow-y-auto divide-y divide-slate-100">
+                    {catalogSuggestions.map((med) => (
+                      <button
+                        key={med.id}
+                        type="button"
+                        onClick={() => handleSelectCatalogMedicine(med)}
+                        className="w-full text-left px-2.5 py-1.5 hover:bg-blue-50 rounded text-xs cursor-pointer"
+                      >
+                        <div className="font-semibold text-slate-900">{med.brandName}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {[med.genericName, med.strength, med.defaultFrequency]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="sm:col-span-3">
+                <Input
+                  value={dosage}
+                  onChange={(e) => setDosage(e.target.value)}
+                  placeholder="Dosage (e.g. 1 drop)"
+                  className="h-8 text-xs bg-white"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <Input
+                  value={frequency}
+                  onChange={(e) => setFrequency(e.target.value)}
+                  placeholder="Freq (1-0-1)"
+                  className="h-8 text-xs bg-white font-mono"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <Input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={durationDays}
+                  onChange={(e) => setDurationDays(e.target.value)}
+                  placeholder="Days"
+                  className="h-8 text-xs bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[10px] font-semibold text-slate-500 mr-1">Quick Freq:</span>
+              {FREQ_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setFrequency(preset)}
+                  className={`px-2 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer ${
+                    frequency === preset
+                      ? "bg-indigo-600 text-white border-indigo-600"
+                      : "bg-white text-slate-600 border-slate-200 hover:border-indigo-300"
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Input
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                placeholder="Instructions (e.g. Instill 1 drop in both eyes at bedtime)"
+                className="h-8 text-xs bg-white flex-1"
+              />
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleAddLineItem}
+                disabled={!medQuery.trim()}
+                className="h-8 text-xs bg-indigo-600 hover:bg-indigo-700 gap-1 cursor-pointer shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Medicine
+              </Button>
+            </div>
+          </div>
+
+          {/* Current Draft Rx Table */}
+          <div className="border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <span className="font-bold text-slate-800 text-[11px] uppercase tracking-wider">
+                Current Visit Draft Rx ({items.length})
+              </span>
+              {items.length > 0 && onOpenPrintRx && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPrintRx(buildPrintItems(), diagnosis.trim())}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Printer className="h-3 w-3" /> Preview Print Rx
+                </button>
+              )}
+            </div>
+
+            {items.length === 0 ? (
+              <div className="p-5 text-center text-slate-400 text-xs">
+                No medicines added to this draft yet. Use the form above to add medications.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50/70 border-b border-slate-100 text-slate-500 text-[11px]">
+                  <tr>
+                    <th className="py-2 px-3">Medicine</th>
+                    <th className="py-2 px-2">Dosage</th>
+                    <th className="py-2 px-2">Frequency</th>
+                    <th className="py-2 px-2">Days</th>
+                    <th className="py-2 px-3">Instructions</th>
+                    <th className="py-2 px-2 w-8"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {items.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/50">
+                      <td className="py-2 px-3 font-semibold text-slate-900">{item.spokenName}</td>
+                      <td className="py-2 px-2 text-slate-600">{item.dosage}</td>
+                      <td className="py-2 px-2 font-mono text-indigo-700 font-semibold">
+                        {item.frequency}
+                      </td>
+                      <td className="py-2 px-2 text-slate-700">{item.durationDays}d</td>
+                      <td className="py-2 px-3 text-slate-500">{item.instructions}</td>
+                      <td className="py-2 px-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLineItem(item.id)}
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded cursor-pointer"
+                          title="Remove medicine"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Saved Prescriptions in DB for Selected Patient */}
+          {(loadingSaved || savedRxList.length > 0) && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                Saved Patient Prescriptions ({savedRxList.length})
+              </div>
+              {loadingSaved ? (
+                <div className="text-xs text-slate-400 flex items-center gap-1.5">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading saved prescriptions...
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {savedRxList.slice(0, 5).map((rx) => (
+                    <div
+                      key={rx.id}
+                      className="p-2.5 rounded-xl border border-slate-200 bg-white flex items-start justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Badge
+                            variant={rx.status === "APPROVED" ? "success" : "warning"}
+                            className="text-[10px]"
+                          >
+                            {rx.status}
+                          </Badge>
+                          {rx.diagnosis && (
+                            <span className="font-semibold text-slate-800 truncate">
+                              Dx: {rx.diagnosis}
+                            </span>
+                          )}
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            {new Date(rx.createdAt).toLocaleDateString("en-IN")}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          {rx.itemsJson
+                            .map((i) => `${i.brandName} (${i.frequency}, ${i.durationDays}d)`)
+                            .join(" • ")}
+                        </div>
+                      </div>
+
+                      {rx.status === "DRAFT" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={approvingId === rx.id}
+                          onClick={() => void handleApproveSaved(rx.id)}
+                          className="h-7 text-[11px] border-emerald-200 text-emerald-700 hover:bg-emerald-50 shrink-0 cursor-pointer"
+                        >
+                          {approvingId === rx.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="h-3 w-3 mr-1" />
+                          )}
+                          Approve
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {feedback && (
+          <div
+            className={`px-5 py-2 border-t text-xs font-medium flex items-center gap-1.5 ${
+              feedback.type === "error"
+                ? "bg-rose-50 border-rose-200 text-rose-700"
+                : "bg-emerald-50 border-emerald-200 text-emerald-700"
+            }`}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            <span>{feedback.message}</span>
+          </div>
+        )}
+
+        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/80 flex items-center justify-between gap-2 shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            className="h-8 text-xs cursor-pointer"
+          >
+            Close (Keep Draft)
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isSaving || items.length === 0}
+              onClick={() => void handleSavePrescription(false)}
+              className="h-8 text-xs border-indigo-200 text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+            >
+              {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : null}
+              Save Draft Rx
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={isSaving || items.length === 0}
+              onClick={() => void handleSavePrescription(true)}
+              className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+            >
+              Save &amp; Approve Rx
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

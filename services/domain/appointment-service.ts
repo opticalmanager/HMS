@@ -2664,6 +2664,18 @@ export class AppointmentDomainService {
         const senderWabaPhone = branchRow?.wabaPhoneNumber || branchRow?.phone || undefined;
 
         // Step 8: Enqueue multi-channel confirmation (WhatsApp + SMS + Email simultaneously, SMS fallback)
+        const resolvedTz = branchRow?.timezone || profileRows[0]?.timezone || "Asia/Kolkata";
+        const formattedStart12 = finalAppointment.slotStart
+          ? formatLocalDisplay(finalAppointment.slotStart, resolvedTz)
+          : null;
+        const formattedEnd12 = finalAppointment.slotEnd
+          ? formatLocalDisplay(finalAppointment.slotEnd, resolvedTz)
+          : null;
+        const timeRange =
+          formattedStart12 && formattedEnd12
+            ? `${formattedStart12} - ${formattedEnd12}`
+            : finalAppointment.timeSlot;
+
         postInsertOps.push(
           enqueueWebhookEvent(tx, {
             organizationId: clinicId,
@@ -2689,6 +2701,11 @@ export class AppointmentDomainService {
               senderBranchCode: branchRow?.branchCode ?? null,
               appointmentTypeId: finalAppointment.appointmentTypeId,
               appointmentTypeName: appointmentTypeRow?.name ?? null,
+              medicalReason: appointmentTypeRow?.name ?? finalAppointment.department,
+              visitCategory: finalAppointment.seriesId ? "Service (Follow-ups)" : "Consultation",
+              seriesId: finalAppointment.seriesId ?? null,
+              sessionNumber: finalAppointment.sessionNumber ?? null,
+              totalSessions: finalAppointment.totalSessions ?? null,
               department: finalAppointment.department,
               doctorId: finalAppointment.doctorId,
               doctorName: doctorRow.fullName,
@@ -2697,6 +2714,8 @@ export class AppointmentDomainService {
               recipientPhone: patientRow.phoneE164,
               appointmentDate: finalAppointment.appointmentDate,
               timeSlot: finalAppointment.timeSlot,
+              timeSlotEnd: formattedEnd12,
+              timeRange,
               tokenNumber: finalAppointment.tokenNumber,
               durationMinutes: finalAppointment.durationMinutes,
               bufferMinutes: finalAppointment.bufferMinutes,
