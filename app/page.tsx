@@ -114,7 +114,7 @@ export default function LandingPage() {
       try {
         const orgName =
           signupClinicName.trim() ||
-          (signupName.trim() ? `${signupName.trim()}'s Clinic` : "Visual Eyez Clinic");
+          (signupName.trim() ? `${signupName.trim()}'s Clinic` : "Clinix Practice");
         const baseSlug =
           orgName
             .toLowerCase()
@@ -155,9 +155,9 @@ export default function LandingPage() {
             <Activity className="h-4 w-4" />
           </div>
           <div>
-            <span className="font-bold text-sm tracking-tight text-slate-900">Visual Eyez HMS & EMR</span>
+            <span className="font-bold text-sm tracking-tight text-slate-900">Clinix</span>
             <span className="hidden sm:inline-block ml-2 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
-              v1.0 Multi-Tenant
+              HMS &amp; Clinical EMR
             </span>
           </div>
         </div>
@@ -182,17 +182,17 @@ export default function LandingPage() {
         <div className="lg:col-span-7 space-y-5">
           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
             <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-            <span>ABDM Milestone 1 & 2 Certified | Better Auth RBAC</span>
+            <span>ABDM Milestone 1 &amp; 2 Ready | Multi-Branch Clinic Platform</span>
           </div>
 
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-slate-900 leading-tight">
-            Production-Grade <br />
-            <span className="text-[#2563EB]">Hospital & Clinic CRM</span>
+            Clinix — Smart <br />
+            <span className="text-[#2563EB]">Hospital &amp; Clinic CRM</span>
           </h1>
 
           <p className="text-sm text-slate-600 leading-relaxed max-w-xl">
-            A high-density Monolithic Clinical System engineered for multispecialty hospitals, OPD clinics,
-            and healthcare networks. Built with PostgreSQL row-level tenant partitioning, HMAC-SHA256 offline continuity, and 4-tier clinical RBAC.
+            An all-in-one clinical and operational platform engineered for specialty clinics, OPD practices,
+            and multi-branch healthcare networks. Manage appointments, AI-assisted EMR, billing, pharmacy, and WhatsApp patient engagement in one workspace.
           </p>
 
           {/* Value Props Grid */}
@@ -200,45 +200,45 @@ export default function LandingPage() {
             <div className="p-3 rounded-lg bg-white border border-slate-200 shadow-2xs">
               <div className="flex items-center gap-2 text-slate-800 font-semibold text-xs mb-1">
                 <Calendar className="h-3.5 w-3.5 text-[#2563EB]" />
-                <span>OPD & Calendar Engine</span>
+                <span>OPD &amp; Smart Scheduling</span>
               </div>
-              <p className="text-[11px] text-slate-500">Atomic slot booking, doctor breaks, token slips & queue management.</p>
+              <p className="text-[11px] text-slate-500">Slot booking, doctor schedules, walk-in tokens &amp; waitlist automation.</p>
             </div>
 
             <div className="p-3 rounded-lg bg-white border border-slate-200 shadow-2xs">
               <div className="flex items-center gap-2 text-slate-800 font-semibold text-xs mb-1">
                 <CreditCard className="h-3.5 w-3.5 text-emerald-600" />
-                <span>POS Billing & Receipts</span>
+                <span>POS Billing &amp; Receipts</span>
               </div>
-              <p className="text-[11px] text-slate-500">GSTIN intra/inter-state split, 80mm thermal receipt printing.</p>
+              <p className="text-[11px] text-slate-500">GSTIN intra/inter-state split, invoices &amp; 80mm thermal receipt printing.</p>
             </div>
 
             <div className="p-3 rounded-lg bg-white border border-slate-200 shadow-2xs">
               <div className="flex items-center gap-2 text-slate-800 font-semibold text-xs mb-1">
                 <Pill className="h-3.5 w-3.5 text-purple-600" />
-                <span>Pharmacy & Inventory</span>
+                <span>Pharmacy &amp; Inventory</span>
               </div>
-              <p className="text-[11px] text-slate-500">Batch-wise FEFO expiry tracking and clinical MAR administration.</p>
+              <p className="text-[11px] text-slate-500">Batch-wise FEFO expiry tracking, GRN stock &amp; prescription dispensing.</p>
             </div>
 
             <div className="p-3 rounded-lg bg-white border border-slate-200 shadow-2xs">
               <div className="flex items-center gap-2 text-slate-800 font-semibold text-xs mb-1">
                 <Building2 className="h-3.5 w-3.5 text-amber-600" />
-                <span>Multi-Tenant RBAC</span>
+                <span>AI Copilot &amp; WhatsApp</span>
               </div>
-              <p className="text-[11px] text-slate-500">Owner, Admin, Doctor, and Receptionist scoped permissions.</p>
+              <p className="text-[11px] text-slate-500">Voice-assisted EMR charting, patient alerts &amp; doctor WhatsApp assistant.</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-4 pt-2 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-4 pt-2 text-xs text-slate-500">
             <span className="flex items-center gap-1.5">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" /> PostgreSQL Native
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Multi-Branch Ready
             </span>
             <span className="flex items-center gap-1.5">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Zero Docker Localhost
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Role-Based Access Control
             </span>
             <span className="flex items-center gap-1.5">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" /> VPS Self-Host Ready
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Encrypted Clinical Records
             </span>
           </div>
         </div>
@@ -248,13 +248,13 @@ export default function LandingPage() {
           <Card className="border-slate-200 shadow-xl bg-white overflow-hidden">
             <CardHeader className="p-4 pb-2 bg-slate-50/70 border-b border-slate-100">
               <CardTitle className="text-sm font-bold text-slate-900 flex items-center justify-between">
-                <span>Clinical Staff Portal</span>
+                <span>Clinix Staff Portal</span>
                 <span className="text-[10px] font-mono font-medium text-slate-400 bg-white px-2 py-0.5 rounded border border-slate-200">
-                  Better Auth
+                  Secure Access
                 </span>
               </CardTitle>
               <CardDescription className="text-[11px] text-slate-500">
-                Sign in to your hospital workspace or create a new clinic
+                Sign in to your clinic workspace or register a new clinic
               </CardDescription>
             </CardHeader>
 
@@ -325,7 +325,7 @@ export default function LandingPage() {
                       className="w-full h-8 bg-[#2563EB] hover:bg-blue-700 text-white font-medium text-xs mt-1"
                       disabled={loginLoading}
                     >
-                      {loginLoading ? "Authenticating..." : "Sign In to Clinic EMR"}
+                      {loginLoading ? "Authenticating..." : "Sign In to Clinix"}
                     </Button>
                   </form>
                 </TabsContent>
@@ -380,7 +380,7 @@ export default function LandingPage() {
                           value={signupClinicName}
                           onChange={(e) => setSignupClinicName(e.target.value)}
                           className="pl-8 h-8 text-xs"
-                          placeholder={signupName.trim() ? `${signupName.trim()}'s Clinic` : "Visual Eyez Clinic"}
+                          placeholder={signupName.trim() ? `${signupName.trim()}'s Clinic` : "e.g. City Care Clinic"}
                         />
                       </div>
                     </div>
@@ -487,7 +487,7 @@ export default function LandingPage() {
       {/* Footer */}
       <footer className="border-t border-slate-200 bg-white py-3 px-6 text-center text-xs text-slate-500">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>&copy; 2026 Visual Eyez HMS & Clinical EMR. All clinical records encrypted.</span>
+          <span>&copy; 2026 Clinix HMS &amp; Clinical EMR. All clinical records encrypted.</span>
           <div className="flex items-center gap-3">
             <Link href="/settings/team" className="hover:underline flex items-center gap-1">
               <Users className="h-3 w-3" /> Team RBAC

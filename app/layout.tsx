@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Visual Eyez HMS & Clinical EMR",
-  description: "Enterprise Monolithic Hospital Management System with 12 Core Clinical Modules",
+  title: "Clinix — Hospital & Clinic Management System",
+  description:
+    "All-in-one multi-branch Hospital & Clinic Management System (HMS / EMR) with OPD, Billing, Pharmacy, AI Copilot, and WhatsApp Automation.",
 };
 
 export default function RootLayout({
