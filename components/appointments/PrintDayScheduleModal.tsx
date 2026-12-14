@@ -30,9 +30,8 @@ export function PrintDayScheduleModal({
   appointments,
 }: PrintDayScheduleModalProps) {
   const store = useClinicalStore();
-
   const dayAppointments = React.useMemo(() => {
-    const sourceList = appointments && appointments.length > 0 ? appointments : store.appointments;
+    const sourceList = appointments ?? [];
     return sourceList
       .filter((a) => {
         const matchesDate = a.appointmentDate === selectedDate;
@@ -40,7 +39,7 @@ export function PrintDayScheduleModal({
         return matchesDate && matchesDoctor;
       })
       .sort((a, b) => a.tokenNumber - b.tokenNumber);
-  }, [appointments, store.appointments, selectedDate, selectedDoctorId]);
+  }, [appointments, selectedDate, selectedDoctorId]);
 
   const handlePrint = () => {
     window.print();

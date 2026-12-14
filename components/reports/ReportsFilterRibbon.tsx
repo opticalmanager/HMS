@@ -50,14 +50,26 @@ export function ReportsFilterRibbon({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const doctors = React.useMemo(() => {
-    return store.staff.filter(
-      (s) =>
-        s.role.includes("doctor") ||
-        s.role.includes("consultant") ||
-        s.role.includes("specialist")
-    );
-  }, [store.staff]);
+  const [doctors, setDoctors] = React.useState<Array<{ id: string; name: string }>>([]);
+
+  React.useEffect(() => {
+    let active = true;
+    fetch("/api/crm/doctors")
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.success || !Array.isArray(data.doctors)) return;
+        setDoctors(
+          data.doctors.map((d: { id: string; fullName: string }) => ({
+            id: d.id,
+            name: d.fullName,
+          }))
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleDurationChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const val = e.target.value as ReportFilterOptions["duration"];

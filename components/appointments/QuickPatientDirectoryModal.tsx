@@ -11,7 +11,6 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useClinicalStore } from "@/services/clinical-store";
 import type { Patient } from "@/types/hms";
 import { Users, Search, CalendarPlus, Phone, CreditCard, ShieldCheck } from "lucide-react";
 
@@ -26,7 +25,6 @@ export function QuickPatientDirectoryModal({
   onOpenChange,
   onBookAppointment,
 }: QuickPatientDirectoryModalProps) {
-  const store = useClinicalStore();
   const [search, setSearch] = React.useState("");
   const [dbPatients, setDbPatients] = React.useState<Patient[]>([]);
 
@@ -87,29 +85,7 @@ export function QuickPatientDirectoryModal({
     };
   }, [open, search]);
 
-  const filteredPatients = React.useMemo(() => {
-    // If DB results exist, prioritize them, merging unique by id or phone
-    const seen = new Set<string>();
-    const combined: Patient[] = [];
-
-    for (const p of dbPatients) {
-      seen.add(p.id);
-      seen.add(p.phone);
-      combined.push(p);
-    }
-
-    // Also include any in-memory store patients not yet in DB
-    const q = search.toLowerCase();
-    for (const p of store.patients) {
-      if (!seen.has(p.id) && !seen.has(p.phone)) {
-        if (!q || p.fullName.toLowerCase().includes(q) || p.phone.includes(q) || p.uhid.toLowerCase().includes(q)) {
-          combined.push(p);
-        }
-      }
-    }
-
-    return combined;
-  }, [dbPatients, store.patients, search]);
+  const filteredPatients = dbPatients;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -129,8 +105,8 @@ export function QuickPatientDirectoryModal({
                 </p>
               </div>
             </div>
-            <Badge variant="outline" className="text-xs">
-              {store.patients.length} Total Patients
+            <Badge variant="outline" className="text-xs mr-6">
+              {dbPatients.length} Patients
             </Badge>
           </div>
         </DialogHeader>

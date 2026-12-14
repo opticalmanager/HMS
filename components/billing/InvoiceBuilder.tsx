@@ -104,7 +104,6 @@ export function InvoiceBuilder({
     };
 
     for (const p of dbPatientResults) pushIfNew(p);
-    for (const p of store.patients) pushIfNew(p);
 
     if (!q) {
       return searchFocused ? combined.slice(0, 8) : [];

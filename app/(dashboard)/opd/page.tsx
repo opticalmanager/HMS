@@ -81,10 +81,7 @@ export default function OpdPage() {
     };
   }, []);
 
-  const mergedAppointments = React.useMemo(
-    () => mergeAppointments(dbAppointments, store.appointments),
-    [dbAppointments, store.appointments]
-  );
+  const mergedAppointments = dbAppointments;
 
   const [selectedDate, setSelectedDate] = React.useState<string>(() => getLocalDateStr());
 
@@ -156,12 +153,8 @@ export default function OpdPage() {
 
   const currentPatient = React.useMemo(() => {
     if (!selectedAppointment) return null;
-    return (
-      dbPatients.find((p) => p.id === selectedAppointment.patientId) ||
-      store.patients.find((p) => p.id === selectedAppointment.patientId) ||
-      null
-    );
-  }, [dbPatients, store.patients, selectedAppointment]);
+    return dbPatients.find((p) => p.id === selectedAppointment.patientId) || null;
+  }, [dbPatients, selectedAppointment]);
 
   const patientAllergies = React.useMemo(() => {
     if (!selectedAppointment) return [];

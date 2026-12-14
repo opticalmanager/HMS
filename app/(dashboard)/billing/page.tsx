@@ -116,7 +116,49 @@ function BillingPageContent() {
   const [countedCash, setCountedCash] = React.useState<number>(8640);
 
   const drawer = store.cashierShift;
-  const invoicesList = store.invoices;
+  const [invoicesList, setInvoicesList] = React.useState<Invoice[]>([]);
+
+  const loadDbInvoices = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/crm/invoices?limit=100");
+      const data = await res.json();
+      if (res.ok && data?.success && Array.isArray(data.invoices)) {
+        setInvoicesList(
+          data.invoices.map((inv: Record<string, unknown>) => ({
+            id: String(inv.id),
+            invoiceNumber: String(inv.invoiceNumber || ""),
+            organizationId: String(inv.organizationId || ""),
+            branchId: String(inv.branchId || ""),
+            patientId: String(inv.patientId || ""),
+            patientName: String(inv.patientName || "Patient"),
+            patientPhone: String(inv.patientPhone || ""),
+            invoiceType: "opd",
+            items: Array.isArray(inv.itemsJson) ? (inv.itemsJson as Invoice["items"]) : [],
+            subtotal: Number(inv.subtotal) || 0,
+            taxTotal: Number(inv.taxTotal) || 0,
+            discountTotal: Number(inv.discountTotal) || 0,
+            grandTotal: Number(inv.grandTotal) || 0,
+            amountPaid: Number(inv.amountPaid) || 0,
+            balanceDue: Number(inv.balanceDue) || 0,
+            paymentStatus:
+              String(inv.status || "").toUpperCase() === "PAID"
+                ? "paid"
+                : String(inv.status || "").toUpperCase() === "PARTIAL"
+                ? "partially_paid"
+                : "pending",
+            paymentMode: "cash",
+            createdAt: String(inv.createdAt || new Date().toISOString()),
+          }))
+        );
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadDbInvoices();
+  }, [loadDbInvoices]);
 
   const handleOpenThermal = (inv: Invoice) => {
     setSelectedInvoiceForThermal(inv);
@@ -190,6 +232,7 @@ function BillingPageContent() {
           appointmentId={prefillPatient?.appointmentId}
           doctorName={prefillPatient?.doctorName}
           initialConsultationFee={prefillPatient?.initialConsultationFee}
+          onInvoiceCreated={() => void loadDbInvoices()}
         />
       ) : activeTab === "history" ? (
         <Card className="border-slate-200">

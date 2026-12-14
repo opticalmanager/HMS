@@ -4,7 +4,6 @@ import * as React from "react";
 import type { Appointment, DoctorBlock } from "@/types/hms";
 import { Badge } from "@/components/ui/badge";
 import { Clock, Plus, Coffee, AlertCircle } from "lucide-react";
-import { useClinicalStore } from "@/services/clinical-store";
 import {
   formatSlot12h,
   parseSlotMinutes,
@@ -57,25 +56,8 @@ export function AppointmentDayView({
   onSlotClick,
   onSelectAppointment,
 }: AppointmentDayViewProps) {
-  const store = useClinicalStore();
-
   const doctorsList = React.useMemo(() => {
-    const baseDocs =
-      doctors && doctors.length > 0
-        ? doctors
-        : store.staff
-            .filter(
-              (s) =>
-                s.role === "doctor" ||
-                s.role.includes("doctor") ||
-                s.role.includes("consultant") ||
-                s.role.includes("specialist")
-            )
-            .map((d) => ({
-              id: d.id,
-              name: d.name,
-              dept: d.department || "General",
-            }));
+    const baseDocs = doctors && doctors.length > 0 ? [...doctors] : [];
 
     const result = [...baseDocs];
     const seenIds = new Set(result.map((d) => d.id));
@@ -95,11 +77,8 @@ export function AppointmentDayView({
       }
     }
 
-    if (result.length === 0) {
-      return [{ id: "doc-gen", name: "General Physician", dept: "General OPD" }];
-    }
     return result;
-  }, [doctors, store.staff, appointments, selectedDate]);
+  }, [doctors, appointments, selectedDate]);
 
   const visibleDoctors = React.useMemo(() => {
     if (selectedDoctorId === "all") return doctorsList;

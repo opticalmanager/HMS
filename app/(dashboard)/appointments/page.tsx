@@ -28,7 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useClinicalStore, clinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR } from "@/utils/formatting";
-import { formatSlot12h, getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/utils/appointment-time";
+import { formatSlot12h, getLocalDateStr, mapDbAppointmentToUi } from "@/utils/appointment-time";
 import type { Appointment, CalendarViewType, Patient, AppointmentStatus } from "@/types/hms";
 import { toast } from "sonner";
 
@@ -42,7 +42,6 @@ import { AppointmentMonthView } from "@/components/appointments/AppointmentMonth
 // Modals
 import { DoctorBreakBlockModal } from "@/components/appointments/DoctorBreakBlockModal";
 import { DoctorAvailabilityModal } from "@/components/appointments/DoctorAvailabilityModal";
-import { QuickPatientDirectoryModal } from "@/components/appointments/QuickPatientDirectoryModal";
 import { QuickPatientRegistrationModal } from "@/components/appointments/QuickPatientRegistrationModal";
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
 import { PrintDayScheduleModal } from "@/components/appointments/PrintDayScheduleModal";
@@ -109,24 +108,11 @@ export default function AppointmentsPage() {
 
   const doctorList = React.useMemo(() => {
     const list = [{ id: "all", name: "All Doctors & Clinics" }];
-    if (clinicDoctors.length > 0) {
-      for (const d of clinicDoctors) {
-        list.push({ id: d.id, name: `${d.name} (${d.dept})` });
-      }
-    } else {
-      const docs = store.staff.filter(
-        (s) =>
-          s.role === "doctor" ||
-          s.role.includes("doctor") ||
-          s.role.includes("consultant") ||
-          s.role.includes("specialist")
-      );
-      for (const d of docs) {
-        list.push({ id: d.id, name: `${d.name} (${d.department})` });
-      }
+    for (const d of clinicDoctors) {
+      list.push({ id: d.id, name: `${d.name} (${d.dept})` });
     }
     return list;
-  }, [clinicDoctors, store.staff]);
+  }, [clinicDoctors]);
 
   // 2. Fetch real appointments from PostgreSQL database scoped around active month + selectedDate
   const loadAppointments = React.useCallback(async (overrideDate?: string) => {
@@ -169,16 +155,11 @@ export default function AppointmentsPage() {
     void run();
   }, [loadAppointments]);
 
-  // Merge DB appointments with local store for complete backwards compatibility
-  const activeAppointments = React.useMemo(
-    () => mergeAppointments(dbAppointments, store.appointments),
-    [dbAppointments, store.appointments]
-  );
+  const activeAppointments = dbAppointments;
 
   // Modals state
   const [breakBlockModalOpen, setBreakBlockModalOpen] = React.useState(false);
   const [availabilityModalOpen, setAvailabilityModalOpen] = React.useState(false);
-  const [patientDirModalOpen, setPatientDirModalOpen] = React.useState(false);
   const [addPatientModalOpen, setAddPatientModalOpen] = React.useState(false);
   const [bookingModalOpen, setBookingModalOpen] = React.useState(false);
   const [isQuickWalkIn, setIsQuickWalkIn] = React.useState(false);
@@ -250,13 +231,6 @@ export default function AppointmentsPage() {
 
   const handleOpenNewBooking = () => {
     setSelectedPatientForBooking(null);
-    setIsQuickWalkIn(false);
-    setBookingModalOpen(true);
-  };
-
-  const handlePatientSelectedForBooking = (patient: Patient) => {
-    setPatientDirModalOpen(false);
-    setSelectedPatientForBooking(patient);
     setIsQuickWalkIn(false);
     setBookingModalOpen(true);
   };
@@ -351,46 +325,44 @@ export default function AppointmentsPage() {
           TOP HEALTHRAY BLUE HEADER BAR
           Exact styling matching the screenshot with rounded pill buttons
          ========================================================================= */}
-      <header className="bg-[#1976D2] text-white px-4 py-2.5 shadow-sm rounded-lg flex flex-wrap items-center justify-between gap-3">
+      <header className="bg-linear-to-r from-[#1976D2] to-[#1565C0] text-white px-4 py-2.5 shadow-sm rounded-lg flex flex-wrap items-center justify-between gap-2.5">
         {/* Left Branding / Title */}
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-md bg-white/20 flex items-center justify-center border border-white/30 shadow-xs">
-            <CalendarIcon className="h-5 w-5 text-white" />
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="h-8 w-8 rounded-md bg-white/15 flex items-center justify-center border border-white/25 shadow-xs">
+            <CalendarIcon className="h-4 w-4 text-white" />
           </div>
-          <h1 className="text-xl font-bold tracking-tight text-white select-none">Calendar</h1>
+          <h1 className="text-lg font-bold tracking-tight text-white select-none">Calendar</h1>
         </div>
 
         {/* Right Action Button Pills */}
-        <div className="flex items-center flex-wrap gap-2 text-xs">
+        <div className="flex items-center flex-wrap gap-1.5 text-xs">
           {/* Break & Block */}
           <button
             onClick={() => setBreakBlockModalOpen(true)}
-            className="px-3 py-1.5 rounded-full border border-white/70 bg-transparent text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5"
+            className="h-8 px-3 rounded-full border border-white/45 bg-white/5 text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title="Block doctor hours for lunch, OT surgeries, or leave"
           >
-            <Coffee className="h-3.5 w-3.5" />
-            <span>Break & Block</span>
+            <Coffee className="h-3.5 w-3.5 shrink-0" />
+            <span>Break &amp; Block</span>
           </button>
 
           {/* Doctor Availability */}
           <button
             onClick={() => setAvailabilityModalOpen(true)}
-            className="px-3 py-1.5 rounded-full border border-white/70 bg-transparent text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5"
+            className="h-8 px-3 rounded-full border border-white/45 bg-white/5 text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title="Configure weekly doctor shifts and slot durations"
           >
-            <Clock className="h-3.5 w-3.5" />
+            <Clock className="h-3.5 w-3.5 shrink-0" />
             <span>Doctor Availability</span>
           </button>
 
           {/* Patient Queue */}
           <button
-            onClick={() => {
-              if (drawerCollapsed) setDrawerCollapsed(false);
-            }}
-            className="px-3 py-1.5 rounded-full border border-white/70 bg-transparent text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5"
-            title="View waiting queue in the left drawer"
+            onClick={() => setDrawerCollapsed((c) => !c)}
+            className="h-8 px-3 rounded-full border border-white/45 bg-white/5 text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            title={drawerCollapsed ? "Show waiting queue drawer" : "Hide waiting queue drawer"}
           >
-            <Users className="h-3.5 w-3.5" />
+            <Users className="h-3.5 w-3.5 shrink-0" />
             <span>Patient Queue</span>
           </button>
 
@@ -403,64 +375,40 @@ export default function AppointmentsPage() {
                   : "/dashboard/copilot"
               )
             }
-            className="px-3 py-1.5 rounded-full border border-white/80 bg-white/15 text-white font-semibold hover:bg-white/25 transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
+            className="h-8 px-3 rounded-full border border-white/60 bg-white/15 text-white font-semibold hover:bg-white/25 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-2xs"
             title="Open Doctor AI Copilot workspace"
           >
-            <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+            <Sparkles className="h-3.5 w-3.5 text-amber-300 shrink-0" />
             <span>AI Copilot</span>
           </button>
 
-          {/* Clinic / Doctor Dropdown */}
-          <div className="relative">
-            <select
-              value={selectedDoctorId}
-              onChange={(e) => setSelectedDoctorId(e.target.value)}
-              className="appearance-none px-3.5 py-1.5 pr-7 rounded-full border border-white/70 bg-[#1565C0] text-white font-medium text-xs hover:bg-[#0D47A1] transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-white/50"
-            >
-              {doctorList.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-            <ChevronRight className="h-3 w-3 text-white absolute right-2.5 top-2.5 rotate-90 pointer-events-none" />
-          </div>
-
-          {/* Patients Directory */}
-          <button
-            onClick={() => setPatientDirModalOpen(true)}
-            className="px-3 py-1.5 rounded-full border border-white/70 bg-transparent text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5"
-            title="Quick patient directory"
-          >
-            <Users className="h-3.5 w-3.5" />
-            <span>Patients</span>
-          </button>
+          <div className="hidden xl:block h-5 w-px bg-white/25 mx-0.5 shrink-0" />
 
           {/* Add Patient */}
           <button
             onClick={() => setAddPatientModalOpen(true)}
-            className="px-3 py-1.5 rounded-full border border-white/70 bg-transparent text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5"
+            className="h-8 px-3 rounded-full border border-white/45 bg-white/5 text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title="Fast 30-second patient registration"
           >
-            <UserPlus className="h-3.5 w-3.5" />
+            <UserPlus className="h-3.5 w-3.5 shrink-0" />
             <span>Add Patient</span>
           </button>
 
           {/* Add Walk-In Appointment */}
           <button
             onClick={handleOpenWalkIn}
-            className="px-3.5 py-1.5 rounded-full bg-white text-[#1976D2] font-semibold hover:bg-white/90 shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+            className="h-8 px-3.5 rounded-full bg-white text-[#1565C0] font-semibold hover:bg-blue-50 shadow-xs transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title="Book immediate walk-in consultation token"
           >
-            <Zap className="h-3.5 w-3.5 fill-[#1976D2]" />
-            <span>Add Walk-In Appointment</span>
+            <Zap className="h-3.5 w-3.5 fill-[#1565C0] shrink-0" />
+            <span>Add Walk-In</span>
           </button>
 
           {/* More Menu (Three Dots) */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               onClick={() => setMoreMenuOpen((v) => !v)}
-              className="p-1.5 rounded-full border border-white/70 text-white hover:bg-white/15 transition-colors cursor-pointer"
+              className="h-8 w-8 rounded-full border border-white/45 bg-white/5 text-white hover:bg-white/15 transition-colors cursor-pointer flex items-center justify-center"
               title="More actions"
             >
               <MoreVertical className="h-4 w-4" />
@@ -893,16 +841,10 @@ export default function AppointmentsPage() {
       <DoctorAvailabilityModal
         open={availabilityModalOpen}
         onOpenChange={setAvailabilityModalOpen}
+        doctors={clinicDoctors}
       />
 
-      {/* 3. Quick Patient Directory */}
-      <QuickPatientDirectoryModal
-        open={patientDirModalOpen}
-        onOpenChange={setPatientDirModalOpen}
-        onBookAppointment={handlePatientSelectedForBooking}
-      />
-
-      {/* 4. Quick Patient Registration */}
+      {/* 3. Quick Patient Registration */}
       <QuickPatientRegistrationModal
         open={addPatientModalOpen}
         onOpenChange={setAddPatientModalOpen}

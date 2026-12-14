@@ -27,24 +27,37 @@ export function DoctorBreakBlockModal({
   selectedDate = new Date().toISOString().split("T")[0],
 }: DoctorBreakBlockModalProps) {
   const store = useClinicalStore();
+  const [clinicDoctors, setClinicDoctors] = React.useState<
+    Array<{ id: string; name: string; dept: string }>
+  >([]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    let active = true;
+    fetch("/api/crm/doctors")
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.success || !Array.isArray(data.doctors)) return;
+        setClinicDoctors(
+          data.doctors.map((d: { id: string; fullName: string; specialty?: string }) => ({
+            id: d.id,
+            name: d.fullName,
+            dept: d.specialty || "General",
+          }))
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   const doctors = React.useMemo(() => {
-    const docs = store.staff.filter(
-      (s) =>
-        s.role === "doctor" ||
-        s.role.includes("doctor") ||
-        s.role.includes("consultant") ||
-        s.role.includes("specialist")
-    );
     return [
-      { id: "all", name: "All Hospital Doctors", dept: "All Departments" },
-      ...docs.map((d) => ({
-        id: d.id,
-        name: d.name,
-        dept: d.department || "General",
-      })),
+      { id: "all", name: "All Clinic Doctors", dept: "All Departments" },
+      ...clinicDoctors,
     ];
-  }, [store.staff]);
+  }, [clinicDoctors]);
 
   const [doctorId, setDoctorId] = React.useState<string>("all");
   const [startDate, setStartDate] = React.useState<string>(selectedDate);

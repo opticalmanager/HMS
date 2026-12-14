@@ -25,9 +25,7 @@ import {
   formatSlot12h,
   getLocalDateStr,
   mapDbAppointmentToUi,
-  mergeAppointments,
 } from "@/utils/appointment-time";
-import { useClinicalStore } from "@/services/clinical-store";
 import type { Appointment } from "@/types/hms";
 import {
   ResponsiveContainer,
@@ -41,10 +39,19 @@ import {
   CartesianGrid,
 } from "recharts";
 
+interface DbInvoiceRow {
+  id: string;
+  invoiceNumber: string;
+  patientName?: string | null;
+  grandTotal: string | number;
+  status: string;
+  createdAt?: string;
+}
+
 export default function DashboardPage() {
-  const store = useClinicalStore();
   const [selectedKpi, setSelectedKpi] = React.useState<string>("all");
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
+  const [dbInvoices, setDbInvoices] = React.useState<DbInvoiceRow[]>([]);
   const [clinicDoctors, setClinicDoctors] = React.useState<
     Array<{ id: string; name: string; department: string }>
   >([]);
@@ -54,7 +61,8 @@ export default function DashboardPage() {
     Promise.all([
       fetch("/api/crm/appointments?limit=200&sort=recent").then((r) => r.json()).catch(() => ({})),
       fetch("/api/crm/doctors").then((r) => r.json()).catch(() => ({})),
-    ]).then(([apptData, docData]) => {
+      fetch("/api/crm/invoices?limit=100").then((r) => r.json()).catch(() => ({})),
+    ]).then(([apptData, docData, invData]) => {
       if (!active) return;
       if (apptData?.success && Array.isArray(apptData.appointments)) {
         setDbAppointments(
@@ -70,16 +78,16 @@ export default function DashboardPage() {
           }))
         );
       }
+      if (invData?.success && Array.isArray(invData.invoices)) {
+        setDbInvoices(invData.invoices);
+      }
     });
     return () => {
       active = false;
     };
   }, []);
 
-  const allAppointments = React.useMemo(
-    () => mergeAppointments(dbAppointments, store.appointments),
-    [dbAppointments, store.appointments]
-  );
+  const allAppointments = dbAppointments;
 
   const todayAppointments = React.useMemo(() => {
     const todayStr = getLocalDateStr();
@@ -91,13 +99,13 @@ export default function DashboardPage() {
     () => allAppointments.filter((a) => a.status === "in_consultation"),
     [allAppointments]
   );
-  const totalBilling = store.invoices.reduce((sum, inv) => sum + inv.grandTotal, 0);
+  const totalBilling = dbInvoices.reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
 
-  // Dynamic 7-day revenue & footfall calculation from DB + store
+  // Dynamic 7-day revenue & footfall calculation from DB
   const revenueData = React.useMemo(() => {
     const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const allDates = [
-      ...store.invoices.map((inv) => inv.createdAt?.slice(0, 10)),
+      ...dbInvoices.map((inv) => inv.createdAt?.slice(0, 10)),
       ...allAppointments.map((apt) => apt.appointmentDate || apt.createdAt?.slice(0, 10)),
     ].filter(Boolean) as string[];
 
@@ -122,9 +130,9 @@ export default function DashboardPage() {
       const dateStr = getLocalDateStr(d);
       const dayLabel = days[d.getDay()];
 
-      const dayRevenue = store.invoices
+      const dayRevenue = dbInvoices
         .filter((inv) => inv.createdAt?.startsWith(dateStr))
-        .reduce((sum, inv) => sum + (inv.grandTotal || 0), 0);
+        .reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
 
       const dayFootfall = allAppointments
         .filter((apt) => (apt.appointmentDate || apt.createdAt?.slice(0, 10)) === dateStr)
@@ -137,22 +145,11 @@ export default function DashboardPage() {
       });
     }
     return result;
-  }, [store.invoices, allAppointments]);
+  }, [dbInvoices, allAppointments]);
 
-  // Dynamic doctor productivity aggregation from live DB + store
+  // Dynamic doctor productivity aggregation from live DB
   const doctorsProductivity = React.useMemo(() => {
-    const doctors =
-      clinicDoctors.length > 0
-        ? clinicDoctors
-        : store.staff.filter(
-            (s) =>
-              s.role === "doctor" ||
-              s.role.includes("doctor") ||
-              s.role.includes("consultant") ||
-              s.role.includes("specialist")
-          );
-
-    return doctors.map((doc) => {
+    return clinicDoctors.map((doc) => {
       const docAppointments = allAppointments.filter(
         (a) => a.doctorId === doc.id || a.doctorName?.toLowerCase() === doc.name.toLowerCase()
       );
@@ -169,7 +166,7 @@ export default function DashboardPage() {
         rating: "4.9 ★",
       };
     });
-  }, [clinicDoctors, store.staff, allAppointments]);
+  }, [clinicDoctors, allAppointments]);
 
   const KPIS = [
     {
@@ -192,7 +189,7 @@ export default function DashboardPage() {
       id: "billing",
       title: "Daily Billing Volume",
       value: formatCurrencyINR(totalBilling),
-      sub: `${store.invoices.length} invoices generated`,
+      sub: `${dbInvoices.length} invoices generated`,
       icon: Receipt,
       color: "text-indigo-600 bg-indigo-50",
     },
@@ -379,17 +376,25 @@ export default function DashboardPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {store.invoices.map((inv) => (
-                      <TableRow key={inv.id}>
-                        <TableCell className="font-mono text-xs font-bold text-[#2563EB]">{inv.invoiceNumber}</TableCell>
-                        <TableCell className="font-semibold text-slate-900 text-xs">{inv.patientName}</TableCell>
-                        <TableCell className="text-xs uppercase font-medium text-slate-600">{inv.paymentMode}</TableCell>
-                        <TableCell className="text-right font-bold text-slate-900 text-xs">{formatCurrencyINR(inv.grandTotal)}</TableCell>
-                        <TableCell>
-                          <Badge variant={inv.paymentStatus === "paid" ? "success" : "warning"}>{inv.paymentStatus}</Badge>
+                    {dbInvoices.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="text-center text-xs text-slate-400 py-6">
+                          No invoices generated yet.
                         </TableCell>
                       </TableRow>
-                    ))}
+                    ) : (
+                      dbInvoices.map((inv) => (
+                        <TableRow key={inv.id}>
+                          <TableCell className="font-mono text-xs font-bold text-[#2563EB]">{inv.invoiceNumber}</TableCell>
+                          <TableCell className="font-semibold text-slate-900 text-xs">{inv.patientName || "Patient"}</TableCell>
+                          <TableCell className="text-xs uppercase font-medium text-slate-600">OPD</TableCell>
+                          <TableCell className="text-right font-bold text-slate-900 text-xs">{formatCurrencyINR(Number(inv.grandTotal) || 0)}</TableCell>
+                          <TableCell>
+                            <Badge variant={inv.status === "PAID" ? "success" : "warning"}>{inv.status}</Badge>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
                   </TableBody>
                 </Table>
               ) : (

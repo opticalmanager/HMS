@@ -883,23 +883,8 @@ export function AppointmentBookingModal({
     if (!searchPatient.trim() || searchPatient.length < 2) {
       return [];
     }
-    const list = [...dbPatientSuggestions];
-    const seenPhones = new Set(list.map((p) => p.phone?.replace(/\D/g, "")));
-    const clean = searchPatient.toLowerCase();
-    store.patients.forEach((p) => {
-      const ph = p.phone.replace(/\D/g, "");
-      if (
-        !seenPhones.has(ph) &&
-        (p.fullName.toLowerCase().includes(clean) ||
-          p.phone.includes(clean) ||
-          p.uhid.toLowerCase().includes(clean))
-      ) {
-        list.push(p);
-        seenPhones.add(ph);
-      }
-    });
-    return list.slice(0, 8);
-  }, [dbPatientSuggestions, searchPatient, store.patients]);
+    return dbPatientSuggestions.slice(0, 8);
+  }, [dbPatientSuggestions, searchPatient]);
 
   const selectSuggestedPatient = (p: any) => {
     setSelectedPatient(p);
@@ -1396,15 +1381,6 @@ export function AppointmentBookingModal({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => onOpenChange(false)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
-            title="Close dialog (Esc)"
-            aria-label="Close dialog"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
 
         <form
