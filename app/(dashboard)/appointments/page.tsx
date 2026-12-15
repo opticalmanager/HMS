@@ -337,6 +337,10 @@ export default function AppointmentsPage() {
       invalidateSwrCache("appts:list:");
       invalidateSwrCache("opd:appts:");
       invalidateSwrCache("dashboard:appts:");
+      invalidateSwrCache("staff:directory:");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("hms-appointments-updated"));
+      }
       if (newStatus === "arrived" && previousApt?.patientIsFrequentRescheduler) {
         toast.warning(
           `Checked in. Note: Patient has Frequent Reschedule tag (${previousApt.patientRescheduleCount90d ?? 3}x in 90d).`
@@ -925,6 +929,10 @@ export default function AppointmentsPage() {
           invalidateSwrCache("appts:list:");
           invalidateSwrCache("opd:appts:");
           invalidateSwrCache("dashboard:appts:");
+          invalidateSwrCache("staff:directory:");
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event("hms-appointments-updated"));
+          }
 
           if (booked) {
             setDbAppointments((prev) => [booked, ...prev.filter((a) => a.id !== booked.id)]);

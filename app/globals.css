@@ -131,9 +131,16 @@
     visibility: hidden !important;
   }
 
-  /* Unconstrain dialog modal viewport for multi-page A4 and 80mm thermal slips */
+  /* Unconstrain dialog modal viewport for multi-page A4, A5, and 80mm thermal slips */
   div[role="dialog"] {
     position: static !important;
+    inset: auto !important;
+    left: auto !important;
+    top: auto !important;
+    right: auto !important;
+    bottom: auto !important;
+    translate: none !important;
+    transform: none !important;
     width: 100% !important;
     max-width: 100% !important;
     height: auto !important;
@@ -142,7 +149,8 @@
     box-shadow: none !important;
     border: none !important;
     background: transparent !important;
-    transform: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 
   .flex.h-screen.overflow-hidden,

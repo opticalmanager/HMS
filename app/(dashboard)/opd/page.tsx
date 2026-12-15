@@ -102,10 +102,15 @@ export default function OpdPage() {
       if (active && pats) setDbPatients(pats);
     });
 
+    const handleUpdated = () => {
+      void loadOpdAppointments();
+    };
+    window.addEventListener("hms-appointments-updated", handleUpdated);
     return () => {
       active = false;
+      window.removeEventListener("hms-appointments-updated", handleUpdated);
     };
-  }, [activeBranchId]);
+  }, [activeBranchId, loadOpdAppointments]);
 
   const mergedAppointments = dbAppointments;
 

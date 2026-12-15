@@ -249,10 +249,23 @@ export function OpdPatientQueueDrawer({
       {/* 3. Patient Queue Cards List */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5 bg-slate-50/40">
         {filteredQueue.length === 0 ? (
-          <div className="py-12 text-center text-slate-400 space-y-1">
+          <div className="py-12 text-center text-slate-400 space-y-2 px-3">
             <User className="h-7 w-7 mx-auto text-slate-300" />
-            <div className="font-medium text-xs">No patients found</div>
+            <div className="font-medium text-xs text-slate-500">
+              {queueFilter === "arrived_today"
+                ? "No arrived patients for this date"
+                : "No patients found"}
+            </div>
             <div className="text-[10px]">No active tokens match your filter</div>
+            {queueFilter === "arrived_today" && todayAllCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setQueueFilter("today_all")}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-semibold hover:bg-blue-100 cursor-pointer"
+              >
+                View {todayAllCount} Scheduled Today
+              </button>
+            )}
           </div>
         ) : (
           filteredQueue.map((apt) => {
