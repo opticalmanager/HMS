@@ -14,6 +14,7 @@ import {
   Printer,
   ChevronRight,
   Settings,
+  ArrowLeft,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -85,11 +86,11 @@ export const SETTINGS_TABS: SettingsTabItem[] = [
     badge: "Engine",
   },
   {
-    id: "letterhead",
-    label: "Letterhead & Sequences",
+    id: "hub",
+    label: "All Settings",
     href: "/settings",
     icon: Settings,
-    description: "Branding, letterhead designer & document sequences",
+    description: "Clinic configuration, scheduling, catalog, staff RBAC & printouts",
   },
 ];
 
@@ -101,91 +102,71 @@ interface SettingsNavProps {
 
 export function SettingsNav({ title, description, action }: SettingsNavProps) {
   const pathname = usePathname();
+  const isHub = pathname === "/settings";
 
-  // Find current active tab
   const activeTab =
     SETTINGS_TABS.find((tab) => {
       if (tab.href === "/settings") {
-        return pathname === "/settings";
+        return isHub;
       }
       return pathname === tab.href || pathname.startsWith(`${tab.href}/`);
-    }) || SETTINGS_TABS[SETTINGS_TABS.length - 1]; // Default to letterhead/settings
+    }) || SETTINGS_TABS[SETTINGS_TABS.length - 1];
 
   const Icon = activeTab.icon;
 
   return (
-    <div className="space-y-3 pb-3 border-b border-slate-200">
-      {/* Breadcrumb & Section Header */}
+    <div className="pb-4 border-b border-slate-200">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 mb-0.5">
-            <Link
-              href="/settings"
-              className="hover:text-blue-600 transition-colors flex items-center gap-1"
-            >
-              <Settings className="h-3 w-3" />
-              <span>Settings</span>
-            </Link>
-            <ChevronRight className="h-3 w-3 text-slate-400" />
-            <span className="text-slate-800 font-semibold">{activeTab.label}</span>
+        <div className="min-w-0 space-y-1.5">
+          {/* Upper Navigation Bar */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {!isHub && (
+              <Link
+                href="/settings"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:text-[#2563EB] hover:border-blue-300 hover:bg-blue-50/40 transition-colors shadow-2xs"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>All Settings</span>
+              </Link>
+            )}
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+              <Link
+                href="/settings"
+                className={cn(
+                  "hover:text-[#2563EB] transition-colors flex items-center gap-1",
+                  isHub && "text-slate-800 font-semibold"
+                )}
+              >
+                <Settings className="h-3 w-3" />
+                <span>Settings</span>
+              </Link>
+              {!isHub && (
+                <>
+                  <ChevronRight className="h-3 w-3 text-slate-400" />
+                  <span className="text-slate-800 font-semibold">{activeTab.label}</span>
+                </>
+              )}
+            </div>
           </div>
 
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <Icon className="h-5 w-5 text-[#2563EB] shrink-0" />
-            <span>{title || activeTab.label}</span>
-          </h1>
-
-          {description && (
-            <p className="text-xs text-slate-500 mt-0.5 max-w-3xl leading-relaxed">
-              {description}
-            </p>
-          )}
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-lg bg-blue-50 border border-blue-100 text-[#2563EB] flex items-center justify-center shrink-0">
+              <Icon className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">
+                {title || activeTab.label}
+              </h1>
+              {(description || activeTab.description) && (
+                <p className="text-xs text-slate-500 max-w-3xl leading-relaxed">
+                  {description || activeTab.description}
+                </p>
+              )}
+            </div>
+          </div>
         </div>
 
         {action && <div className="shrink-0 flex items-center gap-2">{action}</div>}
-      </div>
-
-      {/* High-Density Tab Switcher Strip */}
-      <div className="flex items-center gap-1 overflow-x-auto py-1 border-t border-slate-100 scrollbar-none">
-        {SETTINGS_TABS.map((tab) => {
-          const isSelected =
-            tab.href === "/settings"
-              ? pathname === "/settings"
-              : pathname === tab.href || pathname.startsWith(`${tab.href}/`);
-
-          const TabIcon = tab.icon;
-
-          return (
-            <Link
-              key={tab.id}
-              href={tab.href}
-              className={cn(
-                "flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all shrink-0 cursor-pointer",
-                isSelected
-                  ? "bg-[#2563EB] text-white shadow-2xs font-semibold"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-              )}
-              title={tab.description}
-            >
-              <TabIcon
-                className={cn("h-3.5 w-3.5", isSelected ? "text-white" : "text-slate-500")}
-              />
-              <span>{tab.label}</span>
-              {tab.badge && (
-                <span
-                  className={cn(
-                    "ml-0.5 px-1.5 py-0.2 rounded text-[9px] font-semibold",
-                    isSelected
-                      ? "bg-blue-700 text-white"
-                      : "bg-slate-200 text-slate-700"
-                  )}
-                >
-                  {tab.badge}
-                </span>
-              )}
-            </Link>
-          );
-        })}
       </div>
     </div>
   );
