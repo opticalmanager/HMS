@@ -1,14 +1,67 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { eq, desc, ilike, or, and, isNull, sql, inArray, gte } from "drizzle-orm";
+import { eq, desc, ilike, or, and, isNull, sql, inArray, gte, exists } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients } from "@/db/schema/patients";
 import { appointments } from "@/db/schema/appointments";
+import { opdConsultations } from "@/db/schema/clinical";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { invoices } from "@/db/schema/billing";
 import { branches } from "@/db/schema/branches";
 import { requireClinicSession, handleAuthError, getStaffAccessContext } from "@/lib/auth-guard";
 import { patientIntakeSchema } from "@/lib/validations/intake-waitlist";
 import { PatientDomainService, PatientDomainError } from "@/services/domain/patient-service";
+
+function buildBranchMatchCondition(
+  clinicId: string,
+  branchIds: string[],
+  includeUnassigned: boolean
+) {
+  const matchClauses = [
+    inArray(patients.branchId, branchIds),
+    exists(
+      db
+        .select({ id: appointments.id })
+        .from(appointments)
+        .where(
+          and(
+            eq(appointments.organizationId, clinicId),
+            eq(appointments.patientId, patients.id),
+            inArray(appointments.branchId, branchIds)
+          )
+        )
+    ),
+    exists(
+      db
+        .select({ id: opdConsultations.id })
+        .from(opdConsultations)
+        .where(
+          and(
+            eq(opdConsultations.organizationId, clinicId),
+            eq(opdConsultations.patientId, patients.id),
+            inArray(opdConsultations.branchId, branchIds)
+          )
+        )
+    ),
+    exists(
+      db
+        .select({ id: invoices.id })
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.organizationId, clinicId),
+            eq(invoices.patientId, patients.id),
+            inArray(invoices.branchId, branchIds)
+          )
+        )
+    ),
+  ];
+
+  if (includeUnassigned) {
+    matchClauses.push(isNull(patients.branchId));
+  }
+
+  return or(...matchClauses)!;
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -53,10 +106,17 @@ export async function GET(request: NextRequest) {
       staffAccess.dataScopeMode === "ASSIGNED_BRANCHES" &&
       staffAccess.allowedBranchIds.length > 0
     ) {
-      conditions.push(inArray(patients.branchId, staffAccess.allowedBranchIds));
+      conditions.push(buildBranchMatchCondition(clinicId, staffAccess.allowedBranchIds, false));
     }
     if (branchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId)) {
-      conditions.push(eq(patients.branchId, branchId));
+      const [targetBranch] = await db
+        .select({ id: branches.id, isPrimary: branches.isPrimary })
+        .from(branches)
+        .where(and(eq(branches.organizationId, clinicId), eq(branches.id, branchId)))
+        .limit(1);
+      conditions.push(
+        buildBranchMatchCondition(clinicId, [branchId], Boolean(targetBranch?.isPrimary))
+      );
     }
     if (gender === "male" || gender === "female" || gender === "other") {
       conditions.push(eq(patients.gender, gender));
@@ -198,7 +258,8 @@ export async function GET(request: NextRequest) {
         const per = periodMap.get(p.id);
         const rxCount = rxMap.get(p.id) || 0;
         const inv = invMap.get(p.id);
-        const br = p.branchId ? branchMap.get(p.branchId) : null;
+        const effectiveBranchId = p.branchId || (branchId && branchMap.has(branchId) ? branchId : null);
+        const br = effectiveBranchId ? branchMap.get(effectiveBranchId) : null;
         const outstandingBalance = Number(inv?.outstandingBalance || 0);
         return {
           ...p,

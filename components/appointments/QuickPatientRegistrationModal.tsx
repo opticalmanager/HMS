@@ -11,6 +11,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { clinicalStore } from "@/services/clinical-store";
+import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { formatSequenceNumber } from "@/utils/document-series";
 import type { Patient, PatientGender, BloodGroup } from "@/types/hms";
 import { UserPlus, Save, ShieldCheck, AlertCircle } from "lucide-react";
@@ -26,6 +27,7 @@ export function QuickPatientRegistrationModal({
   onOpenChange,
   onPatientCreated,
 }: QuickPatientRegistrationModalProps) {
+  const { activeBranchId } = useActiveBranch();
   const [activeTab, setActiveTab] = React.useState<"basic" | "kin">("basic");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
@@ -207,6 +209,7 @@ export function QuickPatientRegistrationModal({
             ? form.referringDoctorName.trim()
             : undefined,
         specialRequirements: form.specialRequirements.trim() || undefined,
+        branchId: activeBranchId || undefined,
         communicationConsent: form.communicationConsent,
         requireConsent: true,
       };
