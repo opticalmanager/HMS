@@ -6,8 +6,27 @@ import { patients } from "@/db/schema/patients";
 import { branches } from "@/db/schema/branches";
 import { appointments } from "@/db/schema/appointments";
 import { doctors } from "@/db/schema/doctors";
+import { invoices } from "@/db/schema/billing";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
 import { BillingDomainService } from "@/services/domain/billing-service";
+
+const patchInvoiceSchema = z.object({
+  notes: z.string().nullable().optional(),
+  items: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        description: z.string().trim().min(1, "Item description is required"),
+        quantity: z.number().min(1),
+        unitPrice: z.number().min(0),
+        discountPercent: z.number().min(0).max(100).optional(),
+        taxRatePercent: z.number().min(0).max(100).optional(),
+        category: z.enum(["consultation", "procedure", "medicine", "optical", "lab"]).optional(),
+      })
+    )
+    .min(1, "At least one line item is required")
+    .optional(),
+});
 
 export async function GET(
   request: NextRequest,
@@ -86,6 +105,121 @@ export async function GET(
       branch: branchRows[0] ?? null,
       doctorName: appointmentDocRows[0]?.doctorName ?? "",
       operatorName: user.name || "",
+    });
+  } catch (error) {
+    return handleAuthError(error);
+  }
+}
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { clinicId } = await requireClinicSession(
+      { billing: ["draft"] },
+      { headers: request.headers, redirectIfUnauthorized: false }
+    );
+
+    const { id } = await context.params;
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid invoice UUID" },
+        { status: 400 }
+      );
+    }
+
+    const body = await request.json().catch(() => null);
+    const parsed = patchInvoiceSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: parsed.error.issues[0]?.message || "Invalid invoice update payload",
+        },
+        { status: 400 }
+      );
+    }
+
+    const existing = await BillingDomainService.getInvoiceById(clinicId, id);
+    if (!existing) {
+      return NextResponse.json(
+        { success: false, error: "Invoice not found." },
+        { status: 404 }
+      );
+    }
+
+    if (existing.status !== "DRAFT") {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Cannot edit ${existing.status} invoice. Only DRAFT invoices can be modified.`,
+        },
+        { status: 409 }
+      );
+    }
+
+    let computedItems = existing.items;
+    let subtotalNum = Number(existing.subtotal || 0);
+    let taxTotalNum = Number(existing.taxTotal || 0);
+    let discountTotalNum = Number(existing.discountTotal || 0);
+    let grandTotalNum = Number(existing.grandTotal || 0);
+
+    if (parsed.data.items) {
+      subtotalNum = 0;
+      taxTotalNum = 0;
+      discountTotalNum = 0;
+      computedItems = parsed.data.items.map((item, idx) => {
+        const lineGross = item.quantity * item.unitPrice;
+        const discountPct = item.discountPercent ?? 0;
+        const taxPct = item.taxRatePercent ?? 0;
+        const lineDiscount = (lineGross * discountPct) / 100;
+        const taxable = lineGross - lineDiscount;
+        const lineTax = (taxable * taxPct) / 100;
+        const lineAmount = taxable + lineTax;
+        subtotalNum += lineGross;
+        discountTotalNum += lineDiscount;
+        taxTotalNum += lineTax;
+        return {
+          id: item.id || `item-${idx + 1}`,
+          description: item.description,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          discountPercent: discountPct,
+          taxRatePercent: taxPct,
+          gstRate: taxPct,
+          amount: Number(lineAmount.toFixed(2)),
+          category: item.category || "consultation",
+        };
+      });
+      grandTotalNum = Math.max(0, subtotalNum - discountTotalNum + taxTotalNum);
+    }
+
+    const amountPaidNum = Number(existing.amountPaid || 0);
+    const balanceDueNum = Math.max(0, grandTotalNum - amountPaidNum);
+
+    const [updated] = await db
+      .update(invoices)
+      .set({
+        ...(parsed.data.notes !== undefined ? { notes: parsed.data.notes } : {}),
+        ...(parsed.data.items
+          ? {
+              items: computedItems,
+              subtotal: subtotalNum.toFixed(2),
+              taxTotal: taxTotalNum.toFixed(2),
+              discountTotal: discountTotalNum.toFixed(2),
+              grandTotal: grandTotalNum.toFixed(2),
+              balanceDue: balanceDueNum.toFixed(2),
+            }
+          : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(invoices.id, id), eq(invoices.organizationId, clinicId)))
+      .returning();
+
+    return NextResponse.json({
+      success: true,
+      invoice: updated,
     });
   } catch (error) {
     return handleAuthError(error);

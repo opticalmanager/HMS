@@ -23,6 +23,7 @@ import {
   Pencil,
   Send,
   Loader2,
+  Eye,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -35,9 +36,21 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
+import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
 import type { MockPrintData } from "@/components/print/PrintoutEngine";
 import type { PrintTemplateType } from "@/lib/print-defaults";
-import { OPD_WORKUP_META, type OpdWorkupReason } from "@/lib/validations/opd-workup";
+import { OPD_WORKUP_META } from "@/lib/validations/opd-workup";
+import {
+  PatientDocumentModal,
+  formatWorkupKey,
+  formatWorkupValue,
+  type PatientAppointmentRecord,
+  type PatientWorkupRecord,
+  type PatientPrescriptionRecord,
+  type PatientInvoiceRecord,
+  type PatientDocumentSelection,
+} from "@/components/patients/PatientDocumentModal";
+import type { Appointment } from "@/types/hms";
 
 interface PatientEntity {
   id: string;
@@ -56,105 +69,28 @@ interface PatientEntity {
   createdAt: string;
 }
 
-interface PatientAppointment {
-  id: string;
-  appointmentDate: string;
-  timeSlot: string;
-  status: string;
-  tokenNumber: number | null;
-  department: string;
-  chiefComplaints: string | null;
-  isWalkIn: boolean;
-  doctorId: string;
-  doctorName: string | null;
-  branchId: string | null;
-  branchName: string | null;
-  branchCode: string | null;
-}
-
-interface PatientWorkup {
-  id: string;
-  appointmentId: string | null;
-  consultationDate: string;
-  workupReason: OpdWorkupReason;
-  status: "DRAFT" | "FINALIZED";
-  chiefComplaint: string | null;
-  diagnosis: string | null;
-  clinicalNotes: string | null;
-  workupData: Record<string, unknown> | null;
-  finalizedAt: string | null;
-  updatedAt: string;
-}
-
-interface RxItemJson {
-  brandName?: string;
-  genericName?: string;
-  dosage?: string;
-  frequency?: string;
-  durationDays?: number;
-  instructions?: string;
-}
-
-interface PatientPrescription {
-  id: string;
-  status: string;
-  chiefComplaint: string | null;
-  diagnosis: string | null;
-  advice: string | null;
-  followUpDate: string | null;
-  itemsJson: RxItemJson[] | null;
-  createdAt: string;
-  approvedAt: string | null;
-}
-
-interface InvoiceItemJson {
-  description?: string;
-  tariffName?: string;
-  name?: string;
-  quantity?: number;
-  qty?: number;
-  unitPrice?: number;
-  rate?: number;
-  discount?: number;
-  tax?: number;
-  totalPrice?: number;
-  amount?: number;
-}
-
-interface PatientInvoice {
-  id: string;
-  invoiceNumber: string;
-  status: string;
-  itemsJson: InvoiceItemJson[] | null;
-  subtotal: string | number;
-  taxAmount: string | number;
-  totalAmount: string | number;
-  notes: string | null;
-  createdAt: string;
-  issuedAt: string | null;
-}
-
-function formatWorkupKey(key: string): string {
-  return key
-    .replace(/([A-Z])/g, " $1")
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase())
-    .trim();
-}
-
 export default function PatientDetailPage() {
   const params = useParams<{ id: string }>();
   const patientId = params?.id;
 
   const [patient, setPatient] = useState<PatientEntity | null>(null);
-  const [appointments, setAppointments] = useState<PatientAppointment[]>([]);
-  const [workups, setWorkups] = useState<PatientWorkup[]>([]);
-  const [prescriptions, setPrescriptions] = useState<PatientPrescription[]>([]);
-  const [invoices, setInvoices] = useState<PatientInvoice[]>([]);
+  const [appointments, setAppointments] = useState<PatientAppointmentRecord[]>([]);
+  const [workups, setWorkups] = useState<PatientWorkupRecord[]>([]);
+  const [prescriptions, setPrescriptions] = useState<PatientPrescriptionRecord[]>([]);
+  const [invoices, setInvoices] = useState<PatientInvoiceRecord[]>([]);
 
   const [activeTab, setActiveTab] = useState<"workups" | "prescriptions" | "invoices" | "appointments">("workups");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Document Viewer / Editor Modal state
+  const [docModalOpen, setDocModalOpen] = useState(false);
+  const [docModalMode, setDocModalMode] = useState<"view" | "edit">("view");
+  const [selectedDoc, setSelectedDoc] = useState<PatientDocumentSelection | null>(null);
+
+  // Token Slip Print Modal state (for Appointment documents)
+  const [tokenPrintOpen, setTokenPrintOpen] = useState(false);
+  const [tokenPrintAppt, setTokenPrintAppt] = useState<Appointment | null>(null);
 
   // Print Modal state using Clinic Print Settings
   const [printOpen, setPrintOpen] = useState(false);
@@ -174,6 +110,7 @@ export default function PatientDetailPage() {
   const [waTemplate, setWaTemplate] = useState<
     "bill_receipt_v1" | "prescription_ready_v1" | "appointment_confirmation_v1"
   >("prescription_ready_v1");
+  const [waDocContext, setWaDocContext] = useState<PatientDocumentSelection | null>(null);
   const [waSending, setWaSending] = useState(false);
   const [waFeedback, setWaFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
@@ -217,7 +154,16 @@ export default function PatientDetailPage() {
     loadPatientRecords();
   }, [loadPatientRecords]);
 
-  const openPrintPrescription = (rx: PatientPrescription) => {
+  const openDocModal = (
+    selection: PatientDocumentSelection,
+    mode: "view" | "edit" = "view"
+  ) => {
+    setSelectedDoc(selection);
+    setDocModalMode(mode);
+    setDocModalOpen(true);
+  };
+
+  const openPrintPrescription = (rx: PatientPrescriptionRecord) => {
     if (!patient) return;
     const latestAppt = appointments[0];
     setPrintTemplate("opd_treatment");
@@ -233,13 +179,12 @@ export default function PatientDetailPage() {
       gender: patient.gender || "",
       phone: patient.phoneE164 || patient.phone || "",
       address: patient.address || "",
-      doctorName: latestAppt?.doctorName || "Consulting Doctor",
+      doctorName: rx.doctorName || latestAppt?.doctorName || "Consulting Doctor",
       date: new Date(rx.createdAt).toLocaleDateString("en-IN"),
       time: new Date(rx.createdAt).toLocaleTimeString("en-IN", { timeStyle: "short" }),
       complaints: rx.chiefComplaint ? [rx.chiefComplaint] : [],
       diagnosis: rx.diagnosis || "",
-      advice: rx.advice ? [rx.advice] : [],
-      followUp: rx.followUpDate || "",
+      followUp: rx.followUpDate ? new Date(rx.followUpDate).toLocaleDateString("en-IN") : "",
       medicines: (rx.itemsJson || []).map((item) => ({
         name: item.brandName || item.genericName || "Medicine",
         dosage: item.dosage || "",
@@ -251,9 +196,10 @@ export default function PatientDetailPage() {
     setPrintOpen(true);
   };
 
-  const openPrintInvoice = (inv: PatientInvoice) => {
+  const openPrintInvoice = (inv: PatientInvoiceRecord) => {
     if (!patient) return;
     const latestAppt = appointments[0];
+    const rawItems = inv.items || inv.itemsJson || [];
     setPrintTemplate("opd_billing");
     setPrintTitle(`Bill ${inv.invoiceNumber} — ${patient.fullName}`);
     setPrintTemplatesList([
@@ -272,12 +218,12 @@ export default function PatientDetailPage() {
       invoiceNo: inv.invoiceNumber,
       date: new Date(inv.createdAt).toLocaleDateString("en-IN"),
       time: new Date(inv.createdAt).toLocaleTimeString("en-IN", { timeStyle: "short" }),
-      billingItems: (inv.itemsJson || []).map((item, idx) => {
+      billingItems: rawItems.map((item, idx) => {
         const qty = Number(item.quantity ?? item.qty ?? 1);
         const rate = Number(item.unitPrice ?? item.rate ?? 0);
         const discount = Number(item.discount ?? 0);
         const tax = Number(item.tax ?? 0);
-        const amount = Number(item.totalPrice ?? item.amount ?? qty * rate - discount + tax);
+        const amount = Number(item.amount ?? item.totalPrice ?? qty * rate - discount + tax);
         return {
           srNo: idx + 1,
           description: item.description || item.tariffName || item.name || "Service",
@@ -293,10 +239,15 @@ export default function PatientDetailPage() {
     setPrintOpen(true);
   };
 
-  const openPrintCasePaper = () => {
+  const openPrintCasePaper = (specificWorkup?: PatientWorkupRecord) => {
     if (!patient) return;
     const latestAppt = appointments[0];
-    const latestWorkup = workups[0];
+    const targetWorkup = specificWorkup || workups[0];
+    const diagText =
+      (targetWorkup?.diagnoses || [])
+        .map((d) => d.description)
+        .filter(Boolean)
+        .join(", ") || "";
     setPrintTemplate("opd_case_paper");
     setPrintTitle(`OPD Case Paper — ${patient.fullName}`);
     setPrintTemplatesList([
@@ -310,19 +261,75 @@ export default function PatientDetailPage() {
       gender: patient.gender || "",
       phone: patient.phoneE164 || patient.phone || "",
       address: patient.address || "",
-      doctorName: latestAppt?.doctorName || "Consulting Doctor",
-      date: latestWorkup?.consultationDate || new Date().toLocaleDateString("en-IN"),
-      complaints: latestWorkup?.chiefComplaint ? [latestWorkup.chiefComplaint] : [],
-      diagnosis: latestWorkup?.diagnosis || "",
-      advice: latestWorkup?.clinicalNotes ? [latestWorkup.clinicalNotes] : [],
+      doctorName: targetWorkup?.doctorName || latestAppt?.doctorName || "Consulting Doctor",
+      date: targetWorkup?.consultationDate || new Date().toLocaleDateString("en-IN"),
+      complaints: targetWorkup?.chiefComplaints || [],
+      diagnosis: diagText,
+      advice: targetWorkup?.advice
+        ? [targetWorkup.advice]
+        : targetWorkup?.physicalExamination
+        ? [targetWorkup.physicalExamination]
+        : [],
+      followUp: targetWorkup?.followUpDate || "",
     });
     setPrintOpen(true);
   };
 
-  const openWaModal = () => {
+  const openPrintAppointmentToken = (apt: PatientAppointmentRecord) => {
+    if (!patient) return;
+    const mapped: Appointment = {
+      id: apt.id,
+      patientId: patient.id,
+      patientName: patient.fullName,
+      patientUhid: patient.uhid || "N/A",
+      patientPhone: patient.phoneE164 || patient.phone || "",
+      doctorId: apt.doctorId,
+      doctorName: apt.doctorName || "Consulting Doctor",
+      department: apt.department,
+      appointmentDate: apt.appointmentDate,
+      timeSlot: apt.timeSlot,
+      status: (apt.status as Appointment["status"]) || "scheduled",
+      priority: (apt.priority as Appointment["priority"]) || "normal",
+      tokenNumber: apt.tokenNumber || 1,
+      consultationFee: Number(apt.consultationFee || 0),
+      isPaid: Boolean(apt.isPaid),
+      branchId: apt.branchId || "",
+      branchName: apt.branchName || undefined,
+      branchCode: apt.branchCode || undefined,
+      notes: apt.chiefComplaints || undefined,
+      createdAt: apt.appointmentDate,
+    };
+    setTokenPrintAppt(mapped);
+    setTokenPrintOpen(true);
+  };
+
+  const handlePrintFromDocModal = (selection: PatientDocumentSelection) => {
+    if (selection.type === "workup") {
+      openPrintCasePaper(selection.data);
+    } else if (selection.type === "prescription") {
+      openPrintPrescription(selection.data);
+    } else if (selection.type === "invoice") {
+      openPrintInvoice(selection.data);
+    } else if (selection.type === "appointment") {
+      openPrintAppointmentToken(selection.data);
+    }
+  };
+
+  const openWaModal = (docContext?: PatientDocumentSelection) => {
     if (!patient) return;
     setWaPhone(patient.phoneE164 || patient.phone || "");
-    setWaTemplate("prescription_ready_v1");
+    setWaDocContext(docContext || null);
+    if (docContext?.type === "invoice") {
+      setWaTemplate("bill_receipt_v1");
+    } else if (docContext?.type === "appointment" || docContext?.type === "workup") {
+      setWaTemplate(
+        docContext.type === "appointment"
+          ? "appointment_confirmation_v1"
+          : "prescription_ready_v1"
+      );
+    } else {
+      setWaTemplate("prescription_ready_v1");
+    }
     setWaFeedback(null);
     setWaOpen(true);
   };
@@ -336,6 +343,47 @@ export default function PatientDetailPage() {
     setWaSending(true);
     setWaFeedback(null);
     try {
+      const docPayload: Record<string, unknown> = {};
+      if (waDocContext?.type === "workup") {
+        const w = waDocContext.data;
+        docPayload.consultationNumber = w.consultationNumber || undefined;
+        docPayload.appointmentDate = w.consultationDate;
+        docPayload.doctorName = w.doctorName || undefined;
+        docPayload.documentSummary = [
+          OPD_WORKUP_META[w.workupReason]?.label || w.workupReason,
+          w.chiefComplaints?.length ? `Complaints: ${w.chiefComplaints.join(", ")}` : null,
+          w.advice ? `Advice: ${w.advice}` : null,
+        ]
+          .filter(Boolean)
+          .join(" | ");
+      } else if (waDocContext?.type === "prescription") {
+        const rx = waDocContext.data;
+        docPayload.doctorName = rx.doctorName || undefined;
+        docPayload.appointmentDate = new Date(rx.createdAt).toISOString().slice(0, 10);
+        docPayload.documentSummary = [
+          rx.diagnosis ? `Diagnosis: ${rx.diagnosis}` : "OPD Prescription",
+          rx.itemsJson?.length
+            ? `Rx: ${rx.itemsJson.map((m) => `${m.brandName || m.genericName} (${m.dosage || ""})`).join(", ")}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" | ");
+      } else if (waDocContext?.type === "invoice") {
+        const inv = waDocContext.data;
+        const total = Number(inv.grandTotal ?? inv.totalAmount ?? 0).toFixed(2);
+        docPayload.invoiceNumber = inv.invoiceNumber;
+        docPayload.amount = total;
+        docPayload.documentSummary = `Invoice ${inv.invoiceNumber} — Total ₹${total} (${inv.status})`;
+      } else if (waDocContext?.type === "appointment") {
+        const apt = waDocContext.data;
+        docPayload.doctorName = apt.doctorName || undefined;
+        docPayload.branchId = apt.branchId || undefined;
+        docPayload.appointmentDate = apt.appointmentDate;
+        docPayload.timeSlot = apt.timeSlot;
+        docPayload.tokenNumber = apt.tokenNumber;
+        docPayload.documentSummary = `Token #${apt.tokenNumber || "-"} on ${apt.appointmentDate} at ${apt.timeSlot}`;
+      }
+
       const res = await fetch("/api/crm/whatsapp/outbox", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -344,6 +392,7 @@ export default function PatientDetailPage() {
           recipientPhone: waPhone.trim(),
           patientName: patient.fullName,
           templateName: waTemplate,
+          ...docPayload,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -352,7 +401,7 @@ export default function PatientDetailPage() {
       }
       setWaFeedback({
         type: "ok",
-        text: "Message queued for WhatsApp delivery.",
+        text: "Document queued for WhatsApp delivery to patient.",
       });
     } catch (err) {
       setWaFeedback({
@@ -486,16 +535,16 @@ export default function PatientDetailPage() {
           </button>
           <button
             type="button"
-            onClick={openWaModal}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+            onClick={() => openWaModal()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
           >
             <MessageSquare className="h-3.5 w-3.5" />
             Send WhatsApp
           </button>
           <button
             type="button"
-            onClick={openPrintCasePaper}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            onClick={() => openPrintCasePaper()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5 text-blue-600" />
             Print Case Paper
@@ -630,19 +679,31 @@ export default function PatientDetailPage() {
           ) : (
             workups.map((w) => {
               const meta = OPD_WORKUP_META[w.workupReason];
-              const entries = Object.entries(w.workupData || {}).filter(
+              const entries = Object.entries(w.workupDataJson || {}).filter(
                 ([, val]) => val !== null && val !== undefined && val !== ""
               );
+              const diagnosisText = (w.diagnoses || [])
+                .map((d) => d.description)
+                .filter(Boolean)
+                .join(", ");
+              const complaintsText = (w.chiefComplaints || []).join(", ");
+
               return (
                 <div
                   key={w.id}
-                  className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3"
+                  onClick={() => openDocModal({ type: "workup", data: w }, "view")}
+                  className="group rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3 cursor-pointer hover:border-blue-300 hover:shadow-sm transition-all"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-sm font-bold text-slate-900">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-sm font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
                         {meta?.label || w.workupReason}
                       </span>
+                      {w.consultationNumber && (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                          {w.consultationNumber}
+                        </span>
+                      )}
                       <span
                         className={cn(
                           "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold",
@@ -658,30 +719,72 @@ export default function PatientDetailPage() {
                         )}
                         {w.status}
                       </span>
+                      <span className="text-xs text-slate-500 tabular-nums">
+                        Date: {w.consultationDate}
+                      </span>
                     </div>
-                    <span className="text-xs text-slate-500 tabular-nums">
-                      Date: {w.consultationDate}
-                    </span>
+
+                    <div
+                      className="flex flex-wrap items-center gap-1.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openDocModal({ type: "workup", data: w }, "view")}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Eye className="h-3 w-3 text-slate-500" />
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDocModal({ type: "workup", data: w }, "edit")}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3 text-blue-600" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openPrintCasePaper(w)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Printer className="h-3 w-3 text-blue-600" />
+                        Print
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openWaModal({ type: "workup", data: w })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <Send className="h-3 w-3" />
+                        Send
+                      </button>
+                    </div>
                   </div>
 
-                  {(w.chiefComplaint || w.diagnosis || w.clinicalNotes) && (
+                  {(complaintsText || diagnosisText || w.advice || w.physicalExamination) && (
                     <div className="grid grid-cols-1 gap-2 rounded-lg bg-slate-50 p-3 text-xs sm:grid-cols-3">
-                      {w.chiefComplaint && (
+                      {complaintsText && (
                         <div>
                           <span className="font-semibold text-slate-500">Chief Complaint: </span>
-                          <span className="text-slate-800">{w.chiefComplaint}</span>
+                          <span className="text-slate-800">{complaintsText}</span>
                         </div>
                       )}
-                      {w.diagnosis && (
+                      {diagnosisText && (
                         <div>
                           <span className="font-semibold text-slate-500">Diagnosis: </span>
-                          <span className="text-slate-800">{w.diagnosis}</span>
+                          <span className="text-slate-800">{diagnosisText}</span>
                         </div>
                       )}
-                      {w.clinicalNotes && (
+                      {(w.advice || w.physicalExamination) && (
                         <div>
-                          <span className="font-semibold text-slate-500">Notes: </span>
-                          <span className="text-slate-800">{w.clinicalNotes}</span>
+                          <span className="font-semibold text-slate-500">
+                            {w.advice ? "Advice: " : "Examination: "}
+                          </span>
+                          <span className="text-slate-800">
+                            {w.advice || w.physicalExamination}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -689,7 +792,7 @@ export default function PatientDetailPage() {
 
                   {entries.length > 0 && (
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                      {entries.slice(0, 16).map(([k, v]) => (
+                      {entries.slice(0, 8).map(([k, v]) => (
                         <div
                           key={k}
                           className="rounded-lg border border-slate-100 bg-slate-50/50 px-2.5 py-1.5 text-[11px]"
@@ -698,7 +801,7 @@ export default function PatientDetailPage() {
                             {formatWorkupKey(k)}
                           </p>
                           <p className="truncate font-medium text-slate-800">
-                            {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                            {formatWorkupValue(v)}
                           </p>
                         </div>
                       ))}
@@ -722,11 +825,12 @@ export default function PatientDetailPage() {
             prescriptions.map((rx) => (
               <div
                 key={rx.id}
-                className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3"
+                onClick={() => openDocModal({ type: "prescription", data: rx }, "view")}
+                className="group rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3 cursor-pointer hover:border-blue-300 hover:shadow-sm transition-all"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-slate-900">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
                       {rx.diagnosis || "OPD Prescription"}
                     </span>
                     <span
@@ -739,18 +843,47 @@ export default function PatientDetailPage() {
                     >
                       {rx.status}
                     </span>
-                  </div>
-                  <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-500 tabular-nums">
                       {new Date(rx.createdAt).toLocaleDateString("en-IN")}
                     </span>
+                  </div>
+                  <div
+                    className="flex flex-wrap items-center gap-1.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openDocModal({ type: "prescription", data: rx }, "view")}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Eye className="h-3 w-3 text-slate-500" />
+                      View
+                    </button>
+                    {rx.status !== "APPROVED" && (
+                      <button
+                        type="button"
+                        onClick={() => openDocModal({ type: "prescription", data: rx }, "edit")}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3 text-blue-600" />
+                        Edit
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openPrintPrescription(rx)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                      className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 cursor-pointer"
                     >
-                      <Printer className="h-3.5 w-3.5" />
-                      Print Rx (Clinic Template)
+                      <Printer className="h-3 w-3" />
+                      Print Rx
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openWaModal({ type: "prescription", data: rx })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      <Send className="h-3 w-3" />
+                      Send
                     </button>
                   </div>
                 </div>
@@ -799,57 +932,91 @@ export default function PatientDetailPage() {
               No bills or invoices created for this patient yet.
             </div>
           ) : (
-            invoices.map((inv) => (
-              <div
-                key={inv.id}
-                className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono text-sm font-bold text-slate-900">
-                      {inv.invoiceNumber}
-                    </span>
-                    <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase text-blue-700">
-                      {inv.status}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-bold text-slate-900 tabular-nums">
-                      ₹{Number(inv.totalAmount || 0).toLocaleString("en-IN")}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => openPrintInvoice(inv)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+            invoices.map((inv) => {
+              const lineItems = inv.items || inv.itemsJson || [];
+              const displayTotal = Number(inv.grandTotal ?? inv.totalAmount ?? 0);
+              return (
+                <div
+                  key={inv.id}
+                  onClick={() => openDocModal({ type: "invoice", data: inv }, "view")}
+                  className="group rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3 cursor-pointer hover:border-blue-300 hover:shadow-sm transition-all"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-mono text-sm font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
+                        {inv.invoiceNumber}
+                      </span>
+                      <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase text-blue-700">
+                        {inv.status}
+                      </span>
+                      <span className="text-sm font-bold text-slate-900 tabular-nums">
+                        ₹{displayTotal.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                    <div
+                      className="flex flex-wrap items-center gap-1.5"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      <Printer className="h-3.5 w-3.5" />
-                      Print Bill (Clinic Template)
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => openDocModal({ type: "invoice", data: inv }, "view")}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Eye className="h-3 w-3 text-slate-500" />
+                        View
+                      </button>
+                      {inv.status === "DRAFT" && (
+                        <button
+                          type="button"
+                          onClick={() => openDocModal({ type: "invoice", data: inv }, "edit")}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <Pencil className="h-3 w-3 text-blue-600" />
+                          Edit
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openPrintInvoice(inv)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                      >
+                        <Printer className="h-3 w-3" />
+                        Print Bill
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openWaModal({ type: "invoice", data: inv })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        <Send className="h-3 w-3" />
+                        Send
+                      </button>
+                    </div>
                   </div>
-                </div>
 
-                {inv.itemsJson && inv.itemsJson.length > 0 && (
-                  <div className="space-y-1 text-xs">
-                    {inv.itemsJson.map((item, idx) => (
-                      <div key={idx} className="flex justify-between text-slate-600">
-                        <span>
-                          {item.description || item.tariffName || item.name || "Service"} ×{" "}
-                          {item.quantity ?? item.qty ?? 1}
-                        </span>
-                        <span className="font-semibold text-slate-900 tabular-nums">
-                          ₹
-                          {Number(
-                            item.totalPrice ??
+                  {lineItems.length > 0 && (
+                    <div className="space-y-1 text-xs">
+                      {lineItems.map((item, idx) => (
+                        <div key={idx} className="flex justify-between text-slate-600">
+                          <span>
+                            {item.description || item.tariffName || item.name || "Service"} ×{" "}
+                            {item.quantity ?? item.qty ?? 1}
+                          </span>
+                          <span className="font-semibold text-slate-900 tabular-nums">
+                            ₹
+                            {Number(
                               item.amount ??
-                              (item.quantity ?? item.qty ?? 1) * (item.unitPrice ?? item.rate ?? 0)
-                          ).toLocaleString("en-IN")}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))
+                                item.totalPrice ??
+                                (item.quantity ?? item.qty ?? 1) * (item.unitPrice ?? item.rate ?? 0)
+                            ).toLocaleString("en-IN")}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
       )}
@@ -865,7 +1032,8 @@ export default function PatientDetailPage() {
             appointments.map((apt) => (
               <div
                 key={apt.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs"
+                onClick={() => openDocModal({ type: "appointment", data: apt }, "view")}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs cursor-pointer hover:bg-slate-50/80 transition-colors"
               >
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
@@ -896,17 +1064,77 @@ export default function PatientDetailPage() {
                     )}
                   </div>
                 </div>
-                <Link
-                  href={`/opd?patientId=${patient.id}&appointmentId=${apt.id}`}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                <div
+                  className="flex flex-wrap items-center gap-1.5"
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  Open Visit in OPD
-                </Link>
+                  <button
+                    type="button"
+                    onClick={() => openDocModal({ type: "appointment", data: apt }, "view")}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Eye className="h-3 w-3 text-slate-500" />
+                    View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openDocModal({ type: "appointment", data: apt }, "edit")}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Pencil className="h-3 w-3 text-blue-600" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openPrintAppointmentToken(apt)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Printer className="h-3 w-3 text-blue-600" />
+                    Token
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openWaModal({ type: "appointment", data: apt })}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                  >
+                    <Send className="h-3 w-3" />
+                    Send
+                  </button>
+                  <Link
+                    href={`/opd?patientId=${patient.id}&appointmentId=${apt.id}`}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Open in OPD
+                  </Link>
+                </div>
               </div>
             ))
           )}
         </div>
       )}
+
+      {/* Document Viewer & Editor Modal */}
+      <PatientDocumentModal
+        open={docModalOpen}
+        onOpenChange={setDocModalOpen}
+        initialMode={docModalMode}
+        doc={selectedDoc}
+        patientId={patient.id}
+        patientName={patient.fullName}
+        onSaved={loadPatientRecords}
+        onPrint={handlePrintFromDocModal}
+        onSendToPatient={(sel) => {
+          setDocModalOpen(false);
+          openWaModal(sel);
+        }}
+      />
+
+      {/* Token Slip Print Modal (for Appointment Token) */}
+      <TokenSlipPrintModal
+        open={tokenPrintOpen}
+        onOpenChange={setTokenPrintOpen}
+        appointment={tokenPrintAppt}
+      />
 
       {/* Clinic Print Settings Modal */}
       <UniversalPrintModal
@@ -931,6 +1159,21 @@ export default function PatientDetailPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-1 text-xs">
+            {waDocContext && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-900">
+                <span className="font-bold uppercase tracking-wider text-[10px] block text-emerald-700">
+                  Selected Document Attached
+                </span>
+                {waDocContext.type === "workup" &&
+                  `${OPD_WORKUP_META[waDocContext.data.workupReason]?.label || waDocContext.data.workupReason} (${waDocContext.data.consultationDate})`}
+                {waDocContext.type === "prescription" &&
+                  `Prescription: ${waDocContext.data.diagnosis || "OPD Rx"} (${new Date(waDocContext.data.createdAt).toLocaleDateString("en-IN")})`}
+                {waDocContext.type === "invoice" &&
+                  `Invoice ${waDocContext.data.invoiceNumber} — ₹${Number(waDocContext.data.grandTotal ?? waDocContext.data.totalAmount ?? 0).toLocaleString("en-IN")}`}
+                {waDocContext.type === "appointment" &&
+                  `Appointment ${waDocContext.data.tokenNumber ? `#${waDocContext.data.tokenNumber}` : ""} on ${waDocContext.data.appointmentDate} · ${waDocContext.data.timeSlot}`}
+              </div>
+            )}
             <div>
               <label className="font-semibold text-slate-700 block mb-1">WhatsApp Mobile</label>
               <Input

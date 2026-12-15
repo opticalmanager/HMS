@@ -77,9 +77,15 @@ export async function GET(request: NextRequest, context: RouteContext) {
             appointmentDate: appointments.appointmentDate,
             timeSlot: appointments.timeSlot,
             status: appointments.status,
+            priority: appointments.priority,
             tokenNumber: appointments.tokenNumber,
             department: appointments.department,
             chiefComplaints: appointments.chiefComplaints,
+            consultationFee: appointments.consultationFee,
+            consultationNotes: appointments.consultationNotes,
+            diagnosisSummary: appointments.diagnosisSummary,
+            treatmentPlan: appointments.treatmentPlan,
+            isPaid: appointments.isPaid,
             doctorId: appointments.doctorId,
             doctorName: doctors.fullName,
             branchId: appointments.branchId,
@@ -98,8 +104,40 @@ export async function GET(request: NextRequest, context: RouteContext) {
           .orderBy(desc(appointments.appointmentDate), desc(appointments.createdAt))
           .limit(50),
         db
-          .select()
+          .select({
+            id: opdConsultations.id,
+            consultationNumber: opdConsultations.consultationNumber,
+            appointmentId: opdConsultations.appointmentId,
+            doctorRecordId: opdConsultations.doctorRecordId,
+            doctorName: doctors.fullName,
+            consultationDate: opdConsultations.consultationDate,
+            workupReason: opdConsultations.workupReason,
+            workupDataJson: opdConsultations.workupDataJson,
+            status: opdConsultations.status,
+            finalizedAt: opdConsultations.finalizedAt,
+            systolicBp: opdConsultations.systolicBp,
+            diastolicBp: opdConsultations.diastolicBp,
+            pulseRate: opdConsultations.pulseRate,
+            temperature: opdConsultations.temperature,
+            respiratoryRate: opdConsultations.respiratoryRate,
+            spo2: opdConsultations.spo2,
+            heightCm: opdConsultations.heightCm,
+            weightKg: opdConsultations.weightKg,
+            bmi: opdConsultations.bmi,
+            bloodSugarRandom: opdConsultations.bloodSugarRandom,
+            chiefComplaints: opdConsultations.chiefComplaints,
+            historyOfPresentIllness: opdConsultations.historyOfPresentIllness,
+            physicalExamination: opdConsultations.physicalExamination,
+            diagnoses: opdConsultations.diagnoses,
+            prescriptions: opdConsultations.prescriptions,
+            labInvestigations: opdConsultations.labInvestigations,
+            advice: opdConsultations.advice,
+            followUpDate: opdConsultations.followUpDate,
+            createdAt: opdConsultations.createdAt,
+            updatedAt: opdConsultations.updatedAt,
+          })
           .from(opdConsultations)
+          .leftJoin(doctors, eq(opdConsultations.doctorRecordId, doctors.id))
           .where(
             and(
               eq(opdConsultations.organizationId, clinicId),
@@ -109,8 +147,22 @@ export async function GET(request: NextRequest, context: RouteContext) {
           .orderBy(desc(opdConsultations.updatedAt))
           .limit(50),
         db
-          .select()
+          .select({
+            id: prescriptions.id,
+            appointmentId: prescriptions.appointmentId,
+            doctorId: prescriptions.doctorId,
+            doctorName: doctors.fullName,
+            status: prescriptions.status,
+            chiefComplaint: prescriptions.chiefComplaint,
+            diagnosis: prescriptions.diagnosis,
+            itemsJson: prescriptions.itemsJson,
+            followUpDate: prescriptions.followUpDate,
+            approvedAt: prescriptions.approvedAt,
+            createdAt: prescriptions.createdAt,
+            updatedAt: prescriptions.updatedAt,
+          })
           .from(prescriptions)
+          .leftJoin(doctors, eq(prescriptions.doctorId, doctors.id))
           .where(
             and(
               eq(prescriptions.organizationId, clinicId),

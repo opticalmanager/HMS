@@ -19,6 +19,13 @@ const outboxPostSchema = z.discriminatedUnion("action", [
     ]),
     branchId: z.string().uuid().optional().nullable(),
     doctorName: z.string().trim().optional(),
+    consultationNumber: z.string().trim().optional(),
+    invoiceNumber: z.string().trim().optional(),
+    amount: z.string().trim().optional(),
+    appointmentDate: z.string().trim().optional(),
+    timeSlot: z.string().trim().optional(),
+    tokenNumber: z.number().int().optional().nullable(),
+    documentSummary: z.string().trim().optional(),
   }),
   z.object({
     action: z.literal("dispatch_pending"),
@@ -46,6 +53,13 @@ function mapTemplateToHermesEvent(
       phone: string | null;
       wabaPhoneNumber: string | null;
     } | null;
+    consultationNumber?: string;
+    invoiceNumber?: string;
+    amount?: string;
+    appointmentDate?: string;
+    timeSlot?: string;
+    tokenNumber?: number | null;
+    documentSummary?: string;
   }
 ): { eventType: string; payload: Record<string, unknown> } {
   const now = new Date();
@@ -62,6 +76,7 @@ function mapTemplateToHermesEvent(
     senderBranchCode: input.branch?.branchCode ?? null,
     channels: ["WHATSAPP"],
     source: "CRM_WHATSAPP_DISPATCHER",
+    ...(input.documentSummary ? { documentSummary: input.documentSummary } : {}),
   };
 
   switch (templateName) {
@@ -70,9 +85,11 @@ function mapTemplateToHermesEvent(
         eventType: "prescription.approved",
         payload: {
           ...basePayload,
-          consultationNumber: `OPD-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
-          appointmentDate: todayStr,
-          timeSlot: "Immediate",
+          consultationNumber:
+            input.consultationNumber ||
+            `OPD-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+          appointmentDate: input.appointmentDate || todayStr,
+          timeSlot: input.timeSlot || "Immediate",
           pdfUrl: "https://portal.visualeyezindia.com/rx/sample.pdf",
         },
       };
@@ -83,10 +100,12 @@ function mapTemplateToHermesEvent(
         payload: {
           ...basePayload,
           receiptNumber: `RCPT-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
-          invoiceNumber: `INV-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
-          amount: "500.00",
-          grandTotal: "500.00",
-          amountPaid: "500.00",
+          invoiceNumber:
+            input.invoiceNumber ||
+            `INV-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+          amount: input.amount || "500.00",
+          grandTotal: input.amount || "500.00",
+          amountPaid: input.amount || "500.00",
           balanceDue: "0.00",
           paymentMode: "upi",
         },
@@ -97,10 +116,11 @@ function mapTemplateToHermesEvent(
         eventType: "appointment.reminder_2h",
         payload: {
           ...basePayload,
-          appointmentDate: todayStr,
-          timeSlot: "17:00",
-          tokenNumber: Math.floor(10 + Math.random() * 89),
-          preVisitInstructions: "Please arrive 10 minutes before your scheduled slot.",
+          appointmentDate: input.appointmentDate || todayStr,
+          timeSlot: input.timeSlot || "17:00",
+          tokenNumber: input.tokenNumber ?? Math.floor(10 + Math.random() * 89),
+          preVisitInstructions:
+            input.documentSummary || "Please arrive 10 minutes before your scheduled slot.",
         },
       };
 
@@ -110,10 +130,11 @@ function mapTemplateToHermesEvent(
         eventType: "appointment.confirmed",
         payload: {
           ...basePayload,
-          appointmentDate: todayStr,
-          timeSlot: "17:00",
-          tokenNumber: Math.floor(10 + Math.random() * 89),
-          preVisitInstructions: "Please arrive 10 minutes before your scheduled slot.",
+          appointmentDate: input.appointmentDate || todayStr,
+          timeSlot: input.timeSlot || "17:00",
+          tokenNumber: input.tokenNumber ?? Math.floor(10 + Math.random() * 89),
+          preVisitInstructions:
+            input.documentSummary || "Please arrive 10 minutes before your scheduled slot.",
         },
       };
   }
@@ -259,6 +280,13 @@ export async function POST(request: NextRequest) {
       patientName: sendInput.patientName,
       recipientPhone: normalizedPhone,
       doctorName: sendInput.doctorName?.trim() || "Consulting Physician",
+      consultationNumber: sendInput.consultationNumber,
+      invoiceNumber: sendInput.invoiceNumber,
+      amount: sendInput.amount,
+      appointmentDate: sendInput.appointmentDate,
+      timeSlot: sendInput.timeSlot,
+      tokenNumber: sendInput.tokenNumber,
+      documentSummary: sendInput.documentSummary,
       branch: chosenBranch
         ? {
             id: chosenBranch.id,
