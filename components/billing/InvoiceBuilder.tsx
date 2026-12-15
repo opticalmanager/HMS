@@ -314,6 +314,8 @@ export function InvoiceBuilder({
     gstRate: 0,
     discount: 0,
   });
+  const [newQtyInput, setNewQtyInput] = React.useState<string | null>(null);
+  const [rowQtyInputs, setRowQtyInputs] = React.useState<Record<string, string>>({});
 
   const handleSelectServiceFromCatalog = (serviceId: string) => {
     const srv = store.settings.serviceCatalog.find((s) => s.id === serviceId);
@@ -421,6 +423,7 @@ export function InvoiceBuilder({
       gstRate: 0,
       discount: 0,
     });
+    setNewQtyInput(null);
   };
 
   const updateLineItem = (
@@ -804,12 +807,24 @@ export function InvoiceBuilder({
         <div className="lg:col-span-1">
           <label className="text-[11px] font-semibold text-slate-600 block mb-1">Qty</label>
           <Input
-            type="number"
-            min={1}
-            value={newItem.quantity}
-            onChange={(e) =>
-              setNewItem({ ...newItem, quantity: Math.max(1, parseInt(e.target.value, 10) || 1) })
-            }
+            type="text"
+            inputMode="numeric"
+            value={newQtyInput !== null ? newQtyInput : String(newItem.quantity)}
+            onChange={(e) => {
+              const raw = e.target.value.replace(/[^\d]/g, "");
+              setNewQtyInput(raw);
+              const parsed = parseInt(raw, 10);
+              if (Number.isFinite(parsed) && parsed >= 1) {
+                setNewItem({ ...newItem, quantity: parsed });
+              }
+            }}
+            onBlur={() => {
+              const parsed = parseInt(newQtyInput ?? "", 10);
+              if (!Number.isFinite(parsed) || parsed < 1) {
+                setNewItem({ ...newItem, quantity: 1 });
+              }
+              setNewQtyInput(null);
+            }}
             className="text-xs h-8 bg-white tabular-nums"
           />
         </div>
@@ -899,22 +914,43 @@ export function InvoiceBuilder({
                   </TableCell>
                 </TableRow>
               ) : (
-                computedLines.map((row, idx) => (
-                  <TableRow key={row.id || idx}>
+                computedLines.map((row, idx) => {
+                  const rowKey = row.id ?? String(idx);
+                  return (
+                  <TableRow key={rowKey}>
                     <TableCell>
                       <div className="font-semibold text-slate-900 text-xs">{row.description}</div>
                       <div className="text-[10px] capitalize text-slate-400">{row.category}</div>
                     </TableCell>
                     <TableCell className="text-right">
                       <Input
-                        type="number"
-                        min={1}
-                        value={row.quantity}
-                        onChange={(e) =>
-                          updateLineItem(idx, {
-                            quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
-                          })
+                        type="text"
+                        inputMode="numeric"
+                        value={
+                          rowQtyInputs[rowKey] !== undefined
+                            ? rowQtyInputs[rowKey]
+                            : String(row.quantity)
                         }
+                        onChange={(e) => {
+                          const raw = e.target.value.replace(/[^\d]/g, "");
+                          setRowQtyInputs((prev) => ({ ...prev, [rowKey]: raw }));
+                          const parsed = parseInt(raw, 10);
+                          if (Number.isFinite(parsed) && parsed >= 1) {
+                            updateLineItem(idx, { quantity: parsed });
+                          }
+                        }}
+                        onBlur={() => {
+                          const raw = rowQtyInputs[rowKey];
+                          const parsed = parseInt(raw ?? "", 10);
+                          if (raw !== undefined && (!Number.isFinite(parsed) || parsed < 1)) {
+                            updateLineItem(idx, { quantity: 1 });
+                          }
+                          setRowQtyInputs((prev) => {
+                            const next = { ...prev };
+                            delete next[rowKey];
+                            return next;
+                          });
+                        }}
                         className="h-7 w-16 ml-auto text-right text-xs tabular-nums"
                       />
                     </TableCell>
@@ -979,7 +1015,8 @@ export function InvoiceBuilder({
                       </button>
                     </TableCell>
                   </TableRow>
-                ))
+                  );
+                })
               )}
             </TableBody>
           </Table>
