@@ -199,12 +199,13 @@ export function RecurringSessionScheduler({
   // Seed startDate into cache when parent already fetched it
   React.useEffect(() => {
     if (!doctorId || !startDate) return;
-    if (liveSlotsOnStartDate.length === 0 && matrixSlotsOnStartDate.length === 0) return;
+    const safeMatrix = matrixSlotsOnStartDate ?? [];
+    if (liveSlotsOnStartDate.length === 0 && safeMatrix.length === 0) return;
     daySlotsCacheRef.current.set(makeCacheKey(startDate), {
       openSlots: liveSlotsOnStartDate,
       matrixSlots:
-        matrixSlotsOnStartDate.length > 0
-          ? matrixSlotsOnStartDate
+        safeMatrix.length > 0
+          ? safeMatrix
           : liveSlotsOnStartDate.map((s) => ({
               ...s,
               status: "AVAILABLE" as const,
