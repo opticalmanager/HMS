@@ -209,10 +209,8 @@ export default function LandingPage() {
           <Card className="border-slate-200/90 shadow-xl bg-white overflow-hidden">
             <CardHeader className="p-5 pb-4 bg-gradient-to-r from-slate-50 to-blue-50/40 border-b border-slate-100">
               <CardTitle className="text-base font-bold text-slate-900 flex items-center justify-between">
-                <span className="flex items-center gap-2">
-                  <span className="h-7 w-7 rounded-lg bg-[#2563EB] text-white flex items-center justify-center shadow-2xs">
-                    <Lock className="h-3.5 w-3.5" />
-                  </span>
+                <span className="flex items-center gap-2.5">
+                  <BrandLogo size="md" />
                   Clinix Staff Sign In
                 </span>
                 <span className="text-[10px] font-mono font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">

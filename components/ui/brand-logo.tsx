@@ -18,7 +18,7 @@ export function BrandLogo({ size = "sm", className }: BrandLogoProps) {
   return (
     <div
       className={cn(
-        "overflow-hidden bg-white border border-slate-200/90 shadow-xs shrink-0 flex items-center justify-center",
+        "overflow-hidden bg-white border border-slate-300 ring-1 ring-slate-900/5 shadow-xs shrink-0 flex items-center justify-center p-0.5",
         SIZE_CLASSES[size],
         className
       )}
@@ -26,8 +26,8 @@ export function BrandLogo({ size = "sm", className }: BrandLogoProps) {
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/logo.png"
-        alt="Visual Eyez Logo"
-        className="h-full w-full object-cover"
+        alt="Clinix App Logo"
+        className="h-full w-full object-contain"
       />
     </div>
   );

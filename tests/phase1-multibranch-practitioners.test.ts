@@ -543,6 +543,8 @@ describe("Phase 1: Multi-Branch Infrastructure, Practitioner Matrix & Appointmen
         doctorId: docRajeevId,
         branchId: branchNoidaId,
         date: mondayDate,
+        filterPastSlots: false,
+        enforceAdvanceNotice: false,
       });
       assert.deepStrictEqual(
         noidaSlots.map((s) => s.timeSlot),
@@ -554,6 +556,8 @@ describe("Phase 1: Multi-Branch Infrastructure, Practitioner Matrix & Appointmen
         doctorId: docRajeevId,
         branchId: branchLajpatId,
         date: mondayDate,
+        filterPastSlots: false,
+        enforceAdvanceNotice: false,
       });
       assert.deepStrictEqual(
         lajpatSlots.map((s) => s.timeSlot),
