@@ -21,7 +21,7 @@ const patchInvoiceSchema = z.object({
         unitPrice: z.number().min(0),
         discountPercent: z.number().min(0).max(100).optional(),
         taxRatePercent: z.number().min(0).max(100).optional(),
-        category: z.enum(["consultation", "procedure", "medicine", "optical", "lab"]).optional(),
+        category: z.enum(["consultation", "procedure", "medicine", "lab_test", "nursing", "room_rent", "other"]).optional(),
       })
     )
     .min(1, "At least one line item is required")

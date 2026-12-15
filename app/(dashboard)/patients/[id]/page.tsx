@@ -279,6 +279,7 @@ export default function PatientDetailPage() {
     if (!patient) return;
     const mapped: Appointment = {
       id: apt.id,
+      organizationId: "",
       patientId: patient.id,
       patientName: patient.fullName,
       patientUhid: patient.uhid || "N/A",
@@ -298,6 +299,7 @@ export default function PatientDetailPage() {
       branchCode: apt.branchCode || undefined,
       notes: apt.chiefComplaints || undefined,
       createdAt: apt.appointmentDate,
+      updatedAt: apt.appointmentDate,
     };
     setTokenPrintAppt(mapped);
     setTokenPrintOpen(true);

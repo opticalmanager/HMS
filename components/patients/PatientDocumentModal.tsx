@@ -127,7 +127,7 @@ export interface InvoiceItemRecord {
   tax?: number;
   totalPrice?: number;
   amount?: number;
-  category?: "consultation" | "procedure" | "medicine" | "optical" | "lab";
+  category?: "consultation" | "procedure" | "medicine" | "lab_test" | "nursing" | "room_rent" | "other";
 }
 
 export interface PatientInvoiceRecord {
@@ -261,7 +261,7 @@ export function PatientDocumentModal({
       unitPrice: number;
       discountPercent: number;
       taxRatePercent: number;
-      category: "consultation" | "procedure" | "medicine" | "optical" | "lab";
+      category: "consultation" | "procedure" | "medicine" | "lab_test" | "nursing" | "room_rent" | "other";
     }>,
   });
 
