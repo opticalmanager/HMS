@@ -184,7 +184,7 @@ export async function requireClinicSession(
       async () => {
         const { member } = await import("@/db/schema/auth");
         const { db } = await import("@/lib/drizzle");
-        const { eq, and } = await import("drizzle-orm");
+        const { eq, and, desc } = await import("drizzle-orm");
 
         if (clinicId) {
           const [m] = await db
@@ -207,6 +207,7 @@ export async function requireClinicSession(
           })
           .from(member)
           .where(eq(member.userId, session.user.id))
+          .orderBy(desc(member.createdAt))
           .limit(1);
         return fallback ?? null;
       }

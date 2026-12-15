@@ -61,8 +61,24 @@ export default function LandingPage() {
         return;
       }
 
-      const orgsRes = await authClient.organization.list();
-      const orgs = orgsRes.data || [];
+      if (typeof window !== "undefined") {
+        Object.keys(window.sessionStorage).forEach((k) => {
+          if (k.startsWith("hms_swr_v1:")) window.sessionStorage.removeItem(k);
+        });
+      }
+
+      let orgs: Array<{ id: string; name?: string }> = [];
+      const myOrgsRes = await fetch("/api/crm/me/organizations").catch(() => null);
+      if (myOrgsRes && myOrgsRes.ok) {
+        const myOrgsData = await myOrgsRes.json().catch(() => null);
+        if (Array.isArray(myOrgsData?.organizations)) {
+          orgs = myOrgsData.organizations;
+        }
+      }
+      if (orgs.length === 0) {
+        const orgsRes = await authClient.organization.list();
+        orgs = orgsRes.data || [];
+      }
 
       if (orgs.length === 0) {
         router.push("/onboarding");

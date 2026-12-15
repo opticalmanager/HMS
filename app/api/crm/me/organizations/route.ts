@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/drizzle";
 import { member } from "@/db/schema/auth";
@@ -29,7 +29,11 @@ export async function GET(request: NextRequest) {
       .innerJoin(organizations, eq(member.organizationId, organizations.id))
       .leftJoin(staffAccessControls, eq(staffAccessControls.memberId, member.id))
       .where(eq(member.userId, session.user.id))
-      .orderBy(desc(staffAccessControls.updatedAt), desc(member.createdAt));
+      .orderBy(
+        sql`COALESCE(${staffAccessControls.loginEnabled}, true) DESC`,
+        sql`${staffAccessControls.updatedAt} DESC NULLS LAST`,
+        sql`${member.createdAt} DESC`
+      );
 
     return NextResponse.json(
       {
