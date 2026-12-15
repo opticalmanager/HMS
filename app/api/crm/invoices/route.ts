@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import {
   BillingDomainService,
   type GroundedInvoiceItem,
@@ -46,21 +46,25 @@ const createInvoiceApiSchema = z.object({
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { billing: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const { searchParams } = new URL(request.url);
     const patientId = searchParams.get("patientId") || undefined;
     const status = (searchParams.get("status") as "DRAFT" | "ISSUED" | "PAID" | "VOID" | undefined) || undefined;
     const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 50;
 
-    const data = await BillingDomainService.listInvoices(clinicId, {
+    const rawData = await BillingDomainService.listInvoices(clinicId, {
       patientId,
       status,
       limit,
     });
+    const data = scope.isRestricted
+      ? rawData.filter((inv) => inv.branchId && scope.allowedBranchIds.includes(inv.branchId))
+      : rawData;
 
     return NextResponse.json({
       success: true,

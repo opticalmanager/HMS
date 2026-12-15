@@ -6,16 +6,17 @@ import { appointments } from "@/db/schema/appointments";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { invoices } from "@/db/schema/billing";
 import { branches } from "@/db/schema/branches";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getStaffAccessContext } from "@/lib/auth-guard";
 import { patientIntakeSchema } from "@/lib/validations/intake-waitlist";
 import { PatientDomainService, PatientDomainError } from "@/services/domain/patient-service";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { patient: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const staffAccess = await getStaffAccessContext(clinicId, user.id, role);
 
     const { searchParams } = new URL(request.url);
     const query = (searchParams.get("query") || searchParams.get("search") || "").trim();
@@ -46,6 +47,13 @@ export async function GET(request: NextRequest) {
           ilike(patients.city, `%${query}%`)
         )!
       );
+    }
+    if (
+      !staffAccess.canAccessAllClinicPatients &&
+      staffAccess.dataScopeMode === "ASSIGNED_BRANCHES" &&
+      staffAccess.allowedBranchIds.length > 0
+    ) {
+      conditions.push(inArray(patients.branchId, staffAccess.allowedBranchIds));
     }
     if (branchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId)) {
       conditions.push(eq(patients.branchId, branchId));

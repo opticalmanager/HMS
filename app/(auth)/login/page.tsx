@@ -67,8 +67,26 @@ function LoginForm() {
         return;
       }
 
-      const orgsRes = await authClient.organization.list();
-      const orgs = orgsRes.data || [];
+      if (typeof window !== "undefined") {
+        // Clear any previous user's cached permissions/branch before resolving new session
+        Object.keys(window.sessionStorage).forEach((k) => {
+          if (k.startsWith("hms_swr_v1:")) window.sessionStorage.removeItem(k);
+        });
+      }
+
+      // Resolve user's clinics ordered by most recently configured staff access / membership
+      let orgs: Array<{ id: string; name?: string }> = [];
+      const myOrgsRes = await fetch("/api/crm/me/organizations").catch(() => null);
+      if (myOrgsRes && myOrgsRes.ok) {
+        const myOrgsData = await myOrgsRes.json().catch(() => null);
+        if (Array.isArray(myOrgsData?.organizations)) {
+          orgs = myOrgsData.organizations;
+        }
+      }
+      if (orgs.length === 0) {
+        const orgsRes = await authClient.organization.list();
+        orgs = orgsRes.data || [];
+      }
 
       if (orgs.length === 0) {
         if (callbackUrl && callbackUrl !== "/dashboard") {
