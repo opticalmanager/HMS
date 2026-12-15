@@ -23,6 +23,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatCurrencyINR } from "@/utils/formatting";
 import { mapDbAppointmentToUi, formatSlot12h, getLocalDateStr } from "@/utils/appointment-time";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { readSwrCache, fetchWithSwr } from "@/lib/client-swr";
 import type { Appointment } from "@/types/hms";
 import {
   ResponsiveContainer,
@@ -56,32 +57,58 @@ export default function DashboardPage() {
 
   React.useEffect(() => {
     let active = true;
+    const branchKey = activeBranchId || "all";
     const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
     const docQs = activeBranchId ? `?branchId=${encodeURIComponent(activeBranchId)}` : "";
-    Promise.all([
-      fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`).then((r) => r.json()).catch(() => ({})),
-      fetch(`/api/crm/doctors${docQs}`).then((r) => r.json()).catch(() => ({})),
-      fetch("/api/crm/invoices?limit=100").then((r) => r.json()).catch(() => ({})),
-    ]).then(([apptData, docData, invData]) => {
+
+    const apptKey = `dashboard:appts:${branchKey}`;
+    const docKey = `doctors:${branchKey}`;
+    const invKey = `dashboard:invoices:${branchKey}`;
+
+    void Promise.resolve().then(() => {
       if (!active) return;
-      if (apptData?.success && Array.isArray(apptData.appointments)) {
-        setDbAppointments(
-          apptData.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a))
-        );
-      }
-      if (docData?.success && Array.isArray(docData.doctors)) {
-        setClinicDoctors(
-          docData.doctors.map((d: Record<string, unknown>) => ({
-            id: String(d.id),
-            name: String(d.fullName || "Doctor"),
-            department: String(d.specialty || "General"),
-          }))
-        );
-      }
-      if (invData?.success && Array.isArray(invData.invoices)) {
-        setDbInvoices(invData.invoices);
-      }
+      const cAppts = readSwrCache<Appointment[]>(apptKey);
+      if (cAppts) setDbAppointments(cAppts);
+      const cDocs = readSwrCache<Array<{ id: string; name: string; department: string }>>(docKey);
+      if (cDocs) setClinicDoctors(cDocs);
+      const cInvs = readSwrCache<DbInvoiceRow[]>(invKey);
+      if (cInvs) setDbInvoices(cInvs);
     });
+
+    void fetchWithSwr<Appointment[]>(apptKey, async () => {
+      const r = await fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`);
+      const d = await r.json().catch(() => ({}));
+      if (d?.success && Array.isArray(d.appointments)) {
+        return d.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a));
+      }
+      return null;
+    }).then((rows) => {
+      if (active && rows) setDbAppointments(rows);
+    });
+
+    void fetchWithSwr<Array<{ id: string; name: string; department: string }>>(docKey, async () => {
+      const r = await fetch(`/api/crm/doctors${docQs}`);
+      const d = await r.json().catch(() => ({}));
+      if (d?.success && Array.isArray(d.doctors)) {
+        return d.doctors.map((doc: Record<string, unknown>) => ({
+          id: String(doc.id),
+          name: String(doc.fullName || "Doctor"),
+          department: String(doc.specialty || "General"),
+        }));
+      }
+      return null;
+    }).then((docs) => {
+      if (active && docs) setClinicDoctors(docs);
+    });
+
+    void fetchWithSwr<DbInvoiceRow[]>(invKey, async () => {
+      const r = await fetch("/api/crm/invoices?limit=100");
+      const d = await r.json().catch(() => ({}));
+      return d?.success && Array.isArray(d.invoices) ? d.invoices : null;
+    }).then((invs) => {
+      if (active && invs) setDbInvoices(invs);
+    });
+
     return () => {
       active = false;
     };

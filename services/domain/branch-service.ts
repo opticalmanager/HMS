@@ -3,6 +3,7 @@ import { eq, and, asc } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { branches, type Branch, type OperatingHoursMap } from "@/db/schema/branches";
 import { normalizeClinicPhoneE164 } from "@/lib/phone";
+import { getOrSetCache, invalidateCachePrefix } from "@/lib/server-cache";
 import type { z } from "zod";
 import type { createBranchSchema, updateBranchSchema } from "@/lib/validations/master-data";
 
@@ -48,19 +49,22 @@ export class BranchService {
     organizationId: string,
     options: { isActiveOnly?: boolean; branchType?: "PRIMARY" | "OUTSTATION" } = {}
   ): Promise<Branch[]> {
-    const conditions = [eq(branches.organizationId, organizationId)];
-    if (options.isActiveOnly) {
-      conditions.push(eq(branches.isActive, true));
-    }
-    if (options.branchType) {
-      conditions.push(eq(branches.branchType, options.branchType));
-    }
+    const cacheKey = `clinic:${organizationId}:branches:${Boolean(options.isActiveOnly)}:${options.branchType ?? "ALL"}`;
+    return getOrSetCache(cacheKey, 60_000, async () => {
+      const conditions = [eq(branches.organizationId, organizationId)];
+      if (options.isActiveOnly) {
+        conditions.push(eq(branches.isActive, true));
+      }
+      if (options.branchType) {
+        conditions.push(eq(branches.branchType, options.branchType));
+      }
 
-    return db
-      .select()
-      .from(branches)
-      .where(and(...conditions))
-      .orderBy(asc(branches.createdAt), asc(branches.name));
+      return db
+        .select()
+        .from(branches)
+        .where(and(...conditions))
+        .orderBy(asc(branches.createdAt), asc(branches.name));
+    });
   }
 
   static async getBranchById(organizationId: string, branchId: string): Promise<Branch | null> {
@@ -142,6 +146,9 @@ export class BranchService {
           })
           .returning();
 
+        return created;
+      }).then((created) => {
+        invalidateCachePrefix(`clinic:${organizationId}:branches:`);
         return created;
       });
     } catch (err: unknown) {
@@ -241,6 +248,9 @@ export class BranchService {
           .returning();
 
         return updated || null;
+      }).then((updated) => {
+        invalidateCachePrefix(`clinic:${organizationId}:branches:`);
+        return updated;
       });
     } catch (err: unknown) {
       const pgCode = (err as { code?: string; cause?: { code?: string } })?.code ||
@@ -269,6 +279,7 @@ export class BranchService {
       .where(and(eq(branches.organizationId, organizationId), eq(branches.id, branchId)))
       .returning();
 
+    invalidateCachePrefix(`clinic:${organizationId}:branches:`);
     return updated || null;
   }
 }

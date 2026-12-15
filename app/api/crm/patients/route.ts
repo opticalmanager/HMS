@@ -15,6 +15,9 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const query = (searchParams.get("query") || searchParams.get("search") || "").trim();
+    const rawLimit = Number(searchParams.get("limit"));
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 200) : 50;
+    const compact = searchParams.get("compact") === "true";
 
     const conditions = [
       eq(patients.organizationId, clinicId),
@@ -31,12 +34,30 @@ export async function GET(request: NextRequest) {
     }
 
     // Strict tenant isolation: EVERY query MUST explicitly filter by clinicId
-    const data = await db
-      .select()
-      .from(patients)
-      .where(and(...conditions))
-      .orderBy(desc(patients.createdAt))
-      .limit(50);
+    const data = compact
+      ? await db
+          .select({
+            id: patients.id,
+            uhid: patients.uhid,
+            fullName: patients.fullName,
+            phone: patients.phone,
+            gender: patients.gender,
+            age: patients.age,
+            bloodGroup: patients.bloodGroup,
+            allergies: patients.allergies,
+            chronicConditions: patients.chronicConditions,
+            createdAt: patients.createdAt,
+          })
+          .from(patients)
+          .where(and(...conditions))
+          .orderBy(desc(patients.createdAt))
+          .limit(limit)
+      : await db
+          .select()
+          .from(patients)
+          .where(and(...conditions))
+          .orderBy(desc(patients.createdAt))
+          .limit(limit);
 
     return NextResponse.json({
       success: true,

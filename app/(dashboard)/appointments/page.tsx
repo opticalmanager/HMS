@@ -29,6 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useClinicalStore, clinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR } from "@/utils/formatting";
 import { formatSlot12h, getLocalDateStr, mapDbAppointmentToUi } from "@/utils/appointment-time";
+import { readSwrCache, fetchWithSwr, writeSwrCache } from "@/lib/client-swr";
 import type { Appointment, CalendarViewType, Patient, AppointmentStatus } from "@/types/hms";
 import { toast } from "sonner";
 
@@ -84,27 +85,35 @@ export default function AppointmentsPage() {
     }
   }, []);
 
-  // 1. Fetch real active clinic doctors from PostgreSQL
+  // 1. Fetch real active clinic doctors from PostgreSQL (with instant SWR cache)
   React.useEffect(() => {
     let isCurrent = true;
+    const branchKey = activeBranchId || "all";
+    const docKey = `appts:doctors:${branchKey}`;
     const docUrl = activeBranchId
       ? `/api/crm/doctors?branchId=${encodeURIComponent(activeBranchId)}`
       : "/api/crm/doctors";
-    fetch(docUrl)
-      .then((res) => res.json())
-      .then((data) => {
-        if (!isCurrent) return;
-        if (data.success && Array.isArray(data.doctors)) {
-          setClinicDoctors(
-            data.doctors.map((d: any) => ({
-              id: d.id,
-              name: d.fullName.startsWith("Dr.") ? d.fullName : `Dr. ${d.fullName}`,
-              dept: d.specialty || "General Medicine",
-            }))
-          );
-        }
-      })
-      .catch((e) => console.error("Failed to load clinic doctors:", e));
+
+    void Promise.resolve().then(() => {
+      if (!isCurrent) return;
+      const cached = readSwrCache<{ id: string; name: string; dept: string }[]>(docKey);
+      if (cached) setClinicDoctors(cached);
+    });
+
+    void fetchWithSwr<{ id: string; name: string; dept: string }[]>(docKey, async () => {
+      const res = await fetch(docUrl);
+      const data = await res.json().catch(() => ({}));
+      if (data.success && Array.isArray(data.doctors)) {
+        return data.doctors.map((d: { id: string; fullName: string; specialty?: string }) => ({
+          id: d.id,
+          name: d.fullName.startsWith("Dr.") ? d.fullName : `Dr. ${d.fullName}`,
+          dept: d.specialty || "General Medicine",
+        }));
+      }
+      return null;
+    }).then((docs) => {
+      if (isCurrent && docs) setClinicDoctors(docs);
+    });
 
     return () => {
       isCurrent = false;
@@ -144,10 +153,18 @@ export default function AppointmentsPage() {
       if (activeBranchId) {
         params.set("branchId", activeBranchId);
       }
+      const cacheKey = `appts:list:${activeBranchId || "all"}:${startDate}:${endDate}`;
+      const cachedAppts = readSwrCache<Appointment[]>(cacheKey);
+      if (cachedAppts) {
+        setDbAppointments(cachedAppts);
+      }
+
       const res = await fetch(`/api/crm/appointments?${params.toString()}`);
       const data = await res.json().catch(() => ({}));
       if (data.success && Array.isArray(data.appointments)) {
-        setDbAppointments(data.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a)));
+        const mapped = data.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a));
+        setDbAppointments(mapped);
+        writeSwrCache(cacheKey, mapped);
       }
     } catch (err) {
       console.error("Failed to load DB appointments:", err);

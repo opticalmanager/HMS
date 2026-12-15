@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Search, User, LogOut, ChevronDown, Settings, Menu } from "lucide-react";
 import { useSession, signOut } from "@/lib/auth-client";
+import { invalidateSwrCache } from "@/lib/client-swr";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
 
 interface AppTopbarProps {
@@ -20,6 +21,7 @@ export function AppTopbar({ onOpenCommand, onOpenMobileMenu }: AppTopbarProps) {
   const [menuOpen, setMenuOpen] = React.useState(false);
 
   const handleSignOut = async () => {
+    invalidateSwrCache();
     try {
       await signOut();
     } catch {

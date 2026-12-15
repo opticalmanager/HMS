@@ -20,8 +20,8 @@ declare global {
 const maxConnections = process.env.DB_MAX_CONNECTIONS
   ? parseInt(process.env.DB_MAX_CONNECTIONS, 10)
   : process.env.NODE_ENV === "production"
-    ? 4
-    : 8;
+    ? 10
+    : 12;
 
 const client =
   globalThis.__hmsPostgresClient ||

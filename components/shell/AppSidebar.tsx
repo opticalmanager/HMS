@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { readSwrCache, fetchWithSwr } from "@/lib/client-swr";
 
 const NAV_ITEMS = [
   { key: "dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -55,16 +56,33 @@ export function AppSidebar({
 
   React.useEffect(() => {
     let active = true;
-    fetch("/api/crm/me/access")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data?.success) return;
-        setUserRole(data.role || null);
-        if (Array.isArray(data.allowedPages)) {
-          setAllowedPages(data.allowedPages);
+    const cacheKey = "me:access";
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      const cached = readSwrCache<{ role?: string; allowedPages?: string[] }>(cacheKey, 10 * 60 * 1000);
+      if (cached) {
+        setUserRole(cached.role || null);
+        if (Array.isArray(cached.allowedPages)) {
+          setAllowedPages(cached.allowedPages);
         }
-      })
-      .catch(() => {});
+      }
+    });
+
+    void fetchWithSwr<{ role?: string; allowedPages?: string[] }>(
+      cacheKey,
+      async () => {
+        const res = await fetch("/api/crm/me/access");
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        return data?.success ? data : null;
+      }
+    ).then((data) => {
+      if (!active || !data) return;
+      setUserRole(data.role || null);
+      if (Array.isArray(data.allowedPages)) {
+        setAllowedPages(data.allowedPages);
+      }
+    });
     return () => {
       active = false;
     };

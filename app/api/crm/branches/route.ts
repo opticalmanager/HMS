@@ -31,13 +31,20 @@ export async function GET(request: NextRequest) {
       branchType,
     });
 
-    return NextResponse.json({
-      success: true,
-      clinicId,
-      role,
-      count: list.length,
-      branches: list,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        clinicId,
+        role,
+        count: list.length,
+        branches: list,
+      },
+      {
+        headers: {
+          "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
+        },
+      }
+    );
   } catch (error) {
     return handleAuthError(error);
   }

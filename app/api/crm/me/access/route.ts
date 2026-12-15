@@ -14,14 +14,21 @@ export async function GET(request: NextRequest) {
 
     const access = await getStaffAccessContext(clinicId, user.id, role);
 
-    return NextResponse.json({
-      success: true,
-      clinicId,
-      memberId,
-      userId: user.id,
-      role,
-      ...access,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        clinicId,
+        memberId,
+        userId: user.id,
+        role,
+        ...access,
+      },
+      {
+        headers: {
+          "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
+        },
+      }
+    );
   } catch (error) {
     return handleAuthError(error);
   }

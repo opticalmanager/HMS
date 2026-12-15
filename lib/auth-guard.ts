@@ -5,6 +5,16 @@ import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import { auth } from "./auth";
 import { clinicRoles, type ClinicRole } from "./auth-permissions";
+import { getOrSetCache, invalidateCachePrefix } from "./server-cache";
+
+const AUTH_META_TTL_MS = 30_000;
+
+export function invalidateStaffAuthCache(clinicId: string, userId?: string): void {
+  invalidateCachePrefix(`clinic:${clinicId}:staff_access:`);
+  if (userId) {
+    invalidateCachePrefix(`auth:member:${userId}:`);
+  }
+}
 
 export class ClinicAuthError extends Error {
   status: number;
@@ -168,31 +178,42 @@ export async function requireClinicSession(
   }
 
   if (!role) {
-    const { member } = await import("@/db/schema/auth");
-    const { db } = await import("@/lib/drizzle");
-    const { eq, and } = await import("drizzle-orm");
+    const memberRecord = await getOrSetCache(
+      `auth:member:${session.user.id}:${clinicId || "primary"}`,
+      AUTH_META_TTL_MS,
+      async () => {
+        const { member } = await import("@/db/schema/auth");
+        const { db } = await import("@/lib/drizzle");
+        const { eq, and } = await import("drizzle-orm");
 
-    let memberRecord;
-    if (clinicId) {
-      const [m] = await db
-        .select()
-        .from(member)
-        .where(and(eq(member.organizationId, clinicId), eq(member.userId, session.user.id)))
-        .limit(1);
-      memberRecord = m;
-    }
+        if (clinicId) {
+          const [m] = await db
+            .select({
+              id: member.id,
+              role: member.role,
+              organizationId: member.organizationId,
+            })
+            .from(member)
+            .where(and(eq(member.organizationId, clinicId), eq(member.userId, session.user.id)))
+            .limit(1);
+          if (m) return m;
+        }
 
-    if (!memberRecord) {
-      // Fallback: Resolve user's primary clinic membership from PostgreSQL
-      const [m] = await db
-        .select()
-        .from(member)
-        .where(eq(member.userId, session.user.id))
-        .limit(1);
-      memberRecord = m;
-      if (memberRecord) {
-        clinicId = memberRecord.organizationId;
+        const [fallback] = await db
+          .select({
+            id: member.id,
+            role: member.role,
+            organizationId: member.organizationId,
+          })
+          .from(member)
+          .where(eq(member.userId, session.user.id))
+          .limit(1);
+        return fallback ?? null;
       }
+    );
+
+    if (memberRecord && !clinicId) {
+      clinicId = memberRecord.organizationId;
     }
 
     if (!memberRecord || !clinicId) {
@@ -219,19 +240,26 @@ export async function requireClinicSession(
 
   // Enforce staff login kill-switch from staff_access_controls when DB-backed session is active
   if (!options?.session && role !== "owner") {
-    const { staffAccessControls } = await import("@/db/schema/staff");
-    const { db } = await import("@/lib/drizzle");
-    const { eq, and } = await import("drizzle-orm");
-    const [accessRow] = await db
-      .select({ loginEnabled: staffAccessControls.loginEnabled })
-      .from(staffAccessControls)
-      .where(
-        and(
-          eq(staffAccessControls.organizationId, clinicId),
-          eq(staffAccessControls.userId, session.user.id)
-        )
-      )
-      .limit(1);
+    const accessRow = await getOrSetCache(
+      `clinic:${clinicId}:staff_access:${session.user.id}`,
+      AUTH_META_TTL_MS,
+      async () => {
+        const { staffAccessControls } = await import("@/db/schema/staff");
+        const { db } = await import("@/lib/drizzle");
+        const { eq, and } = await import("drizzle-orm");
+        const [row] = await db
+          .select()
+          .from(staffAccessControls)
+          .where(
+            and(
+              eq(staffAccessControls.organizationId, clinicId as string),
+              eq(staffAccessControls.userId, session.user.id)
+            )
+          )
+          .limit(1);
+        return row ?? null;
+      }
+    );
 
     if (accessRow && accessRow.loginEnabled === false) {
       if (shouldRedirect) {
@@ -278,20 +306,27 @@ export async function getStaffAccessContext(
     return defaults;
   }
 
-  const { staffAccessControls } = await import("@/db/schema/staff");
-  const { db } = await import("@/lib/drizzle");
-  const { eq, and } = await import("drizzle-orm");
+  const row = await getOrSetCache(
+    `clinic:${clinicId}:staff_access:${userId}`,
+    AUTH_META_TTL_MS,
+    async () => {
+      const { staffAccessControls } = await import("@/db/schema/staff");
+      const { db } = await import("@/lib/drizzle");
+      const { eq, and } = await import("drizzle-orm");
 
-  const [row] = await db
-    .select()
-    .from(staffAccessControls)
-    .where(
-      and(
-        eq(staffAccessControls.organizationId, clinicId),
-        eq(staffAccessControls.userId, userId)
-      )
-    )
-    .limit(1);
+      const [found] = await db
+        .select()
+        .from(staffAccessControls)
+        .where(
+          and(
+            eq(staffAccessControls.organizationId, clinicId),
+            eq(staffAccessControls.userId, userId)
+          )
+        )
+        .limit(1);
+      return found ?? null;
+    }
+  );
 
   if (!row) {
     return defaults;

@@ -167,6 +167,12 @@ export const appointments = pgTable(
   (table) => [
     index("appointments_organization_id_idx").on(table.organizationId),
     index("appointments_org_series_idx").on(table.organizationId, table.seriesId),
+    index("appointments_org_date_branch_idx").on(
+      table.organizationId,
+      table.appointmentDate,
+      table.branchId
+    ),
+    index("appointments_org_created_idx").on(table.organizationId, table.createdAt),
     index("appointments_org_status_slot_idx").on(
       table.organizationId,
       table.status,

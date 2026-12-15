@@ -13,6 +13,7 @@ import { organizations } from "@/db/schema/organizations";
 import { clinicProfiles } from "@/db/schema/clinic-profiles";
 import { agentAuditLog } from "@/db/schema/audit";
 import { appointmentTypes } from "@/db/schema/appointment-types";
+import { getOrSetCache, invalidateCachePrefix } from "@/lib/server-cache";
 import { isPractitionerEligibleForType } from "./appointment-type-service";
 import { normalizePhoneE164 } from "@/lib/phone";
 import { AgentRateLimitError } from "@/lib/agent-auth";
@@ -98,16 +99,19 @@ export class DoctorService {
     organizationId: string,
     options: { isActiveOnly?: boolean } = {}
   ): Promise<PublicDoctorEntity[]> {
-    const conditions = [eq(doctors.organizationId, organizationId)];
-    if (options.isActiveOnly) {
-      conditions.push(eq(doctors.isActive, true));
-    }
+    const cacheKey = `clinic:${organizationId}:doctors:${Boolean(options.isActiveOnly)}`;
+    return getOrSetCache(cacheKey, 60_000, async () => {
+      const conditions = [eq(doctors.organizationId, organizationId)];
+      if (options.isActiveOnly) {
+        conditions.push(eq(doctors.isActive, true));
+      }
 
-    return db
-      .select(PUBLIC_DOCTOR_SELECTION)
-      .from(doctors)
-      .where(and(...conditions))
-      .orderBy(asc(doctors.createdAt), asc(doctors.fullName));
+      return db
+        .select(PUBLIC_DOCTOR_SELECTION)
+        .from(doctors)
+        .where(and(...conditions))
+        .orderBy(asc(doctors.createdAt), asc(doctors.fullName));
+    });
   }
 
   /**
@@ -118,72 +122,75 @@ export class DoctorService {
     organizationId: string,
     options: { isActiveOnly?: boolean; branchId?: string; appointmentTypeId?: string } = {}
   ): Promise<DoctorWithAssignments[]> {
-    const docList = await this.listDoctors(organizationId, {
-      isActiveOnly: options.isActiveOnly,
-    });
+    const cacheKey = `clinic:${organizationId}:doctors_assign:${Boolean(options.isActiveOnly)}:${options.branchId ?? "all"}:${options.appointmentTypeId ?? "all"}`;
+    return getOrSetCache(cacheKey, 60_000, async () => {
+      const docList = await this.listDoctors(organizationId, {
+        isActiveOnly: options.isActiveOnly,
+      });
 
-    const assignmentConditions = [eq(doctorBranchAssignments.organizationId, organizationId)];
-    if (options.branchId) {
-      assignmentConditions.push(eq(doctorBranchAssignments.branchId, options.branchId));
-    }
-
-    const assignments = await db
-      .select()
-      .from(doctorBranchAssignments)
-      .where(and(...assignmentConditions))
-      .orderBy(desc(doctorBranchAssignments.createdAt));
-
-    const byDoctor = new Map<string, DoctorBranchAssignmentEntity[]>();
-    for (const a of assignments) {
-      const list = byDoctor.get(a.doctorId) ?? [];
-      list.push(a);
-      byDoctor.set(a.doctorId, list);
-    }
-
-    let result: DoctorWithAssignments[] = docList.map((doc) => ({
-      ...doc,
-      branchAssignments: byDoctor.get(doc.id) ?? [],
-    }));
-
-    if (options.branchId) {
-      result = result.filter((doc) =>
-        doc.branchAssignments.some(
-          (a) => a.branchId === options.branchId && a.isActive && a.assignmentMode !== "UNAVAILABLE"
-        )
-      );
-    }
-
-    if (options.appointmentTypeId) {
-      const [at] = await db
-        .select()
-        .from(appointmentTypes)
-        .where(
-          and(
-            eq(appointmentTypes.organizationId, organizationId),
-            eq(appointmentTypes.id, options.appointmentTypeId),
-            eq(appointmentTypes.isActive, true)
-          )
-        )
-        .limit(1);
-
-      if (!at) {
-        return [];
+      const assignmentConditions = [eq(doctorBranchAssignments.organizationId, organizationId)];
+      if (options.branchId) {
+        assignmentConditions.push(eq(doctorBranchAssignments.branchId, options.branchId));
       }
 
-      result = result.filter((doc) => {
-        const branchAssign = options.branchId
-          ? doc.branchAssignments.find((a) => a.branchId === options.branchId) ?? null
-          : null;
-        return isPractitionerEligibleForType({
-          appointmentType: at,
-          doctor: doc,
-          assignment: branchAssign,
-          branchId: options.branchId,
-        });
-      });
-    }
+      const assignments = await db
+        .select()
+        .from(doctorBranchAssignments)
+        .where(and(...assignmentConditions))
+        .orderBy(desc(doctorBranchAssignments.createdAt));
 
-    return result;
+      const byDoctor = new Map<string, DoctorBranchAssignmentEntity[]>();
+      for (const a of assignments) {
+        const list = byDoctor.get(a.doctorId) ?? [];
+        list.push(a);
+        byDoctor.set(a.doctorId, list);
+      }
+
+      let result: DoctorWithAssignments[] = docList.map((doc) => ({
+        ...doc,
+        branchAssignments: byDoctor.get(doc.id) ?? [],
+      }));
+
+      if (options.branchId) {
+        result = result.filter((doc) =>
+          doc.branchAssignments.some(
+            (a) => a.branchId === options.branchId && a.isActive && a.assignmentMode !== "UNAVAILABLE"
+          )
+        );
+      }
+
+      if (options.appointmentTypeId) {
+        const [at] = await db
+          .select()
+          .from(appointmentTypes)
+          .where(
+            and(
+              eq(appointmentTypes.organizationId, organizationId),
+              eq(appointmentTypes.id, options.appointmentTypeId),
+              eq(appointmentTypes.isActive, true)
+            )
+          )
+          .limit(1);
+
+        if (!at) {
+          return [];
+        }
+
+        result = result.filter((doc) => {
+          const branchAssign = options.branchId
+            ? doc.branchAssignments.find((a) => a.branchId === options.branchId) ?? null
+            : null;
+          return isPractitionerEligibleForType({
+            appointmentType: at,
+            doctor: doc,
+            assignment: branchAssign,
+            branchId: options.branchId,
+          });
+        });
+      }
+
+      return result;
+    });
   }
 
   /**
@@ -258,6 +265,7 @@ export class DoctorService {
       })
       .returning();
 
+    invalidateCachePrefix(`clinic:${organizationId}:doctors`);
     return toPublicDoctor(newDoc);
   }
 
@@ -314,6 +322,7 @@ export class DoctorService {
       .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
       .returning();
 
+    invalidateCachePrefix(`clinic:${organizationId}:doctors`);
     return updated ? toPublicDoctor(updated) : null;
   }
 
@@ -341,6 +350,7 @@ export class DoctorService {
       .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
       .returning();
 
+    invalidateCachePrefix(`clinic:${organizationId}:doctors`);
     return updated ? toPublicDoctor(updated) : null;
   }
 
@@ -445,6 +455,7 @@ export class DoctorService {
       })
       .returning();
 
+    invalidateCachePrefix(`clinic:${organizationId}:doctors`);
     return upserted;
   }
 
@@ -467,6 +478,7 @@ export class DoctorService {
       )
       .returning();
 
+    invalidateCachePrefix(`clinic:${organizationId}:doctors`);
     return deleted.length > 0;
   }
 

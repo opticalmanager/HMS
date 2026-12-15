@@ -31,6 +31,7 @@ import type { PrintTemplateType } from "@/db/schema/print-settings";
 
 import { useClinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { readSwrCache, fetchWithSwr, writeSwrCache } from "@/lib/client-swr";
 import { getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/utils/appointment-time";
 import type { Appointment, Patient, VitalRecord, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
 
@@ -42,13 +43,16 @@ export default function OpdPage() {
 
   const loadOpdAppointments = React.useCallback(async () => {
     try {
+      const branchKey = activeBranchId || "all";
       const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
       const res = await fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`);
       const data = await res.json().catch(() => ({}));
       if (data.success && Array.isArray(data.appointments)) {
-        setDbAppointments(
-          data.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a))
+        const mapped = data.appointments.map((a: Record<string, unknown>) =>
+          mapDbAppointmentToUi(a)
         );
+        setDbAppointments(mapped);
+        writeSwrCache(`opd:appts:${branchKey}`, mapped);
       }
     } catch (err) {
       console.error("Failed to load OPD DB appointments:", err);
@@ -57,28 +61,37 @@ export default function OpdPage() {
 
   React.useEffect(() => {
     let active = true;
+    const branchKey = activeBranchId || "all";
     const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
-    fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active) return;
-        if (data.success && Array.isArray(data.appointments)) {
-          setDbAppointments(
-            data.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a))
-          );
-        }
-      })
-      .catch((err) => console.error("Failed to load OPD DB appointments:", err));
+    const apptKey = `opd:appts:${branchKey}`;
+    const patKey = "opd:patients:compact";
 
-    fetch("/api/crm/patients?limit=200")
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active) return;
-        if (data.success && Array.isArray(data.patients)) {
-          setDbPatients(data.patients);
-        }
-      })
-      .catch((err) => console.error("Failed to load patients:", err));
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      const cAppts = readSwrCache<Appointment[]>(apptKey);
+      if (cAppts) setDbAppointments(cAppts);
+      const cPats = readSwrCache<Patient[]>(patKey);
+      if (cPats) setDbPatients(cPats);
+    });
+
+    void fetchWithSwr<Appointment[]>(apptKey, async () => {
+      const res = await fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`);
+      const data = await res.json().catch(() => ({}));
+      if (data.success && Array.isArray(data.appointments)) {
+        return data.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a));
+      }
+      return null;
+    }).then((rows) => {
+      if (active && rows) setDbAppointments(rows);
+    });
+
+    void fetchWithSwr<Patient[]>(patKey, async () => {
+      const res = await fetch("/api/crm/patients?limit=200&compact=true");
+      const data = await res.json().catch(() => ({}));
+      return data.success && Array.isArray(data.patients) ? data.patients : null;
+    }).then((pats) => {
+      if (active && pats) setDbPatients(pats);
+    });
 
     return () => {
       active = false;

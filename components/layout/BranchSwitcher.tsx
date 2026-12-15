@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Building2, ChevronDown, Check, MapPin } from "lucide-react";
 import { useActiveOrganization } from "@/lib/auth-client";
+import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 
 export interface BranchItem {
   id: string;
@@ -55,17 +56,38 @@ export function BranchSwitcher() {
   );
 
   const fetchActiveBranches = React.useCallback(async (key: string) => {
+    const cacheKey = `branches:${key}`;
+    const cachedBranches = readSwrCache<BranchItem[]>(cacheKey, 10 * 60 * 1000);
+    if (cachedBranches && cachedBranches.length > 0) {
+      setBranches(cachedBranches);
+      const storedId =
+        typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
+      if (storedId === "all") {
+        setSelectedBranch(ALL_CENTRES_OPTION);
+      } else {
+        const match =
+          cachedBranches.find((b) => b.id === storedId) ||
+          cachedBranches.find((b) => b.isPrimary) ||
+          cachedBranches[0];
+        setSelectedBranch(match);
+        if (!storedId || storedId !== match.id) {
+          persistSelection(match, true);
+        }
+      }
+    }
+
     try {
       const res = await fetch("/api/crm/branches?activeOnly=true");
       if (!res.ok) return;
       const data = await res.json();
       if (data.success && Array.isArray(data.branches) && data.branches.length > 0) {
+        writeSwrCache(cacheKey, data.branches);
         setBranches(data.branches);
         const storedId =
           typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
         if (storedId === "all") {
           setSelectedBranch(ALL_CENTRES_OPTION);
-          persistSelection(ALL_CENTRES_OPTION, true);
+          if (storedId !== "all") persistSelection(ALL_CENTRES_OPTION, true);
           return;
         }
         const match =
@@ -73,7 +95,7 @@ export function BranchSwitcher() {
           data.branches.find((b: BranchItem) => b.isPrimary) ||
           data.branches[0];
         setSelectedBranch(match);
-        persistSelection(match, true);
+        persistSelection(match, storedId !== match.id);
       } else {
         setBranches([]);
         setSelectedBranch(null);

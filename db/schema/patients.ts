@@ -75,6 +75,11 @@ export const patients = pgTable(
   (table) => [
     index("patients_organization_id_idx").on(table.organizationId),
     index("patients_org_merged_idx").on(table.organizationId, table.mergedIntoPatientId),
+    index("patients_org_merged_created_idx").on(
+      table.organizationId,
+      table.mergedIntoPatientId,
+      table.createdAt
+    ),
     uniqueIndex("patients_org_phone_e164_unique_idx")
       .on(table.organizationId, table.phoneE164)
       .where(sql`phone_e164 IS NOT NULL`),

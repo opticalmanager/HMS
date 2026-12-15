@@ -37,26 +37,40 @@ export async function GET(request: NextRequest) {
         appointmentTypeId,
       });
 
-      return NextResponse.json({
-        success: true,
-        clinicId,
-        role,
-        count: docList.length,
-        doctors: docList,
-      });
+      return NextResponse.json(
+        {
+          success: true,
+          clinicId,
+          role,
+          count: docList.length,
+          doctors: docList,
+        },
+        {
+          headers: {
+            "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
+          },
+        }
+      );
     }
 
     const docList = await DoctorService.listDoctors(clinicId, {
       isActiveOnly: !includeInactive,
     });
 
-    return NextResponse.json({
-      success: true,
-      clinicId,
-      role,
-      count: docList.length,
-      doctors: docList,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        clinicId,
+        role,
+        count: docList.length,
+        doctors: docList,
+      },
+      {
+        headers: {
+          "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
+        },
+      }
+    );
   } catch (error) {
     return handleAuthError(error);
   }
