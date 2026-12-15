@@ -282,7 +282,7 @@ export function AppSidebar({
     <>
       <aside
         className={cn(
-          "hidden md:flex md:sticky md:top-0 md:h-screen border-r border-slate-200 bg-white flex-col shrink-0 transition-all duration-200 print:hidden select-none",
+          "hidden md:flex md:sticky md:top-0 md:self-start md:h-dvh border-r border-slate-200 bg-white flex-col shrink-0 transition-all duration-200 print:hidden select-none z-20",
           collapsed ? "w-16" : "w-64"
         )}
         data-sidebar

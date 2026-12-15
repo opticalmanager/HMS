@@ -64,7 +64,7 @@ export function DashboardShell({
   }, [initialAccess]);
 
   return (
-    <div className="flex min-h-screen bg-[#F6F7F9] w-full overflow-x-hidden min-w-0">
+    <div className="flex min-h-screen bg-[#F6F7F9] w-full overflow-x-clip min-w-0">
       <AppSidebar
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
@@ -73,7 +73,7 @@ export function DashboardShell({
         initialBranding={initialBranding}
         initialAccess={initialAccess}
       />
-      <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
+      <div className="flex-1 flex flex-col min-w-0 overflow-x-clip">
         <AppTopbar
           displayName={initialAccess?.displayName}
           onOpenCommand={() => setCommandOpen(true)}
@@ -81,7 +81,7 @@ export function DashboardShell({
         />
         <main
           className={cn(
-            "flex-1 min-w-0 overflow-x-hidden",
+            "flex-1 min-w-0 overflow-x-clip",
             isDockedWorkspace
               ? "h-[calc(100vh-3.5rem)] max-h-[calc(100vh-3.5rem)] overflow-hidden p-0 sm:p-2 flex flex-col"
               : "overflow-y-auto p-3 sm:p-6"
