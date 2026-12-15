@@ -45,22 +45,7 @@ export function DashboardShell({
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    const pageKey = getPageKeyForPath(pathname);
-  const isRouteAllowed =
-    !initialAccess ||
-    initialAccess.role === "owner" ||
-    !pageKey ||
-    initialAccess.allowedPages.includes(pageKey);
-
-  const fallbackPage = React.useMemo(() => {
-    if (!initialAccess?.allowedPages?.length) return "/dashboard";
-    const first = STAFF_PAGE_CATALOG.find((p) =>
-      initialAccess.allowedPages.includes(p.key)
-    );
-    return first?.href || "/dashboard";
-  }, [initialAccess]);
-
-  return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
   const pageKey = getPageKeyForPath(pathname);

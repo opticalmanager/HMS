@@ -197,7 +197,7 @@ export async function GET(request: NextRequest) {
       },
       {
         headers: {
-          "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
+          "Cache-Control": "no-store",
         },
       }
     );
@@ -236,13 +236,26 @@ export async function POST(request: NextRequest) {
       .limit(1);
 
     if (existingUser) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "A login account with this Login ID / Email already exists.",
-        },
-        { status: 409 }
-      );
+      const [existingMember] = await db
+        .select({ id: member.id })
+        .from(member)
+        .where(
+          and(
+            eq(member.organizationId, clinicId),
+            eq(member.userId, existingUser.id)
+          )
+        )
+        .limit(1);
+
+      if (existingMember) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "This Login ID / Email is already a staff member in this clinic.",
+          },
+          { status: 409 }
+        );
+      }
     }
 
     const hashedPassword = await hashPassword(input.password);
@@ -253,29 +266,54 @@ export async function POST(request: NextRequest) {
     const controls = input.controls ?? defaults.controls;
 
     const created = await db.transaction(async (tx) => {
-      const userId = crypto.randomUUID();
+      const userId = existingUser ? existingUser.id : crypto.randomUUID();
       const memberId = crypto.randomUUID();
       const accountId = crypto.randomUUID();
       const now = new Date();
 
-      await tx.insert(user).values({
-        id: userId,
-        name: input.fullName,
-        email: normalizedEmail,
-        emailVerified: true,
-        createdAt: now,
-        updatedAt: now,
-      });
+      if (!existingUser) {
+        await tx.insert(user).values({
+          id: userId,
+          name: input.fullName,
+          email: normalizedEmail,
+          emailVerified: true,
+          createdAt: now,
+          updatedAt: now,
+        });
 
-      await tx.insert(account).values({
-        id: accountId,
-        accountId: userId,
-        providerId: "credential",
-        userId,
-        password: hashedPassword,
-        createdAt: now,
-        updatedAt: now,
-      });
+        await tx.insert(account).values({
+          id: accountId,
+          accountId: userId,
+          providerId: "credential",
+          userId,
+          password: hashedPassword,
+          createdAt: now,
+          updatedAt: now,
+        });
+      } else {
+        const [existingCred] = await tx
+          .select({ id: account.id })
+          .from(account)
+          .where(and(eq(account.userId, userId), eq(account.providerId, "credential")))
+          .limit(1);
+
+        if (existingCred) {
+          await tx
+            .update(account)
+            .set({ password: hashedPassword, updatedAt: now })
+            .where(eq(account.id, existingCred.id));
+        } else {
+          await tx.insert(account).values({
+            id: accountId,
+            accountId: userId,
+            providerId: "credential",
+            userId,
+            password: hashedPassword,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
 
       await tx.insert(member).values({
         id: memberId,
