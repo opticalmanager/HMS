@@ -63,8 +63,22 @@ export interface MockPrintData {
     qty: number;
     rate: number;
     discount: number;
+    gstRate?: number;
+    taxable?: number;
     tax?: number;
     amount: number;
+  }>;
+  paidAmount?: number;
+  balanceDue?: number;
+  paymentStatus?: string;
+  paymentMode?: string;
+  invoiceNotes?: string;
+  paymentTransactions?: Array<{
+    receiptNumber: string;
+    amount: number;
+    paymentMode: string;
+    transactionReference?: string | null;
+    paymentTimestamp: string;
   }>;
   vaccines?: Array<{
     date: string;
@@ -242,8 +256,26 @@ export function PrintoutEngine({
     mergedData.billingItems || (hasCustomData ? [] : DEFAULT_MOCK_PRINT_DATA.billingItems!);
   const grossTotal = billingItems.reduce((acc, it) => acc + it.rate * it.qty, 0);
   const discountTotal = billingItems.reduce((acc, it) => acc + (it.discount || 0), 0);
+  const taxableTotal = billingItems.reduce(
+    (acc, it) => acc + (it.taxable ?? Math.max(0, it.rate * it.qty - (it.discount || 0))),
+    0
+  );
   const taxTotal = billingItems.reduce((acc, it) => acc + (it.tax || 0), 0);
   const netTotal = billingItems.reduce((acc, it) => acc + it.amount, 0);
+  const resolvedPaidAmount =
+    mergedData.paidAmount !== undefined
+      ? mergedData.paidAmount
+      : hasCustomData
+      ? netTotal
+      : netTotal;
+  const resolvedBalanceDue =
+    mergedData.balanceDue !== undefined
+      ? mergedData.balanceDue
+      : Math.max(0, netTotal - resolvedPaidAmount);
+  const resolvedPaymentStatus =
+    mergedData.paymentStatus ||
+    (resolvedBalanceDue <= 0 ? "paid" : resolvedPaidAmount > 0 ? "partially_paid" : "pending");
+  const paymentTransactions = mergedData.paymentTransactions || [];
 
   const labOrders =
     mergedData.labOrders || (hasCustomData ? [] : DEFAULT_MOCK_PRINT_DATA.labOrders!);
@@ -1780,6 +1812,18 @@ export function PrintoutEngine({
                   <EditableSampleVar sampleKey="department" variableToken="{{department}}" value={s("department", "OPD")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
                 </div>
               )}
+              {kind !== "deposit" && hasCustomData && (
+                <div className="grid grid-cols-[95px_1fr] items-center">
+                  <span className="font-bold">Payment Status :</span>
+                  <span className="font-bold uppercase">
+                    {resolvedPaymentStatus === "paid" || resolvedBalanceDue <= 0
+                      ? "PAID"
+                      : resolvedPaymentStatus === "partially_paid" || resolvedPaidAmount > 0
+                      ? "PARTIALLY PAID"
+                      : "UNPAID / DUE"}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1833,61 +1877,162 @@ export function PrintoutEngine({
             </div>
           ) : (
             <div>
-              <table className="w-full border-collapse border border-slate-700 text-[8.5pt]">
+              <table className="w-full border-collapse border border-slate-700 text-[8pt]">
                 <thead>
-                  <tr className="border-b border-slate-700 font-bold">
-                    <th className="p-1.5 border-r border-slate-700 text-left w-10">NO{kind === "bill" ? "." : ""}</th>
-                    <th className="p-1.5 border-r border-slate-700 text-left">{kind === "bill" ? "PARTICULAR" : "Particular"}</th>
-                    {config.displayHsnCode && <th className="p-1.5 border-r border-slate-700 text-center w-20">{config.hsnCodeLabel || "HSN"}</th>}
-                    <th className="p-1.5 border-r border-slate-700 text-right w-16">{kind === "bill" ? "UNIT" : "Unit"}</th>
-                    <th className="p-1.5 border-r border-slate-700 text-right w-24">{kind === "bill" ? "RATE(₹)" : "Rate(₹)"}</th>
-                    {kind === "receipt" && (
-                      <>
-                        <th className="p-1.5 border-r border-slate-700 text-right w-20">Discount(₹)</th>
-                        <th className="p-1.5 border-r border-slate-700 text-right w-16">Tax(₹)</th>
-                      </>
-                    )}
-                    <th className="p-1.5 text-right w-24">{kind === "bill" ? "AMOUNT(₹)" : "Amount(₹)"}</th>
+                  <tr className="border-b border-slate-700 bg-slate-50 font-bold">
+                    <th className="p-1.5 border-r border-slate-700 text-left w-8">NO.</th>
+                    <th className="p-1.5 border-r border-slate-700 text-left">PARTICULAR</th>
+                    {config.displayHsnCode && <th className="p-1.5 border-r border-slate-700 text-center w-16">{config.hsnCodeLabel || "HSN"}</th>}
+                    <th className="p-1.5 border-r border-slate-700 text-right w-10">QTY</th>
+                    <th className="p-1.5 border-r border-slate-700 text-right w-16">RATE(₹)</th>
+                    <th className="p-1.5 border-r border-slate-700 text-right w-16">DISC(₹)</th>
+                    <th className="p-1.5 border-r border-slate-700 text-right w-12">GST%</th>
+                    <th className="p-1.5 border-r border-slate-700 text-right w-20">TAXABLE(₹)</th>
+                    <th className="p-1.5 border-r border-slate-700 text-right w-16">TAX(₹)</th>
+                    <th className="p-1.5 text-right w-20">TOTAL(₹)</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {billingItems.map((it) => (
-                    <tr key={it.srNo} className="border-b border-slate-400 last:border-b-0">
-                      <td className="p-1.5 border-r border-slate-700">{it.srNo}</td>
-                      <td className="p-1.5 border-r border-slate-700">{it.description}</td>
-                      {config.displayHsnCode && <td className="p-1.5 border-r border-slate-700 text-center font-mono text-[7.5pt]">{it.hsn}</td>}
-                      <td className="p-1.5 border-r border-slate-700 text-right">{it.qty}</td>
-                      <td className="p-1.5 border-r border-slate-700 text-right">
-                        {(kind === "bill" ? it.amount : it.rate).toFixed(2)}
-                      </td>
-                      {kind === "receipt" && (
-                        <>
-                          <td className="p-1.5 border-r border-slate-700 text-right">{it.discount || 0}</td>
-                          <td className="p-1.5 border-r border-slate-700 text-right">{it.tax || 0}</td>
-                        </>
-                      )}
-                      <td className="p-1.5 text-right">{it.amount.toFixed(2)}</td>
-                    </tr>
-                  ))}
+                  {billingItems.map((it) => {
+                    const lineTaxable =
+                      it.taxable ?? Math.max(0, it.rate * it.qty - (it.discount || 0));
+                    return (
+                      <tr key={it.srNo} className="border-b border-slate-400 last:border-b-0">
+                        <td className="p-1.5 border-r border-slate-700">{it.srNo}</td>
+                        <td className="p-1.5 border-r border-slate-700 font-medium">{it.description}</td>
+                        {config.displayHsnCode && <td className="p-1.5 border-r border-slate-700 text-center font-mono text-[7.5pt]">{it.hsn}</td>}
+                        <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">{it.qty}</td>
+                        <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
+                          {it.rate.toFixed(2)}
+                        </td>
+                        <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
+                          {(it.discount || 0).toFixed(2)}
+                        </td>
+                        <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
+                          {(it.gstRate ?? 0)}%
+                        </td>
+                        <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
+                          {lineTaxable.toFixed(2)}
+                        </td>
+                        <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
+                          {(it.tax || 0).toFixed(2)}
+                        </td>
+                        <td className="p-1.5 text-right font-semibold tabular-nums">{it.amount.toFixed(2)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
 
-              <div className="flex justify-end mt-1">
-                <div className="w-72 space-y-0.5 text-[8.5pt]">
-                  <div className="bg-slate-100 flex justify-between px-2 py-1">
-                    <span className="font-bold">{t("billedAmountLabel", "Billed Amount(₹)")}</span>
-                    <span>{netTotal.toFixed(2)}</span>
+              <div className="flex flex-wrap justify-between items-start gap-4 mt-2">
+                <div className="flex-1 min-w-[220px] text-[8pt] text-slate-700 space-y-1">
+                  {mergedData.invoiceNotes && (
+                    <div className="border border-slate-300 bg-slate-50 px-2.5 py-1.5 rounded">
+                      <span className="font-bold text-slate-800">Notes / GST Info: </span>
+                      <span>{mergedData.invoiceNotes}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="w-76 border border-slate-700 text-[8.5pt]">
+                  <div className="bg-slate-50 flex justify-between px-2.5 py-1 border-b border-slate-300">
+                    <span className="font-semibold">Gross Amount (₹)</span>
+                    <span className="tabular-nums">{grossTotal.toFixed(2)}</span>
                   </div>
-                  <div className="flex justify-between px-2 py-1">
-                    <span className="font-bold">{t("payableAmountLabel", "Total Payable Amount(₹)")}</span>
-                    <span>{netTotal.toFixed(2)}</span>
+                  {discountTotal > 0 && (
+                    <div className="flex justify-between px-2.5 py-1 border-b border-slate-300 text-emerald-800">
+                      <span className="font-semibold">Total Discount (₹)</span>
+                      <span className="tabular-nums">-{discountTotal.toFixed(2)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between px-2.5 py-1 border-b border-slate-300">
+                    <span className="font-semibold">Taxable Value (₹)</span>
+                    <span className="tabular-nums">{taxableTotal.toFixed(2)}</span>
                   </div>
-                  <div className="bg-slate-100 flex justify-between px-2 py-1">
-                    <span className="font-bold">{t("paidAmountLabel", "Paid Amount(₹)")}</span>
-                    <span>{netTotal.toFixed(2)}</span>
+                  {taxTotal > 0 && (
+                    <>
+                      <div className="flex justify-between px-2.5 py-0.5 border-b border-slate-200 text-[8pt] text-slate-600">
+                        <span>CGST (₹)</span>
+                        <span className="tabular-nums">{(taxTotal / 2).toFixed(2)}</span>
+                      </div>
+                      <div className="flex justify-between px-2.5 py-0.5 border-b border-slate-300 text-[8pt] text-slate-600">
+                        <span>SGST (₹)</span>
+                        <span className="tabular-nums">{(taxTotal / 2).toFixed(2)}</span>
+                      </div>
+                    </>
+                  )}
+                  <div className="bg-slate-100 flex justify-between px-2.5 py-1 border-b border-slate-700">
+                    <span className="font-bold">{t("payableAmountLabel", "Net Invoice Total (₹)")}</span>
+                    <span className="font-bold tabular-nums">{netTotal.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between px-2.5 py-1 border-b border-slate-300 text-emerald-800">
+                    <span className="font-bold">{t("paidAmountLabel", "Amount Paid (₹)")}</span>
+                    <span className="font-bold tabular-nums">{resolvedPaidAmount.toFixed(2)}</span>
+                  </div>
+                  <div
+                    className={`flex justify-between px-2.5 py-1 font-bold ${
+                      resolvedBalanceDue > 0 ? "bg-amber-50 text-rose-800" : "bg-slate-50 text-slate-900"
+                    }`}
+                  >
+                    <span>Balance Due (₹)</span>
+                    <span className="tabular-nums">{resolvedBalanceDue.toFixed(2)}</span>
                   </div>
                 </div>
               </div>
+
+              {/* Payment Transactions & Receipt Ledger */}
+              {hasCustomData && (
+                <div className="mt-3 border border-slate-700">
+                  <div className="bg-slate-100 px-2.5 py-1 border-b border-slate-700 flex items-center justify-between text-[8pt] font-bold uppercase tracking-wide text-slate-800">
+                    <span>Payment Transactions &amp; Settlement Ledger</span>
+                    <span>
+                      Paid: ₹{resolvedPaidAmount.toFixed(2)} | Due: ₹{resolvedBalanceDue.toFixed(2)}
+                    </span>
+                  </div>
+                  {paymentTransactions.length === 0 ? (
+                    <div className="px-2.5 py-2 text-[8pt] text-slate-600">
+                      No payment received yet. Entire balance of{" "}
+                      <span className="font-bold text-slate-900">
+                        ₹{resolvedBalanceDue.toFixed(2)}
+                      </span>{" "}
+                      is due.
+                    </div>
+                  ) : (
+                    <table className="w-full border-collapse text-[8pt]">
+                      <thead>
+                        <tr className="border-b border-slate-400 bg-slate-50 font-semibold text-slate-700">
+                          <th className="p-1.5 border-r border-slate-300 text-left">Receipt #</th>
+                          <th className="p-1.5 border-r border-slate-300 text-left">Date &amp; Time</th>
+                          <th className="p-1.5 border-r border-slate-300 text-left">Mode</th>
+                          <th className="p-1.5 border-r border-slate-300 text-left">Reference / Txn ID</th>
+                          <th className="p-1.5 text-right">Amount Paid (₹)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paymentTransactions.map((pt, idx) => (
+                          <tr key={idx} className="border-b border-slate-300 last:border-b-0">
+                            <td className="p-1.5 border-r border-slate-300 font-mono font-semibold">
+                              {pt.receiptNumber}
+                            </td>
+                            <td className="p-1.5 border-r border-slate-300 tabular-nums">
+                              {new Date(pt.paymentTimestamp).toLocaleString("en-IN")}
+                            </td>
+                            <td className="p-1.5 border-r border-slate-300 uppercase font-medium">
+                              {pt.paymentMode}
+                            </td>
+                            <td className="p-1.5 border-r border-slate-300 font-mono">
+                              {pt.transactionReference || "—"}
+                            </td>
+                            <td className="p-1.5 text-right font-bold tabular-nums">
+                              {Number(pt.amount || 0).toFixed(2)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -2049,30 +2194,50 @@ export function PrintoutEngine({
 
           <div className="space-y-0.5 text-[8pt] pt-1">
             <div className="bg-slate-100 flex justify-between px-1.5 py-1">
-              <span className="font-bold">{t("billedAmountLabel", "Billed Amount(₹)")}</span>
-              <span>{netTotal.toFixed(2)}</span>
+              <span className="font-bold">{t("billedAmountLabel", "Gross Amount(₹)")}</span>
+              <span>{grossTotal.toFixed(2)}</span>
             </div>
             <div className="flex justify-between px-1.5 py-1">
               <span className="font-bold">{t("totalDiscountLabel", "Total Discount(₹)")}</span>
               <span>{hasCustomData ? discountTotal.toFixed(2) : s("totalDiscount", "100.00")}</span>
             </div>
             <div className="bg-slate-100 flex justify-between px-1.5 py-1">
-              <span className="font-bold">{t("totalTaxLabel", "Total Tax(₹)")}</span>
+              <span className="font-bold">{t("totalTaxLabel", "Total GST / Tax(₹)")}</span>
               <span>{hasCustomData ? taxTotal.toFixed(2) : s("totalTax", "100.00")}</span>
             </div>
             <div className="flex justify-between px-1.5 py-1">
-              <span className="font-bold">{t("payableAmountLabel", "Total Payable Amount(₹)")}</span>
-              <span>{netTotal.toFixed(2)}</span>
+              <span className="font-bold">{t("payableAmountLabel", "Net Invoice Total(₹)")}</span>
+              <span className="font-bold">{netTotal.toFixed(2)}</span>
             </div>
             <div className="bg-slate-100 flex justify-between px-1.5 py-1">
               <span className="font-bold">{t("paidAmountLabel", "Paid Amount(₹)")}</span>
-              <span>{hasCustomData ? s("paidAmount", "") || netTotal.toFixed(2) : s("paidAmount", "45.00")}</span>
+              <span className="font-bold">
+                {hasCustomData ? resolvedPaidAmount.toFixed(2) : s("paidAmount", "45.00")}
+              </span>
             </div>
             <div className="flex justify-between px-1.5 py-1">
-              <span className="font-bold">{t("netPayableLabel", "Net Payable(₹)")}</span>
-              <span>{hasCustomData ? s("netPayable", "") || netTotal.toFixed(2) : s("netPayable", (grossTotal - discountTotal - 45 > 0 ? "300.00" : netTotal.toFixed(2)))}</span>
+              <span className="font-bold">{t("netPayableLabel", "Balance Due(₹)")}</span>
+              <span className="font-bold">
+                {hasCustomData
+                  ? resolvedBalanceDue.toFixed(2)
+                  : s("netPayable", grossTotal - discountTotal - 45 > 0 ? "300.00" : netTotal.toFixed(2))}
+              </span>
             </div>
           </div>
+
+          {hasCustomData && paymentTransactions.length > 0 && (
+            <div className="border-t border-dashed border-slate-400 pt-1 text-[7.5pt] space-y-0.5">
+              <div className="font-bold uppercase">Payment Transactions:</div>
+              {paymentTransactions.map((pt, i) => (
+                <div key={i} className="flex justify-between">
+                  <span>
+                    {pt.receiptNumber} ({pt.paymentMode.toUpperCase()})
+                  </span>
+                  <span className="font-semibold">₹{Number(pt.amount || 0).toFixed(2)}</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="border-t border-dashed border-slate-400 pt-1.5 space-y-1 text-[8pt]">
             <div>

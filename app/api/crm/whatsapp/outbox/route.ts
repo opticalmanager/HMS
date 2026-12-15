@@ -4,6 +4,7 @@ import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
 import { ClinicService } from "@/services/domain/clinic-service";
 import { BranchService } from "@/services/domain/branch-service";
 import { NotificationDomainService } from "@/services/domain/notification-service";
+import { AppointmentDomainService } from "@/services/domain/appointment-service";
 import { normalizePhoneE164 } from "@/lib/phone";
 
 const outboxPostSchema = z.discriminatedUnion("action", [
@@ -33,6 +34,10 @@ const outboxPostSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("retry"),
     outboxId: z.string().uuid("Invalid outbox event ID"),
+  }),
+  z.object({
+    action: z.literal("send_appointment_update"),
+    appointmentId: z.string().uuid("Invalid appointment ID"),
   }),
 ]);
 
@@ -254,6 +259,81 @@ export async function POST(request: NextRequest) {
             : { error: result.event.lastError || "Hermes delivery failed" }),
         },
         { status: delivered ? 200 : 502 }
+      );
+    }
+
+    if (parsed.data.action === "send_appointment_update") {
+      const apt = await AppointmentDomainService.getAppointmentById(
+        clinicId,
+        parsed.data.appointmentId
+      );
+      if (!apt) {
+        return NextResponse.json(
+          { success: false, error: "Appointment not found" },
+          { status: 404 }
+        );
+      }
+
+      const normalizedPhone = normalizePhoneE164(apt.patientPhone || "");
+      if (!normalizedPhone) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Patient does not have a valid 10-digit WhatsApp/mobile number.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const eventType =
+        (apt.rescheduleCount ?? 0) > 0
+          ? "appointment.rescheduled"
+          : "appointment.confirmed";
+
+      const queued = await NotificationDomainService.enqueueEvent({
+        organizationId: clinicId,
+        eventType,
+        payload: {
+          appointmentId: apt.id,
+          branchId: apt.branchId,
+          branchCode: apt.branchCode ?? null,
+          branchName: apt.branchName ?? null,
+          patientId: apt.patientId,
+          patientName: apt.patientName ?? "Patient",
+          recipientPhone: normalizedPhone,
+          doctorId: apt.doctorId,
+          doctorName: apt.doctorName ?? "Consulting Physician",
+          department: apt.department,
+          appointmentTypeName: apt.appointmentTypeName ?? null,
+          appointmentDate: apt.appointmentDate,
+          timeSlot: apt.timeSlot,
+          tokenNumber: apt.tokenNumber,
+          channels: ["WHATSAPP"],
+        },
+      });
+
+      const dispatch = await NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: clinicId,
+        outboxId: queued.id,
+        batchSize: 1,
+      });
+
+      const finalEvent =
+        (await NotificationDomainService.getOutboxEventById(clinicId, queued.id)) || queued;
+      const delivered = dispatch.sent > 0 || finalEvent.status === "SENT";
+
+      return NextResponse.json(
+        {
+          success: delivered,
+          delivered,
+          event: finalEvent,
+          dispatch,
+          error: delivered
+            ? undefined
+            : finalEvent.lastError ||
+              "Notification queued in outbox. Configure Hermes Webhook URL in WhatsApp Alerts if needed.",
+        },
+        { status: delivered ? 200 : 202 }
       );
     }
 

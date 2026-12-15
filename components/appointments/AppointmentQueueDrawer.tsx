@@ -18,6 +18,8 @@ import {
   Send,
   Receipt,
   AlertCircle,
+  Pencil,
+  Loader2,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -36,6 +38,7 @@ interface AppointmentQueueDrawerProps {
   onOpenBooking: () => void;
   onStatusTransition?: (aptId: string, newStatus: AppointmentStatus) => void;
   onSelectAppointment?: (apt: Appointment) => void;
+  onEditAppointment?: (apt: Appointment) => void;
 }
 
 export function AppointmentQueueDrawer({
@@ -47,12 +50,41 @@ export function AppointmentQueueDrawer({
   onOpenBooking,
   onStatusTransition,
   onSelectAppointment,
+  onEditAppointment,
 }: AppointmentQueueDrawerProps) {
   const [activeTab, setActiveTab] = React.useState<"appointments" | "followups">("appointments");
   const [search, setSearch] = React.useState("");
   const [activeStatusFilter, setActiveStatusFilter] = React.useState<string>("all");
   const [filterMenuOpen, setFilterMenuOpen] = React.useState(false);
   const [priorityFilter, setPriorityFilter] = React.useState<string>("all");
+  const [sendingWhatsAppId, setSendingWhatsAppId] = React.useState<string | null>(null);
+
+  const handleSendWhatsApp = async (apt: Appointment) => {
+    if (sendingWhatsAppId) return;
+    setSendingWhatsAppId(apt.id);
+    try {
+      const res = await fetch("/api/crm/whatsapp/outbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "send_appointment_update",
+          appointmentId: apt.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.delivered) {
+        toast.success(`WhatsApp notification sent to ${apt.patientName}`);
+      } else if (res.ok && !data.delivered) {
+        toast.warning(data.error || "WhatsApp notification queued in outbox.");
+      } else {
+        toast.error(data.error || "Failed to send WhatsApp notification");
+      }
+    } catch {
+      toast.error("Network error while sending WhatsApp notification");
+    } finally {
+      setSendingWhatsAppId(null);
+    }
+  };
 
   // Filter appointments for the selected date
   const dateAppointments = React.useMemo(() => {
@@ -481,6 +513,20 @@ export function AppointmentQueueDrawer({
 
                 {/* Secondary Actions */}
                 <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onEditAppointment) {
+                        onEditAppointment(apt);
+                      } else if (onSelectAppointment) {
+                        onSelectAppointment(apt);
+                      }
+                    }}
+                    className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
+                    title="Edit Appointment & Patient Details"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
                   <a
                     href={`/billing?patientId=${apt.patientId}`}
                     className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded"
@@ -488,13 +534,19 @@ export function AppointmentQueueDrawer({
                   >
                     <Receipt className="h-3.5 w-3.5" />
                   </a>
-                  <a
-                    href={`/whatsapp?phone=${apt.patientPhone}`}
-                    className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded"
-                    title="Send WhatsApp Alert"
+                  <button
+                    type="button"
+                    onClick={() => void handleSendWhatsApp(apt)}
+                    disabled={sendingWhatsAppId === apt.id}
+                    className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded cursor-pointer disabled:opacity-50"
+                    title="Send WhatsApp Appointment Update"
                   >
-                    <Send className="h-3.5 w-3.5" />
-                  </a>
+                    {sendingWhatsAppId === apt.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                  </button>
                 </div>
               </div>
             </div>

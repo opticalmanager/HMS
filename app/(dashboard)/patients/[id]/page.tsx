@@ -218,12 +218,19 @@ export default function PatientDetailPage() {
       invoiceNo: inv.invoiceNumber,
       date: new Date(inv.createdAt).toLocaleDateString("en-IN"),
       time: new Date(inv.createdAt).toLocaleTimeString("en-IN", { timeStyle: "short" }),
+      paidAmount: Number(inv.amountPaid ?? 0),
+      balanceDue: Number(inv.balanceDue ?? 0),
+      paymentStatus: inv.paymentStatus || inv.status,
+      paymentMode: inv.paymentMode || undefined,
+      invoiceNotes: inv.notes || undefined,
       billingItems: rawItems.map((item, idx) => {
         const qty = Number(item.quantity ?? item.qty ?? 1);
         const rate = Number(item.unitPrice ?? item.rate ?? 0);
         const discount = Number(item.discount ?? 0);
+        const gstRate = Number(item.taxRatePercent ?? 0);
+        const taxable = Number(item.amount ?? Math.max(0, qty * rate - discount));
         const tax = Number(item.tax ?? 0);
-        const amount = Number(item.amount ?? item.totalPrice ?? qty * rate - discount + tax);
+        const amount = Number(item.totalPrice ?? taxable + tax);
         return {
           srNo: idx + 1,
           description: item.description || item.tariffName || item.name || "Service",
@@ -231,6 +238,8 @@ export default function PatientDetailPage() {
           qty,
           rate,
           discount,
+          gstRate,
+          taxable,
           tax,
           amount,
         };

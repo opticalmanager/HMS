@@ -34,6 +34,9 @@ interface InvoiceItemRecord {
   quantity?: number;
   unitPrice?: number;
   discount?: number;
+  gstRate?: number;
+  taxRate?: number;
+  taxRatePercent?: number;
   taxAmount?: number;
   total?: number;
   amount?: number;
@@ -239,12 +242,26 @@ export default function InvoiceDetailPage() {
     receiptNo: payments[0]?.receiptNumber || invoice.invoiceNumber,
     date: new Date(invoice.createdAt).toLocaleDateString("en-IN"),
     time: new Date(invoice.createdAt).toLocaleTimeString("en-IN", { timeStyle: "short" }),
+    paidAmount: amountPaid,
+    balanceDue,
+    paymentStatus: invoice.paymentStatus,
+    paymentMode: invoice.paymentMode,
+    invoiceNotes: invoice.notes || undefined,
+    paymentTransactions: payments.map((p) => ({
+      receiptNumber: p.receiptNumber,
+      amount: Number(p.amount || 0),
+      paymentMode: p.paymentMode,
+      transactionReference: p.transactionReference,
+      paymentTimestamp: p.paymentTimestamp,
+    })),
     billingItems: (invoice.items || []).map((item, idx) => {
       const qty = Number(item.quantity ?? 1);
       const rate = Number(item.unitPrice ?? 0);
       const discount = Number(item.discount ?? 0);
+      const gstRate = Number(item.gstRate ?? item.taxRate ?? item.taxRatePercent ?? 0);
+      const taxable = Number(item.amount ?? Math.max(0, qty * rate - discount));
       const tax = Number(item.taxAmount ?? 0);
-      const amount = Number(item.total ?? item.amount ?? qty * rate - discount + tax);
+      const amount = Number(item.total ?? taxable + tax);
       return {
         srNo: idx + 1,
         description: item.description || item.name || "Service",
@@ -252,6 +269,8 @@ export default function InvoiceDetailPage() {
         qty,
         rate,
         discount,
+        gstRate,
+        taxable,
         tax,
         amount,
       };

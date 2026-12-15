@@ -10,6 +10,7 @@ import { opdConsultations } from "@/db/schema/clinical";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { invoices } from "@/db/schema/billing";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { normalizePhoneE164 } from "@/lib/phone";
 
 const updatePatientSchema = z.object({
   fullName: z.string().min(2).optional(),
@@ -225,13 +226,21 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       );
     }
 
+    const updateValues: Record<string, unknown> = {
+      ...parsed.data,
+      updatedAt: new Date(),
+    };
+    if (parsed.data.phone) {
+      const e164 = normalizePhoneE164(parsed.data.phone);
+      if (e164) {
+        updateValues.phoneE164 = e164;
+      }
+    }
+
     // IDOR Protection: Update strictly where organizationId == clinicId AND id == id
     const [updatedPatient] = await db
       .update(patients)
-      .set({
-        ...parsed.data,
-        updatedAt: new Date(),
-      })
+      .set(updateValues)
       .where(and(eq(patients.organizationId, clinicId), eq(patients.id, id)))
       .returning();
 

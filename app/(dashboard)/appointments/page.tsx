@@ -48,6 +48,7 @@ import { AppointmentBookingModal } from "@/components/appointments/AppointmentBo
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { PrintDayScheduleModal } from "@/components/appointments/PrintDayScheduleModal";
 import { AppointmentDetailsPopover } from "@/components/appointments/AppointmentDetailsPopover";
+import { EditAppointmentModal } from "@/components/appointments/EditAppointmentModal";
 import {
   EnquiriesWaitlistPanel,
   type EnquiryTicketRow,
@@ -227,6 +228,8 @@ export default function AppointmentsPage() {
   const [printModalOpen, setPrintModalOpen] = React.useState(false);
   const [selectedAppointment, setSelectedAppointment] = React.useState<Appointment | null>(null);
   const [detailsPopoverOpen, setDetailsPopoverOpen] = React.useState(false);
+  const [editingAppointment, setEditingAppointment] = React.useState<Appointment | null>(null);
+  const [editModalOpen, setEditModalOpen] = React.useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
 
   // Format header strings
@@ -724,6 +727,10 @@ export default function AppointmentsPage() {
           onOpenBooking={handleOpenNewBooking}
           onStatusTransition={handleStatusTransition}
           onSelectAppointment={handleAppointmentClick}
+          onEditAppointment={(apt) => {
+            setEditingAppointment(apt);
+            setEditModalOpen(true);
+          }}
         />
 
         {/* Right Calendar Grid Container */}
@@ -1011,6 +1018,32 @@ export default function AppointmentsPage() {
           invalidateSwrCache("appts:list:");
           invalidateSwrCache("opd:appts:");
           void loadAppointments({ skipSwrHydrate: true });
+        }}
+      />
+
+      {/* 8. Quick Edit Appointment & Patient Modal */}
+      <EditAppointmentModal
+        appointment={editingAppointment}
+        open={editModalOpen}
+        onOpenChange={setEditModalOpen}
+        onSaved={(updated) => {
+          setDbAppointments((prev) =>
+            prev.map((a) => (a.id === updated.id ? updated : a))
+          );
+          if (updated.appointmentDate && updated.appointmentDate !== selectedDate) {
+            setSelectedDate(updated.appointmentDate);
+            const [yStr, mStr] = updated.appointmentDate.split("-");
+            const yNum = Number(yStr);
+            const mNum = Number(mStr);
+            if (Number.isFinite(yNum) && Number.isFinite(mNum)) {
+              setCurrentYear(yNum);
+              setCurrentMonth(mNum - 1);
+            }
+          }
+          void loadAppointments({
+            overrideDate: updated.appointmentDate,
+            skipSwrHydrate: true,
+          });
         }}
       />
     </div>
