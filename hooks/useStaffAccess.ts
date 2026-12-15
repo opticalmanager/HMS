@@ -1,0 +1,93 @@
+"use client";
+
+import * as React from "react";
+import { useSession } from "@/lib/auth-client";
+import { readSwrCache, fetchWithSwr, invalidateSwrCache } from "@/lib/client-swr";
+import type { StaffOperationalControls } from "@/db/schema/staff";
+
+export interface StaffAccessSnapshot {
+  clinicId?: string;
+  userId?: string;
+  role: string;
+  allowedPages: string[];
+  dataScopeMode: "ALL_BRANCHES" | "ASSIGNED_BRANCHES";
+  allowedBranchIds: string[];
+  canAccessAllClinicPatients: boolean;
+  controls: Partial<StaffOperationalControls>;
+}
+
+export function useStaffAccess() {
+  const { data: session } = useSession();
+  const userId = session?.user?.id || "anon";
+  const cacheKey = `me:access:${userId}`;
+
+  const [access, setAccess] = React.useState<StaffAccessSnapshot | null>(null);
+  const [loading, setLoading] = React.useState(true);
+
+  const loadAccess = React.useCallback(
+    async (forceRefresh = false) => {
+      if (forceRefresh) {
+        invalidateSwrCache("me:access:");
+      } else {
+        const cached = readSwrCache<StaffAccessSnapshot>(cacheKey, 5 * 60 * 1000);
+        if (cached) {
+          setAccess(cached);
+          setLoading(false);
+        }
+      }
+
+      const fresh = await fetchWithSwr<StaffAccessSnapshot>(cacheKey, async () => {
+        const res = await fetch("/api/crm/me/access");
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        if (!data?.success) return null;
+        return {
+          clinicId: data.clinicId,
+          userId: data.userId,
+          role: String(data.role || ""),
+          allowedPages: Array.isArray(data.allowedPages) ? data.allowedPages : [],
+          dataScopeMode:
+            data.dataScopeMode === "ASSIGNED_BRANCHES"
+              ? "ASSIGNED_BRANCHES"
+              : "ALL_BRANCHES",
+          allowedBranchIds: Array.isArray(data.allowedBranchIds) ? data.allowedBranchIds : [],
+          canAccessAllClinicPatients: Boolean(data.canAccessAllClinicPatients ?? true),
+          controls: data.controls || {},
+        };
+      });
+
+      if (fresh) {
+        setAccess(fresh);
+      }
+      setLoading(false);
+    },
+    [cacheKey]
+  );
+
+  React.useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void loadAccess(false);
+    });
+
+    const handleUpdated = () => {
+      void loadAccess(true);
+    };
+    window.addEventListener("hms-access-updated", handleUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener("hms-access-updated", handleUpdated);
+    };
+  }, [loadAccess]);
+
+  return {
+    access,
+    role: access?.role || null,
+    allowedPages: access?.allowedPages ?? null,
+    dataScopeMode: access?.dataScopeMode ?? "ALL_BRANCHES",
+    allowedBranchIds: access?.allowedBranchIds ?? [],
+    controls: access?.controls ?? {},
+    loading: loading && !access,
+    refresh: () => loadAccess(true),
+  };
+}

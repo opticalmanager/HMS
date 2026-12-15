@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { readSwrCache, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
 
 interface BranchAssignment {
   id: string;
@@ -180,10 +181,33 @@ function StaffAndDoctorsContent() {
   });
 
   const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
     const today = getLocalTodayIso();
+    const branchKey = activeBranchId || "all";
     const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
+    const cacheKey = `staff:directory:${branchKey}:${today}`;
+
+    const cached = readSwrCache<{
+      doctors: DoctorRow[];
+      currentRole: string;
+      branches: BranchRow[];
+      todayAppointments: AppointmentSummary[];
+      staffMembers: StaffMember[];
+      invitations: PendingInvitation[];
+    }>(cacheKey, 5 * 60 * 1000);
+
+    if (cached) {
+      setDoctors(cached.doctors);
+      setCurrentRole(cached.currentRole);
+      setBranches(cached.branches);
+      setTodayAppointments(cached.todayAppointments);
+      setStaffMembers(cached.staffMembers);
+      setInvitations(cached.invitations);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
+    setError(null);
     try {
       const [docRes, branchRes, apptRes, staffRes] = await Promise.all([
         fetch("/api/crm/doctors?includeAssignments=true"),
@@ -198,33 +222,54 @@ function StaffAndDoctorsContent() {
       }
 
       const docData = await docRes.json();
-      setDoctors(docData.doctors || []);
-      setCurrentRole(docData.role || "");
+      const nextDoctors = docData.doctors || [];
+      const nextRole = docData.role || "";
+      setDoctors(nextDoctors);
+      setCurrentRole(nextRole);
 
+      let nextBranches: BranchRow[] = [];
       if (branchRes.ok) {
         const branchData = await branchRes.json();
-        setBranches(branchData.branches || []);
+        nextBranches = branchData.branches || [];
+        setBranches(nextBranches);
       }
 
+      let nextAppts: AppointmentSummary[] = [];
       if (apptRes.ok) {
         const apptData = await apptRes.json();
-        setTodayAppointments(apptData.appointments || []);
+        nextAppts = apptData.appointments || [];
+        setTodayAppointments(nextAppts);
       }
 
+      let nextStaff: StaffMember[] = [];
+      let nextInvites: PendingInvitation[] = [];
       if (staffRes.ok) {
         const staffData = await staffRes.json();
-        setStaffMembers(staffData.staff || []);
-        setInvitations(staffData.invitations || []);
+        nextStaff = staffData.staff || [];
+        nextInvites = staffData.invitations || [];
+        setStaffMembers(nextStaff);
+        setInvitations(nextInvites);
       }
+
+      writeSwrCache(cacheKey, {
+        doctors: nextDoctors,
+        currentRole: nextRole,
+        branches: nextBranches,
+        todayAppointments: nextAppts,
+        staffMembers: nextStaff,
+        invitations: nextInvites,
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load directory");
+      if (!cached) {
+        setError(err instanceof Error ? err.message : "Failed to load directory");
+      }
     } finally {
       setLoading(false);
     }
   }, [activeBranchId]);
 
   useEffect(() => {
-    loadData();
+    void Promise.resolve().then(() => loadData());
   }, [loadData]);
 
   const branchMap = useMemo(() => {
@@ -344,6 +389,7 @@ function StaffAndDoctorsContent() {
         createDoctorProfile: false,
         doctorSpecialty: "",
       });
+      invalidateSwrCache("staff:directory:");
       await loadData();
       if (data.memberId) {
         router.push(`/staff/${data.memberId}`);

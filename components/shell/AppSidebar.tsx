@@ -22,7 +22,8 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { readSwrCache, fetchWithSwr } from "@/lib/client-swr";
+import { BrandLogo } from "@/components/ui/brand-logo";
+import { useStaffAccess } from "@/hooks/useStaffAccess";
 
 const NAV_ITEMS = [
   { key: "dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -53,45 +54,11 @@ export function AppSidebar({
   onCloseMobile,
 }: AppSidebarProps) {
   const pathname = usePathname();
-  const [allowedPages, setAllowedPages] = React.useState<string[] | null>(null);
-  const [userRole, setUserRole] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    let active = true;
-    const cacheKey = "me:access";
-    void Promise.resolve().then(() => {
-      if (!active) return;
-      const cached = readSwrCache<{ role?: string; allowedPages?: string[] }>(cacheKey, 10 * 60 * 1000);
-      if (cached) {
-        setUserRole(cached.role || null);
-        if (Array.isArray(cached.allowedPages)) {
-          setAllowedPages(cached.allowedPages);
-        }
-      }
-    });
-
-    void fetchWithSwr<{ role?: string; allowedPages?: string[] }>(
-      cacheKey,
-      async () => {
-        const res = await fetch("/api/crm/me/access");
-        if (!res.ok) return null;
-        const data = await res.json().catch(() => null);
-        return data?.success ? data : null;
-      }
-    ).then((data) => {
-      if (!active || !data) return;
-      setUserRole(data.role || null);
-      if (Array.isArray(data.allowedPages)) {
-        setAllowedPages(data.allowedPages);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const { allowedPages, role: userRole, loading: accessLoading } = useStaffAccess();
 
   const visibleNavItems = React.useMemo(() => {
-    if (!allowedPages || userRole === "owner") return NAV_ITEMS;
+    if (userRole === "owner") return NAV_ITEMS;
+    if (!allowedPages) return [];
     return NAV_ITEMS.filter((item) => allowedPages.includes(item.key));
   }, [allowedPages, userRole]);
 
@@ -119,9 +86,7 @@ export function AppSidebar({
             onClick={isMobileDrawer ? onCloseMobile : undefined}
             className="flex items-center gap-2.5 overflow-hidden"
           >
-            <div className="h-8 w-8 rounded-lg bg-[#2563EB] flex items-center justify-center text-white shadow-xs shrink-0">
-              <Activity className="h-4 w-4" />
-            </div>
+            <BrandLogo size="sm" />
             {!isCollapsed && (
               <div className="min-w-0">
                 <span className="font-bold text-slate-900 leading-none block text-sm">Visual Eyez</span>
@@ -166,7 +131,20 @@ export function AppSidebar({
               <ChevronRight className="h-4 w-4" />
             </button>
           )}
-          {visibleNavItems.map((item) => {
+          {accessLoading && visibleNavItems.length === 0 ? (
+            <div className="space-y-1.5 px-1">
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div
+                  key={i}
+                  className={cn(
+                    "h-8 rounded-lg bg-slate-100 animate-pulse",
+                    isCollapsed ? "mx-auto w-8" : "w-full"
+                  )}
+                />
+              ))}
+            </div>
+          ) : (
+            visibleNavItems.map((item) => {
             const isDashboard = item.href === "/dashboard";
             const isSettings = item.href === "/settings";
             const isActive = isDashboard
@@ -210,7 +188,8 @@ export function AppSidebar({
                 )}
               </Link>
             );
-          })}
+          })
+          )}
         </nav>
 
         <div className="p-2 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between">

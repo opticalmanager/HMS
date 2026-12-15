@@ -18,6 +18,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { signUp, authClient } from "@/lib/auth-client";
 
 function SignupForm() {
@@ -119,9 +120,7 @@ function SignupForm() {
   return (
     <Card className="border-slate-200 shadow-xl bg-white">
       <CardHeader className="text-center pb-4">
-        <div className="h-12 w-12 rounded-xl bg-[#2563EB] mx-auto flex items-center justify-center text-white mb-2 shadow-md">
-          <Activity className="h-6 w-6" />
-        </div>
+        <BrandLogo size="lg" className="mx-auto mb-2 shadow-md" />
         <CardTitle className="text-xl font-bold text-slate-900 tracking-tight">
           {isAcceptingInvite ? "Register Staff Account" : "Register Clinical Account"}
         </CardTitle>

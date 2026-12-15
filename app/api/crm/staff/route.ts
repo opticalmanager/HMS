@@ -6,7 +6,12 @@ import { db } from "@/lib/drizzle";
 import { account, invitation, member, user } from "@/db/schema/auth";
 import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
 import { doctors } from "@/db/schema/doctors";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import {
+  requireClinicSession,
+  handleAuthError,
+  invalidateStaffAuthCache,
+} from "@/lib/auth-guard";
+import { getOrSetCache, invalidateCachePrefix } from "@/lib/server-cache";
 import { DoctorService } from "@/services/domain/doctor-service";
 import {
   ALL_STAFF_PAGE_KEYS,
@@ -79,103 +84,123 @@ export async function GET(request: NextRequest) {
       { headers: request.headers, redirectIfUnauthorized: false }
     );
 
-    const [membersRows, pendingInvites, clinicDoctors, profileRows, accessRows] =
-      await Promise.all([
-        db
-          .select({
-            memberId: member.id,
-            userId: member.userId,
-            role: member.role,
-            joinedAt: member.createdAt,
-            name: user.name,
-            email: user.email,
-            emailVerified: user.emailVerified,
-            image: user.image,
-          })
-          .from(member)
-          .innerJoin(user, eq(member.userId, user.id))
-          .where(eq(member.organizationId, clinicId))
-          .orderBy(asc(member.createdAt)),
-        db
-          .select({
-            id: invitation.id,
-            email: invitation.email,
-            role: invitation.role,
-            status: invitation.status,
-            expiresAt: invitation.expiresAt,
-            createdAt: invitation.createdAt,
-          })
-          .from(invitation)
-          .where(
-            and(
-              eq(invitation.organizationId, clinicId),
-              eq(invitation.status, "pending")
-            )
-          )
-          .orderBy(asc(invitation.createdAt)),
-        DoctorService.listDoctors(clinicId, { isActiveOnly: false }),
-        db
-          .select()
-          .from(staffProfiles)
-          .where(eq(staffProfiles.organizationId, clinicId)),
-        db
-          .select()
-          .from(staffAccessControls)
-          .where(eq(staffAccessControls.organizationId, clinicId)),
-      ]);
+    const directory = await getOrSetCache(
+      `clinic:${clinicId}:staff:directory`,
+      30_000,
+      async () => {
+        const [membersRows, pendingInvites, clinicDoctors, profileRows, accessRows] =
+          await Promise.all([
+            db
+              .select({
+                memberId: member.id,
+                userId: member.userId,
+                role: member.role,
+                joinedAt: member.createdAt,
+                name: user.name,
+                email: user.email,
+                emailVerified: user.emailVerified,
+                image: user.image,
+              })
+              .from(member)
+              .innerJoin(user, eq(member.userId, user.id))
+              .where(eq(member.organizationId, clinicId))
+              .orderBy(asc(member.createdAt)),
+            db
+              .select({
+                id: invitation.id,
+                email: invitation.email,
+                role: invitation.role,
+                status: invitation.status,
+                expiresAt: invitation.expiresAt,
+                createdAt: invitation.createdAt,
+              })
+              .from(invitation)
+              .where(
+                and(
+                  eq(invitation.organizationId, clinicId),
+                  eq(invitation.status, "pending")
+                )
+              )
+              .orderBy(asc(invitation.createdAt)),
+            DoctorService.listDoctors(clinicId, { isActiveOnly: false }),
+            db
+              .select()
+              .from(staffProfiles)
+              .where(eq(staffProfiles.organizationId, clinicId)),
+            db
+              .select()
+              .from(staffAccessControls)
+              .where(eq(staffAccessControls.organizationId, clinicId)),
+          ]);
 
-    const doctorByUserId = new Map(
-      clinicDoctors
-        .filter((d) => Boolean(d.userId))
-        .map((d) => [d.userId as string, d])
+        const doctorByUserId = new Map(
+          clinicDoctors
+            .filter((d) => Boolean(d.userId))
+            .map((d) => [d.userId as string, d])
+        );
+        const profileByMemberId = new Map(profileRows.map((p) => [p.memberId, p]));
+        const accessByMemberId = new Map(accessRows.map((a) => [a.memberId, a]));
+
+        const staffRows = membersRows.map((m) => {
+          const linkedDoc = doctorByUserId.get(m.userId) ?? null;
+          const profile = profileByMemberId.get(m.memberId) ?? null;
+          const access = accessByMemberId.get(m.memberId) ?? null;
+          const defaults = getDefaultAccessForRole(m.role);
+
+          return {
+            memberId: m.memberId,
+            userId: m.userId,
+            name: profile?.fullName || m.name,
+            email: m.email,
+            emailVerified: m.emailVerified,
+            image: m.image,
+            role: m.role,
+            joinedAt: m.joinedAt,
+            employeeCode: profile?.employeeCode ?? null,
+            designation: profile?.designation ?? null,
+            department: profile?.department ?? null,
+            phone: profile?.phone ?? null,
+            isActive: profile?.isActive ?? true,
+            loginEnabled: access ? access.loginEnabled : defaults.loginEnabled,
+            dataScopeMode: access ? access.dataScopeMode : defaults.dataScopeMode,
+            allowedPagesCount: access
+              ? access.allowedPages.length
+              : defaults.allowedPages.length,
+            linkedDoctor: linkedDoc
+              ? {
+                  id: linkedDoc.id,
+                  fullName: linkedDoc.fullName,
+                  specialty: linkedDoc.specialty,
+                  isActive: linkedDoc.isActive,
+                }
+              : null,
+          };
+        });
+
+        return { staffRows, pendingInvites };
+      }
     );
-    const profileByMemberId = new Map(profileRows.map((p) => [p.memberId, p]));
-    const accessByMemberId = new Map(accessRows.map((a) => [a.memberId, a]));
 
-    const staff = membersRows.map((m) => {
-      const linkedDoc = doctorByUserId.get(m.userId) ?? null;
-      const profile = profileByMemberId.get(m.memberId) ?? null;
-      const access = accessByMemberId.get(m.memberId) ?? null;
-      const defaults = getDefaultAccessForRole(m.role);
+    const staff = directory.staffRows.map((s) => ({
+      ...s,
+      isCurrentUser: s.userId === currentUser.id,
+    }));
+    const pendingInvites = directory.pendingInvites;
 
-      return {
-        memberId: m.memberId,
-        userId: m.userId,
-        name: profile?.fullName || m.name,
-        email: m.email,
-        emailVerified: m.emailVerified,
-        image: m.image,
-        role: m.role,
-        joinedAt: m.joinedAt,
-        isCurrentUser: m.userId === currentUser.id,
-        employeeCode: profile?.employeeCode ?? null,
-        designation: profile?.designation ?? null,
-        department: profile?.department ?? null,
-        phone: profile?.phone ?? null,
-        isActive: profile?.isActive ?? true,
-        loginEnabled: access ? access.loginEnabled : defaults.loginEnabled,
-        dataScopeMode: access ? access.dataScopeMode : defaults.dataScopeMode,
-        allowedPagesCount: access
-          ? access.allowedPages.length
-          : defaults.allowedPages.length,
-        linkedDoctor: linkedDoc
-          ? {
-              id: linkedDoc.id,
-              fullName: linkedDoc.fullName,
-              specialty: linkedDoc.specialty,
-              isActive: linkedDoc.isActive,
-            }
-          : null,
-      };
-    });
-
-    return NextResponse.json({
-      success: true,
-      clinicId,
-      role,
-      staff,
-      invitations: pendingInvites,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        clinicId,
+        role,
+        invitations: pendingInvites,
+        staff,
+      },
+      {
+        headers: {
+          "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
+        },
+      }
+    );
   } catch (error) {
     return handleAuthError(error);
   }
@@ -325,6 +350,10 @@ export async function POST(request: NextRequest) {
 
       return { memberId, userId, profile, access };
     });
+
+    invalidateStaffAuthCache(clinicId, created.userId);
+    invalidateCachePrefix(`clinic:${clinicId}:staff`);
+    invalidateCachePrefix(`clinic:${clinicId}:doctors`);
 
     return NextResponse.json(
       {

@@ -5,6 +5,11 @@ export const metadata: Metadata = {
   title: "Clinix — Hospital & Clinic Management System",
   description:
     "All-in-one multi-branch Hospital & Clinic Management System (HMS / EMR) with OPD, Billing, Pharmacy, AI Copilot, and WhatsApp Automation.",
+  icons: {
+    icon: [{ url: "/icon.png", type: "image/png" }],
+    shortcut: [{ url: "/icon.png", type: "image/png" }],
+    apple: [{ url: "/apple-icon.png", type: "image/png" }],
+  },
 };
 
 export default function RootLayout({

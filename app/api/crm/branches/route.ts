@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import {
+  requireClinicSession,
+  handleAuthError,
+  getEffectiveBranchScope,
+} from "@/lib/auth-guard";
 import {
   BranchService,
   BranchConflictError,
@@ -13,7 +17,7 @@ import {
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { branch: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
@@ -26,16 +30,24 @@ export async function GET(request: NextRequest) {
         ? branchTypeParam
         : undefined;
 
-    const list = await BranchService.listBranches(clinicId, {
-      isActiveOnly: activeOnly,
-      branchType,
-    });
+    const [allBranches, scope] = await Promise.all([
+      BranchService.listBranches(clinicId, {
+        isActiveOnly: activeOnly,
+        branchType,
+      }),
+      getEffectiveBranchScope(clinicId, user.id, role),
+    ]);
+
+    const list = scope.isRestricted
+      ? allBranches.filter((b) => scope.allowedBranchIds.includes(b.id))
+      : allBranches;
 
     return NextResponse.json(
       {
         success: true,
         clinicId,
         role,
+        dataScopeMode: scope.isRestricted ? "ASSIGNED_BRANCHES" : "ALL_BRANCHES",
         count: list.length,
         branches: list,
       },

@@ -27,6 +27,7 @@ const ALL_CENTRES_OPTION: BranchItem = {
 export function BranchSwitcher() {
   const { data: activeOrg } = useActiveOrganization();
   const [branches, setBranches] = React.useState<BranchItem[]>([]);
+  const [dataScopeMode, setDataScopeMode] = React.useState<"ALL_BRANCHES" | "ASSIGNED_BRANCHES">("ALL_BRANCHES");
   const [selectedBranch, setSelectedBranch] = React.useState<BranchItem | null>(null);
   const [isOpen, setIsOpen] = React.useState(false);
 
@@ -68,23 +69,36 @@ export function BranchSwitcher() {
 
   const fetchActiveBranches = React.useCallback(async (key: string) => {
     const cacheKey = `branches:${key}`;
-    const cachedBranches = readSwrCache<BranchItem[]>(cacheKey, 10 * 60 * 1000);
-    if (cachedBranches && cachedBranches.length > 0) {
-      setBranches(cachedBranches);
+    const cached = readSwrCache<{
+      branches: BranchItem[];
+      dataScopeMode?: "ALL_BRANCHES" | "ASSIGNED_BRANCHES";
+    }>(cacheKey, 10 * 60 * 1000);
+
+    const applyBranchPayload = (
+      list: BranchItem[],
+      mode: "ALL_BRANCHES" | "ASSIGNED_BRANCHES",
+      dispatchOnMismatch: boolean
+    ) => {
+      setDataScopeMode(mode);
+      setBranches(list);
       const storedId =
         typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
-      if (storedId === "all") {
+      if (storedId === "all" && mode === "ALL_BRANCHES" && list.length > 1) {
         setSelectedBranch(ALL_CENTRES_OPTION);
-      } else {
-        const match =
-          cachedBranches.find((b) => b.id === storedId) ||
-          cachedBranches.find((b) => b.isPrimary) ||
-          cachedBranches[0];
-        setSelectedBranch(match);
-        if (!storedId || storedId !== match.id) {
-          persistSelection(match, true);
-        }
+        return;
       }
+      const match =
+        list.find((b) => b.id === storedId) ||
+        list.find((b) => b.isPrimary) ||
+        list[0];
+      setSelectedBranch(match);
+      if (dispatchOnMismatch || !storedId || storedId !== match.id) {
+        persistSelection(match, storedId !== match.id);
+      }
+    };
+
+    if (cached?.branches && cached.branches.length > 0) {
+      applyBranchPayload(cached.branches, cached.dataScopeMode || "ALL_BRANCHES", false);
     }
 
     try {
@@ -92,21 +106,10 @@ export function BranchSwitcher() {
       if (!res.ok) return;
       const data = await res.json();
       if (data.success && Array.isArray(data.branches) && data.branches.length > 0) {
-        writeSwrCache(cacheKey, data.branches);
-        setBranches(data.branches);
-        const storedId =
-          typeof window !== "undefined" ? window.localStorage.getItem(key) : null;
-        if (storedId === "all") {
-          setSelectedBranch(ALL_CENTRES_OPTION);
-          if (storedId !== "all") persistSelection(ALL_CENTRES_OPTION, true);
-          return;
-        }
-        const match =
-          data.branches.find((b: BranchItem) => b.id === storedId) ||
-          data.branches.find((b: BranchItem) => b.isPrimary) ||
-          data.branches[0];
-        setSelectedBranch(match);
-        persistSelection(match, storedId !== match.id);
+        const mode: "ALL_BRANCHES" | "ASSIGNED_BRANCHES" =
+          data.dataScopeMode === "ASSIGNED_BRANCHES" ? "ASSIGNED_BRANCHES" : "ALL_BRANCHES";
+        writeSwrCache(cacheKey, { branches: data.branches, dataScopeMode: mode });
+        applyBranchPayload(data.branches, mode, true);
       } else {
         setBranches([]);
         setSelectedBranch(null);
@@ -131,7 +134,7 @@ export function BranchSwitcher() {
     const handleSetBranch = (e: Event) => {
       const targetId = (e as CustomEvent<{ branchId?: string }>).detail?.branchId;
       if (!targetId) return;
-      if (targetId === "all") {
+      if (targetId === "all" && dataScopeMode === "ALL_BRANCHES") {
         setSelectedBranch(ALL_CENTRES_OPTION);
         persistSelection(ALL_CENTRES_OPTION, true);
         return;
@@ -192,7 +195,7 @@ export function BranchSwitcher() {
               <span>Clinic Branches ({branches.length})</span>
             </div>
             <div className="max-h-60 overflow-y-auto py-1">
-              {branches.length > 1 && (
+              {dataScopeMode === "ALL_BRANCHES" && branches.length > 1 && (
                 <button
                   type="button"
                   onClick={() => handleSelect(ALL_CENTRES_OPTION)}

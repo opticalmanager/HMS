@@ -350,6 +350,24 @@ export async function getStaffAccessContext(
   };
 }
 
+export async function getEffectiveBranchScope(
+  clinicId: string,
+  userId: string,
+  role: ClinicRole
+): Promise<{ isRestricted: boolean; allowedBranchIds: string[] }> {
+  if (role === "owner") {
+    return { isRestricted: false, allowedBranchIds: [] };
+  }
+  const access = await getStaffAccessContext(clinicId, userId, role);
+  if (access.dataScopeMode !== "ASSIGNED_BRANCHES") {
+    return { isRestricted: false, allowedBranchIds: [] };
+  }
+  return {
+    isRestricted: true,
+    allowedBranchIds: access.allowedBranchIds,
+  };
+}
+
 /**
  * Server Component wrapper that redirects cleanly to /login, /onboarding, or /dashboard?error=forbidden
  */

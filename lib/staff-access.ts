@@ -336,7 +336,11 @@ export function getDefaultAccessForRole(role: ClinicRole | string): {
 export function getPageKeyForPath(pathname: string | null): string | null {
   if (!pathname) return null;
   if (pathname === "/dashboard") return "dashboard";
-  if (pathname === "/dashboard/copilot" || pathname.startsWith("/dashboard/copilot/")) {
+  if (
+    pathname === "/dashboard/copilot" ||
+    pathname.startsWith("/dashboard/copilot/") ||
+    pathname === "/copilot"
+  ) {
     return "copilot";
   }
   const match = STAFF_PAGE_CATALOG.find(
@@ -346,4 +350,14 @@ export function getPageKeyForPath(pathname: string | null): string | null {
       (pathname === p.href || pathname.startsWith(`${p.href}/`))
   );
   return match?.key ?? null;
+}
+
+export function getDefaultHrefForAccess(
+  allowedPages: string[] | null | undefined,
+  role?: string | null
+): string | null {
+  if (role === "owner") return "/dashboard";
+  if (!Array.isArray(allowedPages) || allowedPages.length === 0) return null;
+  const firstPage = STAFF_PAGE_CATALOG.find((p) => allowedPages.includes(p.key));
+  return firstPage?.href ?? null;
 }

@@ -12,53 +12,51 @@ import {
   Pill,
   Lock,
   Mail,
-  User,
   Sparkles,
   CheckCircle2,
   Users,
   Eye,
   EyeOff,
+  AlertCircle,
+  ArrowRight,
+  Loader2,
 } from "lucide-react";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { signIn, signUp, authClient } from "@/lib/auth-client";
+import { signIn, authClient } from "@/lib/auth-client";
+import { STAFF_PAGE_CATALOG } from "@/lib/staff-access";
 
 export default function LandingPage() {
   const router = useRouter();
 
-  // Login form state
   const [loginEmail, setLoginEmail] = React.useState("");
   const [loginPassword, setLoginPassword] = React.useState("");
   const [showLoginPassword, setShowLoginPassword] = React.useState(false);
   const [loginLoading, setLoginLoading] = React.useState(false);
   const [loginError, setLoginError] = React.useState<string | null>(null);
-
-  // Signup form state
-  const [signupName, setSignupName] = React.useState("");
-  const [signupEmail, setSignupEmail] = React.useState("");
-  const [signupClinicName, setSignupClinicName] = React.useState("");
-  const [signupPassword, setSignupPassword] = React.useState("");
-  const [signupConfirmPassword, setSignupConfirmPassword] = React.useState("");
-  const [showSignupPassword, setShowSignupPassword] = React.useState(false);
-  const [showSignupConfirmPassword, setShowSignupConfirmPassword] = React.useState(false);
-  const [signupLoading, setSignupLoading] = React.useState(false);
-  const [signupError, setSignupError] = React.useState<string | null>(null);
+  const [showForgotHelp, setShowForgotHelp] = React.useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanEmail = loginEmail.trim().toLowerCase();
+    if (!cleanEmail || !loginPassword) {
+      setLoginError("Please enter your staff email and password.");
+      return;
+    }
+
     setLoginLoading(true);
     setLoginError(null);
 
     try {
       const res = await signIn.email({
-        email: loginEmail,
+        email: cleanEmail,
         password: loginPassword,
       });
 
       if (res.error) {
-        setLoginError(res.error.message || "Invalid credentials.");
+        setLoginError(res.error.message || "Invalid email or password. Please verify and try again.");
         setLoginLoading(false);
         return;
       }
@@ -66,93 +64,61 @@ export default function LandingPage() {
       const orgsRes = await authClient.organization.list();
       const orgs = orgsRes.data || [];
 
-      if (orgs.length > 0) {
-        await authClient.organization.setActive({
-          organizationId: orgs[0].id,
-        });
-        router.push("/dashboard");
-      } else {
+      if (orgs.length === 0) {
         router.push("/onboarding");
+        return;
       }
+
+      await authClient.organization.setActive({
+        organizationId: orgs[0].id,
+      });
+
+      // Verify staff login status and resolve allowed landing route
+      const accessRes = await fetch("/api/crm/me/access");
+      if (accessRes.status === 403) {
+        const errData = await accessRes.json().catch(() => ({}));
+        await authClient.signOut();
+        setLoginError(
+          errData?.error ||
+            "Your login access has been disabled by the clinic administrator."
+        );
+        setLoginLoading(false);
+        return;
+      }
+
+      if (accessRes.ok) {
+        const accessData = await accessRes.json().catch(() => null);
+        const allowedPages: string[] = Array.isArray(accessData?.allowedPages)
+          ? accessData.allowedPages
+          : [];
+        if (
+          accessData?.role !== "owner" &&
+          allowedPages.length > 0 &&
+          !allowedPages.includes("dashboard")
+        ) {
+          const firstPage = STAFF_PAGE_CATALOG.find((p) =>
+            allowedPages.includes(p.key)
+          );
+          if (firstPage) {
+            router.push(firstPage.href);
+            return;
+          }
+        }
+      }
+
+      router.push("/dashboard");
     } catch (err: unknown) {
-      setLoginError(err instanceof Error ? err.message : "Sign in error.");
+      setLoginError(err instanceof Error ? err.message : "Sign in failed. Please try again.");
       setLoginLoading(false);
     }
   };
 
-  const handleSignup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSignupError(null);
-
-    if (signupPassword.length < 8) {
-      setSignupError("Password must be at least 8 characters long.");
-      return;
-    }
-
-    if (signupPassword !== signupConfirmPassword) {
-      setSignupError("Passwords do not match. Please verify your confirm password.");
-      return;
-    }
-
-    setSignupLoading(true);
-
-    try {
-      const res = await signUp.email({
-        name: signupName,
-        email: signupEmail,
-        password: signupPassword,
-      });
-
-      if (res.error) {
-        setSignupError(res.error.message || "Registration failed.");
-        setSignupLoading(false);
-        return;
-      }
-
-      // Auto-create clinic organization so user is fully set up immediately
-      try {
-        const orgName =
-          signupClinicName.trim() ||
-          (signupName.trim() ? `${signupName.trim()}'s Clinic` : "Clinix Practice");
-        const baseSlug =
-          orgName
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-|-$/g, "") || "clinic";
-        const slug = `${baseSlug}-${Math.random().toString(36).substring(2, 6)}`;
-
-        const orgRes = await authClient.organization.create({
-          name: orgName,
-          slug,
-        });
-
-        if (orgRes.data?.id) {
-          await authClient.organization.setActive({
-            organizationId: orgRes.data.id,
-          });
-          router.push("/dashboard");
-          router.refresh();
-          return;
-        }
-      } catch (orgErr) {
-        console.warn("Auto-clinic creation deferred, routing to onboarding:", orgErr);
-      }
-
-      router.push("/onboarding");
-    } catch (err: unknown) {
-      setSignupError(err instanceof Error ? err.message : "Sign up error.");
-      setSignupLoading(false);
-    }
-  };
-
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between">
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50/40 text-slate-900 flex flex-col justify-between">
       {/* Top Navbar */}
-      <header className="h-14 border-b border-slate-200 bg-white/80 backdrop-blur-md px-6 flex items-center justify-between sticky top-0 z-40">
+      <header className="h-14 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-6 flex items-center justify-between sticky top-0 z-40">
         <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-[#2563EB] flex items-center justify-center text-white shadow-xs">
-            <Activity className="h-4 w-4" />
-          </div>
+          <BrandLogo size="sm" />
           <div>
             <span className="font-bold text-sm tracking-tight text-slate-900">Clinix</span>
             <span className="hidden sm:inline-block ml-2 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
@@ -161,27 +127,23 @@ export default function LandingPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <Link href="/login">
-            <Button variant="ghost" size="sm" className="h-8 text-xs font-medium">
-              Sign In
-            </Button>
-          </Link>
-          <Link href="/signup">
-            <Button size="sm" className="h-8 text-xs font-medium bg-[#2563EB] hover:bg-blue-700 text-white">
-              Get Started
+            <Button size="sm" className="h-8 text-xs font-semibold bg-[#2563EB] hover:bg-blue-700 text-white gap-1.5">
+              <Lock className="h-3.5 w-3.5" />
+              Staff Sign In
             </Button>
           </Link>
         </div>
       </header>
 
-      {/* Hero & Interactive Auth Panel */}
+      {/* Hero & Login Panel */}
       <main className="max-w-6xl mx-auto px-4 py-8 lg:py-12 flex-1 w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
         {/* Left Column: Clinical Highlights */}
         <div className="lg:col-span-7 space-y-5">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
-            <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-            <span>ABDM Milestone 1 &amp; 2 Ready | Multi-Branch Clinic Platform</span>
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-800 text-xs font-semibold">
+            <Sparkles className="h-3.5 w-3.5 text-[#2563EB]" />
+            <span>Multi-Branch Clinic &amp; OPD Operations Platform</span>
           </div>
 
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-slate-900 leading-tight">
@@ -196,7 +158,7 @@ export default function LandingPage() {
 
           {/* Value Props Grid */}
           <div className="grid grid-cols-2 gap-3 pt-2 max-w-xl">
-            <div className="p-3 rounded-lg bg-white border border-slate-200 shadow-2xs">
+            <div className="p-3.5 rounded-xl bg-white border border-slate-200/90 shadow-2xs">
               <div className="flex items-center gap-2 text-slate-800 font-semibold text-xs mb-1">
                 <Calendar className="h-3.5 w-3.5 text-[#2563EB]" />
                 <span>OPD &amp; Smart Scheduling</span>
@@ -204,7 +166,7 @@ export default function LandingPage() {
               <p className="text-[11px] text-slate-500">Slot booking, doctor schedules, walk-in tokens &amp; waitlist automation.</p>
             </div>
 
-            <div className="p-3 rounded-lg bg-white border border-slate-200 shadow-2xs">
+            <div className="p-3.5 rounded-xl bg-white border border-slate-200/90 shadow-2xs">
               <div className="flex items-center gap-2 text-slate-800 font-semibold text-xs mb-1">
                 <CreditCard className="h-3.5 w-3.5 text-emerald-600" />
                 <span>POS Billing &amp; Receipts</span>
@@ -212,7 +174,7 @@ export default function LandingPage() {
               <p className="text-[11px] text-slate-500">GSTIN intra/inter-state split, invoices &amp; 80mm thermal receipt printing.</p>
             </div>
 
-            <div className="p-3 rounded-lg bg-white border border-slate-200 shadow-2xs">
+            <div className="p-3.5 rounded-xl bg-white border border-slate-200/90 shadow-2xs">
               <div className="flex items-center gap-2 text-slate-800 font-semibold text-xs mb-1">
                 <Pill className="h-3.5 w-3.5 text-purple-600" />
                 <span>Pharmacy &amp; Inventory</span>
@@ -220,7 +182,7 @@ export default function LandingPage() {
               <p className="text-[11px] text-slate-500">Batch-wise FEFO expiry tracking, GRN stock &amp; prescription dispensing.</p>
             </div>
 
-            <div className="p-3 rounded-lg bg-white border border-slate-200 shadow-2xs">
+            <div className="p-3.5 rounded-xl bg-white border border-slate-200/90 shadow-2xs">
               <div className="flex items-center gap-2 text-slate-800 font-semibold text-xs mb-1">
                 <Building2 className="h-3.5 w-3.5 text-amber-600" />
                 <span>AI Copilot &amp; WhatsApp</span>
@@ -242,230 +204,123 @@ export default function LandingPage() {
           </div>
         </div>
 
-        {/* Right Column: High-Density Auth Panel */}
+        {/* Right Column: Login-Only Staff Portal */}
         <div className="lg:col-span-5">
-          <Card className="border-slate-200 shadow-xl bg-white overflow-hidden">
-            <CardHeader className="p-4 pb-2 bg-slate-50/70 border-b border-slate-100">
-              <CardTitle className="text-sm font-bold text-slate-900 flex items-center justify-between">
-                <span>Clinix Staff Portal</span>
-                <span className="text-[10px] font-mono font-medium text-slate-400 bg-white px-2 py-0.5 rounded border border-slate-200">
-                  Secure Access
+          <Card className="border-slate-200/90 shadow-xl bg-white overflow-hidden">
+            <CardHeader className="p-5 pb-4 bg-gradient-to-r from-slate-50 to-blue-50/40 border-b border-slate-100">
+              <CardTitle className="text-base font-bold text-slate-900 flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <span className="h-7 w-7 rounded-lg bg-[#2563EB] text-white flex items-center justify-center shadow-2xs">
+                    <Lock className="h-3.5 w-3.5" />
+                  </span>
+                  Clinix Staff Sign In
+                </span>
+                <span className="text-[10px] font-mono font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                  Authorized Only
                 </span>
               </CardTitle>
-              <CardDescription className="text-[11px] text-slate-500">
-                Sign in to your clinic workspace or register a new clinic
+              <CardDescription className="text-xs text-slate-500 mt-1">
+                Enter your clinic staff Login ID and password to access your workspace
               </CardDescription>
             </CardHeader>
 
-            <CardContent className="p-4">
-              <Tabs defaultValue="login" className="w-full">
-                <TabsList className="grid grid-cols-2 h-8 mb-4">
-                  <TabsTrigger value="login" className="text-xs">
-                    Sign In
-                  </TabsTrigger>
-                  <TabsTrigger value="signup" className="text-xs">
-                    Register Staff
-                  </TabsTrigger>
-                </TabsList>
+            <CardContent className="p-5">
+              {loginError && (
+                <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 flex items-start gap-2 text-rose-700 text-xs">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                  <span>{loginError}</span>
+                </div>
+              )}
 
-                {/* Login Tab */}
-                <TabsContent value="login">
-                  {loginError && (
-                    <div className="mb-3 p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-                      {loginError}
-                    </div>
-                  )}
-                  <form onSubmit={handleLogin} className="space-y-3">
-                    <div>
-                      <label className="text-xs font-medium text-slate-700 block mb-1">Email</label>
-                      <div className="relative flex items-center">
-                        <Mail className="absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
-                        <Input
-                          type="email"
-                          value={loginEmail}
-                          onChange={(e) => setLoginEmail(e.target.value)}
-                          className="pl-8 h-8 text-xs"
-                          placeholder="doctor@hospital.org"
-                          required
-                        />
-                      </div>
-                    </div>
+              <form onSubmit={handleLogin} className="space-y-4">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1.5">
+                    Staff Login ID (Email)
+                  </label>
+                  <div className="relative flex items-center">
+                    <Mail className="absolute left-3 h-4 w-4 text-slate-400" />
+                    <Input
+                      type="email"
+                      autoComplete="email"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      className="pl-9 h-10 text-xs bg-slate-50/50 focus:bg-white"
+                      placeholder="doctor@clinic.com"
+                      required
+                    />
+                  </div>
+                </div>
 
-                    <div>
-                      <label className="text-xs font-medium text-slate-700 block mb-1">Password</label>
-                      <div className="relative flex items-center">
-                        <Lock className="absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
-                        <Input
-                          type={showLoginPassword ? "text" : "password"}
-                          value={loginPassword}
-                          onChange={(e) => setLoginPassword(e.target.value)}
-                          className="pl-8 pr-8 h-8 text-xs"
-                          placeholder="••••••••••••"
-                          required
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowLoginPassword(!showLoginPassword)}
-                          className="absolute right-2.5 text-slate-400 hover:text-slate-600 focus:outline-hidden"
-                          tabIndex={-1}
-                          aria-label={showLoginPassword ? "Hide password" : "Show password"}
-                        >
-                          {showLoginPassword ? (
-                            <EyeOff className="h-3.5 w-3.5 text-slate-500" />
-                          ) : (
-                            <Eye className="h-3.5 w-3.5 text-slate-400" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    <Button
-                      type="submit"
-                      className="w-full h-8 bg-[#2563EB] hover:bg-blue-700 text-white font-medium text-xs mt-1"
-                      disabled={loginLoading}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Password
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowForgotHelp((v) => !v)}
+                      className="text-[11px] font-medium text-[#2563EB] hover:underline cursor-pointer"
                     >
-                      {loginLoading ? "Authenticating..." : "Sign In to Clinix"}
-                    </Button>
-                  </form>
-                </TabsContent>
-
-                {/* Signup Tab */}
-                <TabsContent value="signup">
-                  {signupError && (
-                    <div className="mb-3 p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-                      {signupError}
-                    </div>
-                  )}
-                  <form onSubmit={handleSignup} className="space-y-2.5">
-                    <div>
-                      <label className="text-xs font-medium text-slate-700 block mb-0.5">Full Name</label>
-                      <div className="relative flex items-center">
-                        <User className="absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
-                        <Input
-                          type="text"
-                          value={signupName}
-                          onChange={(e) => setSignupName(e.target.value)}
-                          className="pl-8 h-8 text-xs"
-                          placeholder="Dr. Rajesh Sharma"
-                          required
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-medium text-slate-700 block mb-0.5">Email</label>
-                      <div className="relative flex items-center">
-                        <Mail className="absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
-                        <Input
-                          type="email"
-                          value={signupEmail}
-                          onChange={(e) => setSignupEmail(e.target.value)}
-                          className="pl-8 h-8 text-xs"
-                          placeholder="dr.rajesh@clinic.org"
-                          required
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-0.5">
-                        <label className="text-xs font-medium text-slate-700">Clinic Name</label>
-                        <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                      </div>
-                      <div className="relative flex items-center">
-                        <Building2 className="absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
-                        <Input
-                          type="text"
-                          value={signupClinicName}
-                          onChange={(e) => setSignupClinicName(e.target.value)}
-                          className="pl-8 h-8 text-xs"
-                          placeholder={signupName.trim() ? `${signupName.trim()}'s Clinic` : "e.g. City Care Clinic"}
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-medium text-slate-700 block mb-0.5">Password</label>
-                      <div className="relative flex items-center">
-                        <Lock className="absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
-                        <Input
-                          type={showSignupPassword ? "text" : "password"}
-                          value={signupPassword}
-                          onChange={(e) => setSignupPassword(e.target.value)}
-                          className="pl-8 pr-8 h-8 text-xs"
-                          placeholder="Min 8 characters"
-                          minLength={8}
-                          required
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowSignupPassword(!showSignupPassword)}
-                          className="absolute right-2.5 text-slate-400 hover:text-slate-600 focus:outline-hidden"
-                          tabIndex={-1}
-                          aria-label={showSignupPassword ? "Hide password" : "Show password"}
-                        >
-                          {showSignupPassword ? (
-                            <EyeOff className="h-3.5 w-3.5 text-slate-500" />
-                          ) : (
-                            <Eye className="h-3.5 w-3.5 text-slate-400" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-0.5">
-                        <label className="text-xs font-medium text-slate-700">Confirm Password</label>
-                        {signupConfirmPassword.length > 0 && signupPassword === signupConfirmPassword && (
-                          <span className="text-[10px] text-emerald-600 font-medium flex items-center gap-0.5">
-                            <CheckCircle2 className="h-3 w-3" /> Match
-                          </span>
-                        )}
-                        {signupConfirmPassword.length > 0 && signupPassword !== signupConfirmPassword && (
-                          <span className="text-[10px] text-rose-500 font-medium">Mismatch</span>
-                        )}
-                      </div>
-                      <div className="relative flex items-center">
-                        <Lock className="absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
-                        <Input
-                          type={showSignupConfirmPassword ? "text" : "password"}
-                          value={signupConfirmPassword}
-                          onChange={(e) => setSignupConfirmPassword(e.target.value)}
-                          className={`pl-8 pr-8 h-8 text-xs ${
-                            signupConfirmPassword.length > 0 && signupPassword !== signupConfirmPassword
-                              ? "border-rose-300"
-                              : ""
-                          }`}
-                          placeholder="Re-enter password"
-                          minLength={8}
-                          required
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowSignupConfirmPassword(!showSignupConfirmPassword)}
-                          className="absolute right-2.5 text-slate-400 hover:text-slate-600 focus:outline-hidden"
-                          tabIndex={-1}
-                          aria-label={showSignupConfirmPassword ? "Hide password" : "Show password"}
-                        >
-                          {showSignupConfirmPassword ? (
-                            <EyeOff className="h-3.5 w-3.5 text-slate-500" />
-                          ) : (
-                            <Eye className="h-3.5 w-3.5 text-slate-400" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    <Button
-                      type="submit"
-                      className="w-full h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs mt-1 shadow-xs"
-                      disabled={signupLoading}
+                      Need login help?
+                    </button>
+                  </div>
+                  <div className="relative flex items-center">
+                    <Lock className="absolute left-3 h-4 w-4 text-slate-400" />
+                    <Input
+                      type={showLoginPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      className="pl-9 pr-10 h-10 text-xs bg-slate-50/50 focus:bg-white"
+                      placeholder="••••••••••••"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword(!showLoginPassword)}
+                      className="absolute right-3 text-slate-400 hover:text-slate-600 focus:outline-hidden transition-colors cursor-pointer"
+                      tabIndex={-1}
+                      aria-label={showLoginPassword ? "Hide password" : "Show password"}
                     >
-                      {signupLoading ? "Creating Account & Clinic..." : "Create Account & Setup Clinic"}
-                    </Button>
-                  </form>
-                </TabsContent>
-              </Tabs>
+                      {showLoginPassword ? (
+                        <EyeOff className="h-4 w-4 text-slate-500" />
+                      ) : (
+                        <Eye className="h-4 w-4 text-slate-400" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {showForgotHelp && (
+                  <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-2.5 text-[11px] text-blue-900">
+                    Staff accounts and password resets are managed by your Clinic Administrator under{" "}
+                    <span className="font-semibold">Staff &amp; Doctors</span>.
+                  </div>
+                )}
+
+                <Button
+                  type="submit"
+                  className="w-full h-10 bg-[#2563EB] hover:bg-blue-700 text-white font-semibold text-xs gap-2 shadow-sm cursor-pointer"
+                  disabled={loginLoading}
+                >
+                  {loginLoading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Authenticating Session...
+                    </>
+                  ) : (
+                    <>
+                      Sign In to Clinic EMR
+                      <ArrowRight className="h-4 w-4" />
+                    </>
+                  )}
+                </Button>
+
+                <div className="pt-3 flex items-center justify-center gap-1.5 text-[11px] text-slate-500 border-t border-slate-100">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>Encrypted Multi-Tenant Clinical RBAC</span>
+                </div>
+              </form>
             </CardContent>
           </Card>
         </div>
@@ -476,11 +331,11 @@ export default function LandingPage() {
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>&copy; 2026 Clinix HMS &amp; Clinical EMR. All clinical records encrypted.</span>
           <div className="flex items-center gap-3">
-            <Link href="/settings/team" className="hover:underline flex items-center gap-1">
-              <Users className="h-3 w-3" /> Team RBAC
+            <Link href="/login" className="hover:underline flex items-center gap-1">
+              <Users className="h-3 w-3" /> Staff Portal
             </Link>
             <span className="flex items-center gap-1 text-emerald-600">
-              <ShieldCheck className="h-3.5 w-3.5" /> HIPAA & ABDM Verified
+              <ShieldCheck className="h-3.5 w-3.5" /> HIPAA Compliant
             </span>
           </div>
         </div>

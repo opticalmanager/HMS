@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import {
+  requireClinicSession,
+  handleAuthError,
+  getEffectiveBranchScope,
+} from "@/lib/auth-guard";
 import {
   AppointmentDomainService,
   SlotConflictError,
@@ -57,7 +61,7 @@ const createAppointmentSchema = z.object({
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { appointment: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
@@ -84,10 +88,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Invalid patientId UUID" }, { status: 400 });
     }
 
-    // Strict tenant isolation: Single Domain Service Layer
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+
+    // Strict tenant isolation + branch-scope isolation: Single Domain Service Layer
     const data = await AppointmentDomainService.listAppointments(clinicId, {
       doctorId,
       branchId,
+      allowedBranchIds: scope.isRestricted ? scope.allowedBranchIds : undefined,
       patientId,
       status,
       appointmentDate,

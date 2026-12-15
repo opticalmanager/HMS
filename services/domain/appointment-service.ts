@@ -365,6 +365,7 @@ export class AppointmentDomainService {
       limit?: number;
       doctorId?: string;
       branchId?: string;
+      allowedBranchIds?: string[];
       patientId?: string;
       status?: string;
       appointmentDate?: string;
@@ -378,7 +379,19 @@ export class AppointmentDomainService {
     if (options.doctorId && options.doctorId !== "all") {
       conditions.push(eq(appointments.doctorId, options.doctorId));
     }
-    if (options.branchId && options.branchId !== "all") {
+    if (options.allowedBranchIds) {
+      if (options.allowedBranchIds.length === 0) {
+        return [];
+      }
+      if (options.branchId && options.branchId !== "all") {
+        if (!options.allowedBranchIds.includes(options.branchId)) {
+          return [];
+        }
+        conditions.push(eq(appointments.branchId, options.branchId));
+      } else {
+        conditions.push(inArray(appointments.branchId, options.allowedBranchIds));
+      }
+    } else if (options.branchId && options.branchId !== "all") {
       conditions.push(eq(appointments.branchId, options.branchId));
     }
     if (options.patientId) {

@@ -1,12 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
+import {
+  requireClinicSession,
+  handleAuthError,
+  ForbiddenError,
+  getEffectiveBranchScope,
+} from "@/lib/auth-guard";
 import { DoctorService, DoctorReferenceError } from "@/services/domain/doctor-service";
 import { createDoctorSchema, updateDoctorSchema } from "@/lib/validations/master-data";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { clinic: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
@@ -30,12 +35,45 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    if (includeAssignments || branchId || appointmentTypeId) {
-      const docList = await DoctorService.listDoctorsWithAssignments(clinicId, {
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+    if (scope.isRestricted) {
+      if (scope.allowedBranchIds.length === 0) {
+        return NextResponse.json({
+          success: true,
+          clinicId,
+          role,
+          count: 0,
+          doctors: [],
+        });
+      }
+      if (branchId && !scope.allowedBranchIds.includes(branchId)) {
+        return NextResponse.json({
+          success: true,
+          clinicId,
+          role,
+          count: 0,
+          doctors: [],
+        });
+      }
+    }
+
+    if (includeAssignments || branchId || appointmentTypeId || scope.isRestricted) {
+      const allDocs = await DoctorService.listDoctorsWithAssignments(clinicId, {
         isActiveOnly: !includeInactive,
         branchId,
         appointmentTypeId,
       });
+
+      const docList = scope.isRestricted
+        ? allDocs.filter((doc) =>
+            doc.branchAssignments.some(
+              (a) =>
+                scope.allowedBranchIds.includes(a.branchId) &&
+                a.isActive &&
+                a.assignmentMode !== "UNAVAILABLE"
+            )
+          )
+        : allDocs;
 
       return NextResponse.json(
         {

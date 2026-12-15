@@ -7,7 +7,12 @@ import { account, member, session, user } from "@/db/schema/auth";
 import { branches } from "@/db/schema/branches";
 import { doctors } from "@/db/schema/doctors";
 import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import {
+  requireClinicSession,
+  handleAuthError,
+  invalidateStaffAuthCache,
+} from "@/lib/auth-guard";
+import { invalidateCachePrefix } from "@/lib/server-cache";
 import {
   ALL_STAFF_PAGE_KEYS,
   getDefaultAccessForRole,
@@ -543,6 +548,10 @@ export async function PATCH(
       }
     });
 
+    invalidateStaffAuthCache(clinicId, targetMember.userId);
+    invalidateCachePrefix(`clinic:${clinicId}:staff`);
+    invalidateCachePrefix(`clinic:${clinicId}:doctors`);
+
     return NextResponse.json({
       success: true,
       message: "Staff details updated successfully",
@@ -595,6 +604,9 @@ export async function DELETE(
     await db
       .delete(member)
       .where(and(eq(member.id, memberId), eq(member.organizationId, clinicId)));
+
+    invalidateStaffAuthCache(clinicId, target.userId);
+    invalidateCachePrefix(`clinic:${clinicId}:staff`);
 
     return NextResponse.json({
       success: true,

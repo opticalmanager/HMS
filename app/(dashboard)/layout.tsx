@@ -1,10 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { ShieldAlert, ArrowRight } from "lucide-react";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { AppTopbar } from "@/components/shell/AppTopbar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
+import { useStaffAccess } from "@/hooks/useStaffAccess";
+import { getPageKeyForPath, getDefaultHrefForAccess } from "@/lib/staff-access";
 import { cn } from "@/lib/utils";
 
 export default function DashboardLayout({
@@ -13,6 +16,29 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { role, allowedPages, loading: accessLoading } = useStaffAccess();
+
+  const currentPageKey = React.useMemo(() => getPageKeyForPath(pathname), [pathname]);
+  const isPageBlocked =
+    !accessLoading &&
+    role !== null &&
+    role !== "owner" &&
+    currentPageKey !== null &&
+    allowedPages !== null &&
+    !allowedPages.includes(currentPageKey);
+
+  const fallbackHref = React.useMemo(
+    () => getDefaultHrefForAccess(allowedPages, role),
+    [allowedPages, role]
+  );
+
+  React.useEffect(() => {
+    if (isPageBlocked && fallbackHref && fallbackHref !== pathname) {
+      router.replace(fallbackHref);
+    }
+  }, [isPageBlocked, fallbackHref, pathname, router]);
+
   const isDockedWorkspace =
     pathname === "/opd" ||
     pathname === "/dashboard/copilot" ||
@@ -60,7 +86,31 @@ export default function DashboardLayout({
               : "overflow-y-auto p-3 sm:p-6"
           )}
         >
-          {children}
+          {isPageBlocked ? (
+            <div className="flex items-center justify-center min-h-[60vh] p-6">
+              <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 text-center shadow-sm space-y-3">
+                <div className="mx-auto h-11 w-11 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center">
+                  <ShieldAlert className="h-5 w-5" />
+                </div>
+                <h2 className="text-base font-bold text-slate-900">Access Restricted</h2>
+                <p className="text-xs text-slate-500">
+                  Your role does not have permission to view this page. Contact your clinic administrator if you need access.
+                </p>
+                {fallbackHref && (
+                  <button
+                    type="button"
+                    onClick={() => router.replace(fallbackHref)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-semibold hover:bg-blue-700 cursor-pointer"
+                  >
+                    <span>Go to Permitted Workspace</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            children
+          )}
         </main>
       </div>
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
