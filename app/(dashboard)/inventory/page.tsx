@@ -65,9 +65,9 @@ export default function InventoryPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Pharmacy & Inventory</h1>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Optical Stock &amp; Inventory</h1>
           <p className="text-xs text-slate-500">
-            Medicine catalog, batch & expiry monitoring, Goods Received Notes (GRN), and stock corrections
+            Optical frames, lenses, contact lenses, medicine batches &amp; expiry monitoring, Goods Received Notes (GRN), and stock corrections
           </p>
         </div>
 

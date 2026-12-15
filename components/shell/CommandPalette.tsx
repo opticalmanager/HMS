@@ -61,7 +61,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     { label: "Enquiries & Callback SLAs", desc: "Log IVR/WhatsApp/walk-in enquiry tickets & 30m callbacks", href: "/appointments?tab=enquiries", icon: CalendarCheck },
     { label: "Waitlist Auto-Cascade Queue", desc: "Branch waitlist, 2h YES offers & lifecycle sweep", href: "/appointments?tab=waitlist", icon: Clock },
     { label: "Billing & Cash Counter", desc: "OPD/IPD invoices & thermal receipts", href: "/billing", icon: Receipt },
-    { label: "Pharmacy Stock & Expiry", desc: "Medicine batches & reorder alerts", href: "/inventory", icon: Pill },
+    { label: "Optical Stock & Inventory", desc: "Frames, lenses, contact lenses, batches & reorder alerts", href: "/inventory", icon: Pill },
     { label: "Clinic Profile & AI Settings", desc: "Timezone, slot durations, WABA ID, broadcast webhook", href: "/settings/clinic", icon: Building2 },
     { label: "Branches & Operating Hours", desc: "Primary & outstation branches, WABA phones & booking windows", href: "/settings/branches", icon: MapPin },
     { label: "Practitioners & Branch Matrix", desc: "Doctor locations, specialty exclusions & advance notice rules", href: "/settings/practitioners", icon: UserCheck },
