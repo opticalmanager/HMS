@@ -17,6 +17,7 @@ import {
   type GroundedInvoiceItem,
 } from "@/services/domain/billing-service";
 import { DictationOrchestrator } from "@/modules/ai/copilot/dictation-orchestrator";
+import { OpdDomainService } from "@/services/domain/opd-service";
 
 const bindPatientDetailsSchema = z.object({
   fullName: z.string().trim().min(2, "Patient full name must be at least 2 characters"),
@@ -87,6 +88,8 @@ const bindDraftsSchema = z
       .default([]),
     invoiceItems: z.array(z.any()).default([]),
     invoiceNotes: z.string().nullable().optional(),
+    saveSummaryToWorkup: z.boolean().optional().default(true),
+    workupId: z.string().uuid().optional().nullable(),
   })
   .refine((d) => Boolean(d.existingPatientId || d.patientDetails), {
     message: "Either existingPatientId or complete patientDetails is required.",
@@ -266,12 +269,41 @@ export async function POST(request: NextRequest) {
           })
         : null;
 
+    // 4. Persist Medical Workup summary if ticked ON (default true)
+    const workup =
+      data.saveSummaryToWorkup !== false
+        ? await OpdDomainService.saveCopilotDictationWorkup(clinicId, {
+            workupId: data.workupId || null,
+            patientId: patient.id,
+            doctorId: data.doctorId,
+            appointmentId: data.appointmentId || null,
+            chiefComplaint: data.chiefComplaint || null,
+            symptoms: data.symptoms || [],
+            diagnosis: data.diagnosis || null,
+            rawTranscript: data.rawTranscript || null,
+            clinicalAdvice: data.clinicalAdvice || null,
+            followUpInstructions: data.followUpInstructions || null,
+            followUpDate: parsedFollowUpDate
+              ? parsedFollowUpDate.toISOString().slice(0, 10)
+              : null,
+            medicines: groundedMedicines,
+            therapies: data.therapies || [],
+            billableItems: groundedBillableItems.map((b) => ({
+              description: b.description || "Clinic Service",
+              quantity: b.quantity,
+              amount: b.amount,
+            })),
+            status: "DRAFT",
+          })
+        : null;
+
     return NextResponse.json({
       success: true,
       patient,
       isNewPatient,
       prescription,
       invoice,
+      workup,
       allergyAlerts,
       groundedMedicines,
       groundedBillableItems,

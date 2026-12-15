@@ -3294,6 +3294,21 @@ export class AppointmentDomainService {
         // SOP Step 1: Every enquiry/booking must have a linked CRM enquiry ticket (no bookings outside the system)
         const postInsertOps: Promise<unknown>[] = [];
 
+        if (input.branchId) {
+          postInsertOps.push(
+            tx
+              .update(patients)
+              .set({ branchId: input.branchId, updatedAt: now })
+              .where(
+                and(
+                  eq(patients.organizationId, clinicId),
+                  eq(patients.id, input.patientId),
+                  isNull(patients.branchId)
+                )
+              )
+          );
+        }
+
         if (providedEnquiryTicketId) {
           postInsertOps.push(
             tx

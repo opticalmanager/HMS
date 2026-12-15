@@ -13,3 +13,8 @@ description: "Apply when creating or editing HMS backend domain services, Drizzl
 5. **Parameterized Queries Only:** Always use Drizzle query builders or parameterized `sql` queries (especially for `pgvector` and `pg_trgm`).
 6. **Transactional Outbox:** Never couple DB commits directly to synchronous third-party WhatsApp HTTP calls. Enqueue events inside `webhook_outbox` (`enqueueWebhookEvent`) and dispatch asynchronously post-commit.
 7. **Server-Side Zod Validation:** Validate all external inputs and request payloads with strict Zod schemas. Read `docs/database_schema.md` or `docs/api_contract.md` only when modifying schemas or endpoints.
+8. **Strict Branch Isolation & Schema Hygiene:**
+   - Every branch-aware list, directory, ledger, or KPI endpoint MUST accept & filter by `branchId` (when not `"all"`) AND enforce `getEffectiveBranchScope()` when restricted.
+   - Never fall back `isNull(branchId)` to the primary branch if the record already has appointments, OPD consultations, or invoices in another branch (`notExists(...)`).
+   - Always pass and persist `branchId` on patient intake, appointment booking, OPD consultation, and invoice creation (and backfill `patients.branchId` when null on first branch-scoped appointment).
+   - After modifying any Drizzle schema (`db/schema/*.ts`), verify the live PostgreSQL tables, columns, and indexes match.

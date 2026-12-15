@@ -1,3 +1,13 @@
+import { renderNotificationTemplate } from "@/lib/whatsapp/default-notification-catalog";
+
+export interface CustomTemplateOverride {
+  metaTemplateName?: string | null;
+  headerText?: string | null;
+  bodyTemplate?: string | null;
+  footerText?: string | null;
+  isActive?: boolean;
+}
+
 export interface FormattedNotificationFields {
   recipientName: string;
   templateName: string;
@@ -61,7 +71,8 @@ function buildLines(lines: Array<string | null | undefined | false>): string {
  */
 export function buildNotificationTemplatePayload(
   eventType: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  customTemplate?: CustomTemplateOverride | null
 ): Record<string, unknown> {
   const recipientRole = asText(payload.recipientRole).toUpperCase();
   const isDoctorRecipient = recipientRole === "DOCTOR" || eventType === "appointment.doctor_notified";
@@ -405,7 +416,57 @@ export function buildNotificationTemplatePayload(
   }
 
   const existingMessageText = asText(payload.messageText || payload.whatsappText);
-  const finalMessageText = existingMessageText || messageText;
+  let customRenderedBody = "";
+  if (
+    !existingMessageText &&
+    customTemplate &&
+    customTemplate.isActive !== false &&
+    typeof customTemplate.bodyTemplate === "string" &&
+    customTemplate.bodyTemplate.trim().length > 0
+  ) {
+    const vars: Record<string, string> = {
+      recipientName,
+      clinicName: branchName,
+      branchName,
+      branchAddress,
+      patientName,
+      doctorName,
+      appointmentDate: dateLabel,
+      date: dateLabel,
+      timeSlot: timeLabel,
+      time: timeLabel,
+      tokenNumber: tokenLabel,
+      department,
+      chiefComplaints,
+      reason: asText(payload.reason),
+      formLink,
+      mapsLink,
+      invoiceNumber: asText(payload.invoiceNumber),
+      amount: asText(payload.amountPaid ?? payload.grandTotal ?? payload.amount),
+      documentSummary: asText(payload.documentSummary),
+      pdfUrl: asText(payload.pdfUrl),
+    };
+    const renderedBody = renderNotificationTemplate(customTemplate.bodyTemplate, vars);
+    const renderedHeader = customTemplate.headerText
+      ? renderNotificationTemplate(customTemplate.headerText, vars)
+      : "";
+    const renderedFooter = customTemplate.footerText
+      ? renderNotificationTemplate(customTemplate.footerText, vars)
+      : "";
+    customRenderedBody = [
+      renderedHeader ? `*${renderedHeader}*` : "",
+      renderedBody,
+      renderedFooter ? `_${renderedFooter}_` : "",
+    ]
+      .filter((s) => s.trim().length > 0)
+      .join("\n\n");
+  }
+
+  const finalMessageText = existingMessageText || customRenderedBody || messageText;
+  const resolvedTemplateName =
+    asText(payload.templateName) ||
+    (customTemplate?.isActive !== false ? asText(customTemplate?.metaTemplateName) : "") ||
+    templateName;
 
   const eventTitle =
     eventType === "appointment.doctor_notified"
@@ -427,7 +488,7 @@ export function buildNotificationTemplatePayload(
     recipientName: asText(payload.recipientName) || recipientName,
     eventTitle,
     summary: asText(payload.summary) || eventTitle,
-    templateName: asText(payload.templateName) || templateName,
+    templateName: resolvedTemplateName,
     templateVariables:
       payload.templateVariables && typeof payload.templateVariables === "object"
         ? payload.templateVariables

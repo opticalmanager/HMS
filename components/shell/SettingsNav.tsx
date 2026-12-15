@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Settings,
   ArrowLeft,
+  Bell,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -84,6 +85,13 @@ export const SETTINGS_TABS: SettingsTabItem[] = [
     icon: Printer,
     description: "OPD, IPD, Billing & Thermal print layouts & page setup",
     badge: "Engine",
+  },
+  {
+    id: "notifications",
+    label: "Notifications & WhatsApp",
+    href: "/settings/notifications",
+    icon: Bell,
+    description: "Editable WhatsApp templates & smart event notification triggers",
   },
   {
     id: "hub",

@@ -12,6 +12,7 @@ import { whatsappMessages } from "@/db/schema/whatsapp";
 import { auditLogs } from "@/db/schema/audit";
 import { MetaWabaClient } from "@/lib/whatsapp/waba-client";
 import { buildNotificationTemplatePayload } from "@/lib/whatsapp/notification-templates";
+import { NotificationConfigService } from "@/services/domain/notification-config-service";
 import { decryptBroadcastApiKey } from "@/lib/crypto";
 import { normalizeClinicPhoneE164, normalizePhoneE164 } from "@/lib/phone";
 import { env } from "@/lib/env";
@@ -209,6 +210,34 @@ export async function enqueueWebhookEvent(
   input: EnqueueWebhookEventInput
 ): Promise<WebhookOutboxEntity> {
   const client = executor || db;
+  const forceSend = input.payload.forceSend === true;
+
+  const runtimeConfig = await NotificationConfigService.resolveEventRuntimeConfig(
+    input.organizationId,
+    input.eventType
+  ).catch(() => null);
+
+  if (runtimeConfig && !runtimeConfig.isEnabled && !forceSend) {
+    const now = new Date();
+    return {
+      id: `skipped-${crypto.randomUUID()}`,
+      organizationId: input.organizationId,
+      eventType: input.eventType,
+      payloadJson: {
+        ...input.payload,
+        skippedByTrigger: true,
+      },
+      status: "SENT",
+      attempts: 0,
+      maxAttempts: 0,
+      nextRetryAt: null,
+      lastError: "Skipped: trigger disabled in clinic Notification Settings",
+      externalMessageId: null,
+      sentAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
 
   let enrichedPayload = input.payload;
   const payloadBranchId =
@@ -236,7 +265,15 @@ export async function enqueueWebhookEvent(
     }
   }
 
-  enrichedPayload = buildNotificationTemplatePayload(input.eventType, enrichedPayload);
+  enrichedPayload = buildNotificationTemplatePayload(
+    input.eventType,
+    enrichedPayload,
+    runtimeConfig?.template
+  );
+
+  const delayMinutes = !forceSend ? runtimeConfig?.trigger?.delayMinutes ?? 0 : 0;
+  const nextRetryAt =
+    delayMinutes > 0 ? new Date(Date.now() + delayMinutes * 60_000) : new Date();
 
   const [row] = await client
     .insert(webhookOutbox)
@@ -247,7 +284,7 @@ export async function enqueueWebhookEvent(
       status: "PENDING",
       attempts: 0,
       maxAttempts: 5,
-      nextRetryAt: new Date(),
+      nextRetryAt,
     })
     .returning();
 
@@ -661,6 +698,30 @@ export class NotificationDomainService {
       return { patientSent: false, doctorSent: false };
     }
 
+    const [patientRuntime, doctorRuntime] = await Promise.all([
+      NotificationConfigService.resolveEventRuntimeConfig(
+        organizationId,
+        "appointment.confirmed"
+      ).catch(() => null),
+      NotificationConfigService.resolveEventRuntimeConfig(
+        organizationId,
+        "appointment.doctor_notified"
+      ).catch(() => null),
+    ]);
+
+    const patientTriggerEnabled = patientRuntime ? patientRuntime.isEnabled : true;
+    const doctorTriggerEnabled = doctorRuntime ? doctorRuntime.isEnabled : true;
+    const patientMetaTpl =
+      patientRuntime?.template?.isActive !== false &&
+      patientRuntime?.template?.metaTemplateName
+        ? patientRuntime.template.metaTemplateName
+        : "appointment_confirmed";
+    const doctorMetaTpl =
+      doctorRuntime?.template?.isActive !== false &&
+      doctorRuntime?.template?.metaTemplateName
+        ? doctorRuntime.template.metaTemplateName
+        : "doctor_appointment_approved";
+
     const waba = new MetaWabaClient(row.branchWabaPhoneNumberId || undefined);
     const branchDisplay = row.branchName
       ? [row.branchName, row.branchAddress, row.branchCity].filter(Boolean).join(", ")
@@ -672,14 +733,14 @@ export class NotificationDomainService {
 
     const normalizedPatientPhone =
       normalizePhoneE164(row.patientPhone) || row.patientPhone;
-    if (normalizedPatientPhone) {
+    if (normalizedPatientPhone && patientTriggerEnabled) {
       const patientPayload = {
         messaging_product: "whatsapp" as const,
         recipient_type: "individual" as const,
         to: normalizedPatientPhone.replace(/^\+/, ""),
         type: "template" as const,
         template: {
-          name: "appointment_confirmed",
+          name: patientMetaTpl,
           language: { code: "en" },
           components: [
             {
@@ -729,14 +790,14 @@ export class NotificationDomainService {
     const normalizedDoctorPhone = rawDoctorPhone
       ? normalizePhoneE164(rawDoctorPhone) || rawDoctorPhone
       : null;
-    if (normalizedDoctorPhone) {
+    if (normalizedDoctorPhone && doctorTriggerEnabled) {
       const doctorPayload = {
         messaging_product: "whatsapp" as const,
         recipient_type: "individual" as const,
         to: normalizedDoctorPhone.replace(/^\+/, ""),
         type: "template" as const,
         template: {
-          name: "doctor_appointment_approved",
+          name: doctorMetaTpl,
           language: { code: "en" },
           components: [
             {

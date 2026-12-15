@@ -1023,6 +1023,7 @@ export function AppointmentBookingModal({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            branchId: selectedBranchId || undefined,
             fullName: formData.fullName.trim(),
             phone: cleanPhone,
             gender: patientGender,
@@ -1205,6 +1206,7 @@ export function AppointmentBookingModal({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            branchId: selectedBranchId || undefined,
             fullName: formData.fullName.trim(),
             phone: cleanPhone,
             gender: patientGender,

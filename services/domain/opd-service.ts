@@ -390,4 +390,247 @@ export class OpdDomainService {
       return updated;
     });
   }
+
+  /**
+   * Saves or updates a Doctor AI Copilot dictation summary as a patient's Medical Workup (opd_consultations).
+   * Idempotent by workupId or (organizationId, appointmentId, "GENERAL_OPD").
+   */
+  static async saveCopilotDictationWorkup(
+    clinicId: string,
+    input: {
+      workupId?: string | null;
+      patientId: string;
+      doctorId?: string | null;
+      appointmentId?: string | null;
+      chiefComplaint?: string | null;
+      symptoms?: string[];
+      diagnosis?: string | null;
+      rawTranscript?: string | null;
+      clinicalAdvice?: string | null;
+      followUpInstructions?: string | null;
+      followUpDate?: string | null;
+      medicines?: Array<{
+        brandName?: string;
+        genericName?: string | null;
+        dosage?: string;
+        frequency?: string;
+        durationDays?: number;
+        instructions?: string;
+      }>;
+      therapies?: Array<{
+        therapyName: string;
+        frequency?: string;
+        duration?: string;
+        instructions?: string;
+      }>;
+      billableItems?: Array<{
+        description: string;
+        quantity?: number;
+        amount?: number;
+      }>;
+      missingInfoWarnings?: string[];
+      status?: "DRAFT" | "FINALIZED";
+    }
+  ): Promise<OpdConsultationEntity> {
+    return db.transaction(async (tx) => {
+      const [patient] = await tx
+        .select({ id: patients.id, branchId: patients.branchId })
+        .from(patients)
+        .where(and(eq(patients.id, input.patientId), eq(patients.organizationId, clinicId)))
+        .limit(1);
+
+      if (!patient) {
+        throw new OpdNotFoundError("Patient not found in this clinic.");
+      }
+
+      let resolvedBranchId: string | null = patient.branchId || null;
+      let resolvedDoctorRecordId: string | null = input.doctorId || null;
+      let consultationDate = new Date().toISOString().slice(0, 10);
+
+      if (input.appointmentId) {
+        const [appt] = await tx
+          .select({
+            id: appointments.id,
+            patientId: appointments.patientId,
+            branchId: appointments.branchId,
+            doctorId: appointments.doctorId,
+            appointmentDate: appointments.appointmentDate,
+          })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.id, input.appointmentId),
+              eq(appointments.organizationId, clinicId)
+            )
+          )
+          .limit(1);
+
+        if (appt && appt.patientId === input.patientId) {
+          resolvedBranchId = appt.branchId || resolvedBranchId;
+          resolvedDoctorRecordId = resolvedDoctorRecordId || appt.doctorId;
+          if (appt.appointmentDate) consultationDate = appt.appointmentDate;
+        }
+      }
+
+      if (resolvedDoctorRecordId) {
+        const [doc] = await tx
+          .select({ id: doctors.id })
+          .from(doctors)
+          .where(
+            and(eq(doctors.id, resolvedDoctorRecordId), eq(doctors.organizationId, clinicId))
+          )
+          .limit(1);
+        if (!doc) resolvedDoctorRecordId = null;
+      }
+
+      if (!resolvedBranchId) {
+        const [branch] = await tx
+          .select({ id: branches.id })
+          .from(branches)
+          .where(eq(branches.organizationId, clinicId))
+          .limit(1);
+        resolvedBranchId = branch?.id || null;
+      }
+
+      const combinedComplaints = Array.from(
+        new Set(
+          [input.chiefComplaint, ...(input.symptoms || [])]
+            .map((s) => (s || "").trim())
+            .filter(Boolean)
+        )
+      );
+
+      const diagnosesList = input.diagnosis?.trim()
+        ? [
+            {
+              icdCode: "",
+              description: input.diagnosis.trim(),
+              type: (input.status === "FINALIZED" ? "final" : "provisional") as
+                | "final"
+                | "provisional",
+            },
+          ]
+        : [];
+
+      const combinedAdvice =
+        [input.clinicalAdvice, input.followUpInstructions]
+          .map((s) => (s || "").trim())
+          .filter(Boolean)
+          .join("\n") || null;
+
+      const normalizedFollowUp =
+        input.followUpDate && /^\d{4}-\d{2}-\d{2}/.test(input.followUpDate)
+          ? input.followUpDate.slice(0, 10)
+          : null;
+
+      const workupPayload: Record<string, unknown> = {
+        source: "AI_COPILOT_DICTATION",
+        capturedAt: new Date().toISOString(),
+        chiefComplaint: input.chiefComplaint || null,
+        symptoms: input.symptoms || [],
+        diagnosis: input.diagnosis || null,
+        therapies: (input.therapies || []).map((t) =>
+          [t.therapyName, t.frequency, t.duration].filter(Boolean).join(" • ")
+        ),
+        billableServices: (input.billableItems || []).map((b) =>
+          `${b.description}${b.quantity && b.quantity > 1 ? ` ×${b.quantity}` : ""}`
+        ),
+        medicationsSummary: (input.medicines || []).map((m) =>
+          [m.brandName || m.genericName, m.dosage, m.frequency, m.durationDays ? `${m.durationDays}d` : ""]
+            .filter(Boolean)
+            .join(" · ")
+        ),
+        ...(input.missingInfoWarnings?.length
+          ? { clinicalAlerts: input.missingInfoWarnings }
+          : {}),
+      };
+
+      const targetStatus = input.status || "DRAFT";
+      const now = new Date();
+
+      let existingRow: OpdConsultationEntity | undefined;
+      if (input.workupId) {
+        const [found] = await tx
+          .select()
+          .from(opdConsultations)
+          .where(
+            and(
+              eq(opdConsultations.id, input.workupId),
+              eq(opdConsultations.organizationId, clinicId),
+              eq(opdConsultations.patientId, input.patientId)
+            )
+          )
+          .limit(1);
+        existingRow = found;
+      } else if (input.appointmentId) {
+        const [found] = await tx
+          .select()
+          .from(opdConsultations)
+          .where(
+            and(
+              eq(opdConsultations.organizationId, clinicId),
+              eq(opdConsultations.appointmentId, input.appointmentId),
+              eq(opdConsultations.workupReason, "GENERAL_OPD")
+            )
+          )
+          .limit(1);
+        existingRow = found;
+      }
+
+      if (existingRow) {
+        const [updated] = await tx
+          .update(opdConsultations)
+          .set({
+            doctorRecordId: resolvedDoctorRecordId ?? existingRow.doctorRecordId,
+            branchId: resolvedBranchId ?? existingRow.branchId,
+            chiefComplaints:
+              combinedComplaints.length > 0 ? combinedComplaints : existingRow.chiefComplaints,
+            historyOfPresentIllness:
+              input.rawTranscript?.trim() || existingRow.historyOfPresentIllness,
+            diagnoses: diagnosesList.length > 0 ? diagnosesList : existingRow.diagnoses,
+            advice: combinedAdvice ?? existingRow.advice,
+            followUpDate: normalizedFollowUp ?? existingRow.followUpDate,
+            workupDataJson: {
+              ...(existingRow.workupDataJson || {}),
+              ...workupPayload,
+            },
+            status: targetStatus,
+            finalizedAt: targetStatus === "FINALIZED" ? now : existingRow.finalizedAt,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(opdConsultations.id, existingRow.id),
+              eq(opdConsultations.organizationId, clinicId)
+            )
+          )
+          .returning();
+        return updated;
+      }
+
+      const [created] = await tx
+        .insert(opdConsultations)
+        .values({
+          consultationNumber: generateConsultationNumber(),
+          organizationId: clinicId,
+          branchId: resolvedBranchId,
+          patientId: input.patientId,
+          doctorRecordId: resolvedDoctorRecordId,
+          appointmentId: input.appointmentId || null,
+          consultationDate,
+          workupReason: "GENERAL_OPD",
+          workupDataJson: workupPayload,
+          status: targetStatus,
+          finalizedAt: targetStatus === "FINALIZED" ? now : null,
+          chiefComplaints: combinedComplaints,
+          historyOfPresentIllness: input.rawTranscript?.trim() || null,
+          diagnoses: diagnosesList,
+          advice: combinedAdvice,
+          followUpDate: normalizedFollowUp,
+        })
+        .returning();
+
+      return created;
+    });
+  }
 }

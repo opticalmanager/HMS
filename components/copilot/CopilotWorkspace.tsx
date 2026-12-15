@@ -53,12 +53,17 @@ import type { GroundedPrescriptionItem } from "@/services/domain/prescription-se
 import type { PrescriptionTherapyItem } from "@/db/schema/prescriptions";
 import type { GroundedInvoiceItem } from "@/services/domain/billing-service";
 import type { CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
+import {
+  DictationSummaryCard,
+  type DictationSummaryData,
+} from "./DictationSummaryCard";
 
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   timestamp?: string;
+  dictationSummary?: DictationSummaryData;
   actionCard?: {
     cardType: "BLOCK_SLOT" | "BOOK_FOLLOWUP";
     payload: Record<string, any>;
@@ -162,6 +167,9 @@ export function CopilotWorkspace() {
   const [isSaving, setIsSaving] = React.useState(false);
   const [isApproving, setIsApproving] = React.useState(false);
   const [showPrintModal, setShowPrintModal] = React.useState(false);
+  const [saveSummaryToWorkup, setSaveSummaryToWorkup] = React.useState(true);
+  const [savedWorkupId, setSavedWorkupId] = React.useState<string | null>(null);
+  const [isSavingWorkup, setIsSavingWorkup] = React.useState(false);
 
   // In-App Toast Notification
   const [toastNotification, setToastNotification] = React.useState<{
@@ -360,8 +368,132 @@ export function CopilotWorkspace() {
       } else {
         setDraftViewTab("rx");
       }
+      setSavedWorkupId(null);
     },
     [selectedPatient]
+  );
+
+  const buildDictationSummaryFromResponse = React.useCallback(
+    (data: any): DictationSummaryData => {
+      const ext = data.extraction || {};
+      const meds = Array.isArray(data.groundedMedicines)
+        ? data.groundedMedicines
+        : Array.isArray(ext.medicines)
+        ? ext.medicines
+        : [];
+      const bills = Array.isArray(data.groundedBillableItems)
+        ? data.groundedBillableItems
+        : [];
+      return {
+        transcript: ext.transcript || data.rawTranscript || "",
+        chiefComplaint: ext.chiefComplaint || null,
+        symptoms: Array.isArray(ext.symptoms) ? ext.symptoms : [],
+        diagnosis: ext.diagnosis || null,
+        medicines: meds.map((m: any) => ({
+          brandName: m.brandName || m.spokenName || "Medicine",
+          genericName: m.genericName || null,
+          dosage: m.dosage || "",
+          frequency: m.frequency || "",
+          durationDays: m.durationDays,
+          instructions: m.instructions || "",
+        })),
+        therapies: Array.isArray(ext.therapies) ? ext.therapies : [],
+        billableItems: bills.map((b: any) => ({
+          description: b.description || b.spokenServiceName || "Service",
+          quantity: b.quantity || 1,
+          amount: typeof b.amount === "number" ? b.amount : undefined,
+        })),
+        clinicalAdvice: ext.clinicalAdvice || null,
+        followUpDays: typeof ext.followUpDays === "number" ? ext.followUpDays : null,
+        followUpInstructions: ext.followUpInstructions || null,
+        missingInfoWarnings: Array.isArray(ext.missingInfoWarnings)
+          ? ext.missingInfoWarnings
+          : [],
+        capturedAt: new Date().toISOString(),
+      };
+    },
+    []
+  );
+
+  const saveWorkupSummaryToPatientRecord = React.useCallback(
+    async (status: "DRAFT" | "FINALIZED", overridePatientId?: string): Promise<string | null> => {
+      const targetPatientId = overridePatientId || selectedPatient?.id;
+      if (!targetPatientId) return null;
+
+      setIsSavingWorkup(true);
+      try {
+        let followUpDateStr: string | null = null;
+        if (followUpDays && followUpDays > 0) {
+          const d = new Date();
+          d.setDate(d.getDate() + followUpDays);
+          followUpDateStr = d.toISOString().slice(0, 10);
+        }
+
+        const res = await fetch("/api/crm/copilot/workup-summary", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            workupId: savedWorkupId,
+            patientId: targetPatientId,
+            doctorId: resolveEffectiveDoctorId(),
+            appointmentId: activeAppointmentId,
+            chiefComplaint: chiefComplaint || null,
+            symptoms,
+            diagnosis: diagnosis || null,
+            rawTranscript: rawTranscript || null,
+            clinicalAdvice: clinicalAdvice || null,
+            followUpInstructions: followUpInstructions || null,
+            followUpDate: followUpDateStr,
+            medicines: prescriptionItems.map((m) => ({
+              brandName: m.brandName,
+              genericName: m.genericName,
+              dosage: m.dosage,
+              frequency: m.frequency,
+              durationDays: m.durationDays,
+              instructions: m.instructions,
+            })),
+            therapies,
+            billableItems: invoiceItems.map((b) => ({
+              description: b.description,
+              quantity: b.quantity,
+              amount: b.amount,
+            })),
+            status,
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.success) {
+          throw new Error(json.error || "Failed to save Medical Workup summary");
+        }
+        const id = json.consultation?.id || null;
+        if (id) setSavedWorkupId(id);
+        return id;
+      } catch (err: any) {
+        setToastNotification({
+          type: "error",
+          message: err.message || "Could not save Medical Workup summary",
+        });
+        return null;
+      } finally {
+        setIsSavingWorkup(false);
+      }
+    },
+    [
+      selectedPatient?.id,
+      followUpDays,
+      savedWorkupId,
+      resolveEffectiveDoctorId,
+      activeAppointmentId,
+      chiefComplaint,
+      symptoms,
+      diagnosis,
+      rawTranscript,
+      clinicalAdvice,
+      followUpInstructions,
+      prescriptionItems,
+      therapies,
+      invoiceItems,
+    ]
   );
 
   // Bind an unbound dictated draft to an existing patient or newly registered walk-in patient
@@ -437,6 +569,8 @@ export function CopilotWorkspace() {
           therapies,
           invoiceItems,
           invoiceNotes: invoiceNotes || null,
+          saveSummaryToWorkup,
+          workupId: savedWorkupId,
         };
 
         const res = await fetch("/api/crm/copilot/bind-drafts", {
@@ -457,6 +591,9 @@ export function CopilotWorkspace() {
         setPrescriptionItems(data.groundedMedicines || prescriptionItems);
         setInvoiceItems(data.groundedBillableItems || invoiceItems);
         setAllergyAlerts(data.allergyAlerts || []);
+        if (data.workup?.id) {
+          setSavedWorkupId(data.workup.id);
+        }
         setShowPatientValidationErrors(false);
 
         loadContext(data.patient.id, selectedDoctorId, options?.appointmentId);
@@ -529,6 +666,8 @@ export function CopilotWorkspace() {
     setBillingMeta(DEFAULT_COPILOT_BILLING_META);
     setRawTranscript("");
     setIsApproved(false);
+    setSavedWorkupId(null);
+    setSaveSummaryToWorkup(true);
     resetDraftPatientForm();
 
     if (!patientId) {
@@ -593,6 +732,7 @@ export function CopilotWorkspace() {
 
       applyDictationResponse(data);
 
+      const summaryCard = buildDictationSummaryFromResponse(data);
       const rxCount = data.groundedMedicines?.length || 0;
       const billSuffix = data.invoice?.invoiceNumber
         ? ` and Draft Invoice #${data.invoice.invoiceNumber}`
@@ -607,6 +747,7 @@ export function CopilotWorkspace() {
           id: crypto.randomUUID(),
           role: "assistant",
           content: `✅ Voice consultation transcribed and grounded against master formulary. Generated Draft Prescription (${rxCount} medications)${billSuffix}.${patientNote}`,
+          dictationSummary: summaryCard,
         },
       ]);
     } catch (err: any) {
@@ -621,14 +762,14 @@ export function CopilotWorkspace() {
   };
 
   // Handle text dictation (works with OR without a pre-selected patient)
-  const handleDictateText = async (text: string): Promise<boolean> => {
+  const handleDictateText = async (text: string): Promise<DictationSummaryData | null> => {
     const effectiveDoctorId = resolveEffectiveDoctorId();
     if (!effectiveDoctorId) {
       setToastNotification({
         type: "warning",
         message: "No active doctor profile found in this clinic.",
       });
-      return false;
+      return null;
     }
 
     setIsRailOpen(false);
@@ -653,13 +794,13 @@ export function CopilotWorkspace() {
       }
 
       applyDictationResponse(data);
-      return true;
+      return buildDictationSummaryFromResponse(data);
     } catch (err: any) {
       setToastNotification({
         type: "error",
         message: `Dictation extraction failed: ${err.message}`,
       });
-      return false;
+      return null;
     } finally {
       setIsDictating(false);
       setDictationStatus("");
@@ -866,8 +1007,8 @@ export function CopilotWorkspace() {
           content: `📝 Clinical Consultation Note:\n${text}`,
         },
       ]);
-      const ok = await handleDictateText(text);
-      if (ok) {
+      const summaryCard = await handleDictateText(text);
+      if (summaryCard) {
         setMessages((prev) => [
           ...prev,
           {
@@ -878,6 +1019,7 @@ export function CopilotWorkspace() {
                 ? ` for ${selectedPatient.fullName}.`
                 : ". Complete or verify the required patient details (*) below before saving or approving."
             }`,
+            dictationSummary: summaryCard,
           },
         ]);
       }
@@ -897,14 +1039,15 @@ export function CopilotWorkspace() {
         content: `📝 Sample Hinglish Consultation Note:\n${SAMPLE_HINGLISH_NOTE}`,
       },
     ]);
-    const ok = await handleDictateText(SAMPLE_HINGLISH_NOTE);
-    if (ok) {
+    const summaryCard = await handleDictateText(SAMPLE_HINGLISH_NOTE);
+    if (summaryCard) {
       setMessages((prev) => [
         ...prev,
         {
           id: crypto.randomUUID(),
           role: "assistant",
           content: `✅ Sample Hinglish consultation extracted. Grounded Tab Dolo 650, Tab Pantocid 40, Tab Augmentin 625, and CBC / Dengue NS1 tariffs. Review the draft cards below.`,
+          dictationSummary: summaryCard,
         },
       ]);
     }
@@ -964,9 +1107,14 @@ export function CopilotWorkspace() {
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Failed to save drafts");
       }
+      if (saveSummaryToWorkup && selectedPatient?.id) {
+        await saveWorkupSummaryToPatientRecord("DRAFT", selectedPatient.id);
+      }
       setToastNotification({
         type: "success",
-        message: "Clinical draft changes saved.",
+        message: saveSummaryToWorkup
+          ? "Clinical draft & Medical Workup summary saved."
+          : "Clinical draft changes saved.",
       });
     } catch (err: any) {
       setToastNotification({
@@ -984,6 +1132,7 @@ export function CopilotWorkspace() {
 
     let targetPrescriptionId = prescriptionId;
     let targetInvoiceId = invoiceId;
+    let targetPatientId = selectedPatient?.id;
 
     if (!targetPrescriptionId && !selectedPatient) {
       const bound = await bindUnboundDraftToPatient();
@@ -1001,6 +1150,7 @@ export function CopilotWorkspace() {
 
       targetPrescriptionId = bound.prescriptionId;
       targetInvoiceId = bound.invoiceId;
+      targetPatientId = bound.patient?.id;
     }
 
     if (!targetPrescriptionId) return;
@@ -1025,6 +1175,10 @@ export function CopilotWorkspace() {
       const data = await res.json();
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Prescription approval failed");
+      }
+
+      if (saveSummaryToWorkup && targetPatientId) {
+        await saveWorkupSummaryToPatientRecord("FINALIZED", targetPatientId);
       }
 
       setIsApproved(true);
@@ -1053,6 +1207,8 @@ export function CopilotWorkspace() {
     setAllergyAlerts([]);
     setMessages([]);
     setIsApproved(false);
+    setSavedWorkupId(null);
+    setSaveSummaryToWorkup(true);
     setComposerText("");
     resetDraftPatientForm();
   };
@@ -1268,7 +1424,7 @@ export function CopilotWorkspace() {
                     <DictationWorkspace
                       ref={dictationRef}
                       onDictateAudio={handleDictateAudio}
-                      onDictateText={handleDictateText}
+                      onDictateText={async (t) => Boolean(await handleDictateText(t))}
                       isProcessing={isDictating}
                       statusMessage={dictationStatus}
                       hasPatient={!!selectedPatient}
@@ -1320,7 +1476,7 @@ export function CopilotWorkspace() {
                     <DictationWorkspace
                       ref={dictationRef}
                       onDictateAudio={handleDictateAudio}
-                      onDictateText={handleDictateText}
+                      onDictateText={async (t) => Boolean(await handleDictateText(t))}
                       isProcessing={isDictating}
                       statusMessage={dictationStatus}
                       hasPatient={!!selectedPatient}
@@ -1367,6 +1523,40 @@ export function CopilotWorkspace() {
                                   <span className="inline-block w-1.5 h-3.5 bg-[#2563EB] animate-pulse ml-0.5 align-middle" />
                                 )}
                               </div>
+
+                              {/* Structured Clinical Dictation Summary Card + Default-Checked Workup Toggle */}
+                              {!isUser && msg.dictationSummary && (
+                                <DictationSummaryCard
+                                  summary={msg.dictationSummary}
+                                  saveToWorkup={saveSummaryToWorkup}
+                                  onToggleSaveToWorkup={setSaveSummaryToWorkup}
+                                  savedWorkupId={savedWorkupId}
+                                  isSavingWorkup={isSavingWorkup}
+                                  patientId={selectedPatient?.id}
+                                  patientName={
+                                    selectedPatient?.fullName ||
+                                    draftPatientDetails.fullName.trim() ||
+                                    null
+                                  }
+                                  onSaveNow={
+                                    selectedPatient?.id
+                                      ? () => {
+                                          void saveWorkupSummaryToPatientRecord(
+                                            isApproved ? "FINALIZED" : "DRAFT",
+                                            selectedPatient.id
+                                          ).then((id) => {
+                                            if (id) {
+                                              setToastNotification({
+                                                type: "success",
+                                                message: `Dictation summary saved to ${selectedPatient.fullName}'s Medical Workup record.`,
+                                              });
+                                            }
+                                          });
+                                        }
+                                      : undefined
+                                  }
+                                />
+                              )}
 
                               {/* Interactive Action Card (Slot Block / Followup) */}
                               {msg.actionCard && (

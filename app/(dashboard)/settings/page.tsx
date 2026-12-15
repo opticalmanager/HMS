@@ -14,6 +14,7 @@ import {
   ArrowUpRight,
   Search,
   LayoutDashboard,
+  Bell,
 } from "lucide-react";
 import { SettingsNav } from "@/components/shell/SettingsNav";
 import { Input } from "@/components/ui/input";
@@ -93,6 +94,25 @@ const SETTING_CARDS: SettingCardItem[] = [
       titleHover: "group-hover:text-indigo-600",
       ctaText: "text-indigo-600",
       borderHover: "hover:border-indigo-300",
+    },
+  },
+  {
+    id: "notifications",
+    title: "Notifications & WhatsApp",
+    description:
+      "Customize WhatsApp message templates with dynamic variables and configure smart event triggers for bookings, updates, Rx & billing.",
+    href: "/settings/notifications",
+    category: "Clinic & Infrastructure",
+    tag: "Templates & Triggers",
+    cta: "Configure",
+    icon: Bell,
+    badge: "WhatsApp",
+    accent: {
+      iconBg: "bg-emerald-50 text-emerald-600",
+      iconHoverBg: "group-hover:bg-emerald-600 group-hover:text-white",
+      titleHover: "group-hover:text-emerald-600",
+      ctaText: "text-emerald-600",
+      borderHover: "hover:border-emerald-300",
     },
   },
   {
