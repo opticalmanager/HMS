@@ -197,7 +197,15 @@ export class BillingDomainService {
       status?: "DRAFT" | "ISSUED" | "PAID" | "VOID";
       limit?: number;
     } = {}
-  ): Promise<InvoiceEntity[]> {
+  ): Promise<
+    Array<
+      InvoiceEntity & {
+        patientName: string | null;
+        patientPhone: string | null;
+        patientUhid: string | null;
+      }
+    >
+  > {
     const conditions = [eq(invoices.organizationId, organizationId)];
 
     if (options.patientId) {
@@ -207,14 +215,28 @@ export class BillingDomainService {
       conditions.push(eq(invoices.status, options.status));
     }
 
-    const limit = Math.max(1, Math.min(100, options.limit || 50));
+    const limit = Math.max(1, Math.min(200, options.limit || 50));
 
-    return db
-      .select()
+    const rows = await db
+      .select({
+        invoice: invoices,
+        patientName: patients.fullName,
+        patientPhone: patients.phoneE164,
+        patientRawPhone: patients.phone,
+        patientUhid: patients.uhid,
+      })
       .from(invoices)
+      .leftJoin(patients, eq(invoices.patientId, patients.id))
       .where(and(...conditions))
       .orderBy(desc(invoices.createdAt))
       .limit(limit);
+
+    return rows.map((r) => ({
+      ...r.invoice,
+      patientName: r.patientName ?? null,
+      patientPhone: r.patientPhone ?? r.patientRawPhone ?? null,
+      patientUhid: r.patientUhid ?? null,
+    }));
   }
 
   /**

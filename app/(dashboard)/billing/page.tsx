@@ -146,10 +146,14 @@ function BillingPageContent() {
             organizationId: String(inv.organizationId || ""),
             branchId: String(inv.branchId || ""),
             patientId: String(inv.patientId || ""),
-            patientName: String(inv.patientName || "Patient"),
+            patientName: String(inv.patientName || "Unknown Patient"),
             patientPhone: String(inv.patientPhone || ""),
             invoiceType: (String(inv.invoiceType || "opd") as Invoice["invoiceType"]),
-            items: Array.isArray(inv.itemsJson) ? (inv.itemsJson as Invoice["items"]) : [],
+            items: Array.isArray(inv.items)
+              ? (inv.items as Invoice["items"])
+              : Array.isArray(inv.itemsJson)
+              ? (inv.itemsJson as Invoice["items"])
+              : [],
             subtotal: Number(inv.subtotal) || 0,
             taxTotal: Number(inv.taxTotal) || 0,
             discountTotal: Number(inv.discountTotal) || 0,
@@ -381,7 +385,7 @@ function BillingPageContent() {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
               <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-semibold">
                 {(
                   [
@@ -467,10 +471,18 @@ function BillingPageContent() {
                         {formatClinicalDate(inv.createdAt)}
                       </TableCell>
                       <TableCell>
-                        <div className="font-semibold text-slate-900 text-xs">{inv.patientName}</div>
-                        {inv.patientPhone && (
-                          <div className="text-[10px] text-slate-500 tabular-nums">{inv.patientPhone}</div>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => router.push(`/patients/${inv.patientId}`)}
+                          className="text-left group cursor-pointer"
+                        >
+                          <div className="font-semibold text-slate-900 text-xs group-hover:text-blue-700 group-hover:underline">
+                            {inv.patientName}
+                          </div>
+                          {inv.patientPhone && (
+                            <div className="text-[10px] text-slate-500 tabular-nums">{inv.patientPhone}</div>
+                          )}
+                        </button>
                       </TableCell>
                       <TableCell className="text-xs font-medium text-slate-600 uppercase">
                         {inv.paymentMode}

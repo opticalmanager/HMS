@@ -22,7 +22,15 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BrandLogo } from "@/components/ui/brand-logo";
-import { useStaffAccess } from "@/hooks/useStaffAccess";
+import { useStaffAccess, type InitialStaffAccess } from "@/hooks/useStaffAccess";
+import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
+
+export interface ClinicBranding {
+  clinicName: string;
+  clinicLogoUrl: string | null;
+}
+
+const CLINIC_BRANDING_CACHE_KEY = "clinic:branding";
 
 const NAV_ITEMS = [
   { key: "dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -44,6 +52,8 @@ interface AppSidebarProps {
   onToggleCollapse?: () => void;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
+  initialBranding?: ClinicBranding;
+  initialAccess?: InitialStaffAccess | null;
 }
 
 export function AppSidebar({
@@ -51,21 +61,35 @@ export function AppSidebar({
   onToggleCollapse,
   mobileOpen = false,
   onCloseMobile,
+  initialBranding,
+  initialAccess,
 }: AppSidebarProps) {
   const pathname = usePathname();
-  const { allowedPages, role: userRole, loading: accessLoading } = useStaffAccess();
-  const [clinicName, setClinicName] = React.useState<string>("Clinic EMR");
-  const [clinicLogoUrl, setClinicLogoUrl] = React.useState<string | null>(null);
+  const { allowedPages, role: userRole, loading: accessLoading } = useStaffAccess(initialAccess);
+  const [clinicName, setClinicName] = React.useState<string>(() => {
+    if (initialBranding?.clinicName) return initialBranding.clinicName;
+    const cached = readSwrCache<ClinicBranding>(CLINIC_BRANDING_CACHE_KEY, 60 * 60 * 1000);
+    return cached?.clinicName || "Clinic EMR";
+  });
+  const [clinicLogoUrl, setClinicLogoUrl] = React.useState<string | null>(() => {
+    if (initialBranding !== undefined) return initialBranding.clinicLogoUrl;
+    const cached = readSwrCache<ClinicBranding>(CLINIC_BRANDING_CACHE_KEY, 60 * 60 * 1000);
+    return cached?.clinicLogoUrl ?? null;
+  });
 
   const loadBranding = React.useCallback(async () => {
     try {
       const res = await fetch("/api/crm/settings/clinic");
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success && data.organization) {
-        if (data.organization.name) {
-          setClinicName(data.organization.name);
-        }
-        setClinicLogoUrl(data.organization.logoUrl || null);
+        const nextName = data.organization.name || "Clinic EMR";
+        const nextLogo = data.organization.logoUrl || null;
+        setClinicName(nextName);
+        setClinicLogoUrl(nextLogo);
+        writeSwrCache(CLINIC_BRANDING_CACHE_KEY, {
+          clinicName: nextName,
+          clinicLogoUrl: nextLogo,
+        });
       }
     } catch {
       // ignore branding fallback
@@ -73,7 +97,11 @@ export function AppSidebar({
   }, []);
 
   React.useEffect(() => {
-    void Promise.resolve().then(() => loadBranding());
+    if (initialBranding) {
+      writeSwrCache(CLINIC_BRANDING_CACHE_KEY, initialBranding);
+    } else {
+      void Promise.resolve().then(() => loadBranding());
+    }
     const handleUpdated = () => {
       void loadBranding();
     };
@@ -81,7 +109,7 @@ export function AppSidebar({
     return () => {
       window.removeEventListener("clinic-branding-updated", handleUpdated);
     };
-  }, [loadBranding]);
+  }, [initialBranding, loadBranding]);
 
   const visibleNavItems = React.useMemo(() => {
     if (userRole === "owner") return NAV_ITEMS;
@@ -239,9 +267,9 @@ export function AppSidebar({
             </button>
           ) : (
             <div className="w-full flex items-center justify-between text-[11px] text-slate-500 px-1">
-              <span>ABDM FHIR R4</span>
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800">
-                M1 &amp; M2 Active
+              <span className="truncate font-medium">{clinicName}</span>
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 shrink-0">
+                Active
               </span>
             </div>
           )}

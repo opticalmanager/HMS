@@ -16,9 +16,20 @@ export interface StaffAccessSnapshot {
   controls: Partial<StaffOperationalControls>;
 }
 
+export interface InitialStaffAccess {
+  clinicId?: string;
+  userId?: string;
+  role: string;
+  allowedPages: string[];
+  dataScopeMode?: "ALL_BRANCHES" | "ASSIGNED_BRANCHES";
+  allowedBranchIds?: string[];
+  canAccessAllClinicPatients?: boolean;
+  controls?: Partial<StaffOperationalControls>;
+}
+
 const LAST_USER_KEY = "hms_last_active_user_id";
 
-export function useStaffAccess() {
+export function useStaffAccess(initialAccess?: InitialStaffAccess | null) {
   const { data: session } = useSession();
   const resolvedUserId =
     session?.user?.id ||
@@ -32,8 +43,20 @@ export function useStaffAccess() {
     }
   }, [session?.user?.id]);
 
-  const [access, setAccess] = React.useState<StaffAccessSnapshot | null>(null);
-  const [loading, setLoading] = React.useState(true);
+  const [access, setAccess] = React.useState<StaffAccessSnapshot | null>(() => {
+    if (!initialAccess) return null;
+    return {
+      clinicId: initialAccess.clinicId,
+      userId: initialAccess.userId,
+      role: initialAccess.role,
+      allowedPages: initialAccess.allowedPages,
+      dataScopeMode: initialAccess.dataScopeMode ?? "ALL_BRANCHES",
+      allowedBranchIds: initialAccess.allowedBranchIds ?? [],
+      canAccessAllClinicPatients: initialAccess.canAccessAllClinicPatients ?? true,
+      controls: initialAccess.controls ?? {},
+    };
+  });
+  const [loading, setLoading] = React.useState(!initialAccess);
 
   const loadAccess = React.useCallback(
     async (forceRefresh = false) => {
