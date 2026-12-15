@@ -27,6 +27,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { readSwrCache, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
 
@@ -340,19 +341,34 @@ function StaffAndDoctorsContent() {
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateError(null);
+
+    const failValidation = (msg: string) => {
+      setCreateError(msg);
+      toast.error(msg);
+    };
+
+    if (newStaff.fullName.trim().length < 2) {
+      failValidation("Full Name must be at least 2 characters.");
+      return;
+    }
+    const cleanEmail = newStaff.loginId.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      failValidation("Please enter a valid Login ID (email address).");
+      return;
+    }
     if (newStaff.password.length < 8) {
-      setCreateError("Password must be at least 8 characters.");
+      failValidation("Password must be at least 8 characters.");
       return;
     }
     if (newStaff.password !== newStaff.confirmPassword) {
-      setCreateError("Password and Confirm Password do not match.");
+      failValidation("Password and Confirm Password do not match.");
       return;
     }
     if (
       newStaff.dataScopeMode === "ASSIGNED_BRANCHES" &&
       newStaff.allowedBranchIds.length === 0
     ) {
-      setCreateError("Select at least one branch for Assigned Branches scope.");
+      failValidation("Select at least one branch for Assigned Branches scope.");
       return;
     }
 
@@ -363,13 +379,16 @@ function StaffAndDoctorsContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...newStaff,
+          fullName: newStaff.fullName.trim(),
+          loginId: cleanEmail,
           gender: newStaff.gender || null,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Failed to create staff member");
       }
+      toast.success(`Staff account for ${newStaff.fullName.trim()} created!`);
       setCreateOpen(false);
       setNewStaff({
         fullName: "",
@@ -395,9 +414,9 @@ function StaffAndDoctorsContent() {
         router.push(`/staff/${data.memberId}`);
       }
     } catch (err) {
-      setCreateError(
-        err instanceof Error ? err.message : "Failed to create staff member"
-      );
+      const msg = err instanceof Error ? err.message : "Failed to create staff member";
+      setCreateError(msg);
+      toast.error(msg);
     } finally {
       setCreating(false);
     }
@@ -924,7 +943,7 @@ function StaffAndDoctorsContent() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateStaff} className="p-5 space-y-5 text-xs">
+            <form noValidate onSubmit={handleCreateStaff} className="p-5 space-y-5 text-xs">
               {createError && (
                 <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">
                   <AlertCircle className="h-4 w-4 shrink-0" />
@@ -1227,6 +1246,13 @@ function StaffAndDoctorsContent() {
                   </div>
                 </div>
               </div>
+
+              {createError && (
+                <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{createError}</span>
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
                 <button

@@ -73,7 +73,7 @@ export function AppSidebar({
   }, []);
 
   React.useEffect(() => {
-    void loadBranding();
+    void Promise.resolve().then(() => loadBranding());
     const handleUpdated = () => {
       void loadBranding();
     };

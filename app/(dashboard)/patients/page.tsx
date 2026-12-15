@@ -7,9 +7,9 @@ import {
   Search,
   UserPlus,
   Users,
-  AlertTriangle,
   Wallet,
   CalendarCheck,
+  UserCheck,
   MessageSquare,
   Stethoscope,
   Calendar,
@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/dialog";
 import { QuickPatientRegistrationModal } from "@/components/appointments/QuickPatientRegistrationModal";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 import { formatCurrencyINR } from "@/utils/formatting";
 
 interface DirectoryPatient {
@@ -72,21 +73,40 @@ interface DirectoryPatient {
 
 interface DirectorySummary {
   totalPatients: number;
-  withAllergies: number;
-  withOutstandingDue: number;
-  activeThisMonth: number;
+  activePatients: number;
+  confirmedAppointments: number;
+  paymentDuesTotal: number;
+  paymentDuesCount: number;
+}
+
+type PeriodKey = "7d" | "30d" | "90d" | "ytd" | "all";
+type KpiFilterKey = "all" | "active" | "confirmed" | "due";
+
+const PERIOD_STORAGE_KEY = "hms_patients_period_v1";
+
+function loadSavedPeriod(): PeriodKey {
+  if (typeof window === "undefined") return "30d";
+  const val = window.localStorage.getItem(PERIOD_STORAGE_KEY);
+  if (val === "7d" || val === "30d" || val === "90d" || val === "ytd" || val === "all") {
+    return val;
+  }
+  return "30d";
 }
 
 export default function PatientsDirectoryPage() {
   const router = useRouter();
   const { activeBranchId, activeBranch, isAllBranches } = useActiveBranch();
 
+  const [period, setPeriod] = React.useState<PeriodKey>(() => loadSavedPeriod());
+  const [kpiFilter, setKpiFilter] = React.useState<KpiFilterKey>("all");
+
   const [patients, setPatients] = React.useState<DirectoryPatient[]>([]);
   const [summary, setSummary] = React.useState<DirectorySummary>({
     totalPatients: 0,
-    withAllergies: 0,
-    withOutstandingDue: 0,
-    activeThisMonth: 0,
+    activePatients: 0,
+    confirmedAppointments: 0,
+    paymentDuesTotal: 0,
+    paymentDuesCount: 0,
   });
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -120,37 +140,68 @@ export default function PatientsDirectoryPage() {
     return () => window.clearTimeout(t);
   }, [searchQuery]);
 
-  const loadPatients = React.useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams({
-        directory: "true",
-        limit: "200",
-      });
-      if (debouncedQuery) params.set("query", debouncedQuery);
-      if (activeBranchId) params.set("branchId", activeBranchId);
-      if (genderFilter) params.set("gender", genderFilter);
-      if (ageGroupFilter) params.set("ageGroup", ageGroupFilter);
-      if (sourceFilter) params.set("source", sourceFilter);
-      if (onlyWithDue) params.set("hasDue", "true");
-      if (onlyWithAllergies) params.set("hasAllergies", "true");
+  const handlePeriodChange = (nextPeriod: PeriodKey) => {
+    setPeriod(nextPeriod);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(PERIOD_STORAGE_KEY, nextPeriod);
+    }
+  };
 
-      const res = await fetch(`/api/crm/patients?${params.toString()}`);
+  const loadPatients = React.useCallback(async () => {
+    const params = new URLSearchParams({
+      directory: "true",
+      limit: "150",
+      period,
+      kpiFilter,
+    });
+    if (debouncedQuery) params.set("query", debouncedQuery);
+    if (activeBranchId) params.set("branchId", activeBranchId);
+    if (genderFilter) params.set("gender", genderFilter);
+    if (ageGroupFilter) params.set("ageGroup", ageGroupFilter);
+    if (sourceFilter) params.set("source", sourceFilter);
+    if (onlyWithDue) params.set("hasDue", "true");
+    if (onlyWithAllergies) params.set("hasAllergies", "true");
+
+    const url = `/api/crm/patients?${params.toString()}`;
+    const cached = readSwrCache<{ patients: DirectoryPatient[]; summary: DirectorySummary }>(url);
+    if (cached) {
+      setPatients(cached.patients);
+      setSummary(cached.summary);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    setError(null);
+
+    try {
+      const res = await fetch(url);
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Failed to load clinic patients");
       }
-      setPatients(data.patients || []);
-      if (data.summary) setSummary(data.summary);
+      const nextPatients = data.patients || [];
+      const nextSummary = data.summary || {
+        totalPatients: 0,
+        activePatients: 0,
+        confirmedAppointments: 0,
+        paymentDuesTotal: 0,
+        paymentDuesCount: 0,
+      };
+      setPatients(nextPatients);
+      setSummary(nextSummary);
+      writeSwrCache(url, { patients: nextPatients, summary: nextSummary });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load patients");
+      if (!cached) {
+        setError(err instanceof Error ? err.message : "Failed to load patients");
+      }
     } finally {
       setLoading(false);
     }
   }, [
     debouncedQuery,
     activeBranchId,
+    period,
+    kpiFilter,
     genderFilter,
     ageGroupFilter,
     sourceFilter,
@@ -164,6 +215,7 @@ export default function PatientsDirectoryPage() {
 
   const hasActiveFilters = Boolean(
     debouncedQuery ||
+      kpiFilter !== "all" ||
       genderFilter ||
       ageGroupFilter ||
       sourceFilter ||
@@ -174,6 +226,7 @@ export default function PatientsDirectoryPage() {
   const clearFilters = () => {
     setSearchQuery("");
     setDebouncedQuery("");
+    setKpiFilter("all");
     setGenderFilter("");
     setAgeGroupFilter("");
     setSourceFilter("");
@@ -260,7 +313,19 @@ export default function PatientsDirectoryPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={period}
+            onChange={(e) => handlePeriodChange(e.target.value as PeriodKey)}
+            className="h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
+            title="Filter KPIs & activity by time period"
+          >
+            <option value="7d">Last 7 Days</option>
+            <option value="30d">Last 30 Days</option>
+            <option value="90d">Last 90 Days</option>
+            <option value="ytd">Year to Date</option>
+            <option value="all">All Time</option>
+          </select>
           <Button
             type="button"
             variant="outline"
@@ -284,63 +349,89 @@ export default function PatientsDirectoryPage() {
         </div>
       </div>
 
-      {/* KPI Summary Strip */}
+      {/* Interactive Clickable KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Card className="border-slate-200 shadow-2xs">
-          <CardContent className="p-3.5 flex items-center justify-between">
-            <div>
-              <span className="text-[11px] font-semibold text-slate-500">Total Patients</span>
-              <div className="text-xl font-bold text-slate-900 tabular-nums mt-0.5">
-                {summary.totalPatients}
-              </div>
+        <button
+          type="button"
+          onClick={() => setKpiFilter("all")}
+          className={`text-left rounded-xl border bg-white p-3.5 shadow-2xs transition cursor-pointer flex items-center justify-between ${
+            kpiFilter === "all"
+              ? "border-blue-500 ring-2 ring-blue-500/15"
+              : "border-slate-200 hover:border-slate-300"
+          }`}
+        >
+          <div>
+            <span className="text-[11px] font-semibold text-slate-500">Total Patients</span>
+            <div className="text-xl font-bold text-slate-900 tabular-nums mt-0.5">
+              {summary.totalPatients}
             </div>
-            <div className="h-9 w-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-              <Users className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+          <div className="h-9 w-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+            <Users className="h-4 w-4" />
+          </div>
+        </button>
 
-        <Card className="border-slate-200 shadow-2xs">
-          <CardContent className="p-3.5 flex items-center justify-between">
-            <div>
-              <span className="text-[11px] font-semibold text-slate-500">Active This Month</span>
-              <div className="text-xl font-bold text-emerald-700 tabular-nums mt-0.5">
-                {summary.activeThisMonth}
-              </div>
+        <button
+          type="button"
+          onClick={() => setKpiFilter((prev) => (prev === "active" ? "all" : "active"))}
+          className={`text-left rounded-xl border bg-white p-3.5 shadow-2xs transition cursor-pointer flex items-center justify-between ${
+            kpiFilter === "active"
+              ? "border-emerald-500 ring-2 ring-emerald-500/15"
+              : "border-slate-200 hover:border-slate-300"
+          }`}
+        >
+          <div>
+            <span className="text-[11px] font-semibold text-slate-500">Active Patients</span>
+            <div className="text-xl font-bold text-emerald-700 tabular-nums mt-0.5">
+              {summary.activePatients}
             </div>
-            <div className="h-9 w-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-              <CalendarCheck className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+          <div className="h-9 w-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+            <UserCheck className="h-4 w-4" />
+          </div>
+        </button>
 
-        <Card className="border-slate-200 shadow-2xs">
-          <CardContent className="p-3.5 flex items-center justify-between">
-            <div>
-              <span className="text-[11px] font-semibold text-slate-500">Allergy Alerts</span>
-              <div className="text-xl font-bold text-rose-700 tabular-nums mt-0.5">
-                {summary.withAllergies}
-              </div>
+        <button
+          type="button"
+          onClick={() => setKpiFilter((prev) => (prev === "confirmed" ? "all" : "confirmed"))}
+          className={`text-left rounded-xl border bg-white p-3.5 shadow-2xs transition cursor-pointer flex items-center justify-between ${
+            kpiFilter === "confirmed"
+              ? "border-indigo-500 ring-2 ring-indigo-500/15"
+              : "border-slate-200 hover:border-slate-300"
+          }`}
+        >
+          <div>
+            <span className="text-[11px] font-semibold text-slate-500">Confirmed Appointments</span>
+            <div className="text-xl font-bold text-indigo-700 tabular-nums mt-0.5">
+              {summary.confirmedAppointments}
             </div>
-            <div className="h-9 w-9 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
-              <AlertTriangle className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+          <div className="h-9 w-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <CalendarCheck className="h-4 w-4" />
+          </div>
+        </button>
 
-        <Card className="border-slate-200 shadow-2xs">
-          <CardContent className="p-3.5 flex items-center justify-between">
-            <div>
-              <span className="text-[11px] font-semibold text-slate-500">Pending Balance</span>
-              <div className="text-xl font-bold text-amber-700 tabular-nums mt-0.5">
-                {summary.withOutstandingDue}
-              </div>
+        <button
+          type="button"
+          onClick={() => setKpiFilter((prev) => (prev === "due" ? "all" : "due"))}
+          className={`text-left rounded-xl border bg-white p-3.5 shadow-2xs transition cursor-pointer flex items-center justify-between ${
+            kpiFilter === "due"
+              ? "border-amber-500 ring-2 ring-amber-500/15"
+              : "border-slate-200 hover:border-slate-300"
+          }`}
+        >
+          <div>
+            <span className="text-[11px] font-semibold text-slate-500">
+              Payment Dues ({summary.paymentDuesCount})
+            </span>
+            <div className="text-xl font-bold text-amber-700 tabular-nums mt-0.5">
+              {formatCurrencyINR(summary.paymentDuesTotal)}
             </div>
-            <div className="h-9 w-9 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-              <Wallet className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+          <div className="h-9 w-9 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+            <Wallet className="h-4 w-4" />
+          </div>
+        </button>
       </div>
 
       {/* Search & Filter Toolbar */}
