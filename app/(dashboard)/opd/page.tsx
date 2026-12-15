@@ -775,6 +775,11 @@ export default function OpdPage() {
             doctorName: selectedAppointment.doctorName,
             date: selectedAppointment.appointmentDate,
             time: selectedAppointment.timeSlot,
+            complaints: selectedAppointment.chiefComplaints
+              ? [selectedAppointment.chiefComplaints]
+              : undefined,
+            workupSummary: selectedAppointment.notes || undefined,
+            causeLabel: selectedAppointment.department || undefined,
             diagnosis: patientDiagnoses.map((d) => d.description).join(", "),
             medicines: patientRxItems.map((m) => ({
               name: m.medicineName,

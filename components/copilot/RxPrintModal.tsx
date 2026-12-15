@@ -27,6 +27,18 @@ interface RxPrintModalProps {
     advice?: string | null;
     items?: GroundedPrescriptionItem[];
     therapies?: PrescriptionTherapyItem[];
+    workupSummary?: string | null;
+    causeLabel?: string | null;
+    clinicalFindings?: Array<{ label: string; value: string }>;
+    vitals?: {
+      bp?: string;
+      pulse?: string;
+      spo2?: string;
+      temp?: string;
+      weight?: string;
+      height?: string;
+      respRate?: string;
+    };
     approvedAt?: string | Date | null;
   } | null;
   doctor: {
@@ -114,6 +126,15 @@ export function RxPrintModal({
     instructions: m.instructions || "After meals",
   }));
 
+  const transformedTherapies = (prescription?.therapies || [])
+    .filter((t) => t.therapyName?.trim())
+    .map((t) => ({
+      therapyName: t.therapyName,
+      frequency: t.frequency || undefined,
+      duration: t.duration || undefined,
+      instructions: t.instructions || undefined,
+    }));
+
   const combinedComplaints = [
     ...(prescription?.chiefComplaint ? [prescription.chiefComplaint] : []),
     ...(prescription?.symptoms || []).filter(
@@ -121,35 +142,34 @@ export function RxPrintModal({
     ),
   ];
 
-  const therapyLines = (prescription?.therapies || [])
-    .filter((t) => t.therapyName?.trim())
-    .map(
-      (t) =>
-        `Therapy: ${t.therapyName}${t.frequency ? ` (${t.frequency})` : ""}${
-          t.duration ? ` · ${t.duration}` : ""
-        }${t.instructions ? ` — ${t.instructions}` : ""}`
-    );
-
-  const combinedAdvice: string[] = [
-    ...(prescription?.advice ? [prescription.advice] : []),
-    ...therapyLines,
-  ];
+  const combinedAdvice: string[] = prescription?.advice?.trim()
+    ? prescription.advice
+        .split(/\n+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
 
   const printData: MockPrintData = {
     clinicName,
-    doctorName: doctor?.fullName ? `Dr. ${doctor.fullName.replace(/^Dr\.\s*/i, "")}` : "Dr. John Snow",
-    doctorSpecialty: doctor?.specialty || "Senior Consultant Eye Surgeon & Physician",
-    doctorRegNo: "MCI-48291-DL",
+    doctorName: doctor?.fullName ? `Dr. ${doctor.fullName.replace(/^Dr\.\s*/i, "")}` : "Consulting Doctor",
+    doctorSpecialty: doctor?.specialty || "Consultant",
+    doctorRegNo: "",
     uhid: patient?.uhid || "DRAFT",
     patientName: patient?.fullName || "Walk-in Patient",
     age: patient?.age ?? undefined,
     gender: patient?.gender || "—",
     phone: patient?.phone || "—",
     address: patient?.address || "",
+    allergies: patient?.allergies ?? undefined,
+    vitals: prescription?.vitals,
     date: formattedDate,
     complaints: combinedComplaints.length > 0 ? combinedComplaints : undefined,
     diagnosis: prescription?.diagnosis || undefined,
     medicines: transformedMedicines.length > 0 ? transformedMedicines : undefined,
+    therapies: transformedTherapies.length > 0 ? transformedTherapies : undefined,
+    workupSummary: prescription?.workupSummary || undefined,
+    causeLabel: prescription?.causeLabel || undefined,
+    clinicalFindings: prescription?.clinicalFindings,
     advice: combinedAdvice.length > 0 ? combinedAdvice : undefined,
     followUp: followUpFormatted,
   };

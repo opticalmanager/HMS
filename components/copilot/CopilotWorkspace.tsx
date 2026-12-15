@@ -2048,6 +2048,8 @@ export function CopilotWorkspace() {
           advice: clinicalAdvice,
           items: prescriptionItems,
           therapies,
+          workupSummary: rawTranscript?.trim() || undefined,
+          causeLabel: "AI Copilot Dictation",
         }}
         doctor={activeDoctorObj}
         patient={printablePatient}
