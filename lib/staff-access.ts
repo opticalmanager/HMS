@@ -29,6 +29,12 @@ export const STAFF_PAGE_CATALOG: StaffPageDefinition[] = [
     description: "Slot booking, queue tokens, enquiries, and waitlist cascade",
   },
   {
+    key: "patients",
+    label: "Patients",
+    href: "/patients",
+    description: "Patient directory, UHID records, clinical history, and WhatsApp outreach",
+  },
+  {
     key: "opd",
     label: "OPD Clinical",
     href: "/opd",
@@ -253,6 +259,7 @@ export function getDefaultAccessForRole(role: ClinicRole | string): {
         allowedPages: [
           "dashboard",
           "appointments",
+          "patients",
           "opd",
           "billing",
           "inventory",
@@ -283,7 +290,7 @@ export function getDefaultAccessForRole(role: ClinicRole | string): {
       };
     case "doctor":
       return {
-        allowedPages: ["dashboard", "copilot", "appointments", "opd", "staff"],
+        allowedPages: ["dashboard", "copilot", "appointments", "patients", "opd", "staff"],
         dataScopeMode: "ALL_BRANCHES",
         allowedBranchIds: [],
         canAccessAllClinicPatients: true,
@@ -308,7 +315,7 @@ export function getDefaultAccessForRole(role: ClinicRole | string): {
     case "receptionist":
     default:
       return {
-        allowedPages: ["dashboard", "appointments", "billing", "whatsapp"],
+        allowedPages: ["dashboard", "appointments", "patients", "billing", "whatsapp"],
         dataScopeMode: "ASSIGNED_BRANCHES",
         allowedBranchIds: [],
         canAccessAllClinicPatients: true,

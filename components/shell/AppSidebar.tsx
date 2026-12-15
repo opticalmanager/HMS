@@ -15,7 +15,6 @@ import {
   ShieldAlert,
   Settings,
   Users2,
-  Activity,
   ChevronLeft,
   ChevronRight,
   Sparkles,
@@ -55,6 +54,34 @@ export function AppSidebar({
 }: AppSidebarProps) {
   const pathname = usePathname();
   const { allowedPages, role: userRole, loading: accessLoading } = useStaffAccess();
+  const [clinicName, setClinicName] = React.useState<string>("Clinic EMR");
+  const [clinicLogoUrl, setClinicLogoUrl] = React.useState<string | null>(null);
+
+  const loadBranding = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/crm/settings/clinic");
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success && data.organization) {
+        if (data.organization.name) {
+          setClinicName(data.organization.name);
+        }
+        setClinicLogoUrl(data.organization.logoUrl || null);
+      }
+    } catch {
+      // ignore branding fallback
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadBranding();
+    const handleUpdated = () => {
+      void loadBranding();
+    };
+    window.addEventListener("clinic-branding-updated", handleUpdated);
+    return () => {
+      window.removeEventListener("clinic-branding-updated", handleUpdated);
+    };
+  }, [loadBranding]);
 
   const visibleNavItems = React.useMemo(() => {
     if (userRole === "owner") return NAV_ITEMS;
@@ -84,14 +111,23 @@ export function AppSidebar({
           <Link
             href="/dashboard"
             onClick={isMobileDrawer ? onCloseMobile : undefined}
-            className="flex items-center gap-2.5 overflow-hidden"
+            className="flex items-center gap-2.5 overflow-hidden min-w-0"
           >
-            <BrandLogo size="sm" />
+            {clinicLogoUrl ? (
+              <div className="h-9 w-9 rounded-lg border border-slate-200/80 bg-white flex items-center justify-center p-0.5 shrink-0 overflow-hidden shadow-2xs">
+                <img
+                  src={clinicLogoUrl}
+                  alt={clinicName}
+                  className="h-full w-full object-contain"
+                />
+              </div>
+            ) : (
+              <BrandLogo size="sm" />
+            )}
             {!isCollapsed && (
               <div className="min-w-0">
-                <span className="font-bold text-slate-900 leading-none block text-sm">Visual Eyez</span>
-                <span className="text-[10px] font-medium text-slate-500 block mt-0.5 truncate">
-                  Clinical Monolith
+                <span className="font-bold text-slate-900 leading-tight block text-sm truncate">
+                  {clinicName}
                 </span>
               </div>
             )}
@@ -218,7 +254,7 @@ export function AppSidebar({
     <>
       <aside
         className={cn(
-          "hidden md:flex border-r border-slate-200 bg-white flex-col shrink-0 min-h-screen transition-all duration-200 print:hidden select-none",
+          "hidden md:flex md:sticky md:top-0 md:h-screen border-r border-slate-200 bg-white flex-col shrink-0 transition-all duration-200 print:hidden select-none",
           collapsed ? "w-16" : "w-64"
         )}
         data-sidebar

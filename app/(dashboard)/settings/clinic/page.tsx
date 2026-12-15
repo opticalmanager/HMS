@@ -13,6 +13,12 @@ import {
   Shield,
   FileSpreadsheet,
   Globe,
+  Upload,
+  Trash2,
+  MapPin,
+  Phone,
+  Mail,
+  ExternalLink,
 } from "lucide-react";
 import { SettingsNav } from "@/components/shell/SettingsNav";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -32,9 +38,35 @@ const DAYS_OF_WEEK = [
   "sunday",
 ] as const;
 
+interface ClinicBranchSummary {
+  id: string;
+  name: string;
+  branchCode: string;
+  branchType: "PRIMARY" | "OUTSTATION";
+  isPrimary: boolean;
+  addressLine1: string;
+  addressLine2: string | null;
+  city: string;
+  pincode: string;
+  phone: string;
+  email: string | null;
+  gstin: string | null;
+  isActive: boolean;
+}
+
 export default function ClinicSettingsPage() {
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
+  const [uploadingLogo, setUploadingLogo] = React.useState(false);
+
+  // Organization identity & branding state
+  const [clinicName, setClinicName] = React.useState("");
+  const [legalName, setLegalName] = React.useState("");
+  const [clinicCode, setClinicCode] = React.useState("");
+  const [primaryContactPhone, setPrimaryContactPhone] = React.useState("");
+  const [primaryContactEmail, setPrimaryContactEmail] = React.useState("");
+  const [logoUrl, setLogoUrl] = React.useState<string | null>(null);
+  const [branches, setBranches] = React.useState<ClinicBranchSummary[]>([]);
 
   // Clinic profile form state
   const [timezone, setTimezone] = React.useState("Asia/Kolkata");
@@ -68,6 +100,18 @@ export default function ClinicSettingsPage() {
         const res = await fetch("/api/crm/settings/clinic");
         const data = await res.json();
         if (!active) return;
+        if (data.success && data.organization) {
+          const org = data.organization;
+          setClinicName(org.name || "");
+          setLegalName(org.legalName || "");
+          setClinicCode(org.code || "");
+          setPrimaryContactPhone(org.primaryContactPhone || "");
+          setPrimaryContactEmail(org.primaryContactEmail || "");
+          setLogoUrl(org.logoUrl || null);
+        }
+        if (data.success && Array.isArray(data.branches)) {
+          setBranches(data.branches);
+        }
         if (data.success && data.profile) {
           const p = data.profile;
           setTimezone(p.timezone || "Asia/Kolkata");
@@ -103,6 +147,11 @@ export default function ClinicSettingsPage() {
     try {
       setSaving(true);
       const payload: Record<string, unknown> = {
+        clinicName: clinicName.trim() || undefined,
+        legalName: legalName.trim() || null,
+        code: clinicCode.trim() || null,
+        primaryContactPhone: primaryContactPhone.trim() || null,
+        primaryContactEmail: primaryContactEmail.trim() || null,
         timezone,
         defaultSlotMinutes: Number(defaultSlotMinutes),
         invoicePrefix,
@@ -132,11 +181,60 @@ export default function ClinicSettingsPage() {
       if (data.profile) {
         setHasBroadcastApiKey(data.profile.hasBroadcastApiKey);
       }
+      window.dispatchEvent(new Event("clinic-branding-updated"));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error saving settings";
       toast.error(msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+      setUploadingLogo(true);
+      const res = await fetch("/api/crm/settings/clinic/logo", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to upload clinic logo");
+      }
+      setLogoUrl(data.logoUrl);
+      toast.success("Clinic logo updated");
+      window.dispatchEvent(new Event("clinic-branding-updated"));
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Logo upload failed");
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    try {
+      setUploadingLogo(true);
+      const res = await fetch("/api/crm/settings/clinic/logo", {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to remove logo");
+      }
+      setLogoUrl(null);
+      toast.success("Clinic logo removed");
+      window.dispatchEvent(new Event("clinic-branding-updated"));
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove logo");
+    } finally {
+      setUploadingLogo(false);
     }
   };
 
@@ -166,6 +264,207 @@ export default function ClinicSettingsPage() {
         <div className="p-8 text-center text-sm text-slate-500">Loading clinic settings...</div>
       ) : (
         <form onSubmit={handleSave} className="space-y-4">
+          {/* Clinic Identity & Logo Card */}
+          <Card className="border-slate-200 shadow-2xs">
+            <CardHeader className="p-3.5 pb-2">
+              <CardTitle className="text-sm font-semibold flex items-center gap-2 text-slate-800">
+                <Building2 className="h-4 w-4 text-blue-600" />
+                Clinic Identity &amp; Brand Logo
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Primary clinic name, contact details, and logo displayed across the app header &amp; printouts
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-3.5 pt-1 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="h-16 w-40 rounded-lg border border-slate-200 bg-white flex items-center justify-center p-2 overflow-hidden shrink-0">
+                  {logoUrl ? (
+                    <img
+                      src={logoUrl}
+                      alt={clinicName || "Clinic Logo"}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[11px] font-medium text-slate-400">
+                      No Logo Uploaded
+                    </span>
+                  )}
+                </div>
+                <div className="space-y-1.5 flex-1">
+                  <div className="text-xs font-semibold text-slate-800">
+                    Clinic Logo (PNG, JPG, WebP, or SVG • Max 2 MB)
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Shown at the top of the left navigation panel instead of the default icon.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <label className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>{uploadingLogo ? "Uploading..." : logoUrl ? "Change Logo" : "Upload Logo"}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        onChange={handleLogoUpload}
+                        disabled={uploadingLogo}
+                        className="hidden"
+                      />
+                    </label>
+                    {logoUrl && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={uploadingLogo}
+                        onClick={handleRemoveLogo}
+                        className="h-8 text-xs text-rose-600 border-rose-200 hover:bg-rose-50 gap-1"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-medium text-slate-700 block mb-1">
+                    Clinic Name *
+                  </label>
+                  <Input
+                    value={clinicName}
+                    onChange={(e) => setClinicName(e.target.value)}
+                    className="h-9 text-[13px]"
+                    placeholder="e.g. Visual Eyez India"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-slate-700 block mb-1">
+                    Legal / Registered Entity Name
+                  </label>
+                  <Input
+                    value={legalName}
+                    onChange={(e) => setLegalName(e.target.value)}
+                    className="h-9 text-[13px]"
+                    placeholder="e.g. Visual Eyez Care Pvt. Ltd."
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-slate-700 block mb-1">
+                    Clinic Short Code
+                  </label>
+                  <Input
+                    value={clinicCode}
+                    onChange={(e) => setClinicCode(e.target.value.toUpperCase())}
+                    className="h-9 text-[13px] font-mono uppercase"
+                    placeholder="e.g. VISUAL"
+                    maxLength={20}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-slate-700 block mb-1">
+                    Primary Contact Phone
+                  </label>
+                  <Input
+                    value={primaryContactPhone}
+                    onChange={(e) => setPrimaryContactPhone(e.target.value)}
+                    className="h-9 text-[13px]"
+                    placeholder="+91 9205240505"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-medium text-slate-700 block mb-1">
+                    Primary Contact Email
+                  </label>
+                  <Input
+                    type="email"
+                    value={primaryContactEmail}
+                    onChange={(e) => setPrimaryContactEmail(e.target.value)}
+                    className="h-9 text-[13px]"
+                    placeholder="care@visualeyez.in"
+                  />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Clinic Branches & Addresses Summary Card */}
+          <Card className="border-slate-200 shadow-2xs">
+            <CardHeader className="p-3.5 pb-2 flex flex-row items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-sm font-semibold flex items-center gap-2 text-slate-800">
+                  <MapPin className="h-4 w-4 text-emerald-600" />
+                  Clinic Branches &amp; Addresses ({branches.length})
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Active clinic locations, contact numbers, and branch GSTINs
+                </CardDescription>
+              </div>
+              <Link
+                href="/settings/branches"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-blue-50"
+              >
+                Manage Branches
+                <ExternalLink className="h-3 w-3" />
+              </Link>
+            </CardHeader>
+            <CardContent className="p-3.5 pt-1">
+              {branches.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                  No clinic branches configured yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {branches.map((br) => (
+                    <div
+                      key={br.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-bold text-slate-900 truncate">
+                          {br.name}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Badge variant="outline" className="font-mono text-[10px]">
+                            {br.branchCode}
+                          </Badge>
+                          {br.isPrimary && (
+                            <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px]">
+                              Primary
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {[br.addressLine1, br.addressLine2, br.city, br.pincode]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-slate-500">
+                        <span className="inline-flex items-center gap-1">
+                          <Phone className="h-3 w-3 text-slate-400" />
+                          {br.phone}
+                        </span>
+                        {br.email && (
+                          <span className="inline-flex items-center gap-1">
+                            <Mail className="h-3 w-3 text-slate-400" />
+                            {br.email}
+                          </span>
+                        )}
+                        {br.gstin && (
+                          <span className="font-mono text-[10px] text-slate-600">
+                            GSTIN: {br.gstin}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* General Profile Card */}
             <Card className="border-slate-200 shadow-2xs">

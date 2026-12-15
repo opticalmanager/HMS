@@ -16,10 +16,21 @@ export interface StaffAccessSnapshot {
   controls: Partial<StaffOperationalControls>;
 }
 
+const LAST_USER_KEY = "hms_last_active_user_id";
+
 export function useStaffAccess() {
   const { data: session } = useSession();
-  const userId = session?.user?.id || "anon";
-  const cacheKey = `me:access:${userId}`;
+  const resolvedUserId =
+    session?.user?.id ||
+    (typeof window !== "undefined" ? window.localStorage.getItem(LAST_USER_KEY) : null) ||
+    "anon";
+  const cacheKey = `me:access:${resolvedUserId}`;
+
+  React.useEffect(() => {
+    if (session?.user?.id && typeof window !== "undefined") {
+      window.localStorage.setItem(LAST_USER_KEY, session.user.id);
+    }
+  }, [session?.user?.id]);
 
   const [access, setAccess] = React.useState<StaffAccessSnapshot | null>(null);
   const [loading, setLoading] = React.useState(true);

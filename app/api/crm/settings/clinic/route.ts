@@ -10,13 +10,18 @@ export async function GET(request: NextRequest) {
       { headers: request.headers, redirectIfUnauthorized: false }
     );
 
-    const profile = await ClinicService.getClinicProfile(clinicId);
+    const [profile, orgAndBranches] = await Promise.all([
+      ClinicService.getClinicProfile(clinicId),
+      ClinicService.getClinicOrganizationAndBranches(clinicId),
+    ]);
 
     return NextResponse.json({
       success: true,
       clinicId,
       role,
       profile,
+      organization: orgAndBranches.organization,
+      branches: orgAndBranches.branches,
     });
   } catch (error) {
     return handleAuthError(error);
@@ -49,12 +54,15 @@ export async function PUT(request: NextRequest) {
     }
 
     const updated = await ClinicService.updateClinicProfile(clinicId, parsed.data);
+    const orgAndBranches = await ClinicService.getClinicOrganizationAndBranches(clinicId);
 
     return NextResponse.json({
       success: true,
       clinicId,
       role,
       profile: updated,
+      organization: orgAndBranches.organization,
+      branches: orgAndBranches.branches,
     });
   } catch (error) {
     return handleAuthError(error);

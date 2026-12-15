@@ -1,7 +1,9 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { clinicProfiles } from "@/db/schema/clinic-profiles";
+import { organizations } from "@/db/schema/organizations";
+import { branches } from "@/db/schema/branches";
 import { encryptBroadcastApiKey } from "@/lib/crypto";
 import type { z } from "zod";
 import type { updateClinicProfileSchema } from "@/lib/validations/master-data";
@@ -120,6 +122,35 @@ export class ClinicService {
       updateValues.broadcastApiKeyEnc = encryptBroadcastApiKey(input.broadcastApiKey.trim());
     }
 
+    const orgUpdates: Partial<typeof organizations.$inferInsert> = {};
+    if (input.clinicName !== undefined && input.clinicName.trim()) {
+      orgUpdates.name = input.clinicName.trim();
+    }
+    if (input.legalName !== undefined) {
+      orgUpdates.legalName = input.legalName?.trim() || null;
+    }
+    if (input.code !== undefined) {
+      orgUpdates.code = input.code?.trim().toUpperCase() || null;
+    }
+    if (input.primaryContactPhone !== undefined) {
+      orgUpdates.primaryContactPhone = input.primaryContactPhone?.trim() || null;
+    }
+    if (input.primaryContactEmail !== undefined) {
+      orgUpdates.primaryContactEmail = input.primaryContactEmail?.trim() || null;
+    }
+    if (input.logoUrl !== undefined) {
+      const cleanLogo = input.logoUrl?.trim() || null;
+      orgUpdates.logo = cleanLogo;
+      orgUpdates.logoUrl = cleanLogo;
+    }
+    if (Object.keys(orgUpdates).length > 0) {
+      orgUpdates.updatedAt = new Date();
+      await db
+        .update(organizations)
+        .set(orgUpdates)
+        .where(eq(organizations.id, organizationId));
+    }
+
     const [updated] = await db
       .insert(clinicProfiles)
       .values({
@@ -148,6 +179,65 @@ export class ClinicService {
       invoicePrefix: updated.invoicePrefix,
       createdAt: updated.createdAt,
       updatedAt: updated.updatedAt,
+    };
+  }
+
+  /**
+   * Returns the clinic's organization identity (name, logo, contact) and branch directory.
+   */
+  static async getClinicOrganizationAndBranches(organizationId: string) {
+    const [orgRows, branchRows] = await Promise.all([
+      db
+        .select({
+          id: organizations.id,
+          name: organizations.name,
+          slug: organizations.slug,
+          legalName: organizations.legalName,
+          code: organizations.code,
+          logo: organizations.logo,
+          logoUrl: organizations.logoUrl,
+          primaryContactPhone: organizations.primaryContactPhone,
+          primaryContactEmail: organizations.primaryContactEmail,
+        })
+        .from(organizations)
+        .where(eq(organizations.id, organizationId))
+        .limit(1),
+      db
+        .select({
+          id: branches.id,
+          name: branches.name,
+          branchCode: branches.branchCode,
+          branchType: branches.branchType,
+          isPrimary: branches.isPrimary,
+          addressLine1: branches.addressLine1,
+          addressLine2: branches.addressLine2,
+          city: branches.city,
+          pincode: branches.pincode,
+          phone: branches.phone,
+          email: branches.email,
+          gstin: branches.gstin,
+          isActive: branches.isActive,
+        })
+        .from(branches)
+        .where(eq(branches.organizationId, organizationId))
+        .orderBy(asc(branches.createdAt)),
+    ]);
+
+    const org = orgRows[0] ?? null;
+    return {
+      organization: org
+        ? {
+            id: org.id,
+            name: org.name,
+            slug: org.slug,
+            legalName: org.legalName,
+            code: org.code,
+            logoUrl: org.logoUrl || org.logo || null,
+            primaryContactPhone: org.primaryContactPhone,
+            primaryContactEmail: org.primaryContactEmail,
+          }
+        : null,
+      branches: branchRows,
     };
   }
 }

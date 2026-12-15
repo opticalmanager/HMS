@@ -91,6 +91,18 @@ export const updateClinicProfileSchema = z.object({
     .optional()
     .or(z.literal("")),
   invoicePrefix: z.string().min(1).max(10).default("INV"),
+  clinicName: z.string().trim().min(2).max(120).optional(),
+  legalName: z.string().trim().max(160).nullable().optional(),
+  code: z.string().trim().max(20).nullable().optional(),
+  primaryContactPhone: z.string().trim().max(30).nullable().optional(),
+  primaryContactEmail: z
+    .string()
+    .trim()
+    .email("Invalid primary contact email")
+    .nullable()
+    .optional()
+    .or(z.literal("")),
+  logoUrl: z.string().trim().nullable().optional(),
 });
 
 export const createBranchSchema = z.object({

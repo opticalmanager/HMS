@@ -22,6 +22,10 @@ export function AppTopbar({ onOpenCommand, onOpenMobileMenu }: AppTopbarProps) {
 
   const handleSignOut = async () => {
     invalidateSwrCache();
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem("hms_last_active_user_id");
+      window.localStorage.removeItem("hms_last_active_org_id");
+    }
     try {
       await signOut();
     } catch {

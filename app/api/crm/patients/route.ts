@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { eq, desc, ilike, or, and, isNull, sql } from "drizzle-orm";
+import { eq, desc, ilike, or, and, isNull, sql, inArray, gte } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients } from "@/db/schema/patients";
 import { appointments } from "@/db/schema/appointments";
@@ -30,6 +30,8 @@ export async function GET(request: NextRequest) {
     const source = searchParams.get("source") || undefined;
     const hasAllergies = searchParams.get("hasAllergies") === "true";
     const hasDue = searchParams.get("hasDue") === "true";
+    const period = searchParams.get("period") || "30d";
+    const kpiFilter = searchParams.get("kpiFilter") || "all";
 
     const conditions = [
       eq(patients.organizationId, clinicId),
@@ -62,39 +64,31 @@ export async function GET(request: NextRequest) {
     }
 
     if (directory) {
-      const [rows, apptStats, rxStats, invStats, branchRows] = await Promise.all([
+      const now = new Date();
+      let periodStartStr: string | null = null;
+      if (period === "7d") {
+        const d = new Date(now);
+        d.setDate(d.getDate() - 7);
+        periodStartStr = d.toISOString().slice(0, 10);
+      } else if (period === "30d") {
+        const d = new Date(now);
+        d.setDate(d.getDate() - 30);
+        periodStartStr = d.toISOString().slice(0, 10);
+      } else if (period === "90d") {
+        const d = new Date(now);
+        d.setDate(d.getDate() - 90);
+        periodStartStr = d.toISOString().slice(0, 10);
+      } else if (period === "ytd") {
+        periodStartStr = `${now.getFullYear()}-01-01`;
+      }
+
+      const [rows, branchRows] = await Promise.all([
         db
           .select()
           .from(patients)
           .where(and(...conditions))
           .orderBy(desc(patients.createdAt))
           .limit(limit),
-        db
-          .select({
-            patientId: appointments.patientId,
-            visitCount: sql<number>`count(*)::int`,
-            lastVisitDate: sql<string | null>`max(${appointments.appointmentDate})`,
-          })
-          .from(appointments)
-          .where(eq(appointments.organizationId, clinicId))
-          .groupBy(appointments.patientId),
-        db
-          .select({
-            patientId: prescriptions.patientId,
-            rxCount: sql<number>`count(*)::int`,
-          })
-          .from(prescriptions)
-          .where(eq(prescriptions.organizationId, clinicId))
-          .groupBy(prescriptions.patientId),
-        db
-          .select({
-            patientId: invoices.patientId,
-            invoiceCount: sql<number>`count(*)::int`,
-            outstandingBalance: sql<string>`COALESCE(sum(${invoices.balanceDue}), 0)::text`,
-          })
-          .from(invoices)
-          .where(eq(invoices.organizationId, clinicId))
-          .groupBy(invoices.patientId),
         db
           .select({
             id: branches.id,
@@ -105,15 +99,95 @@ export async function GET(request: NextRequest) {
           .where(eq(branches.organizationId, clinicId)),
       ]);
 
-      const apptMap = new Map(apptStats.map((r) => [r.patientId, r]));
+      if (rows.length === 0) {
+        return NextResponse.json({
+          success: true,
+          clinicId,
+          role,
+          count: 0,
+          summary: {
+            totalPatients: 0,
+            activePatients: 0,
+            confirmedAppointments: 0,
+            paymentDuesTotal: 0,
+            paymentDuesCount: 0,
+          },
+          patients: [],
+        });
+      }
+
+      const patientIds = rows.map((r) => r.id);
+
+      const apptPeriodConds = [
+        eq(appointments.organizationId, clinicId),
+        inArray(appointments.patientId, patientIds),
+      ];
+      if (periodStartStr) {
+        apptPeriodConds.push(gte(appointments.appointmentDate, periodStartStr));
+      }
+
+      const [apptAllStats, apptPeriodStats, rxStats, invStats] = await Promise.all([
+        db
+          .select({
+            patientId: appointments.patientId,
+            visitCount: sql<number>`count(*)::int`,
+            lastVisitDate: sql<string | null>`max(${appointments.appointmentDate})`,
+          })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, clinicId),
+              inArray(appointments.patientId, patientIds)
+            )
+          )
+          .groupBy(appointments.patientId),
+        db
+          .select({
+            patientId: appointments.patientId,
+            periodVisits: sql<number>`count(*)::int`,
+            confirmedCount: sql<number>`count(*) FILTER (WHERE ${appointments.status} IN ('scheduled', 'arrived', 'in_consultation'))::int`,
+          })
+          .from(appointments)
+          .where(and(...apptPeriodConds))
+          .groupBy(appointments.patientId),
+        db
+          .select({
+            patientId: prescriptions.patientId,
+            rxCount: sql<number>`count(*)::int`,
+          })
+          .from(prescriptions)
+          .where(
+            and(
+              eq(prescriptions.organizationId, clinicId),
+              inArray(prescriptions.patientId, patientIds)
+            )
+          )
+          .groupBy(prescriptions.patientId),
+        db
+          .select({
+            patientId: invoices.patientId,
+            invoiceCount: sql<number>`count(*)::int`,
+            outstandingBalance: sql<string>`COALESCE(sum(${invoices.balanceDue}), 0)::text`,
+          })
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.organizationId, clinicId),
+              inArray(invoices.patientId, patientIds)
+            )
+          )
+          .groupBy(invoices.patientId),
+      ]);
+
+      const apptMap = new Map(apptAllStats.map((r) => [r.patientId, r]));
+      const periodMap = new Map(apptPeriodStats.map((r) => [r.patientId, r]));
       const rxMap = new Map(rxStats.map((r) => [r.patientId, r.rxCount]));
       const invMap = new Map(invStats.map((r) => [r.patientId, r]));
       const branchMap = new Map(branchRows.map((b) => [b.id, b]));
 
-      const monthPrefix = new Date().toISOString().slice(0, 7);
-
-      let enriched = rows.map((p) => {
+      const allEnriched = rows.map((p) => {
         const a = apptMap.get(p.id);
+        const per = periodMap.get(p.id);
         const rxCount = rxMap.get(p.id) || 0;
         const inv = invMap.get(p.id);
         const br = p.branchId ? branchMap.get(p.branchId) : null;
@@ -122,6 +196,8 @@ export async function GET(request: NextRequest) {
           ...p,
           visitCount: a?.visitCount || 0,
           lastVisitDate: a?.lastVisitDate || null,
+          periodVisits: per?.periodVisits || 0,
+          confirmedAppointmentsCount: per?.confirmedCount || 0,
           rxCount,
           invoiceCount: inv?.invoiceCount || 0,
           outstandingBalance,
@@ -130,26 +206,34 @@ export async function GET(request: NextRequest) {
         };
       });
 
-      if (hasDue) {
-        enriched = enriched.filter((p) => p.outstandingBalance > 0);
-      }
-
       const summary = {
-        totalPatients: enriched.length,
-        withAllergies: enriched.filter((p) => (p.allergies?.length || 0) > 0).length,
-        withOutstandingDue: enriched.filter((p) => p.outstandingBalance > 0).length,
-        activeThisMonth: enriched.filter(
-          (p) => p.lastVisitDate && p.lastVisitDate.startsWith(monthPrefix)
-        ).length,
+        totalPatients: allEnriched.length,
+        activePatients: allEnriched.filter((p) => p.periodVisits > 0).length,
+        confirmedAppointments: allEnriched.reduce(
+          (sum, p) => sum + p.confirmedAppointmentsCount,
+          0
+        ),
+        paymentDuesTotal: allEnriched.reduce((sum, p) => sum + p.outstandingBalance, 0),
+        paymentDuesCount: allEnriched.filter((p) => p.outstandingBalance > 0).length,
       };
+
+      let filtered = allEnriched;
+      if (hasDue || kpiFilter === "due") {
+        filtered = filtered.filter((p) => p.outstandingBalance > 0);
+      } else if (kpiFilter === "active") {
+        filtered = filtered.filter((p) => p.periodVisits > 0);
+      } else if (kpiFilter === "confirmed") {
+        filtered = filtered.filter((p) => p.confirmedAppointmentsCount > 0);
+      }
 
       return NextResponse.json({
         success: true,
         clinicId,
         role,
-        count: enriched.length,
+        period,
+        count: filtered.length,
         summary,
-        patients: enriched,
+        patients: filtered,
       });
     }
 
