@@ -2,10 +2,11 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Search, User, LogOut, ChevronDown, Settings, Menu } from "lucide-react";
+import { Search, User, LogOut, ChevronDown, Settings, Menu, Download, WifiOff } from "lucide-react";
 import { useSession, signOut } from "@/lib/auth-client";
 import { invalidateSwrCache } from "@/lib/client-swr";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
+import { usePwaInstall, clearServiceWorkerCaches } from "@/components/pwa/PwaProvider";
 
 interface AppTopbarProps {
   displayName?: string | null;
@@ -19,10 +20,12 @@ interface AppTopbarProps {
 export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppTopbarProps) {
   const router = useRouter();
   const { data: session } = useSession();
+  const { canInstall, isOnline, triggerInstall } = usePwaInstall();
   const [menuOpen, setMenuOpen] = React.useState(false);
 
   const handleSignOut = async () => {
     invalidateSwrCache();
+    clearServiceWorkerCaches();
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("hms_last_active_user_id");
       window.localStorage.removeItem("hms_last_active_org_id");
@@ -68,6 +71,26 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
       </div>
 
       <div className="flex items-center gap-1.5 sm:gap-3 relative shrink-0">
+        {!isOnline && (
+          <span
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold"
+            title="Network disconnected"
+          >
+            <WifiOff className="h-3 w-3" />
+            <span className="hidden sm:inline">Offline</span>
+          </span>
+        )}
+        {canInstall && (
+          <button
+            type="button"
+            onClick={() => void triggerInstall()}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-semibold transition-colors cursor-pointer"
+            title="Install Clinix HMS as a desktop/mobile app"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Install App</span>
+          </button>
+        )}
         <BranchSwitcher />
 
         {/* User Mini Profile with Sign Out Toggle */}
