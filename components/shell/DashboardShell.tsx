@@ -53,6 +53,7 @@ export function DashboardShell({
     !initialAccess ||
     initialAccess.role === "owner" ||
     !pageKey ||
+    pageKey === "notifications" ||
     initialAccess.allowedPages.includes(pageKey);
 
   const fallbackPage = React.useMemo(() => {

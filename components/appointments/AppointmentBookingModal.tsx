@@ -39,6 +39,9 @@ import {
   ShieldAlert,
   CalendarClock,
 } from "lucide-react";
+import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
+import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
+import { toast } from "sonner";
 
 interface AppointmentBookingModalProps {
   open: boolean;
@@ -288,6 +291,7 @@ export function AppointmentBookingModal({
   const [patientAge, setPatientAge] = React.useState("");
   const [referralSource, setReferralSource] = React.useState<string>("WALK_IN");
   const [referringDoctorName, setReferringDoctorName] = React.useState("");
+  const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
   const [specialRequirements, setSpecialRequirements] = React.useState("");
   const [communicationConsent, setCommunicationConsent] = React.useState(true);
   const [patientLookupInfo, setPatientLookupInfo] = React.useState<{
@@ -1343,6 +1347,38 @@ export function AppointmentBookingModal({
         if (!firstRecord) firstRecord = record;
       }
 
+      if (mentionedStaff.length > 0 && firstRecord) {
+        try {
+          const { sentCount } = await dispatchStaffMentions({
+            recipientUserIds: mentionedStaff.map((s) => s.userId),
+            message:
+              formData.chiefComplaints.trim() ||
+              `Tagged you on new appointment for ${formData.fullName}`,
+            sourcePage: "Appointments",
+            sourcePath: `/appointments?date=${firstRecord.appointmentDate}`,
+            patientId: patientId || null,
+            patientName: formData.fullName,
+            patientUhid: uhid || null,
+            patientPhone: cleanPhone,
+            appointmentId: firstRecord.id,
+            branchId: firstRecord.branchId || null,
+            metadataJson: {
+              doctorName: selectedDoc.name,
+              department: selectedType?.name || selectedDoc.dept,
+              tokenNumber: firstRecord.tokenNumber ?? null,
+              appointmentDate: firstRecord.appointmentDate,
+              timeSlot: firstRecord.timeSlot,
+            },
+          });
+          if (sentCount > 0) {
+            toast.success(`Notified ${sentCount} tagged staff member${sentCount > 1 ? "s" : ""}`);
+          }
+          setMentionedStaff([]);
+        } catch {
+          // Non-fatal: appointment already created
+        }
+      }
+
       slotsCacheRef.current.clear();
       invalidateSwrCache("appts:list:");
       invalidateSwrCache("opd:appts:");
@@ -2293,11 +2329,13 @@ export function AppointmentBookingModal({
                   {suggestingType ? "Matching..." : "Suggest Appointment Type"}
                 </Button>
               </div>
-              <Input
+              <StaffMentionInput
                 value={formData.chiefComplaints}
-                onChange={(e) => setFormData({ ...formData, chiefComplaints: e.target.value })}
-                placeholder="e.g. Blurred distance vision, prism follow-up, scleral lens fit"
-                className="text-xs h-9"
+                onChange={(val, mentions) => {
+                  setFormData({ ...formData, chiefComplaints: val });
+                  setMentionedStaff(mentions);
+                }}
+                placeholder="e.g. Blurred distance vision, or type @ to tag staff..."
               />
               {typeSuggestionNote && (
                 <p className="text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md px-2 py-1">

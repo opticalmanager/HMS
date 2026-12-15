@@ -18,11 +18,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Sparkles,
+  Bell,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BrandLogo } from "@/components/ui/brand-logo";
 import { useStaffAccess, type InitialStaffAccess } from "@/hooks/useStaffAccess";
+import { useStaffNotifications } from "@/hooks/useStaffNotifications";
 import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 
 export interface ClinicBranding {
@@ -35,6 +37,7 @@ const CLINIC_BRANDING_CACHE_KEY = "clinic:branding";
 const NAV_ITEMS = [
   { key: "dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { key: "copilot", label: "AI Copilot", href: "/dashboard/copilot", icon: Sparkles, badge: "AI" },
+  { key: "notifications", label: "Notifications", href: "/notifications", icon: Bell },
   { key: "appointments", label: "Appointments", href: "/appointments", icon: CalendarDays },
   { key: "patients", label: "Patients", href: "/patients", icon: Contact },
   { key: "opd", label: "OPD Clinical", href: "/opd", icon: Stethoscope },
@@ -66,6 +69,7 @@ export function AppSidebar({
 }: AppSidebarProps) {
   const pathname = usePathname();
   const { allowedPages, role: userRole, loading: accessLoading } = useStaffAccess(initialAccess);
+  const { unreadCount } = useStaffNotifications({ enableStream: true });
   const [clinicName, setClinicName] = React.useState<string>(() => {
     if (initialBranding?.clinicName) return initialBranding.clinicName;
     const cached = readSwrCache<ClinicBranding>(CLINIC_BRANDING_CACHE_KEY, 60 * 60 * 1000);
@@ -114,7 +118,9 @@ export function AppSidebar({
   const visibleNavItems = React.useMemo(() => {
     if (userRole === "owner") return NAV_ITEMS;
     if (!allowedPages) return [];
-    return NAV_ITEMS.filter((item) => allowedPages.includes(item.key));
+    return NAV_ITEMS.filter(
+      (item) => item.key === "notifications" || allowedPages.includes(item.key)
+    );
   }, [allowedPages, userRole]);
 
   React.useEffect(() => {
@@ -232,11 +238,27 @@ export function AppSidebar({
                     : "text-slate-700 hover:bg-slate-100 hover:text-slate-900"
                 )}
               >
-                <Icon className={cn("h-4 w-4 shrink-0", isActive ? "text-white" : "text-slate-500")} />
+                <div className="relative shrink-0">
+                  <Icon className={cn("h-4 w-4 shrink-0", isActive ? "text-white" : "text-slate-500")} />
+                  {isCollapsed && item.key === "notifications" && unreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
+                  )}
+                </div>
                 {!isCollapsed && (
                   <>
                     <span className="truncate">{item.label}</span>
-                    {item.badge && (
+                    {item.key === "notifications" && unreadCount > 0 ? (
+                      <span
+                        className={cn(
+                          "ml-auto px-1.5 py-0.2 rounded-full text-[10px] font-bold min-w-[18px] text-center",
+                          isActive
+                            ? "bg-white text-blue-600"
+                            : "bg-rose-600 text-white"
+                        )}
+                      >
+                        {unreadCount > 99 ? "99+" : unreadCount}
+                      </span>
+                    ) : item.badge ? (
                       <span
                         className={cn(
                           "ml-auto px-1.5 py-0.2 rounded text-[10px] font-bold tracking-wider uppercase",
@@ -247,7 +269,7 @@ export function AppSidebar({
                       >
                         {item.badge}
                       </span>
-                    )}
+                    ) : null}
                   </>
                 )}
               </Link>

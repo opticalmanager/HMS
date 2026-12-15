@@ -1,0 +1,234 @@
+"use client";
+
+import * as React from "react";
+import { toast } from "sonner";
+import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
+
+export interface StaffNotificationMetadata {
+  doctorName?: string | null;
+  department?: string | null;
+  tokenNumber?: number | null;
+  appointmentDate?: string | null;
+  timeSlot?: string | null;
+  extraNote?: string | null;
+}
+
+export interface StaffNotificationItem {
+  id: string;
+  organizationId: string;
+  recipientUserId: string;
+  senderUserId: string;
+  senderName: string;
+  senderRole: string;
+  message: string;
+  sourcePage: string;
+  sourcePath: string;
+  patientId?: string | null;
+  patientName?: string | null;
+  patientUhid?: string | null;
+  patientPhone?: string | null;
+  appointmentId?: string | null;
+  branchId?: string | null;
+  metadataJson?: StaffNotificationMetadata | null;
+  isRead: boolean;
+  readAt?: string | null;
+  isActioned: boolean;
+  actionedAt?: string | null;
+  createdAt: string;
+}
+
+interface NotificationsCachePayload {
+  notifications: StaffNotificationItem[];
+  unreadCount: number;
+}
+
+const NOTIFICATIONS_CACHE_KEY = "staff:notifications:me";
+const NOTIFICATIONS_UPDATED_EVENT = "hms-staff-notifications-updated";
+
+export function useStaffNotifications(options?: { enableStream?: boolean }) {
+  const enableStream = options?.enableStream ?? false;
+
+  const [notifications, setNotifications] = React.useState<StaffNotificationItem[]>(() => {
+    const cached = readSwrCache<NotificationsCachePayload>(NOTIFICATIONS_CACHE_KEY, 60 * 1000);
+    return cached?.notifications ?? [];
+  });
+  const [unreadCount, setUnreadCount] = React.useState<number>(() => {
+    const cached = readSwrCache<NotificationsCachePayload>(NOTIFICATIONS_CACHE_KEY, 60 * 1000);
+    return cached?.unreadCount ?? 0;
+  });
+  const [loading, setLoading] = React.useState<boolean>(() => {
+    const cached = readSwrCache<NotificationsCachePayload>(NOTIFICATIONS_CACHE_KEY, 60 * 1000);
+    return !cached;
+  });
+  const [streamConnected, setStreamConnected] = React.useState(false);
+
+  const syncCacheAndBroadcast = React.useCallback(
+    (nextList: StaffNotificationItem[], nextUnread: number) => {
+      writeSwrCache(NOTIFICATIONS_CACHE_KEY, {
+        notifications: nextList,
+        unreadCount: nextUnread,
+      });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(NOTIFICATIONS_UPDATED_EVENT));
+      }
+    },
+    []
+  );
+
+  const fetchNotifications = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/crm/notifications?limit=60");
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        const list = Array.isArray(data.notifications)
+          ? (data.notifications as StaffNotificationItem[])
+          : [];
+        const unread =
+          typeof data.unreadCount === "number"
+            ? data.unreadCount
+            : list.filter((n) => !n.isRead).length;
+        setNotifications(list);
+        setUnreadCount(unread);
+        writeSwrCache(NOTIFICATIONS_CACHE_KEY, {
+          notifications: list,
+          unreadCount: unread,
+        });
+      }
+    } catch {
+      // Non-fatal network fallback
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void Promise.resolve().then(() => fetchNotifications());
+
+    const handleSync = () => {
+      const cached = readSwrCache<NotificationsCachePayload>(NOTIFICATIONS_CACHE_KEY, 60 * 1000);
+      if (cached) {
+        setNotifications(cached.notifications);
+        setUnreadCount(cached.unreadCount);
+      }
+    };
+    const handleFocus = () => {
+      void fetchNotifications();
+    };
+
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, handleSync);
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, handleSync);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [fetchNotifications]);
+
+  React.useEffect(() => {
+    if (!enableStream || typeof window === "undefined" || typeof EventSource === "undefined") {
+      return;
+    }
+
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource("/api/crm/notifications/stream");
+
+      es.addEventListener("connected", () => {
+        setStreamConnected(true);
+      });
+
+      es.addEventListener("notification", (event) => {
+        try {
+          const item = JSON.parse((event as MessageEvent).data) as StaffNotificationItem;
+          if (!item?.id) return;
+
+          setNotifications((prev) => {
+            if (prev.some((n) => n.id === item.id)) return prev;
+            const next = [item, ...prev];
+            const nextUnread = next.filter((n) => !n.isRead).length;
+            setUnreadCount(nextUnread);
+            syncCacheAndBroadcast(next, nextUnread);
+            return next;
+          });
+
+          const patientTag = item.patientName ? ` · ${item.patientName}` : "";
+          toast.info(`${item.senderName} tagged you (${item.sourcePage}${patientTag})`, {
+            description: item.message,
+          });
+        } catch {
+          // ignore malformed SSE frame
+        }
+      });
+
+      es.onerror = () => {
+        setStreamConnected(false);
+      };
+    } catch {
+      void Promise.resolve().then(() => setStreamConnected(false));
+    }
+
+    return () => {
+      setStreamConnected(false);
+      es?.close();
+    };
+  }, [enableStream, syncCacheAndBroadcast]);
+
+  const patchNotification = React.useCallback(
+    async (id: string, body: { isRead?: boolean; isActioned?: boolean }) => {
+      setNotifications((prev) => {
+        const next = prev.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                ...(body.isRead !== undefined ? { isRead: body.isRead } : {}),
+                ...(body.isActioned !== undefined ? { isActioned: body.isActioned } : {}),
+              }
+            : n
+        );
+        const nextUnread = next.filter((n) => !n.isRead).length;
+        setUnreadCount(nextUnread);
+        syncCacheAndBroadcast(next, nextUnread);
+        return next;
+      });
+
+      try {
+        await fetch(`/api/crm/notifications/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } catch {
+        void fetchNotifications();
+      }
+    },
+    [fetchNotifications, syncCacheAndBroadcast]
+  );
+
+  const markAllAsRead = React.useCallback(async () => {
+    setNotifications((prev) => {
+      const next = prev.map((n) => ({ ...n, isRead: true }));
+      setUnreadCount(0);
+      syncCacheAndBroadcast(next, 0);
+      return next;
+    });
+
+    try {
+      await fetch("/api/crm/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+      });
+    } catch {
+      void fetchNotifications();
+    }
+  }, [fetchNotifications, syncCacheAndBroadcast]);
+
+  return {
+    notifications,
+    unreadCount,
+    loading,
+    streamConnected,
+    refresh: fetchNotifications,
+    markAsRead: (id: string, isRead = true) => patchNotification(id, { isRead }),
+    markAsActioned: (id: string) => patchNotification(id, { isRead: true, isActioned: true }),
+    markAllAsRead,
+  };
+}

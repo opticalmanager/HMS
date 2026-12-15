@@ -23,6 +23,12 @@ export const STAFF_PAGE_CATALOG: StaffPageDefinition[] = [
     description: "Doctor AI voice dictation, HITL prescription drafts, and clinical chat",
   },
   {
+    key: "notifications",
+    label: "Notifications",
+    href: "/notifications",
+    description: "Personal staff @mention inbox and patient handoff alerts",
+  },
+  {
     key: "appointments",
     label: "Appointments",
     href: "/appointments",
@@ -258,6 +264,7 @@ export function getDefaultAccessForRole(role: ClinicRole | string): {
       return {
         allowedPages: [
           "dashboard",
+          "notifications",
           "appointments",
           "patients",
           "opd",
@@ -290,7 +297,7 @@ export function getDefaultAccessForRole(role: ClinicRole | string): {
       };
     case "doctor":
       return {
-        allowedPages: ["dashboard", "copilot", "appointments", "patients", "opd", "staff"],
+        allowedPages: ["dashboard", "copilot", "notifications", "appointments", "patients", "opd", "staff"],
         dataScopeMode: "ALL_BRANCHES",
         allowedBranchIds: [],
         canAccessAllClinicPatients: true,
@@ -315,7 +322,7 @@ export function getDefaultAccessForRole(role: ClinicRole | string): {
     case "receptionist":
     default:
       return {
-        allowedPages: ["dashboard", "appointments", "patients", "billing", "whatsapp"],
+        allowedPages: ["dashboard", "notifications", "appointments", "patients", "billing", "whatsapp"],
         dataScopeMode: "ASSIGNED_BRANCHES",
         allowedBranchIds: [],
         canAccessAllClinicPatients: true,

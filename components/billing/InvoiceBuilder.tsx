@@ -35,6 +35,9 @@ import {
 } from "@/lib/indian-states";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import type { InvoiceItem, Invoice, PaymentMode, Patient } from "@/types/hms";
+import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
+import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
+import { toast } from "sonner";
 
 interface BillingPreferences {
   placeOfSupply: string;
@@ -137,6 +140,7 @@ export function InvoiceBuilder({
   const [partialPaidInput, setPartialPaidInput] = React.useState<string>("");
   const [paymentMode, setPaymentMode] = React.useState<PaymentMode>("upi");
   const [transactionRef, setTransactionRef] = React.useState<string>("");
+  const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
 
   React.useEffect(() => {
     const prefs = loadBillingPreferences(store.settings.stateCode);
@@ -551,6 +555,40 @@ export function InvoiceBuilder({
       setCreatedInvoice(localInvoice);
       setSuccessToast(`Invoice ${localInvoice.invoiceNumber} generated successfully!`);
       onInvoiceCreated?.(localInvoice);
+
+      if (mentionedStaff.length > 0) {
+        const isUuidStr = (v?: string | null) =>
+          Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+        try {
+          const { sentCount } = await dispatchStaffMentions({
+            recipientUserIds: mentionedStaff.map((s) => s.userId),
+            message:
+              transactionRef.trim() ||
+              `Invoice ${localInvoice.invoiceNumber} generated for ${currentPatientName || "Patient"}`,
+            sourcePage: "Billing & Invoicing",
+            sourcePath: isUuidStr(currentPatientId)
+              ? `/billing?patientId=${currentPatientId}`
+              : "/billing",
+            patientId: isUuidStr(currentPatientId) ? currentPatientId : null,
+            patientName: currentPatientName || null,
+            patientUhid: currentUhid || null,
+            patientPhone: currentPatientPhone || null,
+            appointmentId: isUuidStr(appointmentId) ? appointmentId : null,
+            branchId: activeBranchId || null,
+            metadataJson: {
+              doctorName: doctorName || null,
+              department: "Billing",
+              extraNote: `Invoice ${localInvoice.invoiceNumber}`,
+            },
+          });
+          if (sentCount > 0) {
+            toast.success(`Notified ${sentCount} staff member${sentCount > 1 ? "s" : ""}`);
+            setMentionedStaff([]);
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
 
       // Navigate directly to the dedicated Invoice View & Clinic Printout page
       router.push(`/billing/invoices/${invoiceId}`);
@@ -1114,11 +1152,45 @@ export function InvoiceBuilder({
                   </div>
                 </div>
 
-                <Input
+                <StaffMentionInput
                   value={transactionRef}
-                  onChange={(e) => setTransactionRef(e.target.value)}
-                  placeholder="Optional UTR / Card Ref / Notes"
-                  className="h-7 text-xs"
+                  onChange={(val, mentions) => {
+                    setTransactionRef(val);
+                    setMentionedStaff(mentions);
+                  }}
+                  placeholder="UTR / Card Ref / @tag staff remarks..."
+                  onQuickNotify={async (mentions) => {
+                    const isUuidStr = (v?: string | null) =>
+                      Boolean(
+                        v &&
+                          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+                      );
+                    const { sentCount } = await dispatchStaffMentions({
+                      recipientUserIds: mentions.map((s) => s.userId),
+                      message:
+                        transactionRef.trim() ||
+                        `Billing remark for ${currentPatientName || "Patient"}`,
+                      sourcePage: "Billing & Invoicing",
+                      sourcePath: isUuidStr(currentPatientId)
+                        ? `/billing?patientId=${currentPatientId}`
+                        : "/billing",
+                      patientId: isUuidStr(currentPatientId) ? currentPatientId : null,
+                      patientName: currentPatientName || null,
+                      patientUhid: currentUhid || null,
+                      patientPhone: currentPatientPhone || null,
+                      appointmentId: isUuidStr(appointmentId) ? appointmentId : null,
+                      branchId: activeBranchId || null,
+                      metadataJson: {
+                        doctorName: doctorName || null,
+                        department: "Billing",
+                      },
+                    });
+                    if (sentCount > 0) {
+                      toast.success(`Notified ${sentCount} staff member${sentCount > 1 ? "s" : ""}`);
+                      setMentionedStaff([]);
+                    }
+                  }}
+                  quickNotifyLabel="Notify"
                 />
               </div>
             )}

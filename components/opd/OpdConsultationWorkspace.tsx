@@ -24,6 +24,9 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { OpdReasonSelector } from "@/components/opd/OpdReasonSelector";
+import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
+import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
+import { toast } from "sonner";
 import { OrthopticsBvForm } from "@/components/opd/workups/OrthopticsBvForm";
 import { MyopiaCaseSheetForm } from "@/components/opd/workups/MyopiaCaseSheetForm";
 import { RgpLensForm } from "@/components/opd/workups/RgpLensForm";
@@ -101,6 +104,8 @@ export function OpdConsultationWorkspace({
   const [isSaving, setIsSaving] = React.useState(false);
   const [isFinalizing, setIsFinalizing] = React.useState(false);
   const [completionModalOpen, setCompletionModalOpen] = React.useState(false);
+  const [handoffNote, setHandoffNote] = React.useState("");
+  const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
   const [feedback, setFeedback] = React.useState<{
     type: "success" | "error";
     message: string;
@@ -391,6 +396,10 @@ export function OpdConsultationWorkspace({
         message: `${savedLabels} saved to patient record.`,
       });
 
+      if (mentionedStaff.length > 0) {
+        void sendStaffHandoffNotifications();
+      }
+
       return nextIds[selectedReason] || results[0]?.consultation.id || null;
     } catch (err) {
       setFeedback({
@@ -456,6 +465,9 @@ export function OpdConsultationWorkspace({
         type: "success",
         message: "Patient records added successfully & consultation finalized.",
       });
+      if (mentionedStaff.length > 0) {
+        void sendStaffHandoffNotifications();
+      }
       setCompletionModalOpen(true);
       onAppointmentUpdated?.();
     } catch (err) {
@@ -477,6 +489,55 @@ export function OpdConsultationWorkspace({
   const isActiveDirty = dirtyReasons.includes(selectedReason);
   const activeConsultationId = consultationIdsByReason[selectedReason] || null;
   const hasAnyDirty = dirtyReasons.length > 0;
+
+  const isPatientUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    appointment.patientId || ""
+  );
+
+  const sendStaffHandoffNotifications = React.useCallback(
+    async (overrideStaff?: StaffMentionOption[]) => {
+      const targets = overrideStaff ?? mentionedStaff;
+      if (targets.length === 0) return;
+      try {
+        const { sentCount } = await dispatchStaffMentions({
+          recipientUserIds: targets.map((s) => s.userId),
+          message:
+            handoffNote.trim() ||
+            `OPD handoff on ${appointment.patientName || "Patient"} (${OPD_WORKUP_META[selectedReason].shortLabel})`,
+          sourcePage: "OPD Clinical",
+          sourcePath: `/opd?patientId=${appointment.patientId}&appointmentId=${appointment.id}`,
+          patientId: isPatientUuid ? appointment.patientId : null,
+          patientName: appointment.patientName ?? null,
+          patientUhid: appointment.patientUhid ?? null,
+          patientPhone: appointment.patientPhone ?? null,
+          appointmentId: isUuid ? appointment.id : null,
+          branchId: appointment.branchId ?? null,
+          metadataJson: {
+            doctorName: appointment.doctorName ?? null,
+            department: OPD_WORKUP_META[selectedReason].shortLabel,
+            tokenNumber: appointment.tokenNumber ?? null,
+            appointmentDate: appointment.appointmentDate ?? null,
+            timeSlot: appointment.timeSlot ?? null,
+          },
+        });
+        if (sentCount > 0) {
+          toast.success(`Notified ${sentCount} staff member${sentCount > 1 ? "s" : ""}`);
+          setHandoffNote("");
+          setMentionedStaff([]);
+        }
+      } catch {
+        toast.error("Failed to send staff notification");
+      }
+    },
+    [
+      mentionedStaff,
+      handoffNote,
+      appointment,
+      selectedReason,
+      isPatientUuid,
+      isUuid,
+    ]
+  );
 
   const handleOpenPrescription = () => {
     const generalData = workupsByReason.GENERAL_OPD as GeneralOpdData | undefined;
@@ -566,6 +627,27 @@ export function OpdConsultationWorkspace({
             )}
           </>
         )}
+      </div>
+
+      {/* 2.5 Staff Handoff / @Mention Remarks Bar */}
+      <div className="bg-white border border-slate-200/90 rounded-xl px-3 py-2 shadow-xs shrink-0">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider shrink-0">
+            Staff Handoff (@tag):
+          </span>
+          <div className="flex-1 min-w-0">
+            <StaffMentionInput
+              value={handoffNote}
+              onChange={(val, mentions) => {
+                setHandoffNote(val);
+                setMentionedStaff(mentions);
+              }}
+              placeholder="Type @ to tag nurse, optometrist, pharmacy or front desk with handoff remarks..."
+              onQuickNotify={(mentions) => sendStaffHandoffNotifications(mentions)}
+              quickNotifyLabel="Send Tag"
+            />
+          </div>
+        </div>
       </div>
 
       {/* 3. Clean Sticky Bottom Action Bar */}

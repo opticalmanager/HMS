@@ -29,6 +29,9 @@ import {
   type CachedRxDraftItem,
 } from "@/utils/opd-workup-cache";
 import type { Appointment, Patient, PrescriptionItem } from "@/types/hms";
+import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
+import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
+import { toast } from "sonner";
 
 export interface SavedRxRecord {
   id: string;
@@ -86,6 +89,8 @@ export function OpdPrescriptionModal({
   const [diagnosis, setDiagnosis] = React.useState("");
   const [followUpDays, setFollowUpDays] = React.useState("7");
   const [items, setItems] = React.useState<CachedRxDraftItem[]>([]);
+  const [rxRemarks, setRxRemarks] = React.useState("");
+  const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
 
   // Composer line-item state
   const [medQuery, setMedQuery] = React.useState("");
@@ -123,6 +128,8 @@ export function OpdPrescriptionModal({
       if (!active) return;
 
       setFeedback(null);
+      setRxRemarks("");
+      setMentionedStaff([]);
       const cached = readCachedRxDraft(scopeKey);
       if (cached) {
         setChiefComplaint(cached.chiefComplaint || initialChiefComplaint || "");
@@ -322,6 +329,38 @@ export function OpdPrescriptionModal({
       }
 
       setSavedRxList((prev) => [finalRecord, ...prev]);
+      if (mentionedStaff.length > 0) {
+        try {
+          const { sentCount } = await dispatchStaffMentions({
+            recipientUserIds: mentionedStaff.map((s) => s.userId),
+            message:
+              rxRemarks.trim() ||
+              `Prescription saved for ${appointment.patientName || "Patient"}`,
+            sourcePage: "OPD Prescription",
+            sourcePath: `/opd?patientId=${patId}&appointmentId=${appointment.id}`,
+            patientId: patId,
+            patientName: appointment.patientName ?? null,
+            patientUhid: appointment.patientUhid ?? null,
+            patientPhone: appointment.patientPhone ?? null,
+            appointmentId: apptId,
+            branchId: appointment.branchId ?? null,
+            metadataJson: {
+              doctorName: appointment.doctorName ?? null,
+              department: "Prescription",
+              tokenNumber: appointment.tokenNumber ?? null,
+              appointmentDate: appointment.appointmentDate ?? null,
+              timeSlot: appointment.timeSlot ?? null,
+            },
+          });
+          if (sentCount > 0) {
+            toast.success(`Notified ${sentCount} staff member${sentCount > 1 ? "s" : ""}`);
+            setRxRemarks("");
+            setMentionedStaff([]);
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
       const printList = buildPrintItems();
       onSavedPrescription?.(printList, diagnosis.trim());
       clearCachedRxDraft(scopeKey);
@@ -610,6 +649,51 @@ export function OpdPrescriptionModal({
                 </tbody>
               </table>
             )}
+          </div>
+
+          {/* Staff Handoff / Rx Remarks (@mention) */}
+          <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-3 space-y-1.5">
+            <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">
+              Rx Handoff & Remarks <span className="font-normal text-slate-400">(type @ to tag pharmacy / staff)</span>
+            </label>
+            <StaffMentionInput
+              value={rxRemarks}
+              onChange={(val, mentions) => {
+                setRxRemarks(val);
+                setMentionedStaff(mentions);
+              }}
+              placeholder="e.g. @Pharmacy please dispense lubricating drops & explain dosage..."
+              onQuickNotify={async (mentions) => {
+                const patId = patient?.id || appointment.patientId;
+                const { sentCount } = await dispatchStaffMentions({
+                  recipientUserIds: mentions.map((s) => s.userId),
+                  message:
+                    rxRemarks.trim() ||
+                    `Prescription handoff for ${appointment.patientName || "Patient"}`,
+                  sourcePage: "OPD Prescription",
+                  sourcePath: `/opd?patientId=${patId}&appointmentId=${appointment.id}`,
+                  patientId: UUID_RE.test(patId || "") ? patId : null,
+                  patientName: appointment.patientName ?? null,
+                  patientUhid: appointment.patientUhid ?? null,
+                  patientPhone: appointment.patientPhone ?? null,
+                  appointmentId: UUID_RE.test(appointment.id || "") ? appointment.id : null,
+                  branchId: appointment.branchId ?? null,
+                  metadataJson: {
+                    doctorName: appointment.doctorName ?? null,
+                    department: "Prescription",
+                    tokenNumber: appointment.tokenNumber ?? null,
+                    appointmentDate: appointment.appointmentDate ?? null,
+                    timeSlot: appointment.timeSlot ?? null,
+                  },
+                });
+                if (sentCount > 0) {
+                  toast.success(`Notified ${sentCount} staff member${sentCount > 1 ? "s" : ""}`);
+                  setRxRemarks("");
+                  setMentionedStaff([]);
+                }
+              }}
+              quickNotifyLabel="Notify Staff"
+            />
           </div>
 
           {/* Saved Prescriptions in DB for Selected Patient */}

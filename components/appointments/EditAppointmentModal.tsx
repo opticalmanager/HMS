@@ -16,6 +16,8 @@ import { invalidateSwrCache } from "@/lib/client-swr";
 import type { Appointment, AppointmentPriority } from "@/types/hms";
 import { CalendarClock, Loader2, Save, Send, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
+import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
+import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
 
 interface EditAppointmentModalProps {
   appointment: Appointment | null;
@@ -43,6 +45,7 @@ export function EditAppointmentModal({
   const [timeSlot, setTimeSlot] = React.useState("");
   const [priority, setPriority] = React.useState<AppointmentPriority>("normal");
   const [chiefComplaints, setChiefComplaints] = React.useState("");
+  const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
   const [slots, setSlots] = React.useState<SlotOption[]>([]);
   const [loadingSlots, setLoadingSlots] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
@@ -59,6 +62,7 @@ export function EditAppointmentModal({
       setTimeSlot(appointment.timeSlot || "10:00");
       setPriority(appointment.priority || "normal");
       setChiefComplaints(appointment.chiefComplaints || "");
+      setMentionedStaff([]);
       setErrorMsg(null);
     }
   }
@@ -204,6 +208,37 @@ export function EditAppointmentModal({
 
       onSaved?.(updatedAppointment);
 
+      if (mentionedStaff.length > 0) {
+        try {
+          const { sentCount } = await dispatchStaffMentions({
+            recipientUserIds: mentionedStaff.map((s) => s.userId),
+            message:
+              chiefComplaints.trim() ||
+              `Tagged you on ${trimmedName}'s appointment`,
+            sourcePage: "Appointments",
+            sourcePath: `/appointments?date=${appointmentDate}`,
+            patientId: isUuid(appointment.patientId) ? appointment.patientId : null,
+            patientName: trimmedName,
+            patientUhid: appointment.patientUhid ?? null,
+            patientPhone: cleanPhone,
+            appointmentId: isUuid(appointment.id) ? appointment.id : null,
+            branchId: appointment.branchId ?? null,
+            metadataJson: {
+              doctorName: appointment.doctorName ?? null,
+              department: appointment.department ?? null,
+              tokenNumber: appointment.tokenNumber ?? null,
+              appointmentDate,
+              timeSlot: formatSlot12h(timeSlot),
+            },
+          });
+          if (sentCount > 0) {
+            toast.success(`Notified ${sentCount} tagged staff member${sentCount > 1 ? "s" : ""}`);
+          }
+        } catch {
+          // Non-fatal: appointment already saved
+        }
+      }
+
       if (sendWhatsAppAfter) {
         const waRes = await fetch("/api/crm/whatsapp/outbox", {
           method: "POST",
@@ -331,13 +366,15 @@ export function EditAppointmentModal({
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
-                Chief Complaints / Notes
+                Chief Complaints / Notes <span className="font-normal text-slate-400">(type @ to tag staff)</span>
               </label>
-              <Input
+              <StaffMentionInput
                 value={chiefComplaints}
-                onChange={(e) => setChiefComplaints(e.target.value)}
-                className="h-8 text-xs"
-                placeholder="Reason for visit..."
+                onChange={(val, mentions) => {
+                  setChiefComplaints(val);
+                  setMentionedStaff(mentions);
+                }}
+                placeholder="Reason for visit or @staff handoff note..."
               />
             </div>
           </div>

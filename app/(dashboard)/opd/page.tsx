@@ -141,6 +141,39 @@ export default function OpdPage() {
 
   const [manualSelectedAppointment, setManualSelectedAppointment] =
     React.useState<Appointment | null>(null);
+  const [deepLinkTarget, setDeepLinkTarget] = React.useState<{
+    patientId?: string;
+    appointmentId?: string;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const patientId = params.get("patientId") || undefined;
+    const appointmentId = params.get("appointmentId") || undefined;
+    if (patientId || appointmentId) {
+      void Promise.resolve().then(() => {
+        setDeepLinkTarget({ patientId, appointmentId });
+      });
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!deepLinkTarget || mergedAppointments.length === 0) return;
+    const match =
+      (deepLinkTarget.appointmentId
+        ? mergedAppointments.find((a) => a.id === deepLinkTarget.appointmentId)
+        : undefined) ||
+      (deepLinkTarget.patientId
+        ? mergedAppointments.find((a) => a.patientId === deepLinkTarget.patientId)
+        : undefined);
+    if (match) {
+      void Promise.resolve().then(() => {
+        setManualSelectedAppointment(match);
+        setDeepLinkTarget(null);
+      });
+    }
+  }, [deepLinkTarget, mergedAppointments]);
   const selectedAppointment = React.useMemo(() => {
     if (manualSelectedAppointment) {
       const liveMatch = mergedAppointments.find((a) => a.id === manualSelectedAppointment.id);
