@@ -300,7 +300,7 @@ export function QuickPatientRegistrationModal({
                 : "border-transparent text-slate-500 hover:text-slate-900"
             }`}
           >
-            2. Emergency Kin &amp; ABHA Health ID
+            2. Emergency Kin &amp; Contact
           </button>
         </div>
 
@@ -596,33 +596,6 @@ export function QuickPatientRegistrationModal({
                 </div>
               </div>
 
-              {/* ABHA Integration */}
-              <div className="p-3 bg-blue-50/60 rounded-lg border border-blue-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 font-bold text-xs text-blue-900">
-                    <ShieldCheck className="h-4 w-4 text-blue-600" />
-                    Ayushman Bharat Health Account (ABHA ID)
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleSimulateAbha}
-                    className="h-7 text-[11px] border-blue-300 text-blue-700 hover:bg-blue-100"
-                  >
-                    Generate / Fetch Mock ABHA
-                  </Button>
-                </div>
-                <Input
-                  value={form.abhaId}
-                  onChange={(e) => handleChange("abhaId", e.target.value)}
-                  placeholder="14-digit ABHA Number (e.g. 91-4521-8899-1022)"
-                  className="h-9 text-xs font-mono bg-white"
-                />
-                <p className="text-[11px] text-blue-700/80">
-                  Allows seamless health record sharing under the Ayushman Bharat Digital Mission (ABDM).
-                </p>
-              </div>
             </>
           )}
 

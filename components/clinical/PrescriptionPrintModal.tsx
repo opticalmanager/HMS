@@ -221,7 +221,6 @@ export function PrescriptionPrintModal({
           <div className="pt-12 border-t-2 border-slate-900 flex items-end justify-between">
             <div className="text-[10px] text-slate-500 max-w-sm space-y-0.5">
               <div>{settings.letterheadConfig.footerText}</div>
-              <div>ABHA / ABDM Milestone 2 FHIR R4 Bundle Published.</div>
             </div>
 
             <div className="text-center w-56">

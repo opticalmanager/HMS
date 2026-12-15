@@ -373,20 +373,25 @@ function StaffAndDoctorsContent() {
     }
 
     setCreating(true);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 20000);
     try {
       const res = await fetch("/api/crm/staff", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           ...newStaff,
           fullName: newStaff.fullName.trim(),
           loginId: cleanEmail,
           gender: newStaff.gender || null,
+          allowedBranchIds:
+            newStaff.dataScopeMode === "ASSIGNED_BRANCHES" ? newStaff.allowedBranchIds : [],
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to create staff member");
+        throw new Error(data.error || `Failed to create staff member (${res.status})`);
       }
       toast.success(`Staff account for ${newStaff.fullName.trim()} created!`);
       setCreateOpen(false);
@@ -409,15 +414,22 @@ function StaffAndDoctorsContent() {
         doctorSpecialty: "",
       });
       invalidateSwrCache("staff:directory:");
-      await loadData();
       if (data.memberId) {
         router.push(`/staff/${data.memberId}`);
+      } else {
+        void loadData();
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to create staff member";
+      const isAbort = err instanceof DOMException && err.name === "AbortError";
+      const msg = isAbort
+        ? "Request timed out while creating staff account. Please try again."
+        : err instanceof Error
+        ? err.message
+        : "Failed to create staff member";
       setCreateError(msg);
       toast.error(msg);
     } finally {
+      window.clearTimeout(timeoutId);
       setCreating(false);
     }
   };

@@ -117,7 +117,7 @@ export function QuickPatientDirectoryModal({
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by patient name, mobile number, UHID, or ABHA ID..."
+            placeholder="Search by patient name, mobile number, or UHID..."
             className="pl-9 h-9 text-xs"
             autoFocus
           />
@@ -132,14 +132,13 @@ export function QuickPatientDirectoryModal({
                 <TableHead className="text-xs">Patient Name</TableHead>
                 <TableHead className="text-xs">Age / Gender</TableHead>
                 <TableHead className="text-xs">Contact</TableHead>
-                <TableHead className="text-xs">ABHA Status</TableHead>
                 <TableHead className="text-right text-xs">Action</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filteredPatients.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-xs text-slate-400">
+                  <TableCell colSpan={5} className="text-center py-8 text-xs text-slate-400">
                     No patient records found matching your search.
                   </TableCell>
                 </TableRow>
@@ -166,17 +165,6 @@ export function QuickPatientDirectoryModal({
                         <Phone className="h-3 w-3 text-slate-400" />
                         {p.phone}
                       </div>
-                    </TableCell>
-                    <TableCell>
-                      {p.abhaId ? (
-                        <Badge variant="success" className="text-[10px] gap-1">
-                          <ShieldCheck className="h-3 w-3" /> Linked
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-[10px] text-slate-400">
-                          Not Linked
-                        </Badge>
-                      )}
                     </TableCell>
                     <TableCell className="text-right">
                       <Button

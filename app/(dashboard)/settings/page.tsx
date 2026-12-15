@@ -134,7 +134,7 @@ export default function SettingsPage() {
       {/* Unified Settings Navigation Header */}
       <SettingsNav
         title="Hospital Branding & Print Settings"
-        description="Configure hospital letterhead designer, document sequences, branch GSTIN, and ABDM health gateway"
+        description="Configure hospital letterhead designer, document sequences, and branch GSTIN"
         action={
           <Button
             onClick={handleSaveAll}
@@ -350,7 +350,6 @@ export default function SettingsPage() {
           <TabsTrigger value="branch">Branch & GSTIN Config</TabsTrigger>
           <TabsTrigger value="sequences">Document Sequences</TabsTrigger>
           <TabsTrigger value="catalog">Service Catalog ({settings.serviceCatalog.length})</TabsTrigger>
-          <TabsTrigger value="abdm">ABDM Gateway</TabsTrigger>
         </TabsList>
 
         {/* Tab 1: Live A4 Letterhead Designer with Canvas Preview */}
@@ -418,7 +417,7 @@ export default function SettingsPage() {
                         onChange={(e) => setShowQrCode(e.target.checked)}
                         className="rounded text-blue-600 h-4 w-4"
                       />
-                      <span className="font-medium text-slate-800">Print ABDM Verification QR Code</span>
+                      <span className="font-medium text-slate-800">Print Verification QR Code</span>
                     </label>
 
                     <label className="flex items-center gap-2 cursor-pointer">
@@ -492,7 +491,7 @@ export default function SettingsPage() {
                     <div>{footerText}</div>
                     {showQrCode && (
                       <div className="flex items-center gap-1 text-[9px] text-blue-600 font-mono mt-1">
-                        <QrCode className="h-3.5 w-3.5" /> ABDM Scannable Token
+                        <QrCode className="h-3.5 w-3.5" /> Scannable Verification Token
                       </div>
                     )}
                   </div>
@@ -696,34 +695,6 @@ export default function SettingsPage() {
                     ))}
                   </TableBody>
                 </Table>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* Tab 5: ABDM Gateway */}
-        <TabsContent value="abdm" className="space-y-4 max-w-2xl">
-          <Card className="border-slate-200">
-            <CardHeader>
-              <CardTitle className="text-base font-bold text-slate-900">ABDM National Health Stack Sandbox</CardTitle>
-              <CardDescription className="text-xs">
-                NHA Ayushman Bharat Digital Mission M1 & M2 integration parameters
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-medium text-slate-700 block mb-1">Facility / HIP ID</label>
-                  <Input defaultValue="IN01100001" className="font-mono font-bold" />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-slate-700 block mb-1">Client ID</label>
-                  <Input defaultValue="SBX_HMS_001" className="font-mono font-bold" />
-                </div>
-              </div>
-              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-between font-medium">
-                <span>ABDM Milestone 1 & 2 Adapter Status: CONNECTED</span>
-                <Badge variant="success">Verified</Badge>
               </div>
             </CardContent>
           </Card>

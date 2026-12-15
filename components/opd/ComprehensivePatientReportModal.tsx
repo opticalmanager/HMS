@@ -81,9 +81,6 @@ export function ComprehensivePatientReportModal({
               <p className="text-[11px] text-slate-600">
                 Lajpat Nagar Center, New Delhi - 110024 • Ph: +91 9871900034 • Reg No: DL/HOSP/2026/8841
               </p>
-              <p className="text-[10px] text-slate-500">
-                ABDM Facility ID (HFR): IN0710008892 • NHA EMR Certified
-              </p>
             </div>
             <div className="text-right">
               <div className="text-xs font-bold text-slate-900">OPD SUMMARY SHEET</div>

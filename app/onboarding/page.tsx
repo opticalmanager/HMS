@@ -136,7 +136,7 @@ export default function OnboardingPage() {
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px]">
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                  <span>Auto-initialized ABDM M1/M2 and WhatsApp notification queues</span>
+                  <span>Auto-initialized WhatsApp notification queues &amp; clinic defaults</span>
                 </div>
               </div>
 

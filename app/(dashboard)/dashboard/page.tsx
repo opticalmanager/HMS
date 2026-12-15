@@ -522,14 +522,6 @@ export default function DashboardPage() {
           {/* Connected Gateways Status */}
           <Card className="border-slate-200">
             <CardContent className="p-3.5 space-y-2.5 text-xs">
-              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-start gap-2">
-                <Sparkles className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-semibold text-emerald-900">ABDM Sandbox Linked</div>
-                  <div className="text-[11px] text-emerald-700">HIP ID: IN01100001 (FHIR R4 Bundles Active)</div>
-                </div>
-              </div>
-
               <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 flex items-start gap-2">
                 <Sparkles className="h-4 w-4 text-[#2563EB] shrink-0 mt-0.5" />
                 <div>
