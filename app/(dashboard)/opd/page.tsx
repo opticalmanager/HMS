@@ -327,12 +327,7 @@ export default function OpdPage() {
     };
   }, [selectedAppointment?.patientId]);
 
-  const patientStoreInvoices = React.useMemo(() => {
-    if (!selectedAppointment) return [];
-    return store.invoices.filter((inv) => inv.patientId === selectedAppointment.patientId);
-  }, [store.invoices, selectedAppointment]);
-
-  const patientBillCount = dbInvoices.length + patientStoreInvoices.length;
+  const patientBillCount = dbInvoices.length;
 
   const cleanName = (selectedAppointment?.patientName || "Patient")
     .replace(/^(MR\.|MS\.|MRS\.|MASTER)\s+/i, "")
@@ -717,7 +712,6 @@ export default function OpdPage() {
           const latestDbInv = dbInvoices[0] as
             | { invoiceNumber?: string; itemsJson?: Array<Record<string, unknown>> }
             | undefined;
-          const latestStoreInv = patientStoreInvoices[0];
           const dbBillingItems = Array.isArray(latestDbInv?.itemsJson)
             ? latestDbInv.itemsJson.map((item, idx) => {
                 const qty = Number(item.quantity ?? item.qty ?? 1);
@@ -736,16 +730,6 @@ export default function OpdPage() {
                 };
               })
             : undefined;
-          const storeBillingItems = latestStoreInv?.items?.map((item, idx) => ({
-            srNo: idx + 1,
-            description: item.description,
-            hsn: "",
-            qty: item.quantity,
-            rate: item.unitPrice,
-            discount: 0,
-            tax: 0,
-            amount: item.amount ?? item.quantity * item.unitPrice,
-          }));
           return {
             patientName: selectedAppointment.patientName,
             uhid: selectedAppointment.patientUhid || selectedAppointment.patientId,
@@ -761,9 +745,9 @@ export default function OpdPage() {
               duration: `${m.durationDays} Days`,
               instructions: m.instructions,
             })),
-            billNo: latestDbInv?.invoiceNumber || latestStoreInv?.invoiceNumber,
-            invoiceNo: latestDbInv?.invoiceNumber || latestStoreInv?.invoiceNumber,
-            billingItems: dbBillingItems || storeBillingItems,
+            billNo: latestDbInv?.invoiceNumber,
+            invoiceNo: latestDbInv?.invoiceNumber,
+            billingItems: dbBillingItems,
           };
         })()}
         availableTemplates={[
