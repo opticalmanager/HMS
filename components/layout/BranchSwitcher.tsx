@@ -16,6 +16,7 @@ export interface BranchItem {
 
 const STORAGE_KEY_PREFIX = "hms_active_branch_id";
 const STORAGE_META_PREFIX = "hms_active_branch_meta";
+const LAST_ORG_KEY = "hms_last_active_org_id";
 
 const ALL_CENTRES_OPTION: BranchItem = {
   id: "all",
@@ -29,12 +30,22 @@ export function BranchSwitcher() {
   const [selectedBranch, setSelectedBranch] = React.useState<BranchItem | null>(null);
   const [isOpen, setIsOpen] = React.useState(false);
 
-  const storageKey = activeOrg?.id
-    ? `${STORAGE_KEY_PREFIX}_${activeOrg.id}`
+  const effectiveOrgId =
+    activeOrg?.id ??
+    (typeof window !== "undefined" ? window.localStorage.getItem(LAST_ORG_KEY) : null);
+
+  const storageKey = effectiveOrgId
+    ? `${STORAGE_KEY_PREFIX}_${effectiveOrgId}`
     : STORAGE_KEY_PREFIX;
-  const metaStorageKey = activeOrg?.id
-    ? `${STORAGE_META_PREFIX}_${activeOrg.id}`
+  const metaStorageKey = effectiveOrgId
+    ? `${STORAGE_META_PREFIX}_${effectiveOrgId}`
     : STORAGE_META_PREFIX;
+
+  React.useEffect(() => {
+    if (activeOrg?.id && typeof window !== "undefined") {
+      window.localStorage.setItem(LAST_ORG_KEY, activeOrg.id);
+    }
+  }, [activeOrg?.id]);
 
   const persistSelection = React.useCallback(
     (branch: BranchItem, dispatchEvent: boolean) => {
@@ -117,11 +128,27 @@ export function BranchSwitcher() {
       void fetchActiveBranches(storageKey);
     };
     window.addEventListener("hms-branches-updated", handleUpdated);
+    const handleSetBranch = (e: Event) => {
+      const targetId = (e as CustomEvent<{ branchId?: string }>).detail?.branchId;
+      if (!targetId) return;
+      if (targetId === "all") {
+        setSelectedBranch(ALL_CENTRES_OPTION);
+        persistSelection(ALL_CENTRES_OPTION, true);
+        return;
+      }
+      const match = branches.find((b) => b.id === targetId);
+      if (match) {
+        setSelectedBranch(match);
+        persistSelection(match, true);
+      }
+    };
+    window.addEventListener("hms-set-branch", handleSetBranch);
     return () => {
       active = false;
       window.removeEventListener("hms-branches-updated", handleUpdated);
+      window.removeEventListener("hms-set-branch", handleSetBranch);
     };
-  }, [fetchActiveBranches, storageKey]);
+  }, [fetchActiveBranches, storageKey, branches, persistSelection]);
 
   React.useEffect(() => {
     if (!isOpen) return;

@@ -29,7 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useClinicalStore, clinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR } from "@/utils/formatting";
 import { formatSlot12h, getLocalDateStr, mapDbAppointmentToUi } from "@/utils/appointment-time";
-import { readSwrCache, fetchWithSwr, writeSwrCache } from "@/lib/client-swr";
+import { readSwrCache, fetchWithSwr, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
 import type { Appointment, CalendarViewType, Patient, AppointmentStatus } from "@/types/hms";
 import { toast } from "sonner";
 
@@ -128,56 +128,74 @@ export default function AppointmentsPage() {
     return list;
   }, [clinicDoctors]);
 
+  const loadSeqRef = React.useRef(0);
+
   // 2. Fetch real appointments from PostgreSQL database scoped around active month + selectedDate
-  const loadAppointments = React.useCallback(async (overrideDate?: string) => {
-    try {
-      setIsLoadingAppointments(true);
-      const monthFirst = new Date(currentYear, currentMonth, 1);
-      monthFirst.setDate(monthFirst.getDate() - 7);
-      const monthLast = new Date(currentYear, currentMonth + 1, 0);
-      monthLast.setDate(monthLast.getDate() + 7);
-      let startDate = getLocalDateStr(monthFirst);
-      let endDate = getLocalDateStr(monthLast);
-      const target = overrideDate || selectedDate;
-      if (target) {
-        if (target < startDate) startDate = target;
-        if (target > endDate) endDate = target;
-      }
+  const loadAppointments = React.useCallback(
+    async (opts?: {
+      overrideDate?: string;
+      overrideBranchId?: string | null;
+      skipSwrHydrate?: boolean;
+    }) => {
+      const seq = ++loadSeqRef.current;
+      try {
+        setIsLoadingAppointments(true);
+        const monthFirst = new Date(currentYear, currentMonth, 1);
+        monthFirst.setDate(monthFirst.getDate() - 7);
+        const monthLast = new Date(currentYear, currentMonth + 1, 0);
+        monthLast.setDate(monthLast.getDate() + 7);
+        let startDate = getLocalDateStr(monthFirst);
+        let endDate = getLocalDateStr(monthLast);
+        const target = opts?.overrideDate || selectedDate;
+        if (target) {
+          if (target < startDate) startDate = target;
+          if (target > endDate) endDate = target;
+        }
 
-      const params = new URLSearchParams({
-        startDate,
-        endDate,
-        limit: "500",
-        sort: "recent",
-      });
-      if (activeBranchId) {
-        params.set("branchId", activeBranchId);
-      }
-      const cacheKey = `appts:list:${activeBranchId || "all"}:${startDate}:${endDate}`;
-      const cachedAppts = readSwrCache<Appointment[]>(cacheKey);
-      if (cachedAppts) {
-        setDbAppointments(cachedAppts);
-      }
+        const effectiveBranchId =
+          opts?.overrideBranchId !== undefined ? opts.overrideBranchId : activeBranchId;
 
-      const res = await fetch(`/api/crm/appointments?${params.toString()}`);
-      const data = await res.json().catch(() => ({}));
-      if (data.success && Array.isArray(data.appointments)) {
-        const mapped = data.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a));
-        setDbAppointments(mapped);
-        writeSwrCache(cacheKey, mapped);
+        const params = new URLSearchParams({
+          startDate,
+          endDate,
+          limit: "500",
+          sort: "recent",
+        });
+        if (effectiveBranchId) {
+          params.set("branchId", effectiveBranchId);
+        }
+        const cacheKey = `appts:list:${effectiveBranchId || "all"}:${startDate}:${endDate}`;
+        if (!opts?.skipSwrHydrate) {
+          const cachedAppts = readSwrCache<Appointment[]>(cacheKey);
+          if (cachedAppts && seq === loadSeqRef.current) {
+            setDbAppointments(cachedAppts);
+          }
+        }
+
+        const res = await fetch(`/api/crm/appointments?${params.toString()}`);
+        const data = await res.json().catch(() => ({}));
+        if (seq !== loadSeqRef.current) return;
+
+        if (data.success && Array.isArray(data.appointments)) {
+          const mapped = data.appointments.map((a: Record<string, unknown>) =>
+            mapDbAppointmentToUi(a)
+          );
+          setDbAppointments(mapped);
+          writeSwrCache(cacheKey, mapped);
+        }
+      } catch (err) {
+        console.error("Failed to load DB appointments:", err);
+      } finally {
+        if (seq === loadSeqRef.current) {
+          setIsLoadingAppointments(false);
+        }
       }
-    } catch (err) {
-      console.error("Failed to load DB appointments:", err);
-    } finally {
-      setIsLoadingAppointments(false);
-    }
-  }, [currentYear, currentMonth, selectedDate, activeBranchId]);
+    },
+    [currentYear, currentMonth, selectedDate, activeBranchId]
+  );
 
   React.useEffect(() => {
-    const run = async () => {
-      await loadAppointments();
-    };
-    void run();
+    void Promise.resolve().then(() => loadAppointments());
   }, [loadAppointments]);
 
   const activeAppointments = dbAppointments;
@@ -316,6 +334,9 @@ export default function AppointmentsPage() {
         return;
       }
       clinicalStore.updateAppointmentStatus(aptId, newStatus);
+      invalidateSwrCache("appts:list:");
+      invalidateSwrCache("opd:appts:");
+      invalidateSwrCache("dashboard:appts:");
       if (newStatus === "arrived" && previousApt?.patientIsFrequentRescheduler) {
         toast.warning(
           `Checked in. Note: Patient has Frequent Reschedule tag (${previousApt.patientRescheduleCount90d ?? 3}x in 90d).`
@@ -323,7 +344,7 @@ export default function AppointmentsPage() {
       } else if (newStatus === "cancelled") {
         toast.success("Appointment cancelled & freed slot cascaded to waitlist.");
       }
-      void loadAppointments();
+      void loadAppointments({ skipSwrHydrate: true });
     } catch (e) {
       if (previousApt) {
         setDbAppointments((prev) =>
@@ -901,6 +922,9 @@ export default function AppointmentsPage() {
         onBookSuccess={(booked) => {
           setSelectedPatientForBooking(null);
           setSelectedEnquiryForBooking(null);
+          invalidateSwrCache("appts:list:");
+          invalidateSwrCache("opd:appts:");
+          invalidateSwrCache("dashboard:appts:");
 
           if (booked) {
             setDbAppointments((prev) => [booked, ...prev.filter((a) => a.id !== booked.id)]);
@@ -921,9 +945,25 @@ export default function AppointmentsPage() {
             ) {
               setSelectedDoctorId("all");
             }
-            void loadAppointments(booked.appointmentDate);
+            const bookedBranchId =
+              booked.branchId && booked.branchId !== "br-main-001" ? booked.branchId : null;
+            if (activeBranchId && bookedBranchId !== activeBranchId && typeof window !== "undefined") {
+              window.dispatchEvent(
+                new CustomEvent("hms-set-branch", {
+                  detail: { branchId: bookedBranchId || "all" },
+                })
+              );
+            }
+            void loadAppointments({
+              overrideDate: booked.appointmentDate,
+              overrideBranchId:
+                activeBranchId && bookedBranchId !== activeBranchId
+                  ? bookedBranchId
+                  : undefined,
+              skipSwrHydrate: true,
+            });
           } else {
-            void loadAppointments();
+            void loadAppointments({ skipSwrHydrate: true });
           }
         }}
       />
@@ -933,7 +973,9 @@ export default function AppointmentsPage() {
         open={mergeModalOpen}
         onOpenChange={setMergeModalOpen}
         onMerged={() => {
-          loadAppointments();
+          invalidateSwrCache("appts:list:");
+          invalidateSwrCache("opd:");
+          void loadAppointments({ skipSwrHydrate: true });
         }}
       />
 
@@ -953,10 +995,14 @@ export default function AppointmentsPage() {
         onOpenChange={setDetailsPopoverOpen}
         onStatusTransition={handleStatusTransition}
         onReschedule={(_aptId, _date, _slot) => {
-          loadAppointments();
+          invalidateSwrCache("appts:list:");
+          invalidateSwrCache("opd:appts:");
+          void loadAppointments({ skipSwrHydrate: true });
         }}
         onApprovalChanged={() => {
-          loadAppointments();
+          invalidateSwrCache("appts:list:");
+          invalidateSwrCache("opd:appts:");
+          void loadAppointments({ skipSwrHydrate: true });
         }}
       />
     </div>

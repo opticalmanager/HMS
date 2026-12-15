@@ -11,11 +11,19 @@ export interface ActiveBranchState {
 
 const STORAGE_KEY_PREFIX = "hms_active_branch_id";
 const STORAGE_META_PREFIX = "hms_active_branch_meta";
+const LAST_ORG_KEY = "hms_last_active_org_id";
+
+function resolveOrgId(orgId?: string | null): string | null {
+  if (orgId) return orgId;
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(LAST_ORG_KEY);
+}
 
 function readStoredBranch(orgId?: string | null): ActiveBranchState | null {
   if (typeof window === "undefined") return null;
-  const idKey = orgId ? `${STORAGE_KEY_PREFIX}_${orgId}` : STORAGE_KEY_PREFIX;
-  const metaKey = orgId ? `${STORAGE_META_PREFIX}_${orgId}` : STORAGE_META_PREFIX;
+  const effectiveOrgId = resolveOrgId(orgId);
+  const idKey = effectiveOrgId ? `${STORAGE_KEY_PREFIX}_${effectiveOrgId}` : STORAGE_KEY_PREFIX;
+  const metaKey = effectiveOrgId ? `${STORAGE_META_PREFIX}_${effectiveOrgId}` : STORAGE_META_PREFIX;
 
   const storedId = window.localStorage.getItem(idKey);
   if (!storedId) return null;
@@ -52,7 +60,11 @@ export function useActiveBranch() {
   );
 
   React.useEffect(() => {
-    setActiveBranchState(readStoredBranch(orgId));
+    if (orgId && typeof window !== "undefined") {
+      window.localStorage.setItem(LAST_ORG_KEY, orgId);
+    }
+    const next = readStoredBranch(orgId);
+    void Promise.resolve().then(() => setActiveBranchState(next));
   }, [orgId]);
 
   React.useEffect(() => {

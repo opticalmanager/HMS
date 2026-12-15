@@ -31,7 +31,7 @@ import type { PrintTemplateType } from "@/db/schema/print-settings";
 
 import { useClinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
-import { readSwrCache, fetchWithSwr, writeSwrCache } from "@/lib/client-swr";
+import { readSwrCache, fetchWithSwr, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
 import { getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/utils/appointment-time";
 import type { Appointment, Patient, VitalRecord, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
 
@@ -41,12 +41,18 @@ export default function OpdPage() {
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
   const [dbPatients, setDbPatients] = React.useState<Patient[]>([]);
 
+  const opdApptsSeqRef = React.useRef(0);
+
   const loadOpdAppointments = React.useCallback(async () => {
+    const seq = ++opdApptsSeqRef.current;
     try {
+      invalidateSwrCache("opd:appts:");
+      invalidateSwrCache("appts:list:");
       const branchKey = activeBranchId || "all";
       const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
       const res = await fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`);
       const data = await res.json().catch(() => ({}));
+      if (seq !== opdApptsSeqRef.current) return;
       if (data.success && Array.isArray(data.appointments)) {
         const mapped = data.appointments.map((a: Record<string, unknown>) =>
           mapDbAppointmentToUi(a)
@@ -61,13 +67,14 @@ export default function OpdPage() {
 
   React.useEffect(() => {
     let active = true;
+    const seq = ++opdApptsSeqRef.current;
     const branchKey = activeBranchId || "all";
     const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
     const apptKey = `opd:appts:${branchKey}`;
     const patKey = "opd:patients:compact";
 
     void Promise.resolve().then(() => {
-      if (!active) return;
+      if (!active || seq !== opdApptsSeqRef.current) return;
       const cAppts = readSwrCache<Appointment[]>(apptKey);
       if (cAppts) setDbAppointments(cAppts);
       const cPats = readSwrCache<Patient[]>(patKey);
@@ -82,7 +89,9 @@ export default function OpdPage() {
       }
       return null;
     }).then((rows) => {
-      if (active && rows) setDbAppointments(rows);
+      if (active && seq === opdApptsSeqRef.current && rows) {
+        setDbAppointments(rows);
+      }
     });
 
     void fetchWithSwr<Patient[]>(patKey, async () => {
@@ -129,13 +138,16 @@ export default function OpdPage() {
     React.useState<Appointment | null>(null);
   const selectedAppointment = React.useMemo(() => {
     if (manualSelectedAppointment) {
-      return (
-        mergedAppointments.find((a) => a.id === manualSelectedAppointment.id) ||
-        manualSelectedAppointment
-      );
+      const liveMatch = mergedAppointments.find((a) => a.id === manualSelectedAppointment.id);
+      if (liveMatch && liveMatch.appointmentDate === selectedDate) {
+        return liveMatch;
+      }
+      if (manualSelectedAppointment.appointmentDate === selectedDate) {
+        return manualSelectedAppointment;
+      }
     }
     return defaultAppointment;
-  }, [manualSelectedAppointment, mergedAppointments, defaultAppointment]);
+  }, [manualSelectedAppointment, mergedAppointments, defaultAppointment, selectedDate]);
 
   const [drawerCollapsed, setDrawerCollapsed] = React.useState(false);
 
@@ -168,10 +180,52 @@ export default function OpdPage() {
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [infoPopoverOpen, setInfoPopoverOpen] = React.useState(false);
 
-  const currentPatient = React.useMemo(() => {
+  const currentPatient = React.useMemo<Patient | null>(() => {
     if (!selectedAppointment) return null;
-    return dbPatients.find((p) => p.id === selectedAppointment.patientId) || null;
+    const found = dbPatients.find((p) => p.id === selectedAppointment.patientId);
+    if (found) return found;
+    const nowIso = new Date().toISOString();
+    return {
+      id: selectedAppointment.patientId,
+      organizationId: selectedAppointment.organizationId || "",
+      branchId: selectedAppointment.branchId || "",
+      uhid: selectedAppointment.patientUhid || "",
+      fullName: selectedAppointment.patientName || "Patient",
+      phone: selectedAppointment.patientPhone || "",
+      gender: "other",
+      age: 0,
+      allergies: [],
+      createdAt: selectedAppointment.createdAt || nowIso,
+      updatedAt: selectedAppointment.updatedAt || nowIso,
+    };
   }, [dbPatients, selectedAppointment]);
+
+  // Ensure selected patient details are fetched even if outside the latest 200 compact rows
+  React.useEffect(() => {
+    const apt = selectedAppointment;
+    if (!apt?.patientId) return;
+    if (dbPatients.some((p) => p.id === apt.patientId)) return;
+    const queryTerm = apt.patientUhid || apt.patientPhone || apt.patientName;
+    if (!queryTerm) return;
+
+    let active = true;
+    fetch(`/api/crm/patients?query=${encodeURIComponent(queryTerm)}&limit=10&compact=true`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active || !data?.success || !Array.isArray(data.patients)) return;
+        const match = data.patients.find((p: Patient) => p.id === apt.patientId);
+        if (match) {
+          setDbPatients((prev) =>
+            prev.some((p) => p.id === match.id) ? prev : [match, ...prev]
+          );
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [selectedAppointment, dbPatients]);
 
   const patientAllergies = React.useMemo(() => {
     if (!selectedAppointment) return [];
@@ -185,45 +239,74 @@ export default function OpdPage() {
     recordedAt: new Date().toISOString(),
   };
 
-  // Load live DB prescription count/items & bill count for active selected patient
+  // Load live DB prescription count/items & bill count for active selected patient (with SWR + clean switch)
   React.useEffect(() => {
     const patId = selectedAppointment?.patientId;
     if (
       !patId ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patId)
     ) {
+      void Promise.resolve().then(() => {
+        setPatientRxCount(0);
+        setPatientRxItems([]);
+        setPatientDiagnoses([]);
+        setDbInvoices([]);
+      });
       return;
     }
+
     let active = true;
+    const rxCacheKey = `opd:rx:${patId}`;
+    const invCacheKey = `opd:inv:${patId}`;
+
+    const applyRxList = (list: Array<Record<string, unknown>>) => {
+      setPatientRxCount(list.length);
+      const latest = list[0];
+      if (latest && Array.isArray(latest.itemsJson)) {
+        setPatientRxItems(
+          latest.itemsJson.map((i: Record<string, unknown>, idx: number) => ({
+            id: `db-rx-${idx}`,
+            medicineName: String(i.brandName || "Medicine"),
+            dosage: String(i.dosage || ""),
+            frequency: String(i.frequency || ""),
+            timing: "after_food" as const,
+            durationDays: Number(i.durationDays) || 5,
+            instructions: String(i.instructions || ""),
+            quantity: Number(i.durationDays) || 5,
+          }))
+        );
+        setPatientDiagnoses(
+          latest.diagnosis
+            ? [{ icdCode: "OPD", description: String(latest.diagnosis), type: "provisional" }]
+            : []
+        );
+      } else {
+        setPatientRxItems([]);
+        setPatientDiagnoses([]);
+      }
+    };
+
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      const cachedRx = readSwrCache<Array<Record<string, unknown>>>(rxCacheKey);
+      if (cachedRx) {
+        applyRxList(cachedRx);
+      } else {
+        setPatientRxCount(0);
+        setPatientRxItems([]);
+        setPatientDiagnoses([]);
+      }
+      const cachedInv = readSwrCache<Array<Record<string, unknown>>>(invCacheKey);
+      setDbInvoices(cachedInv ?? []);
+    });
+
     fetch(`/api/crm/prescriptions?patientId=${encodeURIComponent(patId)}&limit=10`)
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;
         if (data.success && Array.isArray(data.prescriptions)) {
-          setPatientRxCount(data.prescriptions.length);
-          const latest = data.prescriptions[0];
-          if (latest && Array.isArray(latest.itemsJson)) {
-            setPatientRxItems(
-              latest.itemsJson.map((i: Record<string, unknown>, idx: number) => ({
-                id: `db-rx-${idx}`,
-                medicineName: String(i.brandName || "Medicine"),
-                dosage: String(i.dosage || ""),
-                frequency: String(i.frequency || ""),
-                timing: "after_food" as const,
-                durationDays: Number(i.durationDays) || 5,
-                instructions: String(i.instructions || ""),
-                quantity: Number(i.durationDays) || 5,
-              }))
-            );
-            setPatientDiagnoses(
-              latest.diagnosis
-                ? [{ icdCode: "OPD", description: String(latest.diagnosis), type: "provisional" }]
-                : []
-            );
-          } else {
-            setPatientRxItems([]);
-            setPatientDiagnoses([]);
-          }
+          writeSwrCache(rxCacheKey, data.prescriptions);
+          applyRxList(data.prescriptions);
         }
       })
       .catch(() => {});
@@ -233,6 +316,7 @@ export default function OpdPage() {
       .then((data) => {
         if (!active) return;
         if (data.success && Array.isArray(data.invoices)) {
+          writeSwrCache(invCacheKey, data.invoices);
           setDbInvoices(data.invoices);
         }
       })

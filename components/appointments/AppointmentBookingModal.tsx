@@ -7,6 +7,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { DateInputDDMMYYYY, formatIsoToDDMMYYYY } from "@/components/ui/date-input-ddmmyyyy";
+import { invalidateSwrCache } from "@/lib/client-swr";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { handleEnterNavigation } from "@/utils/form-navigation";
@@ -1306,7 +1308,7 @@ export function AppointmentBookingModal({
         const record = AppointmentService.createAppointmentRecord(
           {
             organizationId: realAppointment.organizationId,
-            branchId: selectedBranchId || "br-main-001",
+            branchId: realAppointment.branchId || selectedBranchId || "br-main-001",
             patientId: patientId!,
             patientName: formData.fullName,
             patientPhone: cleanPhone,
@@ -1342,6 +1344,9 @@ export function AppointmentBookingModal({
       }
 
       slotsCacheRef.current.clear();
+      invalidateSwrCache("appts:list:");
+      invalidateSwrCache("opd:appts:");
+      invalidateSwrCache("dashboard:appts:");
       if (firstRecord && onBookSuccess) onBookSuccess(firstRecord);
       onOpenChange(false);
       if (isQuickWalkIn && firstRecord) {
@@ -1977,10 +1982,9 @@ export function AppointmentBookingModal({
                   <label className="text-xs font-semibold text-slate-700 block mb-1">
                     Appointment Date
                   </label>
-                  <Input
-                    type="date"
+                  <DateInputDDMMYYYY
                     value={formData.appointmentDate}
-                    onChange={(e) => setFormData({ ...formData, appointmentDate: e.target.value })}
+                    onChange={(iso) => setFormData({ ...formData, appointmentDate: iso })}
                     className="text-xs h-9"
                     min={getLocalDateStr()}
                   />
@@ -2172,8 +2176,8 @@ export function AppointmentBookingModal({
 
                   {recommendations && recommendations.alternateBranches.length > 0 && (
                     <div>
-                      <span className="text-[11px] font-semibold text-slate-600 block mb-1">
-                        Alternate Branch Availability ({formData.appointmentDate}):
+                      <span>
+                        Alternate Branch Availability ({formatIsoToDDMMYYYY(formData.appointmentDate)}):
                       </span>
                       <div className="flex flex-wrap gap-1.5">
                         {recommendations.alternateBranches.map((ab) =>
@@ -2232,11 +2236,10 @@ export function AppointmentBookingModal({
                           <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
                             Preferred Until Date
                           </label>
-                          <Input
-                            type="date"
+                          <DateInputDDMMYYYY
                             min={formData.appointmentDate}
                             value={waitlistDateEnd || formData.appointmentDate}
-                            onChange={(e) => setWaitlistDateEnd(e.target.value)}
+                            onChange={(iso) => setWaitlistDateEnd(iso)}
                             className="h-8 text-xs"
                           />
                         </div>
