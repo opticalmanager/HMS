@@ -28,6 +28,13 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Table,
   TableBody,
   TableCell,
@@ -314,18 +321,18 @@ export default function PatientsDirectoryPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={period}
-            onChange={(e) => handlePeriodChange(e.target.value as PeriodKey)}
-            className="h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
-            title="Filter KPIs & activity by time period"
-          >
-            <option value="7d">Last 7 Days</option>
-            <option value="30d">Last 30 Days</option>
-            <option value="90d">Last 90 Days</option>
-            <option value="ytd">Year to Date</option>
-            <option value="all">All Time</option>
-          </select>
+          <Select value={period} onValueChange={(v) => handlePeriodChange(v as PeriodKey)}>
+            <SelectTrigger className="h-8 w-[140px] text-xs font-semibold" title="Filter KPIs & activity by time period">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="7d">Last 7 Days</SelectItem>
+              <SelectItem value="30d">Last 30 Days</SelectItem>
+              <SelectItem value="90d">Last 90 Days</SelectItem>
+              <SelectItem value="ytd">Year to Date</SelectItem>
+              <SelectItem value="all">All Time</SelectItem>
+            </SelectContent>
+          </Select>
           <Button
             type="button"
             variant="outline"

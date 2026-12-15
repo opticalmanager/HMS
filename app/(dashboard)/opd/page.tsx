@@ -16,6 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 
 // Sub-components & Modals
 import { OpdPatientQueueDrawer } from "@/components/opd/OpdPatientQueueDrawer";
@@ -586,12 +587,11 @@ export default function OpdPage() {
           </div>
           </div>
         ) : (
-          <Link
-            href="/appointments"
-            className="px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold text-[11px] transition-colors cursor-pointer"
-          >
-            Check In Patient in Appointments
-          </Link>
+          <Button variant="tonal" size="xs" asChild>
+            <Link href="/appointments">
+              Check In Patient in Appointments
+            </Link>
+          </Button>
         )}
       </header>
 

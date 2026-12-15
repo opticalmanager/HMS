@@ -130,10 +130,10 @@ export function RxPrintModal({
         }${t.instructions ? ` — ${t.instructions}` : ""}`
     );
 
-  const combinedAdvice = [
+  const combinedAdvice: string[] = [
     ...(prescription?.advice ? [prescription.advice] : []),
     ...therapyLines,
-  ].join("\n");
+  ];
 
   const printData: MockPrintData = {
     clinicName,
@@ -150,7 +150,7 @@ export function RxPrintModal({
     complaints: combinedComplaints.length > 0 ? combinedComplaints : undefined,
     diagnosis: prescription?.diagnosis || undefined,
     medicines: transformedMedicines.length > 0 ? transformedMedicines : undefined,
-    advice: combinedAdvice || undefined,
+    advice: combinedAdvice.length > 0 ? combinedAdvice : undefined,
     followUp: followUpFormatted,
   };
 

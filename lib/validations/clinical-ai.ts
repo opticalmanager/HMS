@@ -175,12 +175,10 @@ export const ExtractedPatientDetailsSchema = z.object({
   allergies: z
     .array(z.string())
     .optional()
-    .default([])
     .describe("Drug/food allergies ONLY if explicitly stated (e.g. 'allergic to penicillin'), otherwise []."),
   chronicConditions: z
     .array(z.string())
     .optional()
-    .default([])
     .describe("Chronic medical conditions ONLY if explicitly stated (e.g. 'diabetic', 'hypertensive'), otherwise []."),
   emergencyContactName: z
     .string()
@@ -245,7 +243,6 @@ export const VisitExtractionSchema = z.object({
   therapies: z
     .array(ExtractedTherapySchema)
     .optional()
-    .default([])
     .describe("Prescribed non-pharmacological therapies, vision exercises, patching, or clinical procedures ONLY if stated"),
   billableItems: z
     .array(ExtractedBillableItemSchema)
@@ -258,16 +255,13 @@ export const VisitExtractionSchema = z.object({
   followUpInstructions: z
     .string()
     .nullish()
-    .default(null)
     .describe("Specific follow-up instructions or red-flag return criteria ONLY if dictated, otherwise null"),
   clinicalAdvice: z
     .string()
     .nullish()
-    .default(null)
     .describe("General lifestyle/clinical advice (e.g. 'reduce screen time', 'drink plenty of fluids') ONLY if dictated, otherwise null"),
   billingHints: ExtractedBillingHintsSchema
     .nullish()
-    .default(null)
     .describe("Billing hints (paymentMode, discountAmount, notes) ONLY if explicitly dictated, otherwise null"),
   missingInfoWarnings: z
     .array(z.string())

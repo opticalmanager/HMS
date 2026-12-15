@@ -367,13 +367,14 @@ export default function InvoiceDetailPage() {
                   : "UNPAID / DUE"}
               </Badge>
             </div>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               onClick={loadInvoice}
-              className="text-xs text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
             >
               <RefreshCw className="h-3 w-3" /> Refresh
-            </button>
+            </Button>
           </div>
 
           <div className="grid grid-cols-3 gap-3 pt-1">

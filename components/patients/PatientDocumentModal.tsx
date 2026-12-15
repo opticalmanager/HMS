@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import {
   FileText,
   Pill,
@@ -856,13 +857,13 @@ export function PatientDocumentModal({
                 <label className="font-semibold text-slate-700 block mb-1">
                   History of Present Illness
                 </label>
-                <textarea
+                <Textarea
                   rows={2}
                   value={workupForm.historyOfPresentIllness}
                   onChange={(e) =>
                     setWorkupForm({ ...workupForm, historyOfPresentIllness: e.target.value })
                   }
-                  className="w-full rounded-md border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="min-h-[56px] text-xs"
                 />
               </div>
 
@@ -870,13 +871,13 @@ export function PatientDocumentModal({
                 <label className="font-semibold text-slate-700 block mb-1">
                   Physical / Clinical Examination
                 </label>
-                <textarea
+                <Textarea
                   rows={2}
                   value={workupForm.physicalExamination}
                   onChange={(e) =>
                     setWorkupForm({ ...workupForm, physicalExamination: e.target.value })
                   }
-                  className="w-full rounded-md border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="min-h-[56px] text-xs"
                 />
               </div>
 
@@ -885,11 +886,11 @@ export function PatientDocumentModal({
                   <label className="font-semibold text-slate-700 block mb-1">
                     Clinical Advice &amp; Instructions
                   </label>
-                  <textarea
+                  <Textarea
                     rows={2}
                     value={workupForm.advice}
                     onChange={(e) => setWorkupForm({ ...workupForm, advice: e.target.value })}
-                    className="w-full rounded-md border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="min-h-[56px] text-xs"
                   />
                 </div>
                 <div>
@@ -1446,11 +1447,11 @@ export function PatientDocumentModal({
                   </div>
                   <div>
                     <label className="font-semibold text-slate-700 block mb-1">Invoice Notes</label>
-                    <textarea
+                    <Textarea
                       rows={2}
                       value={invoiceForm.notes}
                       onChange={(e) => setInvoiceForm({ ...invoiceForm, notes: e.target.value })}
-                      className="w-full rounded-md border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="min-h-[56px] text-xs"
                     />
                   </div>
                 </>
@@ -1615,23 +1616,23 @@ export function PatientDocumentModal({
                 <label className="font-semibold text-slate-700 block mb-1">
                   Consultation Notes
                 </label>
-                <textarea
+                <Textarea
                   rows={2}
                   value={apptForm.consultationNotes}
                   onChange={(e) =>
                     setApptForm({ ...apptForm, consultationNotes: e.target.value })
                   }
-                  className="w-full rounded-md border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="min-h-[56px] text-xs"
                 />
               </div>
 
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">Treatment Plan</label>
-                <textarea
+                <Textarea
                   rows={2}
                   value={apptForm.treatmentPlan}
                   onChange={(e) => setApptForm({ ...apptForm, treatmentPlan: e.target.value })}
-                  className="w-full rounded-md border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="min-h-[56px] text-xs"
                 />
               </div>
             </div>

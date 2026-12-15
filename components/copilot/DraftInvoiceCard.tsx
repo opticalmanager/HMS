@@ -73,7 +73,7 @@ export function DraftInvoiceCard({
         const res = await fetch("/api/crm/catalog/tariffs");
         return res.json();
       },
-      60 * 1000
+      { maxAgeMs: 60 * 1000 }
     )
       .then((data) => {
         if (active && Array.isArray(data?.tariffs)) {

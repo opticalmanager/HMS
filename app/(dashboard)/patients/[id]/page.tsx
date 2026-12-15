@@ -525,62 +525,69 @@ export default function PatientDetailPage() {
           >
             OPD Clinical
           </Link>
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={loadPatientRecords}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh
-          </button>
+          </Button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={openEditModal}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Pencil className="h-3.5 w-3.5 text-slate-500" />
             Edit Profile
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="tonal"
+            size="sm"
             onClick={() => openWaModal()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+            className="bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
           >
             <MessageSquare className="h-3.5 w-3.5" />
             Send WhatsApp
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => openPrintCasePaper()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5 text-blue-600" />
             Print Case Paper
-          </button>
-          <Link
-            href={`/billing?patientId=${patient.id}`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/billing?patientId=${patient.id}`}>
+              <Receipt className="h-3.5 w-3.5 text-emerald-600" />
+              Create Bill
+            </Link>
+          </Button>
+          <Button
+            variant="tonal"
+            size="sm"
+            asChild
+            className="bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100"
           >
-            <Receipt className="h-3.5 w-3.5 text-emerald-600" />
-            Create Bill
-          </Link>
-          <Link
-            href={`/dashboard/copilot?patientId=${patient.id}`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            AI Copilot
-          </Link>
-          <Link
-            href={`/appointments?patientId=${patient.id}`}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-          >
-            <Calendar className="h-3.5 w-3.5" />
-            Book Appointment
-          </Link>
+            <Link href={`/dashboard/copilot?patientId=${patient.id}`}>
+              <Sparkles className="h-3.5 w-3.5" />
+              AI Copilot
+            </Link>
+          </Button>
+          <Button size="sm" asChild>
+            <Link href={`/appointments?patientId=${patient.id}`}>
+              <Calendar className="h-3.5 w-3.5" />
+              Book Appointment
+            </Link>
+          </Button>
         </div>
       </div>
 
