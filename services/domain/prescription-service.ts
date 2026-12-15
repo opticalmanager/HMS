@@ -5,6 +5,7 @@ import {
   prescriptions,
   type PrescriptionEntity,
   type NewPrescriptionEntity,
+  type PrescriptionTherapyItem,
 } from "@/db/schema/prescriptions";
 import { patients } from "@/db/schema/patients";
 import { doctors } from "@/db/schema/doctors";
@@ -61,9 +62,13 @@ export interface CreateDraftPrescriptionInput {
 
 export interface UpdateDraftPrescriptionInput {
   chiefComplaint?: string | null;
+  symptomsJson?: string[];
   diagnosis?: string | null;
   items?: GroundedPrescriptionItem[];
+  therapiesJson?: PrescriptionTherapyItem[];
+  advice?: string | null;
   followUpDate?: Date | null;
+  followUpInstructions?: string | null;
 }
 
 export class PrescriptionDomainService {
@@ -192,9 +197,20 @@ export class PrescriptionDomainService {
         status: "DRAFT",
         rawTranscript: rawTranscript || extraction.transcript || null,
         chiefComplaint: extraction.chiefComplaint || null,
+        symptomsJson: Array.isArray(extraction.symptoms) ? extraction.symptoms : [],
         diagnosis: extraction.diagnosis || null,
         itemsJson: groundedItems as any,
+        therapiesJson: Array.isArray(extraction.therapies)
+          ? extraction.therapies.map((t) => ({
+              therapyName: t.therapyName,
+              frequency: t.frequency || undefined,
+              duration: t.duration || undefined,
+              instructions: t.instructions || undefined,
+            }))
+          : [],
+        advice: extraction.clinicalAdvice || null,
         followUpDate,
+        followUpInstructions: extraction.followUpInstructions || null,
       })
       .returning();
 
@@ -223,9 +239,13 @@ export class PrescriptionDomainService {
     };
 
     if (updates.chiefComplaint !== undefined) updateValues.chiefComplaint = updates.chiefComplaint;
+    if (updates.symptomsJson !== undefined) updateValues.symptomsJson = updates.symptomsJson;
     if (updates.diagnosis !== undefined) updateValues.diagnosis = updates.diagnosis;
     if (updates.items !== undefined) updateValues.itemsJson = updates.items as any;
+    if (updates.therapiesJson !== undefined) updateValues.therapiesJson = updates.therapiesJson;
+    if (updates.advice !== undefined) updateValues.advice = updates.advice;
     if (updates.followUpDate !== undefined) updateValues.followUpDate = updates.followUpDate;
+    if (updates.followUpInstructions !== undefined) updateValues.followUpInstructions = updates.followUpInstructions;
 
     const [updated] = await db
       .update(prescriptions)

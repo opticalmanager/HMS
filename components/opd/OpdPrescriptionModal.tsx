@@ -19,6 +19,9 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  X,
+  Activity,
+  Sparkles,
 } from "lucide-react";
 import { handleEnterNavigation } from "@/utils/form-navigation";
 import {
@@ -27,6 +30,7 @@ import {
   readCachedRxDraft,
   writeCachedRxDraft,
   type CachedRxDraftItem,
+  type CachedRxDraftTherapy,
 } from "@/utils/opd-workup-cache";
 import type { Appointment, Patient, PrescriptionItem } from "@/types/hms";
 import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
@@ -86,9 +90,18 @@ export function OpdPrescriptionModal({
   onOpenPrintRx,
 }: OpdPrescriptionModalProps) {
   const [chiefComplaint, setChiefComplaint] = React.useState("");
+  const [symptoms, setSymptoms] = React.useState<string[]>([]);
+  const [symptomDraft, setSymptomDraft] = React.useState("");
   const [diagnosis, setDiagnosis] = React.useState("");
   const [followUpDays, setFollowUpDays] = React.useState("7");
+  const [followUpInstructions, setFollowUpInstructions] = React.useState("");
+  const [clinicalAdvice, setClinicalAdvice] = React.useState("");
   const [items, setItems] = React.useState<CachedRxDraftItem[]>([]);
+  const [therapies, setTherapies] = React.useState<CachedRxDraftTherapy[]>([]);
+  const [therapyNameInput, setTherapyNameInput] = React.useState("");
+  const [therapyFreqInput, setTherapyFreqInput] = React.useState("Daily");
+  const [therapyDurationInput, setTherapyDurationInput] = React.useState("2 weeks");
+  const [therapyInstrInput, setTherapyInstrInput] = React.useState("");
   const [rxRemarks, setRxRemarks] = React.useState("");
   const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
 
@@ -133,14 +146,22 @@ export function OpdPrescriptionModal({
       const cached = readCachedRxDraft(scopeKey);
       if (cached) {
         setChiefComplaint(cached.chiefComplaint || initialChiefComplaint || "");
+        setSymptoms(Array.isArray(cached.symptoms) ? cached.symptoms : []);
         setDiagnosis(cached.diagnosis || initialDiagnosis || "");
         setFollowUpDays(cached.followUpDays || "7");
+        setFollowUpInstructions(cached.followUpInstructions || "");
+        setClinicalAdvice(cached.clinicalAdvice || "");
         setItems(Array.isArray(cached.items) ? cached.items : []);
+        setTherapies(Array.isArray(cached.therapies) ? cached.therapies : []);
       } else {
         setChiefComplaint(initialChiefComplaint || appointment.chiefComplaints || "");
+        setSymptoms([]);
         setDiagnosis(initialDiagnosis || appointment.diagnosisSummary || "");
         setFollowUpDays("7");
+        setFollowUpInstructions("");
+        setClinicalAdvice("");
         setItems([]);
+        setTherapies([]);
       }
       isHydratingRef.current = false;
 
@@ -179,12 +200,27 @@ export function OpdPrescriptionModal({
     if (!open || !scopeKey || isHydratingRef.current) return;
     writeCachedRxDraft(scopeKey, {
       chiefComplaint,
+      symptoms,
       diagnosis,
       followUpDays,
+      followUpInstructions,
+      clinicalAdvice,
       items,
+      therapies,
       updatedAt: new Date().toISOString(),
     });
-  }, [open, scopeKey, chiefComplaint, diagnosis, followUpDays, items]);
+  }, [
+    open,
+    scopeKey,
+    chiefComplaint,
+    symptoms,
+    diagnosis,
+    followUpDays,
+    followUpInstructions,
+    clinicalAdvice,
+    items,
+    therapies,
+  ]);
 
   // Debounced medicine catalog lookup
   React.useEffect(() => {
@@ -288,7 +324,7 @@ export function OpdPrescriptionModal({
             transcript: `Manual OPD Rx for ${appointment.patientName || "Patient"}`,
             patientDetails: null,
             chiefComplaint: chiefComplaint.trim() || null,
-            symptoms: [],
+            symptoms,
             diagnosis: diagnosis.trim() || null,
             medicines: items.map((i) => ({
               spokenName: i.spokenName,
@@ -298,8 +334,17 @@ export function OpdPrescriptionModal({
               instructions: i.instructions,
               confidence: 1,
             })),
+            therapies: therapies.map((t) => ({
+              therapyName: t.therapyName,
+              frequency: t.frequency,
+              duration: t.duration,
+              instructions: t.instructions,
+              confidence: 1,
+            })),
             billableItems: [],
             followUpDays: Number.isFinite(followUpNum) && followUpNum > 0 ? followUpNum : null,
+            followUpInstructions: followUpInstructions.trim() || null,
+            clinicalAdvice: clinicalAdvice.trim() || null,
             missingInfoWarnings: [],
           },
         }),
@@ -479,6 +524,72 @@ export function OpdPrescriptionModal({
             </div>
           </div>
 
+          {/* Multiple Symptoms Builder */}
+          <div className="p-3 rounded-xl bg-slate-50/70 border border-slate-200 space-y-2">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <Activity className="h-3.5 w-3.5 text-blue-600" />
+                Patient Symptoms ({symptoms.length})
+              </span>
+              <span className="font-normal normal-case text-slate-400">
+                Type symptom &amp; press Enter to add multiple
+              </span>
+            </div>
+            <div className="flex gap-1.5">
+              <Input
+                value={symptomDraft}
+                onChange={(e) => setSymptomDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && symptomDraft.trim()) {
+                    e.preventDefault();
+                    const s = symptomDraft.trim();
+                    if (!symptoms.some((x) => x.toLowerCase() === s.toLowerCase())) {
+                      setSymptoms((prev) => [...prev, s]);
+                    }
+                    setSymptomDraft("");
+                  }
+                }}
+                placeholder="e.g. Eye strain, Blurred vision, Photophobia..."
+                className="h-8 text-xs bg-white"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const s = symptomDraft.trim();
+                  if (s && !symptoms.some((x) => x.toLowerCase() === s.toLowerCase())) {
+                    setSymptoms((prev) => [...prev, s]);
+                  }
+                  setSymptomDraft("");
+                }}
+                className="h-8 text-xs px-3 bg-white"
+              >
+                <Plus className="h-3.5 w-3.5 mr-1" />
+                Add
+              </Button>
+            </div>
+            {symptoms.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {symptoms.map((sym) => (
+                  <span
+                    key={sym}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-800 border border-blue-200"
+                  >
+                    {sym}
+                    <button
+                      type="button"
+                      onClick={() => setSymptoms((prev) => prev.filter((x) => x !== sym))}
+                      className="text-blue-500 hover:text-rose-600 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Medicine Quick-Add Box */}
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center justify-between">
@@ -649,6 +760,113 @@ export function OpdPrescriptionModal({
                 </tbody>
               </table>
             )}
+          </div>
+
+          {/* Therapies / Exercises / Procedures Box */}
+          <div className="p-3.5 rounded-xl bg-indigo-50/40 border border-indigo-200/70 space-y-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-900 flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+              <span>Therapies, Exercises &amp; Procedures ({therapies.length})</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <Input
+                value={therapyNameInput}
+                onChange={(e) => setTherapyNameInput(e.target.value)}
+                placeholder="Therapy / exercise (e.g. Vision Therapy, Patching)"
+                className="sm:col-span-4 h-8 text-xs bg-white"
+              />
+              <Input
+                value={therapyFreqInput}
+                onChange={(e) => setTherapyFreqInput(e.target.value)}
+                placeholder="Frequency (e.g. 2 hrs/day)"
+                className="sm:col-span-2 h-8 text-xs bg-white"
+              />
+              <Input
+                value={therapyDurationInput}
+                onChange={(e) => setTherapyDurationInput(e.target.value)}
+                placeholder="Duration (e.g. 4 wks)"
+                className="sm:col-span-2 h-8 text-xs bg-white"
+              />
+              <Input
+                value={therapyInstrInput}
+                onChange={(e) => setTherapyInstrInput(e.target.value)}
+                placeholder="Instructions"
+                className="sm:col-span-3 h-8 text-xs bg-white"
+              />
+              <Button
+                type="button"
+                onClick={() => {
+                  const clean = therapyNameInput.trim();
+                  if (!clean) return;
+                  setTherapies((prev) => [
+                    ...prev,
+                    {
+                      id: crypto.randomUUID(),
+                      therapyName: clean,
+                      frequency: therapyFreqInput.trim() || "Daily",
+                      duration: therapyDurationInput.trim() || "2 weeks",
+                      instructions: therapyInstrInput.trim(),
+                    },
+                  ]);
+                  setTherapyNameInput("");
+                  setTherapyInstrInput("");
+                }}
+                disabled={!therapyNameInput.trim()}
+                className="sm:col-span-1 h-8 text-xs bg-indigo-600 hover:bg-indigo-700 text-white"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            {therapies.length > 0 && (
+              <div className="space-y-1.5">
+                {therapies.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-white border border-indigo-100 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-semibold text-slate-900">{t.therapyName}</span>
+                      <span className="text-slate-500 ml-2">
+                        {[t.frequency, t.duration, t.instructions].filter(Boolean).join(" • ")}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTherapies((prev) => prev.filter((x) => x.id !== t.id))}
+                      className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Clinical Advice & Follow-Up Instructions */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Clinical Advice / Precautions
+              </label>
+              <Input
+                value={clinicalAdvice}
+                onChange={(e) => setClinicalAdvice(e.target.value)}
+                placeholder="e.g. Limit screen exposure, wear prescribed glasses..."
+                className="h-8 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Follow-Up Instructions / Red Flags
+              </label>
+              <Input
+                value={followUpInstructions}
+                onChange={(e) => setFollowUpInstructions(e.target.value)}
+                placeholder="e.g. Review with old prescription after 7 days"
+                className="h-8 text-xs"
+              />
+            </div>
           </div>
 
           {/* Staff Handoff / Rx Remarks (@mention) */}

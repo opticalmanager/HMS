@@ -39,11 +39,23 @@ export interface CachedRxDraftItem {
   instructions: string;
 }
 
+export interface CachedRxDraftTherapy {
+  id: string;
+  therapyName: string;
+  frequency: string;
+  duration: string;
+  instructions: string;
+}
+
 export interface CachedRxDraft {
   chiefComplaint: string;
+  symptoms?: string[];
   diagnosis: string;
   followUpDays: string;
+  followUpInstructions?: string;
+  clinicalAdvice?: string;
   items: CachedRxDraftItem[];
+  therapies?: CachedRxDraftTherapy[];
   updatedAt: string;
 }
 

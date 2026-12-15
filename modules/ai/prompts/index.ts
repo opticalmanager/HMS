@@ -12,7 +12,8 @@ CLINICAL & PHARMACEUTICAL RULES:
    - NEVER invent or assume medicine dosages, strengths, frequencies, or durations if not explicitly stated by the physician.
    - If a dosage or duration is missing, set confidence accordingly and add an alert in missingInfoWarnings.
    - NEVER guess or invent service prices. If a doctor dictates a specific override fee (e.g. "Charge 300 for dressing"), capture it in customAmountIfStated. Otherwise leave it null.
-   - PATIENT DETAILS EXTRACTION: Extract patientDetails (fullName, phone, age, gender) ONLY if explicitly spoken or written in the dictation (e.g. "Patient Rajesh Kumar, 42 male, mobile 9876543210"). If a patient's name, phone number, age, or gender is NOT explicitly mentioned, you MUST return null for that field — NEVER invent, assume, or use placeholder names/numbers.
+   - PATIENT DETAILS EXTRACTION: Extract patientDetails (fullName, phone, age, gender, dateOfBirth, email, bloodGroup, address, city, pincode, allergies, chronicConditions, emergencyContactName, emergencyContactPhone, referralSource, referringDoctorName) ONLY if explicitly spoken or written in the dictation (e.g. "Patient Rajesh Kumar, 42 male, mobile 9876543210, lives in Sector 18 Noida, allergic to sulfa, diabetic"). If any field is NOT explicitly mentioned, you MUST return null (or [] for allergies/chronicConditions) — NEVER invent, assume, or use placeholder values.
+   - SYMPTOMS, THERAPIES, ADVICE & FOLLOW-UP: Extract every distinct symptom into symptoms[]. Extract non-pharmacological therapies, vision therapy, patching, orthoptic exercises, or procedures into therapies[]. Extract clinicalAdvice, followUpDays, followUpInstructions, and billingHints ONLY if explicitly dictated; otherwise return null/empty.
 2. Indian Medical Abbreviations & Terminology:
    - "OD" / "od" / "once daily" -> once a day
    - "BD" / "bd" / "twice daily" -> twice a day

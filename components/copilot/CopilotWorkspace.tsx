@@ -10,9 +10,14 @@ import {
   SAMPLE_HINGLISH_NOTE,
 } from "./DictationWorkspace";
 import { DraftPrescriptionCard } from "./DraftPrescriptionCard";
-import { DraftInvoiceCard } from "./DraftInvoiceCard";
+import {
+  DraftInvoiceCard,
+  DEFAULT_COPILOT_BILLING_META,
+  type CopilotBillingMeta,
+} from "./DraftInvoiceCard";
 import {
   PatientDraftDetailsCard,
+  EMPTY_DRAFT_PATIENT_FORM,
   validateDraftPatientForm,
   type DraftPatientFormValue,
   type AiExtractedPatientFlags,
@@ -45,6 +50,7 @@ import {
 } from "lucide-react";
 import type { AllergyAlert } from "@/modules/ai/copilot/dictation-orchestrator";
 import type { GroundedPrescriptionItem } from "@/services/domain/prescription-service";
+import type { PrescriptionTherapyItem } from "@/db/schema/prescriptions";
 import type { GroundedInvoiceItem } from "@/services/domain/billing-service";
 import type { CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
 
@@ -111,19 +117,20 @@ export function CopilotWorkspace() {
   // Clinical Draft State
   const [prescriptionId, setPrescriptionId] = React.useState<string | undefined>(undefined);
   const [chiefComplaint, setChiefComplaint] = React.useState("");
+  const [symptoms, setSymptoms] = React.useState<string[]>([]);
   const [diagnosis, setDiagnosis] = React.useState("");
-  const [followUpDays, setFollowUpDays] = React.useState<number | null>(3);
+  const [followUpDays, setFollowUpDays] = React.useState<number | null>(null);
+  const [followUpInstructions, setFollowUpInstructions] = React.useState("");
+  const [clinicalAdvice, setClinicalAdvice] = React.useState("");
   const [prescriptionItems, setPrescriptionItems] = React.useState<GroundedPrescriptionItem[]>([]);
+  const [therapies, setTherapies] = React.useState<PrescriptionTherapyItem[]>([]);
   const [rawTranscript, setRawTranscript] = React.useState("");
   const [isApproved, setIsApproved] = React.useState(false);
 
   // Unbound Walk-in Patient Draft State (when dictating without pre-selected patient)
-  const [draftPatientDetails, setDraftPatientDetails] = React.useState<DraftPatientFormValue>({
-    fullName: "",
-    phone: "",
-    gender: "",
-    age: "",
-  });
+  const [draftPatientDetails, setDraftPatientDetails] = React.useState<DraftPatientFormValue>(
+    EMPTY_DRAFT_PATIENT_FORM
+  );
   const [aiExtractedPatientFlags, setAiExtractedPatientFlags] =
     React.useState<AiExtractedPatientFlags>({
       fullName: false,
@@ -140,6 +147,9 @@ export function CopilotWorkspace() {
   const [invoiceNumber, setInvoiceNumber] = React.useState<string | undefined>(undefined);
   const [invoiceItems, setInvoiceItems] = React.useState<GroundedInvoiceItem[]>([]);
   const [invoiceNotes, setInvoiceNotes] = React.useState("");
+  const [billingMeta, setBillingMeta] = React.useState<CopilotBillingMeta>(
+    DEFAULT_COPILOT_BILLING_META
+  );
   const [draftViewTab, setDraftViewTab] = React.useState<"patient" | "rx" | "bill">("rx");
 
   // Allergy Alerts
@@ -254,7 +264,7 @@ export function CopilotWorkspace() {
   }, [selectedDoctorId, doctors]);
 
   const resetDraftPatientForm = React.useCallback(() => {
-    setDraftPatientDetails({ fullName: "", phone: "", gender: "", age: "" });
+    setDraftPatientDetails(EMPTY_DRAFT_PATIENT_FORM);
     setAiExtractedPatientFlags({ fullName: false, phone: false, gender: false, age: false });
     setShowPatientValidationErrors(false);
   }, []);
@@ -263,16 +273,44 @@ export function CopilotWorkspace() {
     (data: any) => {
       setPrescriptionId(data.prescription?.id || undefined);
       setChiefComplaint(data.extraction?.chiefComplaint || "");
+      setSymptoms(Array.isArray(data.extraction?.symptoms) ? data.extraction.symptoms : []);
       setDiagnosis(data.extraction?.diagnosis || "");
-      setFollowUpDays(data.extraction?.followUpDays ?? 3);
+      setFollowUpDays(data.extraction?.followUpDays ?? null);
+      setFollowUpInstructions(data.extraction?.followUpInstructions || "");
+      setClinicalAdvice(data.extraction?.clinicalAdvice || "");
       setPrescriptionItems(data.groundedMedicines || []);
+      setTherapies(
+        Array.isArray(data.extraction?.therapies)
+          ? data.extraction.therapies.map((t: any) => ({
+              therapyName: t.therapyName || "",
+              frequency: t.frequency || "",
+              duration: t.duration || "",
+              instructions: t.instructions || "",
+            }))
+          : []
+      );
       setRawTranscript(data.extraction?.transcript || "");
       setIsApproved(false);
 
       setInvoiceId(data.invoice?.id || undefined);
       setInvoiceNumber(data.invoice?.invoiceNumber || undefined);
       setInvoiceItems(data.groundedBillableItems || []);
-      setInvoiceNotes(data.invoice?.notes ?? data.draftInvoiceNotes ?? "");
+      setInvoiceNotes(
+        data.invoice?.notes ??
+          data.extraction?.billingHints?.notes ??
+          data.draftInvoiceNotes ??
+          ""
+      );
+      const hints = data.extraction?.billingHints;
+      setBillingMeta({
+        ...DEFAULT_COPILOT_BILLING_META,
+        ...(hints?.paymentMode
+          ? { paymentMode: hints.paymentMode, paymentOption: "full" as const }
+          : {}),
+        ...(typeof hints?.discountAmount === "number" && hints.discountAmount > 0
+          ? { discountTotal: hints.discountAmount }
+          : {}),
+      });
 
       setAllergyAlerts(data.allergyAlerts || []);
 
@@ -283,6 +321,18 @@ export function CopilotWorkspace() {
           phone: pd.phone || "",
           gender: pd.gender === "male" || pd.gender === "female" || pd.gender === "other" ? pd.gender : "",
           age: pd.age !== null && pd.age !== undefined ? String(pd.age) : "",
+          dateOfBirth: pd.dateOfBirth || "",
+          email: pd.email || "",
+          bloodGroup: pd.bloodGroup || "",
+          address: pd.address || "",
+          city: pd.city || "",
+          pincode: pd.pincode || "",
+          allergies: Array.isArray(pd.allergies) ? pd.allergies : [],
+          chronicConditions: Array.isArray(pd.chronicConditions) ? pd.chronicConditions : [],
+          emergencyContactName: pd.emergencyContactName || "",
+          emergencyContactPhone: pd.emergencyContactPhone || "",
+          referralSource: pd.referralSource || "",
+          referringDoctorName: pd.referringDoctorName || "",
         };
         setDraftPatientDetails(nextPatientForm);
         setAiExtractedPatientFlags({
@@ -290,6 +340,19 @@ export function CopilotWorkspace() {
           phone: Boolean(pd.phone),
           gender: pd.gender === "male" || pd.gender === "female" || pd.gender === "other",
           age: pd.age !== null && pd.age !== undefined,
+          dateOfBirth: Boolean(pd.dateOfBirth),
+          email: Boolean(pd.email),
+          bloodGroup: Boolean(pd.bloodGroup),
+          address: Boolean(pd.address),
+          city: Boolean(pd.city),
+          pincode: Boolean(pd.pincode),
+          allergies: Array.isArray(pd.allergies) && pd.allergies.length > 0,
+          chronicConditions:
+            Array.isArray(pd.chronicConditions) && pd.chronicConditions.length > 0,
+          emergencyContactName: Boolean(pd.emergencyContactName),
+          emergencyContactPhone: Boolean(pd.emergencyContactPhone),
+          referralSource: Boolean(pd.referralSource),
+          referringDoctorName: Boolean(pd.referringDoctorName),
         });
         setShowPatientValidationErrors(false);
         const validation = validateDraftPatientForm(nextPatientForm);
@@ -348,14 +411,30 @@ export function CopilotWorkspace() {
                 phone: draftPatientDetails.phone.trim(),
                 gender: draftPatientDetails.gender,
                 age: draftPatientDetails.age.trim() ? Number(draftPatientDetails.age) : null,
+                dateOfBirth: draftPatientDetails.dateOfBirth || null,
+                email: draftPatientDetails.email.trim() || null,
+                bloodGroup: draftPatientDetails.bloodGroup || null,
+                address: draftPatientDetails.address.trim() || null,
+                city: draftPatientDetails.city.trim() || null,
+                pincode: draftPatientDetails.pincode.trim() || null,
+                allergies: draftPatientDetails.allergies,
+                chronicConditions: draftPatientDetails.chronicConditions,
+                emergencyContactName: draftPatientDetails.emergencyContactName.trim() || null,
+                emergencyContactPhone: draftPatientDetails.emergencyContactPhone.trim() || null,
+                referralSource: draftPatientDetails.referralSource || null,
+                referringDoctorName: draftPatientDetails.referringDoctorName.trim() || null,
               },
           appointmentId:
             options?.appointmentId !== undefined ? options.appointmentId : activeAppointmentId,
           rawTranscript,
           chiefComplaint: chiefComplaint || null,
+          symptoms,
           diagnosis: diagnosis || null,
           followUpDate,
+          followUpInstructions: followUpInstructions || null,
+          clinicalAdvice: clinicalAdvice || null,
           prescriptionItems,
+          therapies,
           invoiceItems,
           invoiceNotes: invoiceNotes || null,
         };
@@ -441,7 +520,13 @@ export function CopilotWorkspace() {
     setInvoiceNumber(undefined);
     setAllergyAlerts([]);
     setChiefComplaint("");
+    setSymptoms([]);
     setDiagnosis("");
+    setFollowUpDays(null);
+    setFollowUpInstructions("");
+    setClinicalAdvice("");
+    setTherapies([]);
+    setBillingMeta(DEFAULT_COPILOT_BILLING_META);
     setRawTranscript("");
     setIsApproved(false);
     resetDraftPatientForm();
@@ -858,14 +943,19 @@ export function CopilotWorkspace() {
           prescriptionId,
           prescriptionUpdates: {
             chiefComplaint,
+            symptomsJson: symptoms,
             diagnosis,
             items: prescriptionItems,
+            therapiesJson: therapies,
+            advice: clinicalAdvice || null,
             followUpDate,
+            followUpInstructions: followUpInstructions || null,
           },
           invoiceId,
           invoiceUpdates: {
             items: invoiceItems,
             notes: invoiceNotes,
+            discountTotal: String(billingMeta.discountTotal || 0),
           },
         }),
       });
@@ -1701,12 +1791,20 @@ export function CopilotWorkspace() {
                     prescriptionId={prescriptionId}
                     chiefComplaint={chiefComplaint}
                     onChangeChiefComplaint={setChiefComplaint}
+                    symptoms={symptoms}
+                    onChangeSymptoms={setSymptoms}
                     diagnosis={diagnosis}
                     onChangeDiagnosis={setDiagnosis}
                     followUpDays={followUpDays}
                     onChangeFollowUpDays={setFollowUpDays}
+                    followUpInstructions={followUpInstructions}
+                    onChangeFollowUpInstructions={setFollowUpInstructions}
+                    clinicalAdvice={clinicalAdvice}
+                    onChangeClinicalAdvice={setClinicalAdvice}
                     items={prescriptionItems}
                     onChangeItems={setPrescriptionItems}
+                    therapies={therapies}
+                    onChangeTherapies={setTherapies}
                     readOnly={isApproved}
                   />
                 )}
@@ -1719,6 +1817,8 @@ export function CopilotWorkspace() {
                     onChangeItems={setInvoiceItems}
                     notes={invoiceNotes}
                     onChangeNotes={setInvoiceNotes}
+                    billingMeta={billingMeta}
+                    onChangeBillingMeta={setBillingMeta}
                     readOnly={isApproved}
                   />
                 )}
@@ -1749,11 +1849,15 @@ export function CopilotWorkspace() {
         onOpenChange={setShowPrintModal}
         prescription={{
           chiefComplaint,
+          symptoms,
           diagnosis,
           followUpDate: followUpDays
             ? new Date(Date.now() + followUpDays * 24 * 60 * 60 * 1000)
             : null,
+          followUpInstructions,
+          advice: clinicalAdvice,
           items: prescriptionItems,
+          therapies,
         }}
         doctor={activeDoctorObj}
         patient={printablePatient}

@@ -9,8 +9,21 @@ import {
 
 const patchPrescriptionSchema = z.object({
   chiefComplaint: z.string().nullable().optional(),
+  symptoms: z.array(z.string()).optional(),
   diagnosis: z.string().nullable().optional(),
+  advice: z.string().nullable().optional(),
   followUpDate: z.string().nullable().optional(),
+  followUpInstructions: z.string().nullable().optional(),
+  therapies: z
+    .array(
+      z.object({
+        therapyName: z.string().min(1),
+        frequency: z.string().optional(),
+        duration: z.string().optional(),
+        instructions: z.string().optional(),
+      })
+    )
+    .optional(),
   items: z
     .array(
       z.object({
@@ -90,7 +103,11 @@ export async function PATCH(
       id,
       {
         chiefComplaint: parsed.data.chiefComplaint,
+        symptomsJson: parsed.data.symptoms,
         diagnosis: parsed.data.diagnosis,
+        advice: parsed.data.advice,
+        followUpInstructions: parsed.data.followUpInstructions,
+        therapiesJson: parsed.data.therapies,
         followUpDate:
           parsed.data.followUpDate === undefined
             ? undefined

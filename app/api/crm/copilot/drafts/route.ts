@@ -15,9 +15,13 @@ const patchDraftsSchema = z.object({
   prescriptionUpdates: z
     .object({
       chiefComplaint: z.string().nullable().optional(),
+      symptomsJson: z.array(z.string()).optional(),
       diagnosis: z.string().nullable().optional(),
       items: z.array(z.any()).optional(),
+      therapiesJson: z.array(z.any()).optional(),
+      advice: z.string().nullable().optional(),
       followUpDate: z.string().nullable().optional(),
+      followUpInstructions: z.string().nullable().optional(),
     })
     .optional(),
   invoiceId: z.string().uuid().optional(),
@@ -59,15 +63,28 @@ export async function PATCH(request: NextRequest) {
     let updatedInvoice = null;
 
     if (parsed.data.prescriptionId && parsed.data.prescriptionUpdates) {
-      const { chiefComplaint, diagnosis, items, followUpDate } = parsed.data.prescriptionUpdates;
+      const {
+        chiefComplaint,
+        symptomsJson,
+        diagnosis,
+        items,
+        therapiesJson,
+        advice,
+        followUpDate,
+        followUpInstructions,
+      } = parsed.data.prescriptionUpdates;
       updatedPrescription = await PrescriptionDomainService.updateDraftPrescription(
         clinicId,
         parsed.data.prescriptionId,
         {
           chiefComplaint,
+          symptomsJson,
           diagnosis,
           items: items as GroundedPrescriptionItem[],
+          therapiesJson,
+          advice,
           followUpDate: followUpDate ? new Date(followUpDate) : followUpDate === null ? null : undefined,
+          followUpInstructions,
         }
       );
     }

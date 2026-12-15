@@ -57,6 +57,63 @@ export const ExtractedBillableItemSchema = z.object({
 export type ExtractedBillableItem = z.infer<typeof ExtractedBillableItemSchema>;
 
 /**
+ * Non-pharmacological therapy, exercise, or procedure item extracted from clinical encounter.
+ */
+export const ExtractedTherapySchema = z.object({
+  therapyName: z
+    .string()
+    .describe("Name of therapy, vision exercise, patching, or clinical procedure (e.g. Vision Therapy, Pencil Push-ups, Occlusion Patching)"),
+  frequency: z
+    .string()
+    .nullish()
+    .default("")
+    .describe("Schedule or frequency ONLY if dictated (e.g. Twice daily, 2 hours/day, Weekly), otherwise empty string"),
+  duration: z
+    .string()
+    .nullish()
+    .default("")
+    .describe("Duration ONLY if dictated (e.g. 4 weeks, 15 days), otherwise empty string"),
+  instructions: z
+    .string()
+    .nullish()
+    .default("")
+    .describe("Specific therapy instructions ONLY if dictated, otherwise empty string"),
+  confidence: z
+    .number()
+    .min(0)
+    .max(1)
+    .optional()
+    .default(0.9)
+    .describe("Extraction confidence score between 0.0 and 1.0"),
+});
+
+export type ExtractedTherapy = z.infer<typeof ExtractedTherapySchema>;
+
+/**
+ * Optional billing preferences extracted ONLY if explicitly stated in dictation.
+ */
+export const ExtractedBillingHintsSchema = z.object({
+  paymentMode: z
+    .enum(["cash", "upi", "card", "netbanking", "insurance"])
+    .nullable()
+    .optional()
+    .describe("Payment mode ONLY if explicitly dictated (e.g. 'paid via UPI'), otherwise null"),
+  discountAmount: z
+    .number()
+    .min(0)
+    .nullable()
+    .optional()
+    .describe("Discount amount in INR ONLY if explicitly dictated, otherwise null"),
+  notes: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Billing note or reference ONLY if dictated, otherwise null"),
+});
+
+export type ExtractedBillingHints = z.infer<typeof ExtractedBillingHintsSchema>;
+
+/**
  * Optional patient identity/demographics extracted ONLY when explicitly stated in dictation.
  */
 export const ExtractedPatientDetailsSchema = z.object({
@@ -85,6 +142,75 @@ export const ExtractedPatientDetailsSchema = z.object({
     .describe(
       "Patient gender ('male', 'female', or 'other') ONLY if explicitly stated in the dictation (e.g. '42M', 'female', 'ladki'), otherwise null."
     ),
+  dateOfBirth: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Date of birth in YYYY-MM-DD ONLY if explicitly stated, otherwise null."),
+  email: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Email address ONLY if explicitly stated, otherwise null."),
+  bloodGroup: z
+    .enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"])
+    .nullable()
+    .optional()
+    .describe("Blood group ONLY if explicitly stated, otherwise null."),
+  address: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Street/locality address ONLY if explicitly stated, otherwise null."),
+  city: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("City ONLY if explicitly stated, otherwise null."),
+  pincode: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("PIN code ONLY if explicitly stated, otherwise null."),
+  allergies: z
+    .array(z.string())
+    .optional()
+    .default([])
+    .describe("Drug/food allergies ONLY if explicitly stated (e.g. 'allergic to penicillin'), otherwise []."),
+  chronicConditions: z
+    .array(z.string())
+    .optional()
+    .default([])
+    .describe("Chronic medical conditions ONLY if explicitly stated (e.g. 'diabetic', 'hypertensive'), otherwise []."),
+  emergencyContactName: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Emergency contact / guardian name ONLY if explicitly stated, otherwise null."),
+  emergencyContactPhone: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Emergency contact / guardian phone ONLY if explicitly stated, otherwise null."),
+  referralSource: z
+    .enum([
+      "WALK_IN",
+      "WHATSAPP",
+      "PHONE",
+      "WEBSITE",
+      "GOOGLE",
+      "JUSTDIAL",
+      "DOCTOR_REFERRAL",
+      "SOCIAL_MEDIA",
+    ])
+    .nullable()
+    .optional()
+    .describe("Referral source ONLY if explicitly stated, otherwise null."),
+  referringDoctorName: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Referring doctor name ONLY if explicitly stated, otherwise null."),
 });
 
 export type ExtractedPatientDetails = z.infer<typeof ExtractedPatientDetailsSchema>;
@@ -100,7 +226,7 @@ export const VisitExtractionSchema = z.object({
   patientDetails: ExtractedPatientDetailsSchema
     .nullish()
     .describe(
-      "Patient details (fullName, phone, age, gender) ONLY if explicitly stated in the dictation. Set each unmentioned field to null."
+      "Patient details ONLY if explicitly stated in the dictation. Set each unmentioned field to null or []."
     ),
   chiefComplaint: z
     .string()
@@ -116,6 +242,11 @@ export const VisitExtractionSchema = z.object({
   medicines: z
     .array(ExtractedMedicineSchema)
     .describe("Prescribed pharmaceuticals including strength, frequency, and duration"),
+  therapies: z
+    .array(ExtractedTherapySchema)
+    .optional()
+    .default([])
+    .describe("Prescribed non-pharmacological therapies, vision exercises, patching, or clinical procedures ONLY if stated"),
   billableItems: z
     .array(ExtractedBillableItemSchema)
     .describe("Billable clinical procedures, investigations, and services performed or ordered"),
@@ -123,7 +254,21 @@ export const VisitExtractionSchema = z.object({
     .number()
     .int()
     .nullable()
-    .describe("Recommended follow-up visit duration in days, or null if as needed"),
+    .describe("Recommended follow-up visit duration in days, or null if not stated"),
+  followUpInstructions: z
+    .string()
+    .nullish()
+    .default(null)
+    .describe("Specific follow-up instructions or red-flag return criteria ONLY if dictated, otherwise null"),
+  clinicalAdvice: z
+    .string()
+    .nullish()
+    .default(null)
+    .describe("General lifestyle/clinical advice (e.g. 'reduce screen time', 'drink plenty of fluids') ONLY if dictated, otherwise null"),
+  billingHints: ExtractedBillingHintsSchema
+    .nullish()
+    .default(null)
+    .describe("Billing hints (paymentMode, discountAmount, notes) ONLY if explicitly dictated, otherwise null"),
   missingInfoWarnings: z
     .array(z.string())
     .describe("Clinical alerts for missing crucial details, such as unspecified dosage, missing duration, or unclear instructions"),

@@ -181,7 +181,70 @@ export class DictationOrchestrator {
         ? raw.gender
         : null;
 
-    return { fullName, phone, age, gender };
+    const cleanArr = (arr?: string[] | null): string[] => {
+      if (!Array.isArray(arr)) return [];
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const item of arr) {
+        const cleaned = cleanStr(item);
+        if (cleaned && !seen.has(cleaned.toLowerCase())) {
+          seen.add(cleaned.toLowerCase());
+          out.push(cleaned);
+        }
+      }
+      return out;
+    };
+
+    const rawDob = cleanStr(raw?.dateOfBirth);
+    const dateOfBirth = rawDob && /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : null;
+
+    const rawEmail = cleanStr(raw?.email);
+    const email = rawEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) ? rawEmail : null;
+
+    const validBloodGroups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
+    const bloodGroup = validBloodGroups.includes(raw?.bloodGroup as (typeof validBloodGroups)[number])
+      ? (raw?.bloodGroup as (typeof validBloodGroups)[number])
+      : null;
+
+    const rawEmergencyPhone = cleanStr(raw?.emergencyContactPhone);
+    const emergencyContactPhone = rawEmergencyPhone
+      ? normalizePhoneE164(rawEmergencyPhone) || rawEmergencyPhone
+      : null;
+
+    const validReferrals = [
+      "WALK_IN",
+      "WHATSAPP",
+      "PHONE",
+      "WEBSITE",
+      "GOOGLE",
+      "JUSTDIAL",
+      "DOCTOR_REFERRAL",
+      "SOCIAL_MEDIA",
+    ] as const;
+    const referralSource = validReferrals.includes(
+      raw?.referralSource as (typeof validReferrals)[number]
+    )
+      ? (raw?.referralSource as (typeof validReferrals)[number])
+      : null;
+
+    return {
+      fullName,
+      phone,
+      age,
+      gender,
+      dateOfBirth,
+      email,
+      bloodGroup,
+      address: cleanStr(raw?.address),
+      city: cleanStr(raw?.city),
+      pincode: cleanStr(raw?.pincode),
+      allergies: cleanArr(raw?.allergies),
+      chronicConditions: cleanArr(raw?.chronicConditions),
+      emergencyContactName: cleanStr(raw?.emergencyContactName),
+      emergencyContactPhone,
+      referralSource,
+      referringDoctorName: cleanStr(raw?.referringDoctorName),
+    };
   }
 
   /**
@@ -314,6 +377,11 @@ export class DictationOrchestrator {
         BillingDomainService.groundBillableItems(organizationId, billableItems),
       ]);
 
+      const allergyAlerts = DictationOrchestrator.checkAllergies(
+        patientDetails.allergies || [],
+        groundedMedicines
+      );
+
       return {
         extraction,
         patientDetails,
@@ -321,7 +389,7 @@ export class DictationOrchestrator {
         invoice: null,
         draftInvoiceNotes,
         requiresPatientBinding: true,
-        allergyAlerts: [],
+        allergyAlerts,
         groundedMedicines,
         groundedBillableItems,
       };

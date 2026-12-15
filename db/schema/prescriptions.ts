@@ -15,6 +15,13 @@ export interface PrescriptionItem {
   instructions?: string;
 }
 
+export interface PrescriptionTherapyItem {
+  therapyName: string;
+  frequency?: string;
+  duration?: string;
+  instructions?: string;
+}
+
 export const prescriptions = pgTable(
   "prescriptions",
   {
@@ -32,9 +39,13 @@ export const prescriptions = pgTable(
     status: text("status", { enum: ["DRAFT", "APPROVED"] }).default("DRAFT").notNull(),
     rawTranscript: text("raw_transcript"),
     chiefComplaint: text("chief_complaint"),
+    symptomsJson: jsonb("symptoms_json").$type<string[]>().default([]).notNull(),
     diagnosis: text("diagnosis"),
     itemsJson: jsonb("items_json").$type<PrescriptionItem[]>().default([]).notNull(),
+    therapiesJson: jsonb("therapies_json").$type<PrescriptionTherapyItem[]>().default([]).notNull(),
+    advice: text("advice"),
     followUpDate: timestamp("follow_up_date", { withTimezone: true }),
+    followUpInstructions: text("follow_up_instructions"),
     approvedByUserId: uuid("approved_by_user_id").references(() => user.id, { onDelete: "set null" }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

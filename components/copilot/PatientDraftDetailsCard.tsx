@@ -18,20 +18,67 @@ import {
   UserCheck,
   Loader2,
   X,
+  ChevronDown,
+  ChevronUp,
+  Plus,
 } from "lucide-react";
+import { DateInputDDMMYYYY } from "@/components/ui/date-input-ddmmyyyy";
 
 export interface DraftPatientFormValue {
   fullName: string;
   phone: string;
   gender: "" | "male" | "female" | "other";
   age: string;
+  dateOfBirth: string;
+  email: string;
+  bloodGroup: string;
+  address: string;
+  city: string;
+  pincode: string;
+  allergies: string[];
+  chronicConditions: string[];
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  referralSource: string;
+  referringDoctorName: string;
 }
+
+export const EMPTY_DRAFT_PATIENT_FORM: DraftPatientFormValue = {
+  fullName: "",
+  phone: "",
+  gender: "",
+  age: "",
+  dateOfBirth: "",
+  email: "",
+  bloodGroup: "",
+  address: "",
+  city: "",
+  pincode: "",
+  allergies: [],
+  chronicConditions: [],
+  emergencyContactName: "",
+  emergencyContactPhone: "",
+  referralSource: "",
+  referringDoctorName: "",
+};
 
 export interface AiExtractedPatientFlags {
   fullName: boolean;
   phone: boolean;
   gender: boolean;
   age: boolean;
+  dateOfBirth?: boolean;
+  email?: boolean;
+  bloodGroup?: boolean;
+  address?: boolean;
+  city?: boolean;
+  pincode?: boolean;
+  allergies?: boolean;
+  chronicConditions?: boolean;
+  emergencyContactName?: boolean;
+  emergencyContactPhone?: boolean;
+  referralSource?: boolean;
+  referringDoctorName?: boolean;
 }
 
 export interface PatientDraftValidation {
@@ -126,6 +173,30 @@ export const PatientDraftDetailsCard = React.forwardRef<
   const [linkQuery, setLinkQuery] = React.useState("");
   const [linkResults, setLinkResults] = React.useState<LookupPatientMatch[]>([]);
   const [isSearchingExisting, setIsSearchingExisting] = React.useState(false);
+
+  const hasExtendedData = Boolean(
+    value.dateOfBirth ||
+      value.email ||
+      value.bloodGroup ||
+      value.address ||
+      value.city ||
+      value.pincode ||
+      value.allergies.length > 0 ||
+      value.chronicConditions.length > 0 ||
+      value.emergencyContactName ||
+      value.emergencyContactPhone ||
+      value.referralSource ||
+      value.referringDoctorName
+  );
+  const [showExtended, setShowExtended] = React.useState(false);
+  const [allergyDraft, setAllergyDraft] = React.useState("");
+  const [conditionDraft, setConditionDraft] = React.useState("");
+
+  React.useEffect(() => {
+    if (hasExtendedData) {
+      void Promise.resolve().then(() => setShowExtended(true));
+    }
+  }, [hasExtendedData]);
 
   const validation = React.useMemo(() => validateDraftPatientForm(value), [value]);
   const normalizedPhone = React.useMemo(() => normalizePhoneE164(value.phone), [value.phone]);
@@ -572,6 +643,299 @@ export const PatientDraftDetailsCard = React.forwardRef<
               </Button>
             </div>
           )}
+
+          {/* Extended Patient Profile (Auto-expands when dictated) */}
+          <div className="border-t border-slate-100 pt-2.5">
+            <button
+              type="button"
+              onClick={() => setShowExtended((v) => !v)}
+              className="flex items-center justify-between w-full text-left text-[11px] font-bold text-slate-600 hover:text-slate-900 py-1 cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <span>Extended Patient Details (DOB, Address, Allergies, History, Emergency & Referral)</span>
+                {hasExtendedData && (
+                  <Badge className="text-[10px] bg-blue-50 text-blue-700 border border-blue-200">
+                    Populated
+                  </Badge>
+                )}
+              </span>
+              {showExtended ? (
+                <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              )}
+            </button>
+
+            {showExtended && (
+              <div className="mt-3 space-y-3 bg-slate-50/70 border border-slate-200/80 rounded-xl p-3">
+                {/* Demographics & Contact */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Date of Birth
+                    </label>
+                    <DateInputDDMMYYYY
+                      value={value.dateOfBirth}
+                      onChange={(iso) => updateField("dateOfBirth", iso)}
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Email Address
+                    </label>
+                    <Input
+                      type="email"
+                      value={value.email}
+                      onChange={(e) => updateField("email", e.target.value)}
+                      placeholder="patient@example.com"
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Blood Group
+                    </label>
+                    <select
+                      value={value.bloodGroup}
+                      onChange={(e) => updateField("bloodGroup", e.target.value)}
+                      className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800"
+                    >
+                      <option value="">Select...</option>
+                      {["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].map((bg) => (
+                        <option key={bg} value={bg}>
+                          {bg}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Address */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  <div className="sm:col-span-6 space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Address / Locality
+                    </label>
+                    <Input
+                      value={value.address}
+                      onChange={(e) => updateField("address", e.target.value)}
+                      placeholder="House/Flat, Sector, Street..."
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      City
+                    </label>
+                    <Input
+                      value={value.city}
+                      onChange={(e) => updateField("city", e.target.value)}
+                      placeholder="City"
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Pincode
+                    </label>
+                    <Input
+                      value={value.pincode}
+                      onChange={(e) => updateField("pincode", e.target.value)}
+                      placeholder="PIN"
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+
+                {/* Allergies & Chronic Conditions */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-semibold text-rose-700 block">
+                      Known Allergies
+                    </label>
+                    <div className="flex gap-1.5">
+                      <Input
+                        value={allergyDraft}
+                        onChange={(e) => setAllergyDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && allergyDraft.trim()) {
+                            e.preventDefault();
+                            const item = allergyDraft.trim();
+                            if (!value.allergies.includes(item)) {
+                              updateField("allergies", [...value.allergies, item]);
+                            }
+                            setAllergyDraft("");
+                          }
+                        }}
+                        placeholder="Add allergy (e.g. Penicillin, Sulfa)"
+                        className="h-8 text-xs bg-white"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          const item = allergyDraft.trim();
+                          if (item && !value.allergies.includes(item)) {
+                            updateField("allergies", [...value.allergies, item]);
+                          }
+                          setAllergyDraft("");
+                        }}
+                        className="h-8 px-2.5 text-xs"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                    {value.allergies.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {value.allergies.map((a) => (
+                          <span
+                            key={a}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                          >
+                            {a}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateField(
+                                  "allergies",
+                                  value.allergies.filter((x) => x !== a)
+                                )
+                              }
+                              className="hover:text-rose-900 cursor-pointer"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Chronic Conditions / History
+                    </label>
+                    <div className="flex gap-1.5">
+                      <Input
+                        value={conditionDraft}
+                        onChange={(e) => setConditionDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && conditionDraft.trim()) {
+                            e.preventDefault();
+                            const item = conditionDraft.trim();
+                            if (!value.chronicConditions.includes(item)) {
+                              updateField("chronicConditions", [...value.chronicConditions, item]);
+                            }
+                            setConditionDraft("");
+                          }
+                        }}
+                        placeholder="Add condition (e.g. Diabetes, Hypertension)"
+                        className="h-8 text-xs bg-white"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          const item = conditionDraft.trim();
+                          if (item && !value.chronicConditions.includes(item)) {
+                            updateField("chronicConditions", [...value.chronicConditions, item]);
+                          }
+                          setConditionDraft("");
+                        }}
+                        className="h-8 px-2.5 text-xs"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                    {value.chronicConditions.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {value.chronicConditions.map((c) => (
+                          <span
+                            key={c}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+                          >
+                            {c}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateField(
+                                  "chronicConditions",
+                                  value.chronicConditions.filter((x) => x !== c)
+                                )
+                              }
+                              className="hover:text-amber-950 cursor-pointer"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Emergency & Referral */}
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Emergency Contact
+                    </label>
+                    <Input
+                      value={value.emergencyContactName}
+                      onChange={(e) => updateField("emergencyContactName", e.target.value)}
+                      placeholder="Guardian / relative name"
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Emergency Phone
+                    </label>
+                    <Input
+                      value={value.emergencyContactPhone}
+                      onChange={(e) => updateField("emergencyContactPhone", e.target.value)}
+                      placeholder="Phone"
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Referral Source
+                    </label>
+                    <select
+                      value={value.referralSource}
+                      onChange={(e) => updateField("referralSource", e.target.value)}
+                      className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800"
+                    >
+                      <option value="">Default (Walk-In)</option>
+                      <option value="WALK_IN">Walk-In</option>
+                      <option value="WHATSAPP">WhatsApp</option>
+                      <option value="PHONE">Phone Call</option>
+                      <option value="GOOGLE">Google</option>
+                      <option value="DOCTOR_REFERRAL">Doctor Referral</option>
+                      <option value="WEBSITE">Website</option>
+                      <option value="JUSTDIAL">JustDial</option>
+                      <option value="SOCIAL_MEDIA">Social Media</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Referring Doctor
+                    </label>
+                    <Input
+                      value={value.referringDoctorName}
+                      onChange={(e) => updateField("referringDoctorName", e.target.value)}
+                      placeholder="Dr. Name (if referred)"
+                      className="h-8 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </CardContent>
       </Card>
     </div>

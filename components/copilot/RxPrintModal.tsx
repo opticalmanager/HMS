@@ -13,15 +13,20 @@ import {
   type PrintTemplateType,
 } from "@/lib/print-defaults";
 import type { GroundedPrescriptionItem } from "@/services/domain/prescription-service";
+import type { PrescriptionTherapyItem } from "@/db/schema/prescriptions";
 
 interface RxPrintModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   prescription: {
     chiefComplaint?: string | null;
+    symptoms?: string[];
     diagnosis?: string | null;
     followUpDate?: string | Date | null;
+    followUpInstructions?: string | null;
+    advice?: string | null;
     items?: GroundedPrescriptionItem[];
+    therapies?: PrescriptionTherapyItem[];
     approvedAt?: string | Date | null;
   } | null;
   doctor: {
@@ -89,12 +94,17 @@ export function RxPrintModal({
   });
 
   const followUpFormatted = prescription?.followUpDate
-    ? new Date(prescription.followUpDate).toLocaleDateString("en-IN", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      })
-    : "SOS / As needed";
+    ? [
+        new Date(prescription.followUpDate).toLocaleDateString("en-IN", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        }),
+        prescription.followUpInstructions,
+      ]
+        .filter(Boolean)
+        .join(" — ")
+    : prescription?.followUpInstructions || "SOS / As needed";
 
   const transformedMedicines = (prescription?.items || []).map((m) => ({
     name: m.brandName || m.spokenName,
@@ -103,6 +113,27 @@ export function RxPrintModal({
     duration: `${m.durationDays || 5} Days`,
     instructions: m.instructions || "After meals",
   }));
+
+  const combinedComplaints = [
+    ...(prescription?.chiefComplaint ? [prescription.chiefComplaint] : []),
+    ...(prescription?.symptoms || []).filter(
+      (s) => s && s !== prescription?.chiefComplaint
+    ),
+  ];
+
+  const therapyLines = (prescription?.therapies || [])
+    .filter((t) => t.therapyName?.trim())
+    .map(
+      (t) =>
+        `Therapy: ${t.therapyName}${t.frequency ? ` (${t.frequency})` : ""}${
+          t.duration ? ` · ${t.duration}` : ""
+        }${t.instructions ? ` — ${t.instructions}` : ""}`
+    );
+
+  const combinedAdvice = [
+    ...(prescription?.advice ? [prescription.advice] : []),
+    ...therapyLines,
+  ].join("\n");
 
   const printData: MockPrintData = {
     clinicName,
@@ -116,9 +147,10 @@ export function RxPrintModal({
     phone: patient?.phone || "—",
     address: patient?.address || "",
     date: formattedDate,
-    complaints: prescription?.chiefComplaint ? [prescription.chiefComplaint] : undefined,
-    diagnosis: prescription?.diagnosis || "Acute Upper Respiratory Infection",
+    complaints: combinedComplaints.length > 0 ? combinedComplaints : undefined,
+    diagnosis: prescription?.diagnosis || undefined,
     medicines: transformedMedicines.length > 0 ? transformedMedicines : undefined,
+    advice: combinedAdvice || undefined,
     followUp: followUpFormatted,
   };
 

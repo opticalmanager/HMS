@@ -31,6 +31,33 @@ const bindPatientDetailsSchema = z.object({
     errorMap: () => ({ message: "Patient gender is required" }),
   }),
   age: z.coerce.number().int().min(0).max(120).nullable().optional(),
+  dateOfBirth: z.string().nullable().optional(),
+  email: z.string().nullable().optional(),
+  bloodGroup: z
+    .enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"])
+    .nullable()
+    .optional(),
+  address: z.string().nullable().optional(),
+  city: z.string().nullable().optional(),
+  pincode: z.string().nullable().optional(),
+  allergies: z.array(z.string()).optional().default([]),
+  chronicConditions: z.array(z.string()).optional().default([]),
+  emergencyContactName: z.string().nullable().optional(),
+  emergencyContactPhone: z.string().nullable().optional(),
+  referralSource: z
+    .enum([
+      "WALK_IN",
+      "WHATSAPP",
+      "PHONE",
+      "WEBSITE",
+      "GOOGLE",
+      "JUSTDIAL",
+      "DOCTOR_REFERRAL",
+      "SOCIAL_MEDIA",
+    ])
+    .nullable()
+    .optional(),
+  referringDoctorName: z.string().nullable().optional(),
 });
 
 const bindDraftsSchema = z
@@ -41,9 +68,23 @@ const bindDraftsSchema = z
     appointmentId: z.string().uuid("Invalid appointment UUID").optional().nullable(),
     rawTranscript: z.string().nullable().optional(),
     chiefComplaint: z.string().nullable().optional(),
+    symptoms: z.array(z.string()).optional().default([]),
     diagnosis: z.string().nullable().optional(),
     followUpDate: z.string().nullable().optional(),
+    followUpInstructions: z.string().nullable().optional(),
+    clinicalAdvice: z.string().nullable().optional(),
     prescriptionItems: z.array(z.any()).default([]),
+    therapies: z
+      .array(
+        z.object({
+          therapyName: z.string().min(1),
+          frequency: z.string().optional(),
+          duration: z.string().optional(),
+          instructions: z.string().optional(),
+        })
+      )
+      .optional()
+      .default([]),
     invoiceItems: z.array(z.any()).default([]),
     invoiceNotes: z.string().nullable().optional(),
   })
@@ -120,7 +161,18 @@ export async function POST(request: NextRequest) {
             phone: data.patientDetails.phone,
             gender: data.patientDetails.gender,
             age: data.patientDetails.age ?? null,
-            referralSource: "WALK_IN",
+            dateOfBirth: data.patientDetails.dateOfBirth || null,
+            email: data.patientDetails.email || null,
+            bloodGroup: data.patientDetails.bloodGroup || null,
+            address: data.patientDetails.address || null,
+            city: data.patientDetails.city || null,
+            pincode: data.patientDetails.pincode || null,
+            allergies: data.patientDetails.allergies || [],
+            chronicConditions: data.patientDetails.chronicConditions || [],
+            emergencyContactName: data.patientDetails.emergencyContactName || null,
+            emergencyContactPhone: data.patientDetails.emergencyContactPhone || null,
+            referralSource: data.patientDetails.referralSource || "WALK_IN",
+            referringDoctorName: data.patientDetails.referringDoctorName || null,
             communicationConsent: true,
             onDuplicate: "RETURN_EXISTING",
           },
@@ -169,11 +221,20 @@ export async function POST(request: NextRequest) {
       extraction: {
         transcript: data.rawTranscript || "",
         chiefComplaint: data.chiefComplaint || null,
-        symptoms: [],
+        symptoms: data.symptoms || [],
         diagnosis: data.diagnosis || null,
         medicines: [],
+        therapies: (data.therapies || []).map((t) => ({
+          therapyName: t.therapyName,
+          frequency: t.frequency || "",
+          duration: t.duration || "",
+          instructions: t.instructions || "",
+          confidence: 1,
+        })),
         billableItems: [],
         followUpDays: null,
+        followUpInstructions: data.followUpInstructions || null,
+        clinicalAdvice: data.clinicalAdvice || null,
         missingInfoWarnings: [],
       },
     });
