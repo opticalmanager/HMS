@@ -8,6 +8,7 @@ import { invalidateSwrCache } from "@/lib/client-swr";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
 
 interface AppTopbarProps {
+  displayName?: string | null;
   onOpenCommand?: () => void;
   onOpenMobileMenu?: () => void;
   isOffline?: boolean;
@@ -15,7 +16,7 @@ interface AppTopbarProps {
   onToggleSidebar?: () => void;
 }
 
-export function AppTopbar({ onOpenCommand, onOpenMobileMenu }: AppTopbarProps) {
+export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppTopbarProps) {
   const router = useRouter();
   const { data: session } = useSession();
   const [menuOpen, setMenuOpen] = React.useState(false);
@@ -34,7 +35,7 @@ export function AppTopbar({ onOpenCommand, onOpenMobileMenu }: AppTopbarProps) {
     router.push("/login");
   };
 
-  const userName = session?.user?.name || "Staff User";
+  const userName = displayName || session?.user?.name || "Staff User";
 
   return (
     <header

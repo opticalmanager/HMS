@@ -1,5 +1,8 @@
 import * as React from "react";
+import { and, eq } from "drizzle-orm";
 import { requirePageSession, getStaffAccessContext } from "@/lib/auth-guard";
+import { db } from "@/lib/drizzle";
+import { staffProfiles } from "@/db/schema/staff";
 import { ClinicService } from "@/services/domain/clinic-service";
 import { DashboardShell } from "@/components/shell/DashboardShell";
 
@@ -10,9 +13,19 @@ export default async function DashboardLayout({
 }) {
   const { clinicId, user, role } = await requirePageSession();
 
-  const [orgResult, accessResult] = await Promise.all([
+  const [orgResult, accessResult, profileRows] = await Promise.all([
     ClinicService.getClinicOrganizationAndBranches(clinicId),
     getStaffAccessContext(clinicId, user.id, role),
+    db
+      .select({ fullName: staffProfiles.fullName })
+      .from(staffProfiles)
+      .where(
+        and(
+          eq(staffProfiles.organizationId, clinicId),
+          eq(staffProfiles.userId, user.id)
+        )
+      )
+      .limit(1),
   ]);
 
   const initialBranding = {
@@ -23,6 +36,7 @@ export default async function DashboardLayout({
   const initialAccess = {
     clinicId,
     userId: user.id,
+    displayName: profileRows[0]?.fullName || user.name || null,
     role,
     allowedPages: accessResult.allowedPages,
     dataScopeMode: accessResult.dataScopeMode,

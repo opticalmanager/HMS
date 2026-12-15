@@ -75,6 +75,7 @@ export function DashboardShell({
       />
       <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
         <AppTopbar
+          displayName={initialAccess?.displayName}
           onOpenCommand={() => setCommandOpen(true)}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />

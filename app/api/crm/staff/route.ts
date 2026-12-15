@@ -291,6 +291,11 @@ export async function POST(request: NextRequest) {
           updatedAt: now,
         });
       } else {
+        await tx
+          .update(user)
+          .set({ name: input.fullName, updatedAt: now })
+          .where(eq(user.id, userId));
+
         const [existingCred] = await tx
           .select({ id: account.id })
           .from(account)

@@ -19,6 +19,7 @@ export interface StaffAccessSnapshot {
 export interface InitialStaffAccess {
   clinicId?: string;
   userId?: string;
+  displayName?: string | null;
   role: string;
   allowedPages: string[];
   dataScopeMode?: "ALL_BRANCHES" | "ASSIGNED_BRANCHES";
