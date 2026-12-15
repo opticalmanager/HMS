@@ -32,6 +32,16 @@ const createInvoiceApiSchema = z.object({
     .array(z.union([ExtractedBillableItemSchema, directBillItemSchema]))
     .min(1, "At least one billable item is required"),
   notes: z.string().optional().nullable(),
+  issueImmediately: z.boolean().optional().default(false),
+  payment: z
+    .object({
+      amount: z.coerce.number().positive(),
+      paymentMode: z.enum(["cash", "upi", "card", "netbanking", "insurance"]),
+      transactionReference: z.string().trim().max(120).optional().nullable(),
+      isAdvance: z.boolean().optional(),
+    })
+    .optional()
+    .nullable(),
 });
 
 export async function GET(request: NextRequest) {
@@ -136,7 +146,7 @@ export async function POST(request: NextRequest) {
         .filter(Boolean)
         .join(" · ");
 
-      const invoice = await BillingDomainService.createDraftInvoiceFromGroundedItems({
+      let invoice = await BillingDomainService.createDraftInvoiceFromGroundedItems({
         organizationId: clinicId,
         patientId: parsed.data.patientId,
         appointmentId: parsed.data.appointmentId,
@@ -146,6 +156,26 @@ export async function POST(request: NextRequest) {
         billerUserId: user.id,
         notes: notesWithMeta,
       });
+
+      if (parsed.data.issueImmediately) {
+        invoice = await BillingDomainService.issueInvoice({
+          organizationId: clinicId,
+          invoiceId: invoice.id,
+        });
+      }
+
+      if (parsed.data.payment && parsed.data.payment.amount > 0) {
+        const payResult = await BillingDomainService.recordPayment({
+          organizationId: clinicId,
+          invoiceId: invoice.id,
+          collectedByUserId: user.id,
+          amount: parsed.data.payment.amount,
+          paymentMode: parsed.data.payment.paymentMode,
+          transactionReference: parsed.data.payment.transactionReference ?? null,
+          isAdvance: parsed.data.payment.isAdvance ?? false,
+        });
+        invoice = payResult.invoice;
+      }
 
       return NextResponse.json(
         {

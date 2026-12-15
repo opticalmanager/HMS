@@ -4,6 +4,8 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients } from "@/db/schema/patients";
 import { branches } from "@/db/schema/branches";
+import { appointments } from "@/db/schema/appointments";
+import { doctors } from "@/db/schema/doctors";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
 import { BillingDomainService } from "@/services/domain/billing-service";
 
@@ -12,7 +14,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, user } = await requireClinicSession(
       { billing: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
@@ -33,7 +35,7 @@ export async function GET(
       );
     }
 
-    const [payments, patientRows, branchRows] = await Promise.all([
+    const [payments, patientRows, branchRows, appointmentDocRows] = await Promise.all([
       BillingDomainService.listPayments(clinicId, id),
       db
         .select({
@@ -58,6 +60,22 @@ export async function GET(
         .from(branches)
         .where(and(eq(branches.organizationId, clinicId), eq(branches.id, invoice.branchId)))
         .limit(1),
+      invoice.appointmentId
+        ? db
+            .select({
+              doctorName: doctors.fullName,
+              specialty: doctors.specialty,
+            })
+            .from(appointments)
+            .innerJoin(doctors, eq(appointments.doctorId, doctors.id))
+            .where(
+              and(
+                eq(appointments.organizationId, clinicId),
+                eq(appointments.id, invoice.appointmentId)
+              )
+            )
+            .limit(1)
+        : Promise.resolve([]),
     ]);
 
     return NextResponse.json({
@@ -66,6 +84,8 @@ export async function GET(
       payments,
       patient: patientRows[0] ?? null,
       branch: branchRows[0] ?? null,
+      doctorName: appointmentDocRows[0]?.doctorName ?? "",
+      operatorName: user.name || "",
     });
   } catch (error) {
     return handleAuthError(error);

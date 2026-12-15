@@ -201,10 +201,9 @@ export function PrintoutEngine({
   const vf = config.visibleFields || {};
 
   const hasCustomData = Object.keys(data).length > 0;
-  const mergedData: MockPrintData = {
-    ...DEFAULT_MOCK_PRINT_DATA,
-    ...data,
-  };
+  const mergedData: MockPrintData = hasCustomData
+    ? { ...data }
+    : { ...DEFAULT_MOCK_PRINT_DATA, ...data };
 
   // Helper to read editable text with fallback
   const t = (key: string, fallback: string): string => {
@@ -215,9 +214,10 @@ export function PrintoutEngine({
   const s = (key: string, fallback: string): string => {
     if (hasCustomData) {
       const runtimeVal = (data as Record<string, unknown>)[key];
-      if (runtimeVal !== undefined && runtimeVal !== null && String(runtimeVal) !== "") {
+      if (runtimeVal !== undefined && runtimeVal !== null) {
         return String(runtimeVal);
       }
+      return "";
     }
     return samples[key] !== undefined ? samples[key] : fallback;
   };
@@ -312,10 +312,10 @@ export function PrintoutEngine({
     ipdNo: s("ipdNo", mergedData.ipdNo || "IPD-123456"),
     ward: s("ward", mergedData.ward || "General Ward"),
     bedNo: s("bedNo", mergedData.bedNo || "General/B-1"),
-    doctorName: s("doctorName", mergedData.doctorName || "Dr. John Snow"),
-    doctorDegree: s("doctorDegree", mergedData.doctorDegree || "MBBS"),
-    doctorSpeciality: s("doctorSpecialty", mergedData.doctorSpecialty || "Consultant"),
-    regNo: s("doctorRegNo", mergedData.doctorRegNo || "MBBSS-00000"),
+    doctorName: hasCustomData ? (mergedData.doctorName || "") : s("doctorName", mergedData.doctorName || "Dr. John Snow"),
+    doctorDegree: hasCustomData ? (mergedData.doctorDegree || "") : s("doctorDegree", mergedData.doctorDegree || "MBBS"),
+    doctorSpeciality: hasCustomData ? (mergedData.doctorSpecialty || "") : s("doctorSpecialty", mergedData.doctorSpecialty || "Consultant"),
+    regNo: hasCustomData ? (mergedData.doctorRegNo || "") : s("doctorRegNo", mergedData.doctorRegNo || "MBBSS-00000"),
     payerName: s("payerName", "Healthray"),
     insurance: s("insurance", "Reliance Health Insurance"),
     billNumber: s("billNo", mergedData.billNo || "A-35"),
@@ -325,8 +325,8 @@ export function PrintoutEngine({
     receivedAmount: s("receivedAmount", "100"),
     followUpDate: s("followUpDate", mergedData.followUp || "02/12/2026"),
     followUpTime: s("followUpTime", ""),
-    followUpDoctor: s("followUpDoctor", "Dr. John Snow"),
-    operatorName: s("operatorName", mergedData.operatorName || "Dr. John Snow"),
+    followUpDoctor: hasCustomData ? (mergedData.doctorName || "") : s("followUpDoctor", "Dr. John Snow"),
+    operatorName: hasCustomData ? (mergedData.operatorName || "") : s("operatorName", mergedData.operatorName || "Dr. John Snow"),
     clinicName: t("clinicName", mergedData.clinicName || "Visual Eyez India: RE-Vision Optometry"),
     clinicAddress: t("clinicAddress", mergedData.clinicAddress || ""),
     clinicPhone: t("clinicPhone", mergedData.clinicPhone || "9205240505"),
@@ -1087,9 +1087,24 @@ export function PrintoutEngine({
           )}
 
           {/* Barcode */}
-          {config.displayBarcode !== false && (
+          {config.displayBarcode !== false && (varMap.uhid || !hasCustomData) && (
             <div className="pt-2">
-              <img src="/assets/print/barcode-sample.svg" alt="Patient Barcode" className="h-10 object-contain" />
+              {hasCustomData ? (
+                <div className="inline-flex flex-col items-center">
+                  <svg width="150" height="32" viewBox="0 0 150 32" className="text-slate-900">
+                    {Array.from({ length: 30 }).map((_, idx) => {
+                      const code = (varMap.uhid || "PAT").charCodeAt(idx % Math.max(1, (varMap.uhid || "PAT").length));
+                      const w = (code + idx) % 3 === 0 ? 3 : (code + idx) % 2 === 0 ? 2 : 1;
+                      return (
+                        <rect key={idx} x={idx * 5} y={0} width={w} height={26} fill="currentColor" />
+                      );
+                    })}
+                  </svg>
+                  <span className="text-[7.5pt] font-mono tracking-widest text-slate-700">{varMap.uhid}</span>
+                </div>
+              ) : (
+                <img src="/assets/print/barcode-sample.svg" alt="Patient Barcode" className="h-10 object-contain" />
+              )}
             </div>
           )}
         </div>
@@ -1849,17 +1864,32 @@ export function PrintoutEngine({
               </div>
             )}
 
-            {config.displayOperatorName !== false && (
+            {config.displayOperatorName !== false && (varMap.operatorName || !hasCustomData) && (
               <div className="text-[8.5pt]">
                 <span className="font-bold">{t("operatorLabel", "OPERATOR NAME:")} </span>
-                <EditableSampleVar sampleKey="operatorName" variableToken="{{operatorName}}" value={s("operatorName", "Dr. John Snow")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />{" "}
+                <EditableSampleVar sampleKey="operatorName" variableToken="{{operatorName}}" value={varMap.operatorName || (hasCustomData ? "" : "Dr. John Snow")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />{" "}
                 [ {s("date", "02/12/2026")} {s("time", kind === "bill" ? "21:09:13" : kind === "deposit" ? "21:10:03" : "21:09:47")} ]
               </div>
             )}
 
-            {config.displayBarcode !== false && kind !== "deposit" && (
+            {config.displayBarcode !== false && kind !== "deposit" && (varMap.billNumber || !hasCustomData) && (
               <div className="pt-2">
-                <img src="/assets/print/barcode-sample.svg" alt="Bill Barcode" className="h-10 object-contain" />
+                {hasCustomData ? (
+                  <div className="inline-flex flex-col items-center">
+                    <svg width="160" height="32" viewBox="0 0 160 32" className="text-slate-900">
+                      {Array.from({ length: 32 }).map((_, idx) => {
+                        const code = (varMap.billNumber || "INV").charCodeAt(idx % Math.max(1, (varMap.billNumber || "INV").length));
+                        const w = (code + idx) % 3 === 0 ? 3 : (code + idx) % 2 === 0 ? 2 : 1;
+                        return (
+                          <rect key={idx} x={idx * 5} y={0} width={w} height={26} fill="currentColor" />
+                        );
+                      })}
+                    </svg>
+                    <span className="text-[7.5pt] font-mono tracking-widest text-slate-700">{varMap.billNumber}</span>
+                  </div>
+                ) : (
+                  <img src="/assets/print/barcode-sample.svg" alt="Bill Barcode" className="h-10 object-contain" />
+                )}
               </div>
             )}
           </div>
@@ -1972,10 +2002,10 @@ export function PrintoutEngine({
             <div>
               <EditableSampleVar sampleKey="amountInWords" variableToken="{{amountInWords}}" value={s("amountInWords", "(₹) THREE HUNDRED FORTY FIVE ONLY")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
             </div>
-            {config.displayOperatorName !== false && (
+            {config.displayOperatorName !== false && (varMap.operatorName || !hasCustomData) && (
               <div>
                 <span className="font-bold">{t("operatorLabel", "OPERATOR NAME:")} </span>
-                <EditableSampleVar sampleKey="operatorName" variableToken="{{operatorName}}" value={s("operatorName", "Dr. John Snow")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                <EditableSampleVar sampleKey="operatorName" variableToken="{{operatorName}}" value={varMap.operatorName || (hasCustomData ? "" : "Dr. John Snow")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
               </div>
             )}
           </div>

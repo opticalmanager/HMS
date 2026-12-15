@@ -373,49 +373,62 @@ function BillingPageContent() {
           </CardContent>
         </Card>
       ) : (
-        /* Tab 3: Cashier Shift Drawer Management */
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <Card className="border-slate-200">
-              <CardContent className="p-4">
-                <span className="text-xs font-semibold text-slate-500">Opening Cash Float</span>
-                <div className="text-2xl font-bold text-slate-900 mt-1">
-                  {formatCurrencyINR(drawer.openingCashFloat)}
-                </div>
-                <span className="text-[10px] text-slate-400">Drawer ID: {drawer.id}</span>
-              </CardContent>
-            </Card>
+        /* Tab 3: Live Collections Summary from PostgreSQL */
+        <div className="space-y-4">
+          {(() => {
+            const totalBilled = invoicesList.reduce((sum, i) => sum + i.grandTotal, 0);
+            const totalCollected = invoicesList.reduce((sum, i) => sum + i.amountPaid, 0);
+            const totalDue = invoicesList.reduce((sum, i) => sum + i.balanceDue, 0);
+            const cashCollected = invoicesList
+              .filter((i) => i.paymentMode === "cash")
+              .reduce((sum, i) => sum + i.amountPaid, 0);
+            const digitalCollected = invoicesList
+              .filter((i) => i.paymentMode !== "cash")
+              .reduce((sum, i) => sum + i.amountPaid, 0);
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <Card className="border-slate-200">
+                  <CardContent className="p-4">
+                    <span className="text-xs font-semibold text-slate-500">Total Billed</span>
+                    <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                      {formatCurrencyINR(totalBilled)}
+                    </div>
+                    <span className="text-[10px] text-slate-400">{invoicesList.length} invoices</span>
+                  </CardContent>
+                </Card>
 
-            <Card className="border-slate-200">
-              <CardContent className="p-4">
-                <span className="text-xs font-semibold text-slate-500">Cash Collected Today</span>
-                <div className="text-2xl font-bold text-emerald-600 mt-1">
-                  {formatCurrencyINR(drawer.cashCollections)}
-                </div>
-                <span className="text-[10px] text-slate-400">By {drawer.cashierName}</span>
-              </CardContent>
-            </Card>
+                <Card className="border-slate-200">
+                  <CardContent className="p-4">
+                    <span className="text-xs font-semibold text-slate-500">Cash Collected</span>
+                    <div className="text-2xl font-bold text-emerald-600 mt-1 tabular-nums">
+                      {formatCurrencyINR(cashCollected)}
+                    </div>
+                    <span className="text-[10px] text-slate-400">PostgreSQL verified</span>
+                  </CardContent>
+                </Card>
 
-            <Card className="border-slate-200">
-              <CardContent className="p-4">
-                <span className="text-xs font-semibold text-slate-500">Digital (UPI + Card)</span>
-                <div className="text-2xl font-bold text-blue-600 mt-1">
-                  {formatCurrencyINR(drawer.upiCollections + drawer.cardCollections)}
-                </div>
-                <span className="text-[10px] text-slate-400">UPI: {formatCurrencyINR(drawer.upiCollections)}</span>
-              </CardContent>
-            </Card>
+                <Card className="border-slate-200">
+                  <CardContent className="p-4">
+                    <span className="text-xs font-semibold text-slate-500">Digital (UPI / Card)</span>
+                    <div className="text-2xl font-bold text-blue-600 mt-1 tabular-nums">
+                      {formatCurrencyINR(digitalCollected)}
+                    </div>
+                    <span className="text-[10px] text-slate-400">Total Collected: {formatCurrencyINR(totalCollected)}</span>
+                  </CardContent>
+                </Card>
 
-            <Card className="border-slate-200">
-              <CardContent className="p-4">
-                <span className="text-xs font-semibold text-slate-500">Expected Cash in Drawer</span>
-                <div className="text-2xl font-bold text-indigo-600 mt-1">
-                  {formatCurrencyINR(drawer.expectedCashTotal)}
-                </div>
-                <span className="text-[10px] text-slate-400">Minus Drops: {formatCurrencyINR(drawer.cashDrops)}</span>
-              </CardContent>
-            </Card>
-          </div>
+                <Card className="border-slate-200">
+                  <CardContent className="p-4">
+                    <span className="text-xs font-semibold text-slate-500">Outstanding Due</span>
+                    <div className="text-2xl font-bold text-amber-600 mt-1 tabular-nums">
+                      {formatCurrencyINR(totalDue)}
+                    </div>
+                    <span className="text-[10px] text-slate-400">Pending &amp; partial bills</span>
+                  </CardContent>
+                </Card>
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Record Mid-Shift Safe Drop */}

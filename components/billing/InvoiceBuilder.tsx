@@ -470,8 +470,8 @@ export function InvoiceBuilder({
     setIsSubmitting(true);
 
     try {
-      // 1. Create DRAFT invoice in PostgreSQL with full GST & discount metadata
-      const createRes = await fetch("/api/crm/invoices", {
+      // Single atomic fast-path request: Create + Issue + Record Payment
+      const res = await fetch("/api/crm/invoices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -490,47 +490,30 @@ export function InvoiceBuilder({
             discount: row.discount,
           })),
           notes: `Payment Option: ${paymentOption.toUpperCase()} · Mode: ${paymentMode.toUpperCase()}`,
+          issueImmediately: true,
+          payment:
+            paidNowAmount > 0
+              ? {
+                  amount: paidNowAmount,
+                  paymentMode,
+                  transactionReference: transactionRef.trim() || null,
+                  isAdvance: paymentOption === "partial",
+                }
+              : null,
         }),
       });
-      const createData = await createRes.json().catch(() => ({}));
-      if (!createRes.ok || !createData?.invoice?.id) {
-        throw new Error(createData?.error || "Failed to create invoice.");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.invoice?.id) {
+        throw new Error(data?.error || "Failed to generate invoice.");
       }
 
-      const invoiceId: string = createData.invoice.id;
-
-      // 2. Issue the invoice (locks items & triggers outbox)
-      const issueRes = await fetch(`/api/crm/invoices/${invoiceId}/issue`, {
-        method: "POST",
-      });
-      if (!issueRes.ok) {
-        const issueErr = await issueRes.json().catch(() => ({}));
-        throw new Error(issueErr?.error || "Failed to issue invoice.");
-      }
-
-      // 3. Record Full or Partial payment if paidNowAmount > 0
-      if (paidNowAmount > 0) {
-        const payRes = await fetch(`/api/crm/invoices/${invoiceId}/payments`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            amount: paidNowAmount,
-            paymentMode,
-            transactionReference: transactionRef.trim() || null,
-            isAdvance: paymentOption === "partial",
-          }),
-        });
-        if (!payRes.ok) {
-          const payErr = await payRes.json().catch(() => ({}));
-          throw new Error(payErr?.error || "Invoice issued, but payment recording failed.");
-        }
-      }
+      const invoiceId: string = data.invoice.id;
 
       const localInvoice: Invoice = {
         id: invoiceId,
-        invoiceNumber: createData.invoice.invoiceNumber,
-        organizationId: createData.invoice.organizationId || "org-1",
-        branchId: createData.invoice.branchId || activeBranchId || "br-1",
+        invoiceNumber: data.invoice.invoiceNumber,
+        organizationId: data.invoice.organizationId || "org-1",
+        branchId: data.invoice.branchId || activeBranchId || "br-1",
         patientId: currentPatientId,
         patientName: currentPatientName || "Patient",
         patientPhone: currentPatientPhone || "",
@@ -575,14 +558,12 @@ export function InvoiceBuilder({
     }
   };
 
-  const upiQrString = `upi://pay?pa=visualeyez@icici&pn=VisualEyez&am=${paidNowAmount || totals.grandTotal}&cu=INR&tn=InvoicePayment`;
-
   return (
-    <div className="space-y-5">
-      {/* Row 1: Billed Patient + Place of Supply + GST Mode */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <div className="space-y-3">
+      {/* Compact Row 1: Billed Patient + Place of Supply + GST Mode + Quick Tariff */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
         {/* Patient Selector */}
-        <div className="lg:col-span-6 p-4 rounded-xl border border-slate-200 bg-white shadow-2xs space-y-2">
+        <div className="lg:col-span-5 p-3 rounded-lg border border-slate-200 bg-white shadow-2xs space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               Billed Patient Details
@@ -680,20 +661,20 @@ export function InvoiceBuilder({
         </div>
 
         {/* Place of Supply (Typable + All States Dropdown) & GST Mode */}
-        <div className="lg:col-span-6 p-4 rounded-xl border border-slate-200 bg-white shadow-2xs space-y-2">
+        <div className="lg:col-span-7 p-3 rounded-lg border border-slate-200 bg-white shadow-2xs space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
               <MapPin className="h-3 w-3 text-blue-600" />
-              Tax &amp; Place of Supply
+              Tax, Place of Supply &amp; Quick Tariff
             </span>
             {prefsLoaded && (
               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-indigo-600">
-                <Sparkles className="h-2.5 w-2.5" /> Preferences Remembered
+                <Sparkles className="h-2.5 w-2.5" /> Remembered
               </span>
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {/* Typable State Dropdown */}
             <div className="relative">
               <label className="text-[11px] font-semibold text-slate-600 block mb-1">
@@ -763,33 +744,34 @@ export function InvoiceBuilder({
                 <option value="exempt">Exempt (0% Non-GST)</option>
               </select>
             </div>
+
+            <div>
+              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                Quick Tariff
+              </label>
+              <select
+                onChange={(e) => {
+                  if (e.target.value) handleSelectServiceFromCatalog(e.target.value);
+                }}
+                defaultValue=""
+                className="w-full h-8 rounded-md border border-slate-200 bg-slate-50 px-2 text-xs text-slate-800"
+              >
+                <option value="" disabled>
+                  -- Pick tariff --
+                </option>
+                {store.settings.serviceCatalog.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} — {formatCurrencyINR(s.standardRate)}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Quick Service Catalog Picker */}
-      <div className="p-3 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-        <span className="text-xs font-bold text-slate-700">Quick Tariff Picker:</span>
-        <select
-          onChange={(e) => {
-            if (e.target.value) handleSelectServiceFromCatalog(e.target.value);
-          }}
-          defaultValue=""
-          className="h-8 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-800 max-w-md w-full sm:w-auto"
-        >
-          <option value="" disabled>
-            -- Select standard clinic service or lens --
-          </option>
-          {store.settings.serviceCatalog.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name} ({s.category}) — {formatCurrencyINR(s.standardRate)} (GST: {s.gstRate}%)
-            </option>
-          ))}
-        </select>
-      </div>
-
       {/* Add Line Item Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 p-3.5 rounded-xl border border-slate-200 bg-slate-50/80">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50/80">
         <div className="lg:col-span-4">
           <label className="text-[11px] font-semibold text-slate-600 block mb-1">
             Service / Optical Item *
@@ -1004,11 +986,11 @@ export function InvoiceBuilder({
         </div>
 
         {/* Summary, Payment Options & Action */}
-        <div className="p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="p-3 bg-slate-50 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Left: Payment Option + Mode */}
-          <div className="lg:col-span-7 space-y-3">
+          <div className="lg:col-span-7 space-y-2.5">
             {/* Full vs Partial vs Unpaid */}
-            <div className="p-3.5 rounded-lg border border-slate-200 bg-white space-y-2.5">
+            <div className="p-3 rounded-lg border border-slate-200 bg-white space-y-2">
               <span className="text-[11px] font-bold uppercase text-slate-500 tracking-wider flex items-center gap-1.5">
                 <Wallet className="h-3.5 w-3.5 text-blue-600" />
                 Payment Settlement Type
@@ -1069,59 +1051,45 @@ export function InvoiceBuilder({
 
             {/* Payment Collection Mode */}
             {paymentOption !== "unpaid" && (
-              <div className="p-3.5 rounded-lg border border-slate-200 bg-white space-y-2">
-                <span className="text-[11px] font-bold uppercase text-slate-500 tracking-wider">
-                  Payment Mode
-                </span>
-                <div className="grid grid-cols-4 gap-2">
-                  {(["upi", "cash", "card", "insurance"] as PaymentMode[]).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => {
-                        setPaymentMode(mode);
-                        savePreferences({ paymentMode: mode });
-                      }}
-                      className={`py-1.5 px-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all border ${
-                        paymentMode === mode
-                          ? "bg-[#2563EB] text-white border-blue-600 shadow-xs"
-                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                      }`}
-                    >
-                      {mode}
-                    </button>
-                  ))}
-                </div>
-
-                {paymentMode === "upi" && (
-                  <div className="p-2 rounded bg-blue-50 border border-blue-200 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <QrCode className="h-4 w-4 text-[#2563EB]" />
-                      <span className="font-mono text-[11px] text-blue-900 font-semibold truncate max-w-[220px]">
-                        {upiQrString}
-                      </span>
-                    </div>
-                    <Badge variant="outline" className="text-[10px] bg-white text-blue-700 font-mono">
-                      visualeyez@icici
-                    </Badge>
+              <div className="p-3 rounded-lg border border-slate-200 bg-white space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase text-slate-500 tracking-wider">
+                    Payment Mode
+                  </span>
+                  <div className="flex gap-1.5">
+                    {(["upi", "cash", "card", "insurance"] as PaymentMode[]).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => {
+                          setPaymentMode(mode);
+                          savePreferences({ paymentMode: mode });
+                        }}
+                        className={`py-1 px-2.5 rounded-md text-[11px] font-bold uppercase tracking-wider transition-all border ${
+                          paymentMode === mode
+                            ? "bg-[#2563EB] text-white border-blue-600 shadow-2xs"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
                   </div>
-                )}
-
-                <div>
-                  <Input
-                    value={transactionRef}
-                    onChange={(e) => setTransactionRef(e.target.value)}
-                    placeholder="Optional UTR / Card Ref / Notes"
-                    className="h-8 text-xs"
-                  />
                 </div>
+
+                <Input
+                  value={transactionRef}
+                  onChange={(e) => setTransactionRef(e.target.value)}
+                  placeholder="Optional UTR / Card Ref / Notes"
+                  className="h-7 text-xs"
+                />
               </div>
             )}
           </div>
 
           {/* Right: Grand Totals & Create Invoice Button */}
-          <div className="lg:col-span-5 flex flex-col justify-between space-y-3 text-xs">
-            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
+          <div className="lg:col-span-5 flex flex-col justify-between space-y-2.5 text-xs">
+            <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5">
               <div className="flex justify-between text-slate-500">
                 <span>Gross Amount:</span>
                 <span className="font-semibold text-slate-900 tabular-nums">
@@ -1250,9 +1218,9 @@ export function InvoiceBuilder({
           gender: currentGender,
           phone: currentPatientPhone,
           address: currentAddress,
-          doctorName: doctorName || "Consulting Doctor",
-          billNo: createdInvoice?.invoiceNumber || "DRAFT",
-          invoiceNo: createdInvoice?.invoiceNumber || "DRAFT",
+          doctorName: doctorName || "",
+          billNo: createdInvoice?.invoiceNumber || "",
+          invoiceNo: createdInvoice?.invoiceNumber || "",
           date: new Date().toLocaleDateString("en-IN"),
           billingItems: computedLines.map((row, idx) => ({
             srNo: idx + 1,

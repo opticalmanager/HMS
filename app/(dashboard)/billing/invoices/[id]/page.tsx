@@ -85,6 +85,8 @@ export default function InvoiceDetailPage() {
   const [invoice, setInvoice] = useState<InvoiceRecord | null>(null);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [patient, setPatient] = useState<PatientSummary | null>(null);
+  const [doctorName, setDoctorName] = useState<string>("");
+  const [operatorName, setOperatorName] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -114,6 +116,8 @@ export default function InvoiceDetailPage() {
       setInvoice(data.invoice);
       setPayments(data.payments || []);
       setPatient(data.patient || null);
+      setDoctorName(data.doctorName || "");
+      setOperatorName(data.operatorName || "");
       const due = Number(data.invoice?.balanceDue || 0);
       setCollectAmount(due > 0 ? String(due) : "");
     } catch (err) {
@@ -223,11 +227,13 @@ export default function InvoiceDetailPage() {
 
   const printData: Partial<MockPrintData> = {
     patientName: patient?.fullName || "Patient",
-    uhid: patient?.uhid || "N/A",
+    uhid: patient?.uhid || "",
     age: patient?.age ?? "",
     gender: patient?.gender || "",
     phone: patient?.phoneE164 || patient?.phone || "",
     address: patient?.address || "",
+    doctorName: doctorName || "",
+    operatorName: operatorName || "",
     billNo: invoice.invoiceNumber,
     invoiceNo: invoice.invoiceNumber,
     receiptNo: payments[0]?.receiptNumber || invoice.invoiceNumber,
