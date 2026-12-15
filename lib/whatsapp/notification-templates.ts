@@ -71,7 +71,7 @@ export function buildNotificationTemplatePayload(
   const mapsLink = asText(payload.mapsLink);
   const formLink = asText(payload.formLink);
 
-  const patientName = asText(payload.patientName, "Valued Patient");
+  const rawPatientName = asText(payload.patientFullName || payload.patientName, "Valued Patient");
   const doctorName = formatDoctorDisplayName(payload.doctorName);
   const dateLabel = formatDateDDMMYYYY(payload.appointmentDate || payload.newDate || payload.date);
   const timeLabel = asText(payload.timeRange || payload.timeSlot, "Scheduled Slot");
@@ -80,6 +80,7 @@ export function buildNotificationTemplatePayload(
   const chiefComplaints = asText(payload.chiefComplaints);
   const isWalkIn = Boolean(payload.isWalkIn);
 
+  const patientName = rawPatientName;
   const recipientName = isDoctorRecipient
     ? doctorName
     : asText(payload.recipientName) || patientName;
@@ -101,18 +102,13 @@ export function buildNotificationTemplatePayload(
     case "appointment.doctor_notified": {
       templateName = "doctor_appointment_scheduled";
       messageText = buildLines([
-        `Hello ${doctorName},`,
-        "",
         isWalkIn ? "*New Walk-In Patient Assigned*" : "*New Appointment Scheduled*",
         `• *Patient:* ${patientName}`,
         `• *Date:* ${dateLabel}`,
         `• *Time:* ${timeLabel}`,
         `• *Token:* ${tokenLabel}`,
         `• *Service:* ${department}`,
-        `• *Clinic:* ${branchName}`,
         chiefComplaints && `• *Chief Complaint:* ${chiefComplaints}`,
-        "",
-        `— ${branchName}`,
       ]);
       break;
     }
@@ -411,9 +407,26 @@ export function buildNotificationTemplatePayload(
   const existingMessageText = asText(payload.messageText || payload.whatsappText);
   const finalMessageText = existingMessageText || messageText;
 
+  const eventTitle =
+    eventType === "appointment.doctor_notified"
+      ? isWalkIn
+        ? "New Walk-In Patient Assigned"
+        : "New Appointment Scheduled"
+      : humanizeEventType(eventType);
+
   return {
     ...payload,
+    // Hermes greets using payload.patientName first; for doctor-targeted events, set it to doctorName
+    // while preserving the actual patient's name in patientFullName & message body.
+    ...(isDoctorRecipient
+      ? {
+          patientName: doctorName,
+          patientFullName: rawPatientName,
+        }
+      : {}),
     recipientName: asText(payload.recipientName) || recipientName,
+    eventTitle,
+    summary: asText(payload.summary) || eventTitle,
     templateName: asText(payload.templateName) || templateName,
     templateVariables:
       payload.templateVariables && typeof payload.templateVariables === "object"
