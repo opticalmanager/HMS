@@ -588,6 +588,7 @@ export class BillingDomainService {
     paymentMode: "cash" | "upi" | "card" | "netbanking" | "insurance";
     transactionReference?: string | null;
     isAdvance?: boolean;
+    paymentDate?: string | null;
     collectedByUserId?: string | null;
   }): Promise<{ payment: PaymentEntity; invoice: InvoiceEntity }> {
     const { organizationId, invoiceId, amount, paymentMode } = options;
@@ -682,6 +683,11 @@ export class BillingDomainService {
       const randSuffix = Math.floor(Math.random() * 9000 + 1000);
       const receiptNumber = formatSequenceNumber("RCT", seqNum * 10000 + randSuffix);
 
+      const parsedPaymentTimestamp =
+        options.paymentDate && /^\d{4}-\d{2}-\d{2}$/.test(options.paymentDate)
+          ? new Date(`${options.paymentDate}T12:00:00+05:30`)
+          : new Date();
+
       const [createdPayment] = await tx
         .insert(payments)
         .values({
@@ -694,7 +700,7 @@ export class BillingDomainService {
           paymentMode,
           transactionReference: options.transactionReference?.trim() || null,
           isAdvance: options.isAdvance ? "true" : "false",
-          paymentTimestamp: new Date(),
+          paymentTimestamp: parsedPaymentTimestamp,
         })
         .returning();
 

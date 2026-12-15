@@ -4,43 +4,63 @@ import * as React from "react";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  Receipt,
-  Plus,
   Search,
-  Filter,
-  Wallet,
-  ArrowDownCircle,
-  Lock,
   Printer,
   CheckCircle2,
-  AlertTriangle,
   BookOpen,
+  Eye,
+  MessageSquare,
+  Wallet,
+  Calendar,
+  RefreshCw,
+  Loader2,
+  User,
+  Send,
+  AlertCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { InvoiceBuilder } from "@/components/billing/InvoiceBuilder";
-import { ThermalReceiptModal } from "@/components/billing/ThermalReceiptModal";
-import { useClinicalStore, clinicalStore } from "@/services/clinical-store";
+import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { formatCurrencyINR, formatClinicalDate } from "@/utils/formatting";
-import type { Invoice } from "@/types/hms";
+import type { Invoice, PaymentMode } from "@/types/hms";
+
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
 function BillingPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { activeBranchId } = useActiveBranch();
+
   const patientIdParam = searchParams.get("patientId") || "";
   const appointmentIdParam = searchParams.get("appointmentId") || "";
   const doctorIdParam = searchParams.get("doctorId") || "";
   const tabParam = searchParams.get("tab") || "";
 
-  const store = useClinicalStore();
   const [activeTab, setActiveTab] = React.useState(
     tabParam === "history" || tabParam === "drawer" ? tabParam : "create"
   );
   const [search, setSearch] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState<"all" | "paid" | "partially_paid" | "pending">("all");
+  const [ledgerDateFilter, setLedgerDateFilter] = React.useState<string>("");
+
   const [prefillPatient, setPrefillPatient] = React.useState<{
     patientId: string;
     patientName: string;
@@ -110,20 +130,13 @@ function BillingPageContent() {
     };
   }, [patientIdParam, appointmentIdParam, doctorIdParam]);
 
-  const [selectedInvoiceForThermal, setSelectedInvoiceForThermal] = React.useState<Invoice | null>(null);
-  const [thermalOpen, setThermalOpen] = React.useState(false);
-
-  // Cashier Drawer Drop Dialog state
-  const [dropAmount, setDropAmount] = React.useState<number>(5000);
-  const [dropReason, setDropReason] = React.useState("Routine vault drop");
-  const [countedCash, setCountedCash] = React.useState<number>(8640);
-
-  const drawer = store.cashierShift;
   const [invoicesList, setInvoicesList] = React.useState<Invoice[]>([]);
+  const [loadingInvoices, setLoadingInvoices] = React.useState(false);
 
   const loadDbInvoices = React.useCallback(async () => {
+    setLoadingInvoices(true);
     try {
-      const res = await fetch("/api/crm/invoices?limit=100");
+      const res = await fetch("/api/crm/invoices?limit=150");
       const data = await res.json();
       if (res.ok && data?.success && Array.isArray(data.invoices)) {
         setInvoicesList(
@@ -135,7 +148,7 @@ function BillingPageContent() {
             patientId: String(inv.patientId || ""),
             patientName: String(inv.patientName || "Patient"),
             patientPhone: String(inv.patientPhone || ""),
-            invoiceType: "opd",
+            invoiceType: (String(inv.invoiceType || "opd") as Invoice["invoiceType"]),
             items: Array.isArray(inv.itemsJson) ? (inv.itemsJson as Invoice["items"]) : [],
             subtotal: Number(inv.subtotal) || 0,
             taxTotal: Number(inv.taxTotal) || 0,
@@ -151,13 +164,15 @@ function BillingPageContent() {
                   (Number(inv.amountPaid) > 0 && Number(inv.balanceDue) > 0)
                 ? "partially_paid"
                 : "pending",
-            paymentMode: (String(inv.paymentMode || "cash") as Invoice["paymentMode"]),
+            paymentMode: (String(inv.paymentMode || "cash") as PaymentMode),
             createdAt: String(inv.createdAt || new Date().toISOString()),
           }))
         );
       }
     } catch {
       // ignore
+    } finally {
+      setLoadingInvoices(false);
     }
   }, []);
 
@@ -165,67 +180,153 @@ function BillingPageContent() {
     void loadDbInvoices();
   }, [loadDbInvoices]);
 
-  const [markingPaidId, setMarkingPaidId] = React.useState<string | null>(null);
+  // Payment Update Modal State
+  const [paymentModalInv, setPaymentModalInv] = React.useState<Invoice | null>(null);
+  const [payAmount, setPayAmount] = React.useState<string>("");
+  const [payDate, setPayDate] = React.useState<string>(getLocalTodayIso());
+  const [payMode, setPayMode] = React.useState<"upi" | "cash" | "card" | "netbanking" | "insurance">("upi");
+  const [payRef, setPayRef] = React.useState<string>("");
+  const [savingPayment, setSavingPayment] = React.useState(false);
+  const [payError, setPayError] = React.useState<string | null>(null);
 
-  const handleMarkFullyPaid = async (inv: Invoice) => {
-    const due = Number(inv.balanceDue || inv.grandTotal - inv.amountPaid);
-    if (due <= 0) return;
-    setMarkingPaidId(inv.id);
+  const openPaymentModal = (inv: Invoice) => {
+    const due = Math.max(0, Number(inv.balanceDue || inv.grandTotal - inv.amountPaid));
+    setPaymentModalInv(inv);
+    setPayAmount(due > 0 ? String(due) : "");
+    setPayDate(getLocalTodayIso());
+    setPayMode((inv.paymentMode as typeof payMode) || "upi");
+    setPayRef("");
+    setPayError(null);
+  };
+
+  const handleSavePayment = async () => {
+    if (!paymentModalInv) return;
+    const due = Math.max(0, Number(paymentModalInv.balanceDue || paymentModalInv.grandTotal - paymentModalInv.amountPaid));
+    const parsedAmt = parseFloat(payAmount);
+    if (!parsedAmt || parsedAmt <= 0) {
+      setPayError("Enter an amount greater than ₹0.");
+      return;
+    }
+
+    setSavingPayment(true);
+    setPayError(null);
     try {
       // Ensure issued before recording payment
-      await fetch(`/api/crm/invoices/${inv.id}/issue`, { method: "POST" }).catch(() => null);
-      const res = await fetch(`/api/crm/invoices/${inv.id}/payments`, {
+      await fetch(`/api/crm/invoices/${paymentModalInv.id}/issue`, { method: "POST" }).catch(() => null);
+
+      const res = await fetch(`/api/crm/invoices/${paymentModalInv.id}/payments`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          amount: due,
-          paymentMode: inv.paymentMode || "cash",
-          isAdvance: false,
+          amount: parsedAmt,
+          paymentMode: payMode,
+          transactionReference: payRef.trim() || null,
+          paymentDate: payDate || null,
+          isAdvance: parsedAmt < due,
         }),
       });
-      if (res.ok) {
-        await loadDbInvoices();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to update payment");
       }
+      setPaymentModalInv(null);
+      await loadDbInvoices();
+    } catch (err) {
+      setPayError(err instanceof Error ? err.message : "Failed to save payment");
     } finally {
-      setMarkingPaidId(null);
+      setSavingPayment(false);
     }
   };
 
-  const handleOpenThermal = (inv: Invoice) => {
-    setSelectedInvoiceForThermal(inv);
-    setThermalOpen(true);
+  // WhatsApp Send Modal State
+  const [waModalInv, setWaModalInv] = React.useState<Invoice | null>(null);
+  const [waTemplate, setWaTemplate] = React.useState<
+    "bill_receipt_v1" | "prescription_ready_v1" | "appointment_confirmation_v1"
+  >("bill_receipt_v1");
+  const [waPhone, setWaPhone] = React.useState<string>("");
+  const [waSending, setWaSending] = React.useState(false);
+  const [waFeedback, setWaFeedback] = React.useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  const openWaModal = (inv: Invoice) => {
+    setWaModalInv(inv);
+    setWaPhone(inv.patientPhone || "");
+    setWaTemplate("bill_receipt_v1");
+    setWaFeedback(null);
   };
 
-  const handleRecordDrop = () => {
-    if (dropAmount <= 0) return;
-    clinicalStore.recordCashDrop(dropAmount, dropReason);
-    alert(`Safe cash drop of ₹${dropAmount} recorded in shift log!`);
+  const handleSendWhatsApp = async () => {
+    if (!waModalInv) return;
+    if (!waPhone.trim() || waPhone.replace(/\D/g, "").length < 10) {
+      setWaFeedback({ type: "err", text: "Valid 10-digit patient mobile number is required." });
+      return;
+    }
+
+    setWaSending(true);
+    setWaFeedback(null);
+    try {
+      const res = await fetch("/api/crm/whatsapp/outbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "send_test",
+          recipientPhone: waPhone.trim(),
+          patientName: waModalInv.patientName,
+          templateName: waTemplate,
+          branchId: activeBranchId || waModalInv.branchId || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to queue WhatsApp message");
+      }
+      setWaFeedback({
+        type: "ok",
+        text: `Queued ${waTemplate === "bill_receipt_v1" ? "Invoice/Receipt" : waTemplate === "prescription_ready_v1" ? "Prescription" : "Medical Summary"} for ${waModalInv.patientName} on WhatsApp.`,
+      });
+    } catch (err) {
+      setWaFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Failed to send WhatsApp message",
+      });
+    } finally {
+      setWaSending(false);
+    }
   };
 
-  const handleCloseShift = () => {
-    const confirmClose = confirm(
-      `Close shift drawer for ${drawer.cashierName}? Counted: ₹${countedCash}, Expected: ₹${drawer.expectedCashTotal}`
+  const branchFilteredInvoices = React.useMemo(() => {
+    if (!activeBranchId) return invoicesList;
+    return invoicesList.filter((inv) => !inv.branchId || inv.branchId === activeBranchId);
+  }, [invoicesList, activeBranchId]);
+
+  const filteredInvoices = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return branchFilteredInvoices.filter((inv) => {
+      if (statusFilter !== "all" && inv.paymentStatus !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        inv.invoiceNumber.toLowerCase().includes(q) ||
+        inv.patientName.toLowerCase().includes(q) ||
+        (inv.patientPhone || "").toLowerCase().includes(q) ||
+        inv.paymentMode.toLowerCase().includes(q)
+      );
+    });
+  }, [branchFilteredInvoices, search, statusFilter]);
+
+  const ledgerInvoices = React.useMemo(() => {
+    if (!ledgerDateFilter) return branchFilteredInvoices;
+    return branchFilteredInvoices.filter(
+      (inv) => inv.createdAt.slice(0, 10) === ledgerDateFilter
     );
-    if (confirmClose) {
-      clinicalStore.closeCashierShift(countedCash);
-      alert("Shift drawer reconciled and closed successfully.");
-    }
-  };
-
-  const filteredInvoices = invoicesList.filter(
-    (inv) =>
-      inv.invoiceNumber.toLowerCase().includes(search.toLowerCase()) ||
-      inv.patientName.toLowerCase().includes(search.toLowerCase()) ||
-      inv.paymentMode.toLowerCase().includes(search.toLowerCase())
-  );
+  }, [branchFilteredInvoices, ledgerDateFilter]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Billing & Invoicing</h1>
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Billing &amp; Invoicing</h1>
           <p className="text-xs text-slate-500">
-            OPD & IPD invoices, thermal POS receipts, GST breakdowns, and cashier shift drawer
+            GST tax invoices, payment settlement, and live clinic collections
           </p>
         </div>
 
@@ -233,8 +334,8 @@ function BillingPageContent() {
           <Tabs value={activeTab} onValueChange={setActiveTab}>
             <TabsList>
               <TabsTrigger value="create">New Invoice</TabsTrigger>
-              <TabsTrigger value="history">Invoice Register ({invoicesList.length})</TabsTrigger>
-              <TabsTrigger value="drawer">Cashier Shift Drawer</TabsTrigger>
+              <TabsTrigger value="history">Invoice Register ({branchFilteredInvoices.length})</TabsTrigger>
+              <TabsTrigger value="drawer">Collections Ledger</TabsTrigger>
             </TabsList>
           </Tabs>
 
@@ -243,7 +344,6 @@ function BillingPageContent() {
             size="sm"
             onClick={() => router.push("/settings/catalog")}
             className="text-xs gap-1.5 h-8 font-medium text-slate-700 hover:text-blue-600"
-            title="Browse and manage service tariffs & medicine prices"
           >
             <BookOpen className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Tariff Catalog</span>
@@ -251,6 +351,7 @@ function BillingPageContent() {
         </div>
       </div>
 
+      {/* TAB 1: NEW INVOICE */}
       {activeTab === "create" ? (
         <InvoiceBuilder
           patientId={prefillPatient?.patientId}
@@ -263,141 +364,235 @@ function BillingPageContent() {
           appointmentId={prefillPatient?.appointmentId}
           doctorName={prefillPatient?.doctorName}
           initialConsultationFee={prefillPatient?.initialConsultationFee}
-          onInvoiceCreated={() => void loadDbInvoices()}
+          onInvoiceCreated={() => {
+            void loadDbInvoices();
+          }}
         />
       ) : activeTab === "history" ? (
-        <Card className="border-slate-200">
-          <CardHeader className="flex flex-row items-center justify-between pb-3">
+        /* TAB 2: INVOICE REGISTER */
+        <Card className="border-slate-200 shadow-2xs">
+          <CardHeader className="py-3.5 px-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100">
             <div>
-              <CardTitle className="text-base font-bold text-slate-900">Hospital Invoices Register</CardTitle>
-              <p className="text-xs text-slate-500">All billed outpatient and inpatient tax invoices</p>
+              <CardTitle className="text-sm font-bold text-slate-900">
+                Invoice Register
+              </CardTitle>
+              <p className="text-[11px] text-slate-500">
+                Click View/Print for clinic printout, Update Payment to record balances with date, or WhatsApp to share
+              </p>
             </div>
 
-            <div className="relative max-w-xs">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search invoice #, patient..."
-                className="pl-9 h-8 text-xs"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-semibold">
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    { id: "paid", label: "Paid" },
+                    { id: "partially_paid", label: "Partial" },
+                    { id: "pending", label: "Unpaid" },
+                  ] as const
+                ).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setStatusFilter(s.id)}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      statusFilter === s.id
+                        ? "bg-white text-blue-700 shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-56">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search invoice #, patient, phone..."
+                  className="pl-8 h-8 text-xs"
+                />
+              </div>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={loadDbInvoices}
+                disabled={loadingInvoices}
+                className="h-8 px-2.5 text-xs"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingInvoices ? "animate-spin" : ""}`} />
+              </Button>
             </div>
           </CardHeader>
-          <CardContent className="p-0">
+
+          <CardContent className="p-0 overflow-x-auto">
             <Table>
               <TableHeader>
-                <TableRow>
+                <TableRow className="bg-slate-50/70">
                   <TableHead>Invoice #</TableHead>
                   <TableHead>Date</TableHead>
                   <TableHead>Patient</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Payment Mode</TableHead>
+                  <TableHead>Mode</TableHead>
                   <TableHead className="text-right">Total (₹)</TableHead>
                   <TableHead className="text-right">Paid (₹)</TableHead>
-                  <TableHead className="text-right">Due (₹)</TableHead>
+                  <TableHead className="text-right">Balance Due (₹)</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredInvoices.map((inv) => (
-                  <TableRow key={inv.id}>
-                    <TableCell className="font-mono font-bold text-[#2563EB] text-xs">
-                      <button
-                        type="button"
-                        onClick={() => router.push(`/billing/invoices/${inv.id}`)}
-                        className="hover:underline cursor-pointer"
-                      >
-                        {inv.invoiceNumber}
-                      </button>
+                {filteredInvoices.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={9} className="text-center py-8 text-xs text-slate-400">
+                      No invoices found matching your filter.
                     </TableCell>
-                    <TableCell className="text-xs text-slate-500">{formatClinicalDate(inv.createdAt)}</TableCell>
-                    <TableCell className="font-semibold text-slate-900 text-xs">{inv.patientName}</TableCell>
-                    <TableCell className="uppercase text-xs font-mono">{inv.invoiceType}</TableCell>
-                    <TableCell className="text-xs font-medium text-slate-600 uppercase">{inv.paymentMode}</TableCell>
-                    <TableCell className="text-right font-bold text-slate-900 text-xs tabular-nums">
-                      {formatCurrencyINR(inv.grandTotal)}
-                    </TableCell>
-                    <TableCell className="text-right text-emerald-600 font-bold text-xs tabular-nums">
-                      {formatCurrencyINR(inv.amountPaid)}
-                    </TableCell>
-                    <TableCell className="text-right text-amber-700 font-semibold text-xs tabular-nums">
-                      {formatCurrencyINR(inv.balanceDue)}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={inv.paymentStatus === "paid" ? "success" : "warning"}>
-                        {inv.paymentStatus === "partially_paid"
-                          ? "Partially Paid"
-                          : inv.paymentStatus === "paid"
-                          ? "Paid"
-                          : "Unpaid"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {inv.paymentStatus !== "paid" && inv.balanceDue > 0 && (
+                  </TableRow>
+                ) : (
+                  filteredInvoices.map((inv) => (
+                    <TableRow key={inv.id} className="hover:bg-slate-50/60">
+                      <TableCell className="font-mono font-bold text-[#2563EB] text-xs">
+                        <button
+                          type="button"
+                          onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                          className="hover:underline cursor-pointer"
+                        >
+                          {inv.invoiceNumber}
+                        </button>
+                      </TableCell>
+                      <TableCell className="text-xs text-slate-500 tabular-nums">
+                        {formatClinicalDate(inv.createdAt)}
+                      </TableCell>
+                      <TableCell>
+                        <div className="font-semibold text-slate-900 text-xs">{inv.patientName}</div>
+                        {inv.patientPhone && (
+                          <div className="text-[10px] text-slate-500 tabular-nums">{inv.patientPhone}</div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs font-medium text-slate-600 uppercase">
+                        {inv.paymentMode}
+                      </TableCell>
+                      <TableCell className="text-right font-bold text-slate-900 text-xs tabular-nums">
+                        {formatCurrencyINR(inv.grandTotal)}
+                      </TableCell>
+                      <TableCell className="text-right text-emerald-600 font-bold text-xs tabular-nums">
+                        {formatCurrencyINR(inv.amountPaid)}
+                      </TableCell>
+                      <TableCell className="text-right text-amber-700 font-semibold text-xs tabular-nums">
+                        {formatCurrencyINR(inv.balanceDue)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={inv.paymentStatus === "paid" ? "success" : "warning"}>
+                          {inv.paymentStatus === "partially_paid"
+                            ? "Partially Paid"
+                            : inv.paymentStatus === "paid"
+                            ? "Paid"
+                            : "Unpaid"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {inv.paymentStatus !== "paid" && inv.balanceDue > 0 && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openPaymentModal(inv)}
+                              className="h-7 px-2 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                              title="Update / Collect Payment"
+                            >
+                              <Wallet className="h-3 w-3" />
+                              Pay
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={markingPaidId === inv.id}
-                            onClick={() => handleMarkFullyPaid(inv)}
-                            className="h-7 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                            onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                            className="h-7 px-2 text-[11px] gap-1 border-blue-200 text-blue-700 hover:bg-blue-50 cursor-pointer"
+                            title="View & Print Invoice"
                           >
-                            <CheckCircle2 className="h-3 w-3" />
-                            {markingPaidId === inv.id ? "Saving..." : "Mark Paid"}
+                            <Eye className="h-3 w-3" />
+                            <Printer className="h-3 w-3" />
                           </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => router.push(`/billing/invoices/${inv.id}`)}
-                          className="h-7 text-xs gap-1 border-blue-200 text-blue-700 hover:bg-blue-50 cursor-pointer"
-                        >
-                          View
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleOpenThermal(inv)}
-                          className="h-7 text-xs gap-1 border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
-                          title="Print A4 Tax Invoice or 80mm Thermal Receipt"
-                        >
-                          <Printer className="h-3 w-3 text-blue-600" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openWaModal(inv)}
+                            className="h-7 px-2 text-[11px] gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                            title="Send Invoice / Prescription via WhatsApp"
+                          >
+                            <MessageSquare className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
               </TableBody>
             </Table>
           </CardContent>
         </Card>
       ) : (
-        /* Tab 3: Live Collections Summary from PostgreSQL */
+        /* TAB 3: LIVE COLLECTIONS LEDGER (100% REAL DB DATA) */
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <Calendar className="h-4 w-4 text-blue-600" />
+              <span>Filter Collections by Date:</span>
+              <input
+                type="date"
+                value={ledgerDateFilter}
+                onChange={(e) => setLedgerDateFilter(e.target.value)}
+                className="rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-800"
+              />
+              {ledgerDateFilter && (
+                <button
+                  type="button"
+                  onClick={() => setLedgerDateFilter("")}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline"
+                >
+                  Show All Dates
+                </button>
+              )}
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={loadDbInvoices}
+              className="h-7 text-xs gap-1"
+            >
+              <RefreshCw className={`h-3 w-3 ${loadingInvoices ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+          </div>
+
           {(() => {
-            const totalBilled = invoicesList.reduce((sum, i) => sum + i.grandTotal, 0);
-            const totalCollected = invoicesList.reduce((sum, i) => sum + i.amountPaid, 0);
-            const totalDue = invoicesList.reduce((sum, i) => sum + i.balanceDue, 0);
-            const cashCollected = invoicesList
+            const totalBilled = ledgerInvoices.reduce((sum, i) => sum + i.grandTotal, 0);
+            const totalCollected = ledgerInvoices.reduce((sum, i) => sum + i.amountPaid, 0);
+            const totalDue = ledgerInvoices.reduce((sum, i) => sum + i.balanceDue, 0);
+            const cashCollected = ledgerInvoices
               .filter((i) => i.paymentMode === "cash")
               .reduce((sum, i) => sum + i.amountPaid, 0);
-            const digitalCollected = invoicesList
+            const digitalCollected = ledgerInvoices
               .filter((i) => i.paymentMode !== "cash")
               .reduce((sum, i) => sum + i.amountPaid, 0);
             return (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <Card className="border-slate-200">
+                <Card className="border-slate-200 shadow-2xs">
                   <CardContent className="p-4">
                     <span className="text-xs font-semibold text-slate-500">Total Billed</span>
                     <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
                       {formatCurrencyINR(totalBilled)}
                     </div>
-                    <span className="text-[10px] text-slate-400">{invoicesList.length} invoices</span>
+                    <span className="text-[10px] text-slate-400">{ledgerInvoices.length} invoices</span>
                   </CardContent>
                 </Card>
 
-                <Card className="border-slate-200">
+                <Card className="border-slate-200 shadow-2xs">
                   <CardContent className="p-4">
                     <span className="text-xs font-semibold text-slate-500">Cash Collected</span>
                     <div className="text-2xl font-bold text-emerald-600 mt-1 tabular-nums">
@@ -407,7 +602,7 @@ function BillingPageContent() {
                   </CardContent>
                 </Card>
 
-                <Card className="border-slate-200">
+                <Card className="border-slate-200 shadow-2xs">
                   <CardContent className="p-4">
                     <span className="text-xs font-semibold text-slate-500">Digital (UPI / Card)</span>
                     <div className="text-2xl font-bold text-blue-600 mt-1 tabular-nums">
@@ -417,7 +612,7 @@ function BillingPageContent() {
                   </CardContent>
                 </Card>
 
-                <Card className="border-slate-200">
+                <Card className="border-slate-200 shadow-2xs">
                   <CardContent className="p-4">
                     <span className="text-xs font-semibold text-slate-500">Outstanding Due</span>
                     <div className="text-2xl font-bold text-amber-600 mt-1 tabular-nums">
@@ -430,91 +625,364 @@ function BillingPageContent() {
             );
           })()}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Record Mid-Shift Safe Drop */}
-            <Card className="border-slate-200">
-              <CardHeader>
-                <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <ArrowDownCircle className="h-4 w-4 text-amber-500" />
-                  Mid-Shift Safe Cash Drop
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div>
-                  <label className="text-xs font-medium text-slate-700 block mb-1">Drop Amount (₹)</label>
-                  <Input
-                    type="number"
-                    value={dropAmount}
-                    onChange={(e) => setDropAmount(parseFloat(e.target.value) || 0)}
-                    className="font-mono font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-slate-700 block mb-1">Reason / Destination</label>
-                  <Input
-                    value={dropReason}
-                    onChange={(e) => setDropReason(e.target.value)}
-                  />
-                </div>
-                <Button
-                  onClick={handleRecordDrop}
-                  className="bg-amber-600 hover:bg-amber-700 text-xs w-full font-bold"
-                >
-                  Record Cash Drop
-                </Button>
-              </CardContent>
-            </Card>
-
-            {/* Shift Closing & Count Reconciliation */}
-            <Card className="border-slate-200">
-              <CardHeader>
-                <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Lock className="h-4 w-4 text-purple-600" />
-                  Shift Handover & Reconciliation
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div>
-                  <label className="text-xs font-medium text-slate-700 block mb-1">Physical Cash Counted (₹)</label>
-                  <Input
-                    type="number"
-                    value={countedCash}
-                    onChange={(e) => setCountedCash(parseFloat(e.target.value) || 0)}
-                    className="font-mono font-bold text-base"
-                  />
-                </div>
-                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">System Expected Cash:</span>
-                    <span className="font-bold">{formatCurrencyINR(drawer.expectedCashTotal)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Variance (Over/Short):</span>
-                    <span className={`font-bold ${countedCash - drawer.expectedCashTotal === 0 ? "text-emerald-600" : "text-rose-600"}`}>
-                      {formatCurrencyINR(countedCash - drawer.expectedCashTotal)}
-                    </span>
-                  </div>
-                </div>
-
-                <Button
-                  onClick={handleCloseShift}
-                  disabled={drawer.status === "closed"}
-                  className="bg-slate-900 hover:bg-slate-800 text-white text-xs w-full font-bold"
-                >
-                  {drawer.status === "closed" ? "Shift Drawer Closed" : "Reconcile & Close Cashier Shift"}
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
+          {/* Patient Collections Table */}
+          <Card className="border-slate-200 shadow-2xs">
+            <CardHeader className="py-3 px-4 border-b border-slate-100">
+              <CardTitle className="text-sm font-bold text-slate-900">
+                Patient Payment &amp; Collections Ledger
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-slate-50/70">
+                    <TableHead>Patient</TableHead>
+                    <TableHead>Invoice #</TableHead>
+                    <TableHead>Date</TableHead>
+                    <TableHead>Mode</TableHead>
+                    <TableHead className="text-right">Billed (₹)</TableHead>
+                    <TableHead className="text-right">Collected (₹)</TableHead>
+                    <TableHead className="text-right">Due (₹)</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {ledgerInvoices.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={9} className="text-center py-8 text-xs text-slate-400">
+                        No collections recorded for the selected filter.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    ledgerInvoices.map((inv) => (
+                      <TableRow key={inv.id} className="hover:bg-slate-50/60">
+                        <TableCell>
+                          <div className="font-semibold text-slate-900 text-xs">{inv.patientName}</div>
+                          {inv.patientPhone && (
+                            <div className="text-[10px] text-slate-500 tabular-nums">{inv.patientPhone}</div>
+                          )}
+                        </TableCell>
+                        <TableCell className="font-mono font-bold text-[#2563EB] text-xs">
+                          <button
+                            type="button"
+                            onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                            className="hover:underline cursor-pointer"
+                          >
+                            {inv.invoiceNumber}
+                          </button>
+                        </TableCell>
+                        <TableCell className="text-xs text-slate-500 tabular-nums">
+                          {formatClinicalDate(inv.createdAt)}
+                        </TableCell>
+                        <TableCell className="text-xs uppercase font-medium text-slate-600">
+                          {inv.paymentMode}
+                        </TableCell>
+                        <TableCell className="text-right text-xs font-semibold text-slate-900 tabular-nums">
+                          {formatCurrencyINR(inv.grandTotal)}
+                        </TableCell>
+                        <TableCell className="text-right text-xs font-bold text-emerald-600 tabular-nums">
+                          {formatCurrencyINR(inv.amountPaid)}
+                        </TableCell>
+                        <TableCell className="text-right text-xs font-semibold text-amber-700 tabular-nums">
+                          {formatCurrencyINR(inv.balanceDue)}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={inv.paymentStatus === "paid" ? "success" : "warning"}>
+                            {inv.paymentStatus === "partially_paid"
+                              ? "Partially Paid"
+                              : inv.paymentStatus === "paid"
+                              ? "Paid"
+                              : "Unpaid"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {inv.paymentStatus !== "paid" && inv.balanceDue > 0 && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openPaymentModal(inv)}
+                                className="h-7 px-2 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                              >
+                                <Wallet className="h-3 w-3" />
+                                Pay
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                              className="h-7 px-2 text-[11px] gap-1 border-blue-200 text-blue-700 hover:bg-blue-50 cursor-pointer"
+                              title="View & Print Invoice"
+                            >
+                              <Eye className="h-3 w-3" />
+                              <Printer className="h-3 w-3" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openWaModal(inv)}
+                              className="h-7 px-2 text-[11px] border-emerald-200 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                              title="Send via WhatsApp"
+                            >
+                              <MessageSquare className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
         </div>
       )}
 
-      {/* 80mm ESC/POS Thermal Receipt Modal */}
-      <ThermalReceiptModal
-        open={thermalOpen}
-        onOpenChange={setThermalOpen}
-        invoice={selectedInvoiceForThermal}
-      />
+      {/* Payment Update Popup (with Amount + Calendar Date Picker) */}
+      <Dialog open={Boolean(paymentModalInv)} onOpenChange={(o) => !o && setPaymentModalInv(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <Wallet className="h-4 w-4 text-emerald-600" />
+              Update Payment — {paymentModalInv?.invoiceNumber}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Patient: <strong>{paymentModalInv?.patientName}</strong> · Balance Due:{" "}
+              <strong className="text-amber-700">
+                {formatCurrencyINR(paymentModalInv?.balanceDue || 0)}
+              </strong>
+            </DialogDescription>
+          </DialogHeader>
+
+          {paymentModalInv && (
+            <div className="space-y-3 py-1 text-xs">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-semibold text-slate-700">Amount Added (₹)</label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPayAmount(String(Math.max(0, paymentModalInv.balanceDue || 0)))
+                      }
+                      className="text-[10px] font-semibold text-blue-600 hover:underline"
+                    >
+                      Full Balance
+                    </button>
+                  </div>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={paymentModalInv.balanceDue}
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    className="h-8 text-xs font-bold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">
+                    Payment Date
+                  </label>
+                  <Input
+                    type="date"
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="h-8 text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Payment Mode</label>
+                  <select
+                    value={payMode}
+                    onChange={(e) => setPayMode(e.target.value as typeof payMode)}
+                    className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
+                  >
+                    <option value="upi">UPI</option>
+                    <option value="cash">Cash</option>
+                    <option value="card">Card</option>
+                    <option value="netbanking">NetBanking</option>
+                    <option value="insurance">Insurance</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">
+                    Reference / UTR
+                  </label>
+                  <Input
+                    value={payRef}
+                    onChange={(e) => setPayRef(e.target.value)}
+                    placeholder="Optional ref #"
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              {payError && (
+                <div className="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-700 font-medium">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{payError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPaymentModalInv(null)}
+                  className="h-8 text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingPayment}
+                  onClick={handleSavePayment}
+                  className="h-8 bg-emerald-600 hover:bg-emerald-700 text-xs font-bold gap-1.5"
+                >
+                  {savingPayment ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  Save Payment
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Send via WhatsApp Modal */}
+      <Dialog open={Boolean(waModalInv)} onOpenChange={(o) => !o && setWaModalInv(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <MessageSquare className="h-4 w-4 text-emerald-600" />
+              Send via WhatsApp
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Send invoice, prescription, or medical summary to{" "}
+              <strong>{waModalInv?.patientName}</strong>
+            </DialogDescription>
+          </DialogHeader>
+
+          {waModalInv && (
+            <div className="space-y-3 py-1 text-xs">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Patient WhatsApp Number
+                </label>
+                <Input
+                  value={waPhone}
+                  onChange={(e) => setWaPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="h-8 text-xs tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1.5">
+                  Select Document / Message to Send
+                </label>
+                <div className="space-y-1.5">
+                  {(
+                    [
+                      {
+                        id: "bill_receipt_v1",
+                        title: `Invoice / Bill Receipt (${waModalInv.invoiceNumber})`,
+                        desc: `Total ${formatCurrencyINR(waModalInv.grandTotal)} · Paid ${formatCurrencyINR(waModalInv.amountPaid)}`,
+                      },
+                      {
+                        id: "prescription_ready_v1",
+                        title: "Prescription & Clinical Instructions",
+                        desc: "Send patient's digital Rx summary on WhatsApp",
+                      },
+                      {
+                        id: "appointment_confirmation_v1",
+                        title: "Visit & Medical Summary",
+                        desc: "Send appointment & clinic care summary",
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setWaTemplate(opt.id)}
+                      className={`w-full text-left rounded-lg border p-2.5 transition ${
+                        waTemplate === opt.id
+                          ? "border-emerald-500 bg-emerald-50/70"
+                          : "border-slate-200 bg-white hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="font-semibold text-slate-900">{opt.title}</div>
+                      <div className="text-[11px] text-slate-500">{opt.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {waFeedback && (
+                <div
+                  className={`rounded-lg border p-2.5 font-medium ${
+                    waFeedback.type === "ok"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-rose-200 bg-rose-50 text-rose-700"
+                  }`}
+                >
+                  {waFeedback.text}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => router.push(`/patients/${waModalInv.patientId}`)}
+                  className="h-8 text-xs gap-1 text-blue-600"
+                >
+                  <User className="h-3.5 w-3.5" />
+                  Patient Record
+                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setWaModalInv(null)}
+                    className="h-8 text-xs"
+                  >
+                    Close
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={waSending}
+                    onClick={handleSendWhatsApp}
+                    className="h-8 bg-emerald-600 hover:bg-emerald-700 text-xs font-bold gap-1.5"
+                  >
+                    {waSending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    Send on WhatsApp
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

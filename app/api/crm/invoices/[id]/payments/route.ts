@@ -14,6 +14,11 @@ const recordPaymentSchema = z.object({
   paymentMode: z.enum(["cash", "upi", "card", "netbanking", "insurance"]),
   transactionReference: z.string().trim().max(120).optional().nullable(),
   isAdvance: z.boolean().optional(),
+  paymentDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD")
+    .optional()
+    .nullable(),
 });
 
 export async function GET(
@@ -91,6 +96,7 @@ export async function POST(
         paymentMode: parsed.data.paymentMode,
         transactionReference: parsed.data.transactionReference,
         isAdvance: parsed.data.isAdvance,
+        paymentDate: parsed.data.paymentDate,
         collectedByUserId: user.id,
       });
 
