@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { eq, desc, ilike, or, and, isNull, sql, inArray, gte, exists } from "drizzle-orm";
+import { eq, desc, ilike, or, and, isNull, sql, inArray, gte, exists, notExists } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients } from "@/db/schema/patients";
 import { appointments } from "@/db/schema/appointments";
@@ -56,8 +56,49 @@ function buildBranchMatchCondition(
     ),
   ];
 
+  // Only assign branchless patients to the primary branch if they have ZERO activity in any other branch.
   if (includeUnassigned) {
-    matchClauses.push(isNull(patients.branchId));
+    matchClauses.push(
+      and(
+        isNull(patients.branchId),
+        notExists(
+          db
+            .select({ id: appointments.id })
+            .from(appointments)
+            .where(
+              and(
+                eq(appointments.organizationId, clinicId),
+                eq(appointments.patientId, patients.id),
+                sql`${appointments.branchId} IS NOT NULL`
+              )
+            )
+        ),
+        notExists(
+          db
+            .select({ id: opdConsultations.id })
+            .from(opdConsultations)
+            .where(
+              and(
+                eq(opdConsultations.organizationId, clinicId),
+                eq(opdConsultations.patientId, patients.id),
+                sql`${opdConsultations.branchId} IS NOT NULL`
+              )
+            )
+        ),
+        notExists(
+          db
+            .select({ id: invoices.id })
+            .from(invoices)
+            .where(
+              and(
+                eq(invoices.organizationId, clinicId),
+                eq(invoices.patientId, patients.id),
+                sql`${invoices.branchId} IS NOT NULL`
+              )
+            )
+        )
+      )!
+    );
   }
 
   return or(...matchClauses)!;
@@ -186,12 +227,36 @@ export async function GET(request: NextRequest) {
 
       const patientIds = rows.map((r) => r.id);
 
+      const isBranchFiltered = Boolean(
+        branchId &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId)
+      );
+
+      const apptAllConds = [
+        eq(appointments.organizationId, clinicId),
+        inArray(appointments.patientId, patientIds),
+      ];
+      if (isBranchFiltered && branchId) {
+        apptAllConds.push(eq(appointments.branchId, branchId));
+      }
+
       const apptPeriodConds = [
         eq(appointments.organizationId, clinicId),
         inArray(appointments.patientId, patientIds),
       ];
+      if (isBranchFiltered && branchId) {
+        apptPeriodConds.push(eq(appointments.branchId, branchId));
+      }
       if (periodStartStr) {
         apptPeriodConds.push(gte(appointments.appointmentDate, periodStartStr));
+      }
+
+      const invConds = [
+        eq(invoices.organizationId, clinicId),
+        inArray(invoices.patientId, patientIds),
+      ];
+      if (isBranchFiltered && branchId) {
+        invConds.push(eq(invoices.branchId, branchId));
       }
 
       const [apptAllStats, apptPeriodStats, rxStats, invStats] = await Promise.all([
@@ -202,12 +267,7 @@ export async function GET(request: NextRequest) {
             lastVisitDate: sql<string | null>`max(${appointments.appointmentDate})`,
           })
           .from(appointments)
-          .where(
-            and(
-              eq(appointments.organizationId, clinicId),
-              inArray(appointments.patientId, patientIds)
-            )
-          )
+          .where(and(...apptAllConds))
           .groupBy(appointments.patientId),
         db
           .select({
@@ -238,12 +298,7 @@ export async function GET(request: NextRequest) {
             outstandingBalance: sql<string>`COALESCE(sum(${invoices.balanceDue}), 0)::text`,
           })
           .from(invoices)
-          .where(
-            and(
-              eq(invoices.organizationId, clinicId),
-              inArray(invoices.patientId, patientIds)
-            )
-          )
+          .where(and(...invConds))
           .groupBy(invoices.patientId),
       ]);
 

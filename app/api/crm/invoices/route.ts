@@ -54,6 +54,7 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const patientId = searchParams.get("patientId") || undefined;
+    const branchId = searchParams.get("branchId") || undefined;
     const status = (searchParams.get("status") as "DRAFT" | "ISSUED" | "PAID" | "VOID" | undefined) || undefined;
     const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 50;
 
@@ -62,9 +63,18 @@ export async function GET(request: NextRequest) {
       status,
       limit,
     });
-    const data = scope.isRestricted
-      ? rawData.filter((inv) => inv.branchId && scope.allowedBranchIds.includes(inv.branchId))
-      : rawData;
+    const isValidBranchUuid = Boolean(
+      branchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId)
+    );
+    const data = rawData.filter((inv) => {
+      if (scope.isRestricted && (!inv.branchId || !scope.allowedBranchIds.includes(inv.branchId))) {
+        return false;
+      }
+      if (isValidBranchUuid && inv.branchId !== branchId) {
+        return false;
+      }
+      return true;
+    });
 
     return NextResponse.json({
       success: true,

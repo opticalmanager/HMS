@@ -76,7 +76,7 @@ function BillingPageContent() {
 
   React.useEffect(() => {
     if (!patientIdParam) {
-      setPrefillPatient(null);
+      void Promise.resolve().then(() => setPrefillPatient(null));
       return;
     }
     let active = true;
@@ -136,7 +136,11 @@ function BillingPageContent() {
   const loadDbInvoices = React.useCallback(async () => {
     setLoadingInvoices(true);
     try {
-      const res = await fetch("/api/crm/invoices?limit=150");
+      const branchQs =
+        activeBranchId && activeBranchId !== "all"
+          ? `&branchId=${encodeURIComponent(activeBranchId)}`
+          : "";
+      const res = await fetch(`/api/crm/invoices?limit=150${branchQs}`);
       const data = await res.json();
       if (res.ok && data?.success && Array.isArray(data.invoices)) {
         setInvoicesList(
@@ -178,10 +182,10 @@ function BillingPageContent() {
     } finally {
       setLoadingInvoices(false);
     }
-  }, []);
+  }, [activeBranchId]);
 
   React.useEffect(() => {
-    void loadDbInvoices();
+    void Promise.resolve().then(() => loadDbInvoices());
   }, [loadDbInvoices]);
 
   // Payment Update Modal State
