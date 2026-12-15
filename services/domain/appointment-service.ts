@@ -3123,6 +3123,7 @@ export class AppointmentDomainService {
               payload: {
                 appointmentId: finalAppointment.id,
                 recipientRole: "DOCTOR",
+                recipientName: doctorRow.fullName,
                 recipientPhone: doctorNotifyPhone,
                 doctorId: finalAppointment.doctorId,
                 doctorName: doctorRow.fullName,
@@ -3564,6 +3565,7 @@ export class AppointmentDomainService {
             payload: {
               appointmentId: updated.id,
               recipientRole: "DOCTOR",
+              recipientName: docContact?.fullName || existing.doctorName || null,
               recipientPhone: doctorNotifyPhone,
               doctorId: updated.doctorId,
               doctorName: docContact?.fullName || existing.doctorName || null,

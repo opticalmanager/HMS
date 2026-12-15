@@ -11,6 +11,7 @@ import { patients } from "@/db/schema/patients";
 import { whatsappMessages } from "@/db/schema/whatsapp";
 import { auditLogs } from "@/db/schema/audit";
 import { MetaWabaClient } from "@/lib/whatsapp/waba-client";
+import { buildNotificationTemplatePayload } from "@/lib/whatsapp/notification-templates";
 import { decryptBroadcastApiKey } from "@/lib/crypto";
 import { normalizeClinicPhoneE164, normalizePhoneE164 } from "@/lib/phone";
 import { env } from "@/lib/env";
@@ -220,17 +221,22 @@ export async function enqueueWebhookEvent(
         input.organizationId,
         payloadBranchId
       );
-      if (sender.senderWabaPhone) {
+      if (sender.senderWabaPhone || sender.branchName) {
         enrichedPayload = {
           ...input.payload,
-          senderWabaPhone: sender.senderWabaPhone,
-          senderBranchCode: sender.branchCode,
+          ...(sender.senderWabaPhone ? { senderWabaPhone: sender.senderWabaPhone } : {}),
+          ...(sender.branchCode ? { senderBranchCode: sender.branchCode } : {}),
+          ...(!input.payload.branchName && sender.branchName
+            ? { branchName: sender.branchName }
+            : {}),
         };
       }
     } catch {
       // Never fail transactional outbox write if branch lookup fails
     }
   }
+
+  enrichedPayload = buildNotificationTemplatePayload(input.eventType, enrichedPayload);
 
   const [row] = await client
     .insert(webhookOutbox)
@@ -439,10 +445,16 @@ export class NotificationDomainService {
           }
         }
 
+        // Enrich legacy/raw outbox payloads with formatted WhatsApp message & recipientName
+        const formattedPayload = buildNotificationTemplatePayload(
+          row.eventType,
+          (row.payloadJson ?? {}) as Record<string, unknown>
+        );
+
         // Serialize once into a byte buffer, sign exact bytes, and send that exact string
         const rawBodyString = JSON.stringify({
           eventType: row.eventType,
-          payload: row.payloadJson,
+          payload: formattedPayload,
         });
         const rawBodyBytes = Buffer.from(rawBodyString, "utf8");
         const signature = generateOutboxSignature(rawBodyBytes, apiKey);
