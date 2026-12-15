@@ -871,3 +871,8 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 ### 52. `GET /api/crm/invoices/:id` & GST/Discount Billing Support
 - **`GET /api/crm/invoices/:id`**: Returns tenant-scoped invoice, payment history, patient summary, and branch info (`{ billing: ["read"] }`).
 - **`POST /api/crm/invoices`**: Extended to support direct billing counter items (`description`, `quantity`, `unitPrice`, `gstRate`, `discount`) with `gstMode` (`"exclude" | "include" | "exempt"`) and `placeOfSupply` (Indian GST state code + name).
+
+
+### 53. `GET /api/crm/patients?directory=true`
+- **Purpose**: Loads the clinic-scoped patient directory with optional filters (`query`, `branchId`, `gender`, `ageGroup`, `source`, `hasAllergies`, `hasDue`, `limit`), aggregated per-patient metrics (`visitCount`, `lastVisitDate`, `rxCount`, `invoiceCount`, `outstandingBalance`, `branchName`, `branchCode`), and directory `summary` KPIs.
+- **RBAC Requirement**: `{ patient: ["read"] }`.

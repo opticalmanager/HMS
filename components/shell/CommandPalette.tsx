@@ -56,6 +56,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
   const QUICK_ACTIONS = [
     { label: "Doctor AI Copilot", desc: "Voice dictation, HITL draft prescription, grounded bill & chat", href: "/dashboard/copilot", icon: Sparkles },
+    { label: "Patients Directory & Records", desc: "Search all clinic patients, clinical history & WhatsApp", href: "/patients", icon: Users },
     { label: "OPD Clinical Console", desc: "Consultations & e-prescriptions", href: "/opd", icon: Stethoscope },
     { label: "Book Patient Appointment", desc: "Doctor slots & token allocation", href: "/appointments", icon: Calendar },
     { label: "Enquiries & Callback SLAs", desc: "Log IVR/WhatsApp/walk-in enquiry tickets & 30m callbacks", href: "/appointments?tab=enquiries", icon: CalendarCheck },

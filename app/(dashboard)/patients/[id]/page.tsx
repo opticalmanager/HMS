@@ -19,8 +19,21 @@ import {
   Stethoscope,
   RefreshCw,
   AlertCircle,
+  MessageSquare,
+  Pencil,
+  Send,
+  Loader2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import type { MockPrintData } from "@/components/print/PrintoutEngine";
 import type { PrintTemplateType } from "@/lib/print-defaults";
@@ -155,6 +168,29 @@ export default function PatientDetailPage() {
     { id: "opd_case_paper", label: "OPD Case Paper" },
   ]);
 
+  // WhatsApp Send Modal
+  const [waOpen, setWaOpen] = useState(false);
+  const [waPhone, setWaPhone] = useState("");
+  const [waTemplate, setWaTemplate] = useState<
+    "bill_receipt_v1" | "prescription_ready_v1" | "appointment_confirmation_v1"
+  >("prescription_ready_v1");
+  const [waSending, setWaSending] = useState(false);
+  const [waFeedback, setWaFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // Edit Patient Profile Modal
+  const [editOpen, setEditOpen] = useState(false);
+  const [editForm, setEditForm] = useState({
+    fullName: "",
+    phone: "",
+    age: "",
+    gender: "male" as "male" | "female" | "other",
+    bloodGroup: "",
+    address: "",
+    allergiesText: "",
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
   const loadPatientRecords = useCallback(async () => {
     if (!patientId) return;
     setLoading(true);
@@ -283,6 +319,105 @@ export default function PatientDetailPage() {
     setPrintOpen(true);
   };
 
+  const openWaModal = () => {
+    if (!patient) return;
+    setWaPhone(patient.phoneE164 || patient.phone || "");
+    setWaTemplate("prescription_ready_v1");
+    setWaFeedback(null);
+    setWaOpen(true);
+  };
+
+  const handleSendWhatsApp = async () => {
+    if (!patient) return;
+    if (!waPhone.trim() || waPhone.replace(/\D/g, "").length < 10) {
+      setWaFeedback({ type: "err", text: "Valid 10-digit patient mobile number is required." });
+      return;
+    }
+    setWaSending(true);
+    setWaFeedback(null);
+    try {
+      const res = await fetch("/api/crm/whatsapp/outbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "send_test",
+          recipientPhone: waPhone.trim(),
+          patientName: patient.fullName,
+          templateName: waTemplate,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to queue WhatsApp message");
+      }
+      setWaFeedback({
+        type: "ok",
+        text: "Message queued for WhatsApp delivery.",
+      });
+    } catch (err) {
+      setWaFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Failed to send WhatsApp message",
+      });
+    } finally {
+      setWaSending(false);
+    }
+  };
+
+  const openEditModal = () => {
+    if (!patient) return;
+    setEditForm({
+      fullName: patient.fullName || "",
+      phone: patient.phone || "",
+      age: patient.age ? String(patient.age) : "",
+      gender: (patient.gender as "male" | "female" | "other") || "male",
+      bloodGroup: patient.bloodGroup || "",
+      address: patient.address || "",
+      allergiesText: (patient.allergies || []).join(", "),
+    });
+    setEditError(null);
+    setEditOpen(true);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!patient) return;
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      const payload: Record<string, unknown> = {
+        fullName: editForm.fullName.trim(),
+        phone: editForm.phone.trim(),
+        gender: editForm.gender,
+        address: editForm.address.trim() || undefined,
+        allergies: editForm.allergiesText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      };
+      if (editForm.age && !isNaN(Number(editForm.age))) {
+        payload.age = Number(editForm.age);
+      }
+      if (editForm.bloodGroup) {
+        payload.bloodGroup = editForm.bloodGroup;
+      }
+      const res = await fetch(`/api/crm/patients/${patient.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to update patient profile");
+      }
+      setEditOpen(false);
+      await loadPatientRecords();
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "Failed to save profile");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -318,11 +453,17 @@ export default function PatientDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Link
-            href="/opd"
+            href="/patients"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Back to OPD Clinical
+            All Patients
+          </Link>
+          <Link
+            href="/opd"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+          >
+            OPD Clinical
           </Link>
           <button
             type="button"
@@ -337,6 +478,22 @@ export default function PatientDetailPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={openEditModal}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Pencil className="h-3.5 w-3.5 text-slate-500" />
+            Edit Profile
+          </button>
+          <button
+            type="button"
+            onClick={openWaModal}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            Send WhatsApp
+          </button>
+          <button
+            type="button"
             onClick={openPrintCasePaper}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
@@ -344,14 +501,21 @@ export default function PatientDetailPage() {
             Print Case Paper
           </button>
           <Link
-            href={`/copilot?patientId=${patient.id}`}
+            href={`/billing?patientId=${patient.id}`}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Receipt className="h-3.5 w-3.5 text-emerald-600" />
+            Create Bill
+          </Link>
+          <Link
+            href={`/dashboard/copilot?patientId=${patient.id}`}
             className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Open in AI Copilot
+            AI Copilot
           </Link>
           <Link
-            href="/appointments"
+            href={`/appointments?patientId=${patient.id}`}
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
           >
             <Calendar className="h-3.5 w-3.5" />
@@ -753,6 +917,172 @@ export default function PatientDetailPage() {
         data={printData}
         availableTemplates={printTemplatesList}
       />
+
+      {/* Send via WhatsApp Modal */}
+      <Dialog open={waOpen} onOpenChange={setWaOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <MessageSquare className="h-4 w-4 text-emerald-600" />
+              Send to Patient via WhatsApp
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Send prescription, invoice, or medical record to <strong>{patient.fullName}</strong>
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1 text-xs">
+            <div>
+              <label className="font-semibold text-slate-700 block mb-1">WhatsApp Mobile</label>
+              <Input
+                value={waPhone}
+                onChange={(e) => setWaPhone(e.target.value)}
+                className="h-8 text-xs tabular-nums"
+              />
+            </div>
+            <div className="space-y-1.5">
+              {(
+                [
+                  { id: "prescription_ready_v1", title: "Prescription (Rx)", desc: "Latest digital prescription & instructions" },
+                  { id: "bill_receipt_v1", title: "Invoice / Bill Receipt", desc: "Tax invoice & payment receipt details" },
+                  { id: "appointment_confirmation_v1", title: "Medical Record Summary", desc: "Visit & clinical care summary" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setWaTemplate(opt.id)}
+                  className={`w-full text-left rounded-lg border p-2.5 transition ${
+                    waTemplate === opt.id
+                      ? "border-emerald-500 bg-emerald-50/70"
+                      : "border-slate-200 bg-white hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="font-semibold text-slate-900">{opt.title}</div>
+                  <div className="text-[11px] text-slate-500">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+            {waFeedback && (
+              <div
+                className={`rounded-lg border p-2 font-medium ${
+                  waFeedback.type === "ok"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-rose-200 bg-rose-50 text-rose-700"
+                }`}
+              >
+                {waFeedback.text}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button type="button" variant="outline" size="sm" onClick={() => setWaOpen(false)} className="h-8 text-xs">
+                Close
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={waSending}
+                onClick={handleSendWhatsApp}
+                className="h-8 bg-emerald-600 hover:bg-emerald-700 text-xs font-bold gap-1.5"
+              >
+                {waSending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                Send on WhatsApp
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Patient Profile Modal */}
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">
+              Edit Patient Profile
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Update demographics, contact details, and allergies for {patient.uhid}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1 text-xs">
+            <div>
+              <label className="font-semibold text-slate-700 block mb-1">Full Name</label>
+              <Input
+                value={editForm.fullName}
+                onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
+                className="h-8 text-xs"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Mobile</label>
+                <Input
+                  value={editForm.phone}
+                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                  className="h-8 text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Age</label>
+                <Input
+                  type="number"
+                  value={editForm.age}
+                  onChange={(e) => setEditForm({ ...editForm, age: e.target.value })}
+                  className="h-8 text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Gender</label>
+                <select
+                  value={editForm.gender}
+                  onChange={(e) => setEditForm({ ...editForm, gender: e.target.value as "male" | "female" | "other" })}
+                  className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
+                >
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="font-semibold text-slate-700 block mb-1">Address</label>
+              <Input
+                value={editForm.address}
+                onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                className="h-8 text-xs"
+              />
+            </div>
+            <div>
+              <label className="font-semibold text-slate-700 block mb-1">Allergies (comma separated)</label>
+              <Input
+                value={editForm.allergiesText}
+                onChange={(e) => setEditForm({ ...editForm, allergiesText: e.target.value })}
+                placeholder="e.g. Penicillin, Sulfa"
+                className="h-8 text-xs"
+              />
+            </div>
+            {editError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-700 font-medium">
+                {editError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button type="button" variant="outline" size="sm" onClick={() => setEditOpen(false)} className="h-8 text-xs">
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={savingEdit}
+                onClick={handleSaveEdit}
+                className="h-8 bg-blue-600 hover:bg-blue-700 text-xs font-bold"
+              >
+                {savingEdit ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : null}
+                Save Changes
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -309,3 +309,8 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 ### Billing & Invoice Printout Flow (`/billing` & `/billing/invoices/[id]`)
 - **Invoice Builder (`/billing`)**: Includes typable **Place of Supply** (36 Indian States/UTs), **GST Mode** (`Exclude`, `Include`, `Exempt`), per-row editable **Qty**, **Unit Rate**, **Discount (₹)**, and **GST (%)**, plus **Full / Partial / Unpaid** settlement options with remembered preferences.
 - **Invoice View & Printout (`/billing/invoices/[id]`)**: Displays live payment status (`PAID`, `PARTIALLY PAID`, `UNPAID`), allows collecting remaining balance / marking fully paid (`POST /api/crm/invoices/:id/payments`), and renders the clinic's saved Print Settings template (`opd_billing`, `opd_receipt`, `thermal_print`).
+
+
+### Patients Directory & Clinical Record Hub (`/patients` & `/patients/[id]`)
+- **Left Navigation Entry (`/patients`)**: Displays KPI cards, live search (name/UHID/phone/city), multi-criteria filters (Gender, Age Group, Source, Allergies, Pending Balance, Active Centre), an industry-grade Patient Table with **WhatsApp Send** (`Prescription`, `Invoice`, `Medical Record`), **OPD**, **Book Appointment**, **Billing**, **AI Copilot**, and **View Profile** shortcuts.
+- **Patient Detail (`/patients/[id]`)**: Includes **Edit Profile** (`PATCH /api/crm/patients/:id`), **Send WhatsApp**, **Create Bill**, **AI Copilot**, **Book Appointment**, and template-driven printouts (`PrintoutEngine`).

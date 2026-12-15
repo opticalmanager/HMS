@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   CalendarDays,
+  Contact,
   Stethoscope,
   ReceiptText,
   Glasses,
@@ -27,6 +28,7 @@ const NAV_ITEMS = [
   { key: "dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { key: "copilot", label: "AI Copilot", href: "/dashboard/copilot", icon: Sparkles, badge: "AI" },
   { key: "appointments", label: "Appointments", href: "/appointments", icon: CalendarDays },
+  { key: "patients", label: "Patients", href: "/patients", icon: Contact },
   { key: "opd", label: "OPD Clinical", href: "/opd", icon: Stethoscope },
   { key: "billing", label: "Billing & Invoicing", href: "/billing", icon: ReceiptText },
   { key: "inventory", label: "Optical Stock", href: "/inventory", icon: Glasses },
