@@ -34,9 +34,12 @@ function BillingPageContent() {
   const patientIdParam = searchParams.get("patientId") || "";
   const appointmentIdParam = searchParams.get("appointmentId") || "";
   const doctorIdParam = searchParams.get("doctorId") || "";
+  const tabParam = searchParams.get("tab") || "";
 
   const store = useClinicalStore();
-  const [activeTab, setActiveTab] = React.useState("create");
+  const [activeTab, setActiveTab] = React.useState(
+    tabParam === "history" || tabParam === "drawer" ? tabParam : "create"
+  );
   const [search, setSearch] = React.useState("");
   const [prefillPatient, setPrefillPatient] = React.useState<{
     patientId: string;
@@ -141,12 +144,14 @@ function BillingPageContent() {
             amountPaid: Number(inv.amountPaid) || 0,
             balanceDue: Number(inv.balanceDue) || 0,
             paymentStatus:
+              inv.paymentStatus === "paid" ||
               String(inv.status || "").toUpperCase() === "PAID"
                 ? "paid"
-                : String(inv.status || "").toUpperCase() === "PARTIAL"
+                : inv.paymentStatus === "partially_paid" ||
+                  (Number(inv.amountPaid) > 0 && Number(inv.balanceDue) > 0)
                 ? "partially_paid"
                 : "pending",
-            paymentMode: "cash",
+            paymentMode: (String(inv.paymentMode || "cash") as Invoice["paymentMode"]),
             createdAt: String(inv.createdAt || new Date().toISOString()),
           }))
         );
@@ -159,6 +164,32 @@ function BillingPageContent() {
   React.useEffect(() => {
     void loadDbInvoices();
   }, [loadDbInvoices]);
+
+  const [markingPaidId, setMarkingPaidId] = React.useState<string | null>(null);
+
+  const handleMarkFullyPaid = async (inv: Invoice) => {
+    const due = Number(inv.balanceDue || inv.grandTotal - inv.amountPaid);
+    if (due <= 0) return;
+    setMarkingPaidId(inv.id);
+    try {
+      // Ensure issued before recording payment
+      await fetch(`/api/crm/invoices/${inv.id}/issue`, { method: "POST" }).catch(() => null);
+      const res = await fetch(`/api/crm/invoices/${inv.id}/payments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: due,
+          paymentMode: inv.paymentMode || "cash",
+          isAdvance: false,
+        }),
+      });
+      if (res.ok) {
+        await loadDbInvoices();
+      }
+    } finally {
+      setMarkingPaidId(null);
+    }
+  };
 
   const handleOpenThermal = (inv: Invoice) => {
     setSelectedInvoiceForThermal(inv);
@@ -263,41 +294,77 @@ function BillingPageContent() {
                   <TableHead>Payment Mode</TableHead>
                   <TableHead className="text-right">Total (₹)</TableHead>
                   <TableHead className="text-right">Paid (₹)</TableHead>
+                  <TableHead className="text-right">Due (₹)</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Thermal POS</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredInvoices.map((inv) => (
                   <TableRow key={inv.id}>
                     <TableCell className="font-mono font-bold text-[#2563EB] text-xs">
-                      {inv.invoiceNumber}
+                      <button
+                        type="button"
+                        onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                        className="hover:underline cursor-pointer"
+                      >
+                        {inv.invoiceNumber}
+                      </button>
                     </TableCell>
                     <TableCell className="text-xs text-slate-500">{formatClinicalDate(inv.createdAt)}</TableCell>
                     <TableCell className="font-semibold text-slate-900 text-xs">{inv.patientName}</TableCell>
                     <TableCell className="uppercase text-xs font-mono">{inv.invoiceType}</TableCell>
                     <TableCell className="text-xs font-medium text-slate-600 uppercase">{inv.paymentMode}</TableCell>
-                    <TableCell className="text-right font-bold text-slate-900 text-xs">
+                    <TableCell className="text-right font-bold text-slate-900 text-xs tabular-nums">
                       {formatCurrencyINR(inv.grandTotal)}
                     </TableCell>
-                    <TableCell className="text-right text-emerald-600 font-bold text-xs">
+                    <TableCell className="text-right text-emerald-600 font-bold text-xs tabular-nums">
                       {formatCurrencyINR(inv.amountPaid)}
+                    </TableCell>
+                    <TableCell className="text-right text-amber-700 font-semibold text-xs tabular-nums">
+                      {formatCurrencyINR(inv.balanceDue)}
                     </TableCell>
                     <TableCell>
                       <Badge variant={inv.paymentStatus === "paid" ? "success" : "warning"}>
-                        {inv.paymentStatus}
+                        {inv.paymentStatus === "partially_paid"
+                          ? "Partially Paid"
+                          : inv.paymentStatus === "paid"
+                          ? "Paid"
+                          : "Unpaid"}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => handleOpenThermal(inv)}
-                        className="h-7 text-xs gap-1 border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
-                        title="Print A4 Tax Invoice or 80mm Thermal Receipt"
-                      >
-                        <Printer className="h-3 w-3 text-blue-600" /> Print
-                      </Button>
+                      <div className="flex items-center justify-end gap-1.5">
+                        {inv.paymentStatus !== "paid" && inv.balanceDue > 0 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={markingPaidId === inv.id}
+                            onClick={() => handleMarkFullyPaid(inv)}
+                            className="h-7 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                          >
+                            <CheckCircle2 className="h-3 w-3" />
+                            {markingPaidId === inv.id ? "Saving..." : "Mark Paid"}
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                          className="h-7 text-xs gap-1 border-blue-200 text-blue-700 hover:bg-blue-50 cursor-pointer"
+                        >
+                          View
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleOpenThermal(inv)}
+                          className="h-7 text-xs gap-1 border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          title="Print A4 Tax Invoice or 80mm Thermal Receipt"
+                        >
+                          <Printer className="h-3 w-3 text-blue-600" />
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}

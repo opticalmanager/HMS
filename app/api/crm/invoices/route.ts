@@ -1,13 +1,36 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
-import { BillingDomainService } from "@/services/domain/billing-service";
+import {
+  BillingDomainService,
+  type GroundedInvoiceItem,
+} from "@/services/domain/billing-service";
 import { ExtractedBillableItemSchema } from "@/lib/validations/clinical-ai";
+import { computeLineItemGst } from "@/lib/indian-states";
+import crypto from "node:crypto";
+
+const directBillItemSchema = z.object({
+  description: z.string().min(1, "Item description is required"),
+  category: z.string().optional(),
+  quantity: z.coerce.number().positive().default(1),
+  unitPrice: z.coerce.number().min(0),
+  gstRate: z.coerce.number().min(0).max(100).default(0),
+  discount: z.coerce.number().min(0).default(0),
+});
 
 const createInvoiceApiSchema = z.object({
   patientId: z.string().uuid("Invalid patient UUID"),
   appointmentId: z.string().uuid("Invalid appointment UUID").optional().nullable(),
-  items: z.array(ExtractedBillableItemSchema).min(1, "At least one billable item is required"),
+  branchId: z.string().uuid("Invalid branch UUID").optional().nullable(),
+  invoiceType: z
+    .enum(["opd", "ipd", "pharmacy", "lab", "combined"])
+    .optional()
+    .default("opd"),
+  gstMode: z.enum(["exclude", "include", "exempt"]).optional().default("exclude"),
+  placeOfSupply: z.string().trim().max(100).optional().nullable(),
+  items: z
+    .array(z.union([ExtractedBillableItemSchema, directBillItemSchema]))
+    .min(1, "At least one billable item is required"),
   notes: z.string().optional().nullable(),
 });
 
@@ -20,7 +43,7 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const patientId = searchParams.get("patientId") || undefined;
-    const status = (searchParams.get("status") as any) || undefined;
+    const status = (searchParams.get("status") as "DRAFT" | "ISSUED" | "PAID" | "VOID" | undefined) || undefined;
     const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 50;
 
     const data = await BillingDomainService.listInvoices(clinicId, {
@@ -64,12 +87,83 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const firstItem = parsed.data.items[0];
+    const isDirectCounterItems = "description" in firstItem;
+
+    if (isDirectCounterItems) {
+      const gstMode = parsed.data.gstMode;
+      let totalLineDiscount = 0;
+      const groundedItems: Array<GroundedInvoiceItem & { discount?: number; gstRate?: number }> =
+        (parsed.data.items as Array<z.infer<typeof directBillItemSchema>>).map((it) => {
+          const calc = computeLineItemGst({
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+            discount: it.discount,
+            gstRate: it.gstRate,
+            gstMode,
+          });
+          totalLineDiscount += calc.discount;
+          return {
+            id: crypto.randomUUID(),
+            name: it.description,
+            description: it.description,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+            amount: calc.taxableValue,
+            taxRate: calc.gstRate,
+            gstRate: calc.gstRate,
+            discount: calc.discount,
+            taxAmount: calc.gstAmount,
+            total: calc.lineTotal,
+            tariffId: null,
+            priceSource: "DOCTOR_OVERRIDE",
+            confidence: 1,
+            matchScore: 1,
+            needsReview: false,
+          };
+        });
+
+      // computeInvoiceTotals subtracts discountTotal from (subtotal + taxTotal);
+      // since calc.taxableValue already reflects line discount, we store totalLineDiscount
+      // in notes/meta or pass discountTotal = 0 while preserving line-level discount in items.
+      // Let's keep grandTotal exact: subtotal = sum(taxableValue), taxTotal = sum(gstAmount), grandTotal = sum(lineTotal).
+      const notesWithMeta = [
+        parsed.data.placeOfSupply ? `Place of Supply: ${parsed.data.placeOfSupply}` : null,
+        `GST Mode: ${gstMode.toUpperCase()}`,
+        totalLineDiscount > 0 ? `Item Discounts: ₹${totalLineDiscount.toFixed(2)}` : null,
+        parsed.data.notes || null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+      const invoice = await BillingDomainService.createDraftInvoiceFromGroundedItems({
+        organizationId: clinicId,
+        patientId: parsed.data.patientId,
+        appointmentId: parsed.data.appointmentId,
+        branchId: parsed.data.branchId,
+        invoiceType: parsed.data.invoiceType,
+        groundedItems,
+        billerUserId: user.id,
+        notes: notesWithMeta,
+      });
+
+      return NextResponse.json(
+        {
+          success: true,
+          invoice,
+        },
+        { status: 201 }
+      );
+    }
+
     const invoice = await BillingDomainService.createDraftInvoiceFromItems({
       organizationId: clinicId,
       patientId: parsed.data.patientId,
       appointmentId: parsed.data.appointmentId,
-      items: parsed.data.items,
+      items: parsed.data.items as Array<z.infer<typeof ExtractedBillableItemSchema>>,
       billerUserId: user.id,
+      branchId: parsed.data.branchId,
+      invoiceType: parsed.data.invoiceType,
       notes: parsed.data.notes,
     });
 

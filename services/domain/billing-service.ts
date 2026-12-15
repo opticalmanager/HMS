@@ -311,6 +311,7 @@ export class BillingDomainService {
     billerUserId?: string | null;
     branchId?: string | null;
     invoiceType?: "opd" | "ipd" | "pharmacy" | "lab" | "combined";
+    discountTotal?: string;
     notes?: string | null;
   }): Promise<InvoiceEntity> {
     const {
@@ -320,6 +321,7 @@ export class BillingDomainService {
       groundedItems,
       billerUserId,
       branchId: preferredBranchId,
+      discountTotal,
       notes,
     } = input;
 
@@ -329,7 +331,7 @@ export class BillingDomainService {
       preferredBranchId
     );
 
-    const totals = this.computeInvoiceTotals(groundedItems);
+    const totals = this.computeInvoiceTotals(groundedItems, discountTotal ?? "0.00");
 
     const [countResult] = await db
       .select({ count: sql<number>`count(*)::int` })

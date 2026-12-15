@@ -866,3 +866,8 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 ### 51. `GET /api/crm/patients/:id?include=records`
 - **Purpose**: Loads a patient's profile along with tenant-scoped `appointments`, `opdConsultations` (medical workup sheets), `prescriptions`, and `invoices` from PostgreSQL for `/patients/[id]`.
 - **RBAC Requirement**: `{ patient: ["read"] }`.
+
+
+### 52. `GET /api/crm/invoices/:id` & GST/Discount Billing Support
+- **`GET /api/crm/invoices/:id`**: Returns tenant-scoped invoice, payment history, patient summary, and branch info (`{ billing: ["read"] }`).
+- **`POST /api/crm/invoices`**: Extended to support direct billing counter items (`description`, `quantity`, `unitPrice`, `gstRate`, `discount`) with `gstMode` (`"exclude" | "include" | "exempt"`) and `placeOfSupply` (Indian GST state code + name).

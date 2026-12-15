@@ -304,3 +304,8 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 ### Patient Detail & Post-Finalize OPD Print Flow (`/patients/[id]` & `/opd`)
 - **OPD Consultation Finalize (`/opd`)**: Clicking **Finalize & Complete** saves dirty workup sheets, finalizes via `POST /api/crm/opd/consultations/:id/finalize` (with timeout safeguard), displays the **Patient Records Added Successfully** completion dialog, offers 1-click **Print Finalized Rx** (`opd_treatment`) and **Print Finalized Bill** (`opd_billing`) rendered via `UniversalPrintModal` using the clinic's saved Print Settings, and provides direct navigation to `/patients/[id]`.
 - **Patient Detail & Clinical Record (`/patients/[id]`)**: Displays demographics, allergies, OPD medical workups, finalized prescriptions, bills/invoices, and appointments, with template-driven print actions (`opd_treatment`, `opd_case_paper`, `opd_billing`, `opd_receipt`, `thermal_print`).
+
+
+### Billing & Invoice Printout Flow (`/billing` & `/billing/invoices/[id]`)
+- **Invoice Builder (`/billing`)**: Includes typable **Place of Supply** (36 Indian States/UTs), **GST Mode** (`Exclude`, `Include`, `Exempt`), per-row editable **Qty**, **Unit Rate**, **Discount (₹)**, and **GST (%)**, plus **Full / Partial / Unpaid** settlement options with remembered preferences.
+- **Invoice View & Printout (`/billing/invoices/[id]`)**: Displays live payment status (`PAID`, `PARTIALLY PAID`, `UNPAID`), allows collecting remaining balance / marking fully paid (`POST /api/crm/invoices/:id/payments`), and renders the clinic's saved Print Settings template (`opd_billing`, `opd_receipt`, `thermal_print`).
