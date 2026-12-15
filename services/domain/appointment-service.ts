@@ -1409,6 +1409,364 @@ export class AppointmentDomainService {
   }
 
   /**
+   * High-performance multi-date slot + matrix loader.
+   * Executes ONE parallel DB batch across the entire date range [minDate, maxDate]
+   * and evaluates open slots + full slot matrix in memory per date.
+   */
+  static async getSlotsAndMatrixBatch(options: {
+    organizationId: string;
+    doctorId: string;
+    dates: string[];
+    branchId?: string | null;
+    appointmentTypeId?: string | null;
+    durationOverrideMinutes?: number | null;
+    maxSlots?: number;
+    includeMatrix?: boolean;
+    enforceAdvanceNotice?: boolean;
+    now?: Date;
+  }): Promise<
+    Record<
+      string,
+      AvailableSlotsContextResult & {
+        matrixSlots?: Array<{
+          timeSlot: string;
+          slotStart: string;
+          slotEnd: string;
+          localDisplay: string;
+          status: "AVAILABLE" | "BOOKED" | "BLOCKED" | "PAST" | "RESTRICTED";
+          unavailableLabel: string | null;
+        }>;
+      }
+    >
+  > {
+    const { organizationId, doctorId, branchId, appointmentTypeId } = options;
+    const maxSlots = Math.max(1, Math.min(50, options.maxSlots ?? 50));
+    const enforceAdvanceNotice = options.enforceAdvanceNotice ?? true;
+    const includeMatrix = options.includeMatrix ?? false;
+    const now = options.now ?? new Date();
+    const nowMs = now.getTime();
+
+    const uniqueDates = Array.from(
+      new Set(options.dates.map((d) => String(d).trim()).filter((d) => isValidCalendarDate(d)))
+    ).sort();
+
+    const output: Record<
+      string,
+      AvailableSlotsContextResult & {
+        matrixSlots?: Array<{
+          timeSlot: string;
+          slotStart: string;
+          slotEnd: string;
+          localDisplay: string;
+          status: "AVAILABLE" | "BOOKED" | "BLOCKED" | "PAST" | "RESTRICTED";
+          unavailableLabel: string | null;
+        }>;
+      }
+    > = {};
+
+    if (uniqueDates.length === 0) {
+      return output;
+    }
+
+    const minDate = uniqueDates[0];
+    const maxDate = uniqueDates[uniqueDates.length - 1];
+    const [minY, minM, minD] = minDate.split("-").map(Number);
+    const [maxY, maxM, maxD] = maxDate.split("-").map(Number);
+    const wideStartUtc = new Date(Date.UTC(minY, minM - 1, minD, 0, 0, 0) - 14 * 3_600_000);
+    const wideEndUtc = new Date(Date.UTC(maxY, maxM - 1, maxD, 0, 0, 0) + 38 * 3_600_000);
+
+    const [
+      docRows,
+      profileRows,
+      branchRows,
+      holidayRows,
+      docAssignments,
+      appointmentTypeRows,
+      allDoctorSchedules,
+      branchCalendars,
+      wideSlotBlocks,
+      activeAppointments,
+    ] = await Promise.all([
+      db
+        .select()
+        .from(doctors)
+        .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
+        .limit(1),
+      db
+        .select({ timezone: clinicProfiles.timezone })
+        .from(clinicProfiles)
+        .where(eq(clinicProfiles.organizationId, organizationId))
+        .limit(1),
+      branchId
+        ? db
+            .select()
+            .from(branches)
+            .where(and(eq(branches.organizationId, organizationId), eq(branches.id, branchId)))
+            .limit(1)
+        : Promise.resolve([]),
+      branchId
+        ? db
+            .select()
+            .from(clinicHolidays)
+            .where(
+              and(
+                eq(clinicHolidays.organizationId, organizationId),
+                inArray(clinicHolidays.holidayDate, uniqueDates),
+                eq(clinicHolidays.isActive, true),
+                or(eq(clinicHolidays.branchId, branchId), isNull(clinicHolidays.branchId))!
+              )
+            )
+        : db
+            .select()
+            .from(clinicHolidays)
+            .where(
+              and(
+                eq(clinicHolidays.organizationId, organizationId),
+                inArray(clinicHolidays.holidayDate, uniqueDates),
+                eq(clinicHolidays.isActive, true),
+                isNull(clinicHolidays.branchId)
+              )
+            ),
+      branchId
+        ? db
+            .select()
+            .from(doctorBranchAssignments)
+            .where(
+              and(
+                eq(doctorBranchAssignments.organizationId, organizationId),
+                eq(doctorBranchAssignments.doctorId, doctorId)
+              )
+            )
+        : Promise.resolve([]),
+      appointmentTypeId
+        ? db
+            .select()
+            .from(appointmentTypes)
+            .where(
+              and(
+                eq(appointmentTypes.organizationId, organizationId),
+                eq(appointmentTypes.id, appointmentTypeId),
+                eq(appointmentTypes.isActive, true)
+              )
+            )
+            .limit(1)
+        : Promise.resolve([]),
+      db
+        .select()
+        .from(doctorSchedules)
+        .where(
+          and(
+            eq(doctorSchedules.organizationId, organizationId),
+            eq(doctorSchedules.doctorId, doctorId),
+            eq(doctorSchedules.isActive, true)
+          )
+        )
+        .orderBy(doctorSchedules.startTime),
+      branchId
+        ? db
+            .select()
+            .from(monthlyVisitCalendars)
+            .where(
+              and(
+                eq(monthlyVisitCalendars.organizationId, organizationId),
+                eq(monthlyVisitCalendars.doctorId, doctorId),
+                eq(monthlyVisitCalendars.branchId, branchId)
+              )
+            )
+        : Promise.resolve([]),
+      db
+        .select()
+        .from(doctorSlotBlocks)
+        .where(
+          and(
+            eq(doctorSlotBlocks.organizationId, organizationId),
+            eq(doctorSlotBlocks.doctorId, doctorId),
+            lt(doctorSlotBlocks.startAt, wideEndUtc),
+            gt(doctorSlotBlocks.endAt, wideStartUtc)
+          )
+        ),
+      db
+        .select({
+          id: appointments.id,
+          appointmentDate: appointments.appointmentDate,
+          timeSlot: appointments.timeSlot,
+          slotStart: appointments.slotStart,
+          slotEnd: appointments.slotEnd,
+          durationMinutes: appointments.durationMinutes,
+          bufferMinutes: appointments.bufferMinutes,
+        })
+        .from(appointments)
+        .where(
+          and(
+            eq(appointments.organizationId, organizationId),
+            eq(appointments.doctorId, doctorId),
+            inArray(appointments.status, [
+              "pending_approval",
+              "scheduled",
+              "arrived",
+              "in_consultation",
+            ]),
+            or(
+              inArray(appointments.appointmentDate, uniqueDates),
+              and(
+                lt(appointments.slotStart, wideEndUtc),
+                gt(appointments.slotEnd, wideStartUtc)
+              )
+            )
+          )
+        ),
+    ]);
+
+    const clinicTimeZone = profileRows[0]?.timezone || "Asia/Kolkata";
+    const todayStr = new Date().toISOString().split("T")[0];
+    const holidayByDate = new Map<string, (typeof holidayRows)[number]>();
+    for (const h of holidayRows) {
+      if (!holidayByDate.has(h.holidayDate)) {
+        holidayByDate.set(h.holidayDate, h);
+      }
+    }
+
+    for (const dateStr of uniqueDates) {
+      const resolution = this.resolveDayScheduleAndContext({
+        organizationId,
+        dateStr,
+        docRow: docRows[0] ?? null,
+        clinicTimeZone,
+        branchId,
+        branchRow: branchRows[0] ?? null,
+        holiday: holidayByDate.get(dateStr) ?? null,
+        docAssignments,
+        appointmentTypeId,
+        appointmentTypeRow: appointmentTypeRows[0] ?? null,
+        allDoctorSchedules,
+        branchCalendars,
+        durationOverrideMinutes: options.durationOverrideMinutes,
+        now,
+      });
+
+      if ("unavailable" in resolution) {
+        output[dateStr] = {
+          ...resolution.unavailable,
+          ...(includeMatrix ? { matrixSlots: [] } : {}),
+        };
+        continue;
+      }
+
+      const { ready } = resolution;
+      const { dayStartUtc, dayEndUtc, timeZone, scheduleList, effectiveDurationMinutes, bufferMinutes, hasDurationOrType } = ready;
+      const dayBlocks = wideSlotBlocks.filter(
+        (b) => b.startAt < dayEndUtc && b.endAt > dayStartUtc
+      );
+
+      const contextResult = this.evaluateSlotsAgainstOccupancy({
+        ready,
+        dateStr,
+        slotBlocks: dayBlocks,
+        activeAppointments,
+        maxSlots,
+        filterPast: dateStr === todayStr,
+        enforceAdvanceNotice,
+        nowMs,
+      });
+
+      if (!includeMatrix) {
+        output[dateStr] = contextResult;
+        continue;
+      }
+
+      const openByTimeSlot = new Map(contextResult.slots.map((s) => [s.timeSlot, s]));
+      const seenTimes = new Set<string>();
+      const matrixSlots: NonNullable<(typeof output)[string]["matrixSlots"]> = [];
+
+      for (const sched of scheduleList) {
+        const stepMins = sched.slotDurationMins || 15;
+        const requiredDurationMins = hasDurationOrType ? effectiveDurationMinutes : stepMins;
+        const totalOccupiedMins = requiredDurationMins + bufferMinutes;
+        const startMins = parseMinutes(sched.startTime);
+        const endMins = parseMinutes(sched.endTime);
+
+        for (let cur = startMins; cur + totalOccupiedMins <= endMins; cur += stepMins) {
+          const slotTimeStr = formatMinutes(cur);
+          if (seenTimes.has(slotTimeStr)) continue;
+          seenTimes.add(slotTimeStr);
+
+          const openMatch = openByTimeSlot.get(slotTimeStr);
+          const slotStart = localToUtc(dateStr, slotTimeStr, timeZone);
+          const slotEnd = new Date(slotStart.getTime() + totalOccupiedMins * 60 * 1000);
+
+          let status: "AVAILABLE" | "BOOKED" | "BLOCKED" | "PAST" | "RESTRICTED" = "AVAILABLE";
+          let unavailableLabel: string | null = null;
+
+          if (!openMatch) {
+            const matchedApt = activeAppointments.find((apt) => {
+              if (apt.slotStart && apt.slotEnd) {
+                return apt.slotStart < slotEnd && apt.slotEnd > slotStart;
+              }
+              if (apt.slotStart) {
+                const fallbackMins = (apt.durationMinutes ?? 15) + (apt.bufferMinutes ?? 0);
+                const fallbackEnd = new Date(apt.slotStart.getTime() + fallbackMins * 60 * 1000);
+                return apt.slotStart < slotEnd && fallbackEnd > slotStart;
+              }
+              if (apt.appointmentDate === dateStr && apt.timeSlot) {
+                const aptStart = localToUtc(apt.appointmentDate, apt.timeSlot, timeZone);
+                const fallbackMins = (apt.durationMinutes ?? 15) + (apt.bufferMinutes ?? 0);
+                const aptEnd = new Date(aptStart.getTime() + fallbackMins * 60 * 1000);
+                return aptStart < slotEnd && aptEnd > slotStart;
+              }
+              return false;
+            });
+
+            const matchedBlock = matchedApt
+              ? null
+              : dayBlocks.find((b) => b.startAt < slotEnd && b.endAt > slotStart);
+
+            if (matchedApt) {
+              status = "BOOKED";
+              unavailableLabel = "Booked";
+            } else if (matchedBlock) {
+              status = "BLOCKED";
+              unavailableLabel = "Blocked";
+            } else if (slotStart.getTime() <= nowMs) {
+              status = "PAST";
+              unavailableLabel = "Past";
+            } else {
+              status = "RESTRICTED";
+              unavailableLabel =
+                contextResult.unavailableCode === "MIN_ADVANCE_NOTICE"
+                  ? "Notice Window"
+                  : "Unavailable";
+            }
+          }
+
+          const [hStr, mStr] = slotTimeStr.split(":");
+          const h = Number(hStr);
+          const period = h >= 12 ? "PM" : "AM";
+          const h12 = h % 12 === 0 ? 12 : h % 12;
+          const localDisplay =
+            openMatch?.localDisplay ||
+            (Number.isNaN(h) ? slotTimeStr : `${h12}:${mStr || "00"} ${period}`);
+
+          matrixSlots.push({
+            timeSlot: slotTimeStr,
+            slotStart: openMatch?.slotStart || slotStart.toISOString(),
+            slotEnd: openMatch?.slotEnd || slotEnd.toISOString(),
+            localDisplay,
+            status,
+            unavailableLabel,
+          });
+        }
+      }
+
+      output[dateStr] = {
+        ...contextResult,
+        matrixSlots,
+      };
+    }
+
+    return output;
+  }
+
+  /**
    * Returns the complete date-wise slot matrix for a doctor (AVAILABLE, BOOKED, BLOCKED, PAST),
    * unifying cross-centre blocks and cross-centre bookings into a single source of truth.
    */
