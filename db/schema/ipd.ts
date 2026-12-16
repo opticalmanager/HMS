@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uuid, numeric, jsonb, index } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid, numeric, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations";
 import { branches } from "./branches";
 import { patients } from "./patients";
@@ -24,7 +24,10 @@ export const wards = pgTable(
     dailyRate: numeric("daily_rate", { precision: 10, scale: 2 }).default("1000.00").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("wards_organization_id_idx").on(table.organizationId)]
+  (table) => [
+    index("wards_organization_id_idx").on(table.organizationId),
+    index("wards_org_branch_idx").on(table.organizationId, table.branchId),
+  ]
 );
 
 export const beds = pgTable(
@@ -53,7 +56,7 @@ export const ipdAdmissions = pgTable(
   "ipd_admissions",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    admissionNumber: text("admission_number").notNull().unique(), // e.g. "IPD-2026-000001"
+    admissionNumber: text("admission_number").notNull(), // e.g. "IPD-2026-000001" (unique per clinic)
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
@@ -93,7 +96,11 @@ export const ipdAdmissions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("ipd_admissions_organization_id_idx").on(table.organizationId)]
+  (table) => [
+    index("ipd_admissions_organization_id_idx").on(table.organizationId),
+    index("ipd_admissions_org_branch_idx").on(table.organizationId, table.branchId),
+    uniqueIndex("ipd_admissions_org_number_uidx").on(table.organizationId, table.admissionNumber),
+  ]
 );
 
 export const nurseRounds = pgTable(

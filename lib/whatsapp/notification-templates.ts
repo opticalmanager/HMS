@@ -77,7 +77,7 @@ export function buildNotificationTemplatePayload(
   const recipientRole = asText(payload.recipientRole).toUpperCase();
   const isDoctorRecipient = recipientRole === "DOCTOR" || eventType === "appointment.doctor_notified";
 
-  const branchName = asText(payload.branchName) || "Visual Eyez Clinic";
+  const branchName = asText(payload.branchName) || "Clinic";
   const branchAddress = asText(payload.branchAddress);
   const mapsLink = asText(payload.mapsLink);
   const formLink = asText(payload.formLink);

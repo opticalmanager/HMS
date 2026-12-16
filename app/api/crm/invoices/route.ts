@@ -58,22 +58,16 @@ export async function GET(request: NextRequest) {
     const status = (searchParams.get("status") as "DRAFT" | "ISSUED" | "PAID" | "VOID" | undefined) || undefined;
     const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 50;
 
-    const rawData = await BillingDomainService.listInvoices(clinicId, {
-      patientId,
-      status,
-      limit,
-    });
     const isValidBranchUuid = Boolean(
       branchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId)
     );
-    const data = rawData.filter((inv) => {
-      if (scope.isRestricted && (!inv.branchId || !scope.allowedBranchIds.includes(inv.branchId))) {
-        return false;
-      }
-      if (isValidBranchUuid && inv.branchId !== branchId) {
-        return false;
-      }
-      return true;
+
+    const data = await BillingDomainService.listInvoices(clinicId, {
+      patientId,
+      branchId: isValidBranchUuid ? branchId : undefined,
+      allowedBranchIds: scope.isRestricted ? scope.allowedBranchIds : undefined,
+      status,
+      limit,
     });
 
     return NextResponse.json({
@@ -88,10 +82,11 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { billing: ["draft"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     let body: unknown;
     try {
@@ -108,6 +103,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: "Validation failed", details: parsed.error.flatten() },
         { status: 400 }
+      );
+    }
+
+    if (
+      scope.isRestricted &&
+      parsed.data.branchId &&
+      !scope.allowedBranchIds.includes(parsed.data.branchId)
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: You do not have access to this branch" },
+        { status: 403 }
       );
     }
 

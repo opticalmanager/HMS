@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { CopilotWorkspace } from "@/components/copilot/CopilotWorkspace";
 
 export const metadata = {
-  title: "Doctor AI Copilot | Visual Eyez HMS",
+  title: "Doctor AI Copilot | Clinix HMS",
   description: "Native voice dictation, HITL draft prescriptions & billing, streaming clinical chat",
 };
 

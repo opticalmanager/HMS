@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uuid, integer, numeric, jsonb, index } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid, integer, numeric, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations";
 import { branches } from "./branches";
 import { patients } from "./patients";
@@ -12,7 +12,7 @@ export const opdConsultations = pgTable(
   "opd_consultations",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    consultationNumber: text("consultation_number").notNull().unique(), // e.g. "OPD-2026-000001"
+    consultationNumber: text("consultation_number").notNull(), // e.g. "OPD-2026-000001" (unique per clinic)
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
@@ -56,6 +56,8 @@ export const opdConsultations = pgTable(
   },
   (table) => [
     index("opd_consultations_organization_id_idx").on(table.organizationId),
+    index("opd_consultations_org_branch_idx").on(table.organizationId, table.branchId),
+    uniqueIndex("opd_consultations_org_number_uidx").on(table.organizationId, table.consultationNumber),
     index("opd_consultations_org_appt_idx").on(table.organizationId, table.appointmentId),
     index("opd_consultations_org_patient_idx").on(table.organizationId, table.patientId),
   ]

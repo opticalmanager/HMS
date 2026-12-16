@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { ClinicService } from "@/services/domain/clinic-service";
 import { BranchService } from "@/services/domain/branch-service";
 import { NotificationDomainService } from "@/services/domain/notification-service";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
 import { normalizePhoneE164 } from "@/lib/phone";
+import { env } from "@/lib/env";
 
 const outboxPostSchema = z.discriminatedUnion("action", [
   z.object({
@@ -95,7 +96,7 @@ function mapTemplateToHermesEvent(
             `OPD-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
           appointmentDate: input.appointmentDate || todayStr,
           timeSlot: input.timeSlot || "Immediate",
-          pdfUrl: "https://portal.visualeyezindia.com/rx/sample.pdf",
+          pdfUrl: `${env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/rx/sample.pdf`,
         },
       };
 
@@ -147,16 +148,28 @@ function mapTemplateToHermesEvent(
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { clinic: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+    const branchIdParam = request.nextUrl.searchParams.get("branchId") || undefined;
+    const branchId =
+      branchIdParam && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchIdParam)
+        ? branchIdParam
+        : undefined;
 
-    const [profile, branchList, outboxRows] = await Promise.all([
+    const [profile, rawBranchList, outboxRows] = await Promise.all([
       ClinicService.getClinicProfile(clinicId),
       BranchService.listBranches(clinicId, { isActiveOnly: true }),
-      NotificationDomainService.listOutboxEvents(clinicId, 60),
+      NotificationDomainService.listOutboxEvents(clinicId, 60, {
+        branchId,
+        allowedBranchIds: scope.isRestricted ? scope.allowedBranchIds : undefined,
+      }),
     ]);
+    const branchList = scope.isRestricted
+      ? rawBranchList.filter((b) => scope.allowedBranchIds.includes(b.id))
+      : rawBranchList;
 
     const counts = {
       pending: outboxRows.filter((r) => r.status === "PENDING" || r.status === "PROCESSING").length,

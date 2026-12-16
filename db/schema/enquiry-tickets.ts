@@ -86,6 +86,7 @@ export const enquiryTickets = pgTable(
   },
   (table) => [
     index("enquiry_tickets_org_id_idx").on(table.organizationId),
+    index("enquiry_tickets_org_branch_idx").on(table.organizationId, table.branchId),
     index("enquiry_tickets_org_status_idx").on(table.organizationId, table.status),
     index("enquiry_tickets_org_phone_idx").on(table.organizationId, table.phoneE164),
     uniqueIndex("enquiry_tickets_org_number_uidx").on(table.organizationId, table.ticketNumber),

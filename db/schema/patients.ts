@@ -21,7 +21,7 @@ export const patients = pgTable(
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
     branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
-    uhid: text("uhid").notNull().unique(), // e.g. "UHID-2026-000001"
+    uhid: text("uhid").notNull(), // e.g. "UHID-2026-000001" (unique per clinic)
     fullName: text("full_name").notNull(),
     gender: text("gender", { enum: ["male", "female", "other"] }).notNull(),
     dateOfBirth: text("date_of_birth"), // YYYY-MM-DD
@@ -74,6 +74,8 @@ export const patients = pgTable(
   },
   (table) => [
     index("patients_organization_id_idx").on(table.organizationId),
+    index("patients_org_branch_idx").on(table.organizationId, table.branchId),
+    uniqueIndex("patients_org_uhid_uidx").on(table.organizationId, table.uhid),
     index("patients_org_merged_idx").on(table.organizationId, table.mergedIntoPatientId),
     index("patients_org_merged_created_idx").on(
       table.organizationId,

@@ -35,7 +35,10 @@ export const profiles = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("profiles_organization_id_idx").on(table.organizationId)]
+  (table) => [
+    index("profiles_organization_id_idx").on(table.organizationId),
+    index("profiles_org_branch_idx").on(table.organizationId, table.branchId),
+  ]
 );
 
 export type Profile = typeof profiles.$inferSelect;

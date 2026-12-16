@@ -33,7 +33,7 @@ export function StickyActionBar({
   missingPatientFieldCount = 0,
 }: StickyActionBarProps) {
   return (
-    <div className="shrink-0 bg-white border-t border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+    <div className="shrink-0 bg-white/95 backdrop-blur-xs border-t border-slate-200/90 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
       <div className="flex items-center gap-2 text-xs min-w-0">
         <span
           className={cn(
@@ -53,7 +53,7 @@ export function StickyActionBar({
             isApproved
               ? "text-emerald-700 font-semibold"
               : needsPatientDetails && missingPatientFieldCount > 0
-              ? "text-amber-800"
+              ? "text-amber-800 font-semibold"
               : "text-slate-600"
           )}
         >
@@ -75,7 +75,7 @@ export function StickyActionBar({
             size="sm"
             onClick={onOpenPrint}
             disabled={isSaving || isApproving}
-            className="h-8 px-2.5 text-xs gap-1.5 border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
+            className="h-8 px-3 rounded-xl text-xs gap-1.5 border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5 text-slate-500" />
             <span>Print</span>
@@ -89,7 +89,7 @@ export function StickyActionBar({
             size="sm"
             onClick={onSaveDraft}
             disabled={isSaving || isApproving}
-            className="h-8 px-2.5 text-xs gap-1.5 border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
+            className="h-8 px-3 rounded-xl text-xs gap-1.5 border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] cursor-pointer"
           >
             {isSaving ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -104,7 +104,7 @@ export function StickyActionBar({
           <Button
             type="button"
             disabled
-            className="h-8 px-3 text-xs gap-1.5 bg-emerald-600 text-white font-semibold cursor-default"
+            className="h-8 px-3.5 rounded-xl text-xs gap-1.5 bg-emerald-600 text-white font-semibold cursor-default"
           >
             <Check className="h-3.5 w-3.5" />
             <span>Approved</span>
@@ -115,7 +115,7 @@ export function StickyActionBar({
               type="button"
               onClick={onApprove}
               disabled={isSaving || isApproving || !hasDrafts}
-              className="h-8 px-3.5 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold shadow-2xs transition-all cursor-pointer"
+              className="h-8 px-4 rounded-xl text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-semibold shadow-xs transition-all duration-150 cursor-pointer"
             >
               {isApproving ? (
                 <>

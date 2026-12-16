@@ -226,6 +226,7 @@ export async function enqueueWebhookEvent(
     return {
       id: `skipped-${crypto.randomUUID()}`,
       organizationId: input.organizationId,
+      branchId: null,
       eventType: input.eventType,
       payloadJson: {
         ...input.payload,
@@ -247,6 +248,11 @@ export async function enqueueWebhookEvent(
   const payloadBranchId =
     typeof input.payload.branchId === "string" ? input.payload.branchId : null;
 
+  let resolvedBranchId: string | null =
+    payloadBranchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payloadBranchId)
+      ? payloadBranchId
+      : null;
+
   if (!input.payload.senderWabaPhone) {
     try {
       const sender = await resolveBranchWabaSender(
@@ -254,6 +260,9 @@ export async function enqueueWebhookEvent(
         input.organizationId,
         payloadBranchId
       );
+      if (!resolvedBranchId && sender.branchId) {
+        resolvedBranchId = sender.branchId;
+      }
       if (sender.senderWabaPhone || sender.branchName) {
         enrichedPayload = {
           ...input.payload,
@@ -283,6 +292,7 @@ export async function enqueueWebhookEvent(
     .insert(webhookOutbox)
     .values({
       organizationId: input.organizationId,
+      branchId: resolvedBranchId,
       eventType: input.eventType,
       payloadJson: enrichedPayload,
       status: "PENDING",
@@ -308,13 +318,27 @@ export class NotificationDomainService {
    */
   static async listOutboxEvents(
     organizationId: string,
-    limit = 50
+    limit = 50,
+    options: { branchId?: string; allowedBranchIds?: string[] } = {}
   ): Promise<WebhookOutboxEntity[]> {
+    if (options.allowedBranchIds && options.allowedBranchIds.length === 0) {
+      return [];
+    }
     const safeLimit = Math.max(1, Math.min(100, limit));
+    const conditions = [eq(webhookOutbox.organizationId, organizationId)];
+    if (options.allowedBranchIds) {
+      conditions.push(inArray(webhookOutbox.branchId, options.allowedBranchIds));
+    }
+    if (options.branchId) {
+      if (options.allowedBranchIds && !options.allowedBranchIds.includes(options.branchId)) {
+        return [];
+      }
+      conditions.push(eq(webhookOutbox.branchId, options.branchId));
+    }
     return db
       .select()
       .from(webhookOutbox)
-      .where(eq(webhookOutbox.organizationId, organizationId))
+      .where(and(...conditions))
       .orderBy(desc(webhookOutbox.createdAt))
       .limit(safeLimit);
   }

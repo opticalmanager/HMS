@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { PrescriptionDomainService } from "@/services/domain/prescription-service";
 import { VisitExtractionSchema } from "@/lib/validations/clinical-ai";
 
@@ -8,26 +8,35 @@ const createPrescriptionApiSchema = z.object({
   doctorId: z.string().uuid("Invalid doctor UUID"),
   patientId: z.string().uuid("Invalid patient UUID"),
   appointmentId: z.string().uuid("Invalid appointment UUID").optional().nullable(),
+  branchId: z.string().uuid("Invalid branch UUID").optional().nullable(),
   rawTranscript: z.string().optional().nullable(),
   extraction: VisitExtractionSchema,
 });
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { prescription: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const { searchParams } = new URL(request.url);
     const patientId = searchParams.get("patientId") || undefined;
     const doctorId = searchParams.get("doctorId") || undefined;
+    const branchIdParam = searchParams.get("branchId") || undefined;
+    const branchId =
+      branchIdParam && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchIdParam)
+        ? branchIdParam
+        : undefined;
     const status = (searchParams.get("status") as "DRAFT" | "APPROVED") || undefined;
     const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 50;
 
     const data = await PrescriptionDomainService.listPrescriptions(clinicId, {
       patientId,
       doctorId,
+      branchId,
+      allowedBranchIds: scope.isRestricted ? scope.allowedBranchIds : undefined,
       status,
       limit,
     });
@@ -44,10 +53,11 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { prescription: ["draft"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     let body: unknown;
     try {
@@ -67,8 +77,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (
+      scope.isRestricted &&
+      parsed.data.branchId &&
+      !scope.allowedBranchIds.includes(parsed.data.branchId)
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: You do not have access to this branch" },
+        { status: 403 }
+      );
+    }
+
     const prescription = await PrescriptionDomainService.createDraftPrescription({
       organizationId: clinicId,
+      branchId: parsed.data.branchId,
       doctorId: parsed.data.doctorId,
       patientId: parsed.data.patientId,
       appointmentId: parsed.data.appointmentId,

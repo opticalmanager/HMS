@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uuid, numeric, jsonb, index } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid, numeric, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations";
 import { branches } from "./branches";
 import { patients } from "./patients";
@@ -10,7 +10,7 @@ export const invoices = pgTable(
   "invoices",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    invoiceNumber: text("invoice_number").notNull().unique(), // e.g. "INV-2026-000001"
+    invoiceNumber: text("invoice_number").notNull(), // e.g. "INV-2026-000001" (unique per clinic)
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
@@ -51,17 +51,22 @@ export const invoices = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("invoices_organization_id_idx").on(table.organizationId)]
+  (table) => [
+    index("invoices_organization_id_idx").on(table.organizationId),
+    index("invoices_org_branch_idx").on(table.organizationId, table.branchId),
+    uniqueIndex("invoices_org_number_uidx").on(table.organizationId, table.invoiceNumber),
+  ]
 );
 
 export const payments = pgTable(
   "payments",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    receiptNumber: text("receipt_number").notNull().unique(), // e.g. "RCT-2026-000001"
+    receiptNumber: text("receipt_number").notNull(), // e.g. "RCT-2026-000001" (unique per clinic)
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
     invoiceId: uuid("invoice_id")
       .notNull()
       .references(() => invoices.id, { onDelete: "cascade" }),
@@ -79,7 +84,11 @@ export const payments = pgTable(
     isAdvance: text("is_advance").default("false"),
     paymentTimestamp: timestamp("payment_timestamp", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("payments_organization_id_idx").on(table.organizationId)]
+  (table) => [
+    index("payments_organization_id_idx").on(table.organizationId),
+    index("payments_org_branch_idx").on(table.organizationId, table.branchId),
+    uniqueIndex("payments_org_receipt_uidx").on(table.organizationId, table.receiptNumber),
+  ]
 );
 
 export type InvoiceEntity = typeof invoices.$inferSelect;

@@ -119,6 +119,11 @@ export function BranchSwitcher() {
     }
   }, [persistSelection]);
 
+  const branchesRef = React.useRef<BranchItem[]>(branches);
+  React.useEffect(() => {
+    branchesRef.current = branches;
+  }, [branches]);
+
   React.useEffect(() => {
     let active = true;
     const run = async () => {
@@ -139,7 +144,7 @@ export function BranchSwitcher() {
         persistSelection(ALL_CENTRES_OPTION, true);
         return;
       }
-      const match = branches.find((b) => b.id === targetId);
+      const match = branchesRef.current.find((b) => b.id === targetId);
       if (match) {
         setSelectedBranch(match);
         persistSelection(match, true);
@@ -151,7 +156,7 @@ export function BranchSwitcher() {
       window.removeEventListener("hms-branches-updated", handleUpdated);
       window.removeEventListener("hms-set-branch", handleSetBranch);
     };
-  }, [fetchActiveBranches, storageKey, branches, persistSelection]);
+  }, [fetchActiveBranches, storageKey, dataScopeMode, persistSelection]);
 
   React.useEffect(() => {
     if (!isOpen) return;

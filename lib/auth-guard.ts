@@ -196,7 +196,9 @@ export async function requireClinicSession(
             .from(member)
             .where(and(eq(member.organizationId, clinicId), eq(member.userId, session.user.id)))
             .limit(1);
-          if (m) return m;
+          // Fail closed: never fall back to a different organization's membership
+          // when an explicit activeOrganizationId is set on the session.
+          return m ?? null;
         }
 
         const [fallback] = await db
@@ -217,7 +219,20 @@ export async function requireClinicSession(
       clinicId = memberRecord.organizationId;
     }
 
-    if (!memberRecord || !clinicId) {
+    if (!memberRecord) {
+      if (clinicId) {
+        if (shouldRedirect) {
+          redirect("/onboarding");
+        }
+        throw new ForbiddenError("Access forbidden: You are not an active member of this clinic");
+      }
+      if (shouldRedirect) {
+        redirect("/onboarding");
+      }
+      throw new NoActiveClinicError();
+    }
+
+    if (!clinicId) {
       if (shouldRedirect) {
         redirect("/onboarding");
       }

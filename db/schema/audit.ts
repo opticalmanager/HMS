@@ -27,7 +27,10 @@ export const auditLogs = pgTable(
     userAgent: text("user_agent"),
     timestamp: timestamp("timestamp", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("audit_logs_organization_id_idx").on(table.organizationId)]
+  (table) => [
+    index("audit_logs_organization_id_idx").on(table.organizationId),
+    index("audit_logs_org_branch_idx").on(table.organizationId, table.branchId),
+  ]
 );
 
 export type AuditLogEntity = typeof auditLogs.$inferSelect;

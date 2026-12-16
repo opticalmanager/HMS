@@ -10,6 +10,10 @@ import {
   index,
 } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations";
+import { branches } from "./branches";
+import { user } from "./auth";
+import { patients } from "./patients";
+import { appointments } from "./appointments";
 
 export const NOTIFICATION_CATEGORIES = [
   "APPOINTMENT",
@@ -123,20 +127,26 @@ export const staffNotifications = pgTable(
   "staff_notifications",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    organizationId: text("organization_id").notNull(),
-    recipientUserId: text("recipient_user_id").notNull(),
-    senderUserId: text("sender_user_id").notNull(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    recipientUserId: uuid("recipient_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    senderUserId: uuid("sender_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
     senderName: text("sender_name").notNull(),
     senderRole: text("sender_role").default("staff").notNull(),
     message: text("message").notNull(),
     sourcePage: text("source_page").notNull(),
     sourcePath: text("source_path").notNull(),
-    patientId: uuid("patient_id"),
+    patientId: uuid("patient_id").references(() => patients.id, { onDelete: "set null" }),
     patientName: text("patient_name"),
     patientUhid: text("patient_uhid"),
     patientPhone: text("patient_phone"),
-    appointmentId: uuid("appointment_id"),
-    branchId: text("branch_id"),
+    appointmentId: uuid("appointment_id").references(() => appointments.id, { onDelete: "set null" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
     metadataJson: jsonb("metadata_json").$type<StaffNotificationMetadata | null>(),
     isRead: boolean("is_read").default(false).notNull(),
     readAt: timestamp("read_at", { withTimezone: true }),
@@ -145,6 +155,7 @@ export const staffNotifications = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    index("staff_notifications_org_branch_idx").on(table.organizationId, table.branchId),
     index("staff_notifications_org_recipient_created_idx").on(
       table.organizationId,
       table.recipientUserId,

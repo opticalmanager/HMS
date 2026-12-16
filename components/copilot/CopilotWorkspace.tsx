@@ -30,7 +30,6 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import {
-  Sparkles,
   Mic,
   Send,
   FileText,
@@ -47,6 +46,11 @@ import {
   Pill,
   Receipt,
   X,
+  ArrowUp,
+  Stethoscope,
+  Wand2,
+  AudioLines,
+  MessageSquare,
 } from "lucide-react";
 import type { AllergyAlert } from "@/modules/ai/copilot/dictation-orchestrator";
 import type { GroundedPrescriptionItem } from "@/services/domain/prescription-service";
@@ -73,29 +77,54 @@ interface ChatMessage {
 const STARTER_PROMPTS = [
   {
     icon: Users,
+    title: "Today's OPD Queue",
     label: "Who is next in today's OPD queue?",
     query: "Who is next in today's OPD queue?",
-    color: "text-blue-600 bg-blue-50 border-blue-200 hover:bg-blue-100",
+    accent: "text-[#2563EB] bg-blue-50/80 group-hover:bg-[#2563EB] group-hover:text-white",
   },
   {
     icon: Calendar,
+    title: "Open Slots",
     label: "Check open appointment slots for tomorrow",
     query: "Check open appointment slots for tomorrow",
-    color: "text-emerald-600 bg-emerald-50 border-emerald-200 hover:bg-emerald-100",
+    accent: "text-emerald-600 bg-emerald-50/80 group-hover:bg-emerald-600 group-hover:text-white",
   },
   {
     icon: FileText,
+    title: "Patient Summary",
     label: "Summarize active patient history & allergies",
     query: "Summarize active patient history and allergies",
-    color: "text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100",
+    accent: "text-amber-600 bg-amber-50/80 group-hover:bg-amber-600 group-hover:text-white",
   },
   {
     icon: Clock,
+    title: "Block Schedule",
     label: "Block doctor schedule 2-4 PM today",
     query: "Block doctor schedule 2-4 PM today for emergency surgery",
-    color: "text-rose-600 bg-rose-50 border-rose-200 hover:bg-rose-100",
+    accent: "text-rose-600 bg-rose-50/80 group-hover:bg-rose-600 group-hover:text-white",
   },
 ];
+
+function detectClinicalDictationIntent(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  // Explicit questions or clinic assistant commands route to Chat
+  const isExplicitQueryOrCommand =
+    /\?$/.test(trimmed) ||
+    /^(who|what|when|where|how|why|check|show|list|summarize|block|unblock|book|schedule|reschedule|cancel|notify|tag|@|find|search|tell me|give me|can you)\b/i.test(
+      trimmed
+    );
+  if (isExplicitQueryOrCommand) return false;
+
+  // Clinical shorthand, Rx terms, symptoms, billing charges, or age/gender patterns route to Dictation
+  return (
+    /\b(rx|tab|tablet|cap|capsule|syrup|drop|drops|ointment|gel|inj|injection|mg|ml|mcg|tds|od|bd|qid|hs|sos|q\d+h|fever|cough|pain|headache|blur|redness|itching|watering|dryness|vision|eye|ear|bp|sugar|spo2|diagnos|provisional|prescrib|therapy|session|follow[\s-]?up|charge|fee|consult|bill|advise|advice)\b/i.test(
+      trimmed
+    ) ||
+    /\b\d{1,3}\s*(m|f|male|female|yr|yrs|year|years|yo)\b/i.test(trimmed) ||
+    trimmed.length >= 140
+  );
+}
 
 export function CopilotWorkspace() {
   const searchParams = useSearchParams();
@@ -190,9 +219,23 @@ export function CopilotWorkspace() {
   const [chatStatusMessage, setChatStatusMessage] = React.useState<string | null>(null);
   const [confirmingAction, setConfirmingAction] = React.useState<string | null>(null);
 
-  // Integrated Bottom Composer State
+  // Integrated Unified Composer State
   const [composerText, setComposerText] = React.useState("");
-  const [composerMode, setComposerMode] = React.useState<"dictation" | "chat">("dictation");
+  const [composerMode, setComposerMode] = React.useState<"auto" | "dictation" | "chat">("auto");
+  const composerTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  const resolvedComposerIntent = React.useMemo<"dictation" | "chat">(() => {
+    if (composerMode === "dictation") return "dictation";
+    if (composerMode === "chat") return "chat";
+    return detectClinicalDictationIntent(composerText) ? "dictation" : "chat";
+  }, [composerMode, composerText]);
+
+  React.useEffect(() => {
+    const el = composerTextareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [composerText]);
 
   const dictationRef = React.useRef<DictationWorkspaceRef | null>(null);
   const messagesEndRef = React.useRef<HTMLDivElement | null>(null);
@@ -279,98 +322,280 @@ export function CopilotWorkspace() {
 
   const applyDictationResponse = React.useCallback(
     (data: any) => {
-      setPrescriptionId(data.prescription?.id || undefined);
-      setChiefComplaint(data.extraction?.chiefComplaint || "");
-      setSymptoms(Array.isArray(data.extraction?.symptoms) ? data.extraction.symptoms : []);
-      setDiagnosis(data.extraction?.diagnosis || "");
-      setFollowUpDays(data.extraction?.followUpDays ?? null);
-      setFollowUpInstructions(data.extraction?.followUpInstructions || "");
-      setClinicalAdvice(data.extraction?.clinicalAdvice || "");
-      setPrescriptionItems(data.groundedMedicines || []);
-      setTherapies(
-        Array.isArray(data.extraction?.therapies)
-          ? data.extraction.therapies.map((t: any) => ({
-              therapyName: t.therapyName || "",
-              frequency: t.frequency || "",
-              duration: t.duration || "",
-              instructions: t.instructions || "",
-            }))
-          : []
-      );
-      setRawTranscript(data.extraction?.transcript || "");
-      setIsApproved(false);
+      const incomingSymptoms: string[] = Array.isArray(data.extraction?.symptoms)
+        ? data.extraction.symptoms.filter((s: unknown) => typeof s === "string" && s.trim())
+        : [];
+      const incomingMeds: GroundedPrescriptionItem[] = Array.isArray(data.groundedMedicines)
+        ? data.groundedMedicines
+        : [];
+      const incomingTherapies: PrescriptionTherapyItem[] = Array.isArray(data.extraction?.therapies)
+        ? data.extraction.therapies.map((t: any) => ({
+            therapyName: t.therapyName || "",
+            frequency: t.frequency || "",
+            duration: t.duration || "",
+            instructions: t.instructions || "",
+          }))
+        : [];
+      const incomingBills: GroundedInvoiceItem[] = Array.isArray(data.groundedBillableItems)
+        ? data.groundedBillableItems
+        : [];
+      const incomingTranscript: string = data.extraction?.transcript || "";
 
-      setInvoiceId(data.invoice?.id || undefined);
-      setInvoiceNumber(data.invoice?.invoiceNumber || undefined);
-      setInvoiceItems(data.groundedBillableItems || []);
-      setInvoiceNotes(
-        data.invoice?.notes ??
-          data.extraction?.billingHints?.notes ??
-          data.draftInvoiceNotes ??
-          ""
-      );
-      const hints = data.extraction?.billingHints;
-      setBillingMeta({
-        ...DEFAULT_COPILOT_BILLING_META,
-        ...(hints?.paymentMode
-          ? { paymentMode: hints.paymentMode, paymentOption: "full" as const }
-          : {}),
-        ...(typeof hints?.discountAmount === "number" && hints.discountAmount > 0
-          ? { discountTotal: hints.discountAmount }
-          : {}),
-      });
+      const isFollowUpMerge =
+        Boolean(
+          prescriptionId ||
+            invoiceId ||
+            chiefComplaint.trim() ||
+            diagnosis.trim() ||
+            symptoms.length > 0 ||
+            prescriptionItems.length > 0 ||
+            therapies.length > 0 ||
+            invoiceItems.length > 0 ||
+            rawTranscript.trim()
+        ) && !isApproved;
 
-      setAllergyAlerts(data.allergyAlerts || []);
+      if (data.prescription?.id) {
+        setPrescriptionId(data.prescription.id);
+      } else if (!isFollowUpMerge) {
+        setPrescriptionId(undefined);
+      }
+
+      if (isFollowUpMerge) {
+        if (data.extraction?.chiefComplaint) {
+          setChiefComplaint((prev) => prev.trim() || data.extraction.chiefComplaint);
+        }
+        if (incomingSymptoms.length > 0) {
+          setSymptoms((prev) => {
+            const seen = new Set(prev.map((s) => s.trim().toLowerCase()));
+            const merged = [...prev];
+            for (const sym of incomingSymptoms) {
+              const key = sym.trim().toLowerCase();
+              if (!seen.has(key)) {
+                seen.add(key);
+                merged.push(sym.trim());
+              }
+            }
+            return merged;
+          });
+        }
+        if (data.extraction?.diagnosis) {
+          setDiagnosis((prev) => prev.trim() || data.extraction.diagnosis);
+        }
+        if (data.extraction?.followUpDays !== null && data.extraction?.followUpDays !== undefined) {
+          setFollowUpDays(data.extraction.followUpDays);
+        }
+        if (data.extraction?.followUpInstructions) {
+          setFollowUpInstructions((prev) =>
+            prev.trim()
+              ? prev.includes(data.extraction.followUpInstructions)
+                ? prev
+                : `${prev}; ${data.extraction.followUpInstructions}`
+              : data.extraction.followUpInstructions
+          );
+        }
+        if (data.extraction?.clinicalAdvice) {
+          setClinicalAdvice((prev) =>
+            prev.trim()
+              ? prev.includes(data.extraction.clinicalAdvice)
+                ? prev
+                : `${prev}\n${data.extraction.clinicalAdvice}`
+              : data.extraction.clinicalAdvice
+          );
+        }
+        if (incomingMeds.length > 0) {
+          setPrescriptionItems((prev) => {
+            const seen = new Set(
+              prev.map((m) => (m.brandName || m.genericName || "").trim().toLowerCase())
+            );
+            const merged = [...prev];
+            for (const med of incomingMeds) {
+              const key = (med.brandName || med.genericName || "").trim().toLowerCase();
+              if (key && !seen.has(key)) {
+                seen.add(key);
+                merged.push(med);
+              }
+            }
+            return merged;
+          });
+        }
+        if (incomingTherapies.length > 0) {
+          setTherapies((prev) => {
+            const seen = new Set(prev.map((t) => t.therapyName.trim().toLowerCase()));
+            const merged = [...prev];
+            for (const th of incomingTherapies) {
+              const key = th.therapyName.trim().toLowerCase();
+              if (key && !seen.has(key)) {
+                seen.add(key);
+                merged.push(th);
+              }
+            }
+            return merged;
+          });
+        }
+        if (incomingTranscript) {
+          setRawTranscript((prev) =>
+            prev.trim() ? `${prev.trim()}\n\n[Follow-up] ${incomingTranscript}` : incomingTranscript
+          );
+        }
+        if (incomingBills.length > 0) {
+          setInvoiceItems((prev) => {
+            const seen = new Set(prev.map((b) => (b.description || "").trim().toLowerCase()));
+            const merged = [...prev];
+            for (const bill of incomingBills) {
+              const key = (bill.description || "").trim().toLowerCase();
+              if (key && !seen.has(key)) {
+                seen.add(key);
+                merged.push(bill);
+              }
+            }
+            return merged;
+          });
+        }
+        if (data.allergyAlerts?.length > 0) {
+          setAllergyAlerts((prev) => {
+            const seen = new Set(
+              prev.map((a) => `${a.medicineName}|${a.matchedAllergen}`.toLowerCase())
+            );
+            const merged = [...prev];
+            for (const alert of data.allergyAlerts as AllergyAlert[]) {
+              const key = `${alert.medicineName}|${alert.matchedAllergen}`.toLowerCase();
+              if (!seen.has(key)) {
+                seen.add(key);
+                merged.push(alert);
+              }
+            }
+            return merged;
+          });
+        }
+      } else {
+        setChiefComplaint(data.extraction?.chiefComplaint || "");
+        setSymptoms(incomingSymptoms);
+        setDiagnosis(data.extraction?.diagnosis || "");
+        setFollowUpDays(data.extraction?.followUpDays ?? null);
+        setFollowUpInstructions(data.extraction?.followUpInstructions || "");
+        setClinicalAdvice(data.extraction?.clinicalAdvice || "");
+        setPrescriptionItems(incomingMeds);
+        setTherapies(incomingTherapies);
+        setRawTranscript(incomingTranscript);
+        setIsApproved(false);
+
+        setInvoiceId(data.invoice?.id || undefined);
+        setInvoiceNumber(data.invoice?.invoiceNumber || undefined);
+        setInvoiceItems(incomingBills);
+        setInvoiceNotes(
+          data.invoice?.notes ??
+            data.extraction?.billingHints?.notes ??
+            data.draftInvoiceNotes ??
+            ""
+        );
+        const hints = data.extraction?.billingHints;
+        setBillingMeta({
+          ...DEFAULT_COPILOT_BILLING_META,
+          ...(hints?.paymentMode
+            ? { paymentMode: hints.paymentMode, paymentOption: "full" as const }
+            : {}),
+          ...(typeof hints?.discountAmount === "number" && hints.discountAmount > 0
+            ? { discountTotal: hints.discountAmount }
+            : {}),
+        });
+
+        setAllergyAlerts(data.allergyAlerts || []);
+      }
 
       if (!selectedPatient) {
         const pd = data.patientDetails || data.extraction?.patientDetails || {};
-        const nextPatientForm: DraftPatientFormValue = {
-          fullName: pd.fullName || "",
-          phone: pd.phone || "",
-          gender: pd.gender === "male" || pd.gender === "female" || pd.gender === "other" ? pd.gender : "",
-          age: pd.age !== null && pd.age !== undefined ? String(pd.age) : "",
-          dateOfBirth: pd.dateOfBirth || "",
-          email: pd.email || "",
-          bloodGroup: pd.bloodGroup || "",
-          address: pd.address || "",
-          city: pd.city || "",
-          pincode: pd.pincode || "",
-          allergies: Array.isArray(pd.allergies) ? pd.allergies : [],
-          chronicConditions: Array.isArray(pd.chronicConditions) ? pd.chronicConditions : [],
-          emergencyContactName: pd.emergencyContactName || "",
-          emergencyContactPhone: pd.emergencyContactPhone || "",
-          referralSource: pd.referralSource || "",
-          referringDoctorName: pd.referringDoctorName || "",
-        };
-        setDraftPatientDetails(nextPatientForm);
-        setAiExtractedPatientFlags({
-          fullName: Boolean(pd.fullName),
-          phone: Boolean(pd.phone),
-          gender: pd.gender === "male" || pd.gender === "female" || pd.gender === "other",
-          age: pd.age !== null && pd.age !== undefined,
-          dateOfBirth: Boolean(pd.dateOfBirth),
-          email: Boolean(pd.email),
-          bloodGroup: Boolean(pd.bloodGroup),
-          address: Boolean(pd.address),
-          city: Boolean(pd.city),
-          pincode: Boolean(pd.pincode),
-          allergies: Array.isArray(pd.allergies) && pd.allergies.length > 0,
-          chronicConditions:
-            Array.isArray(pd.chronicConditions) && pd.chronicConditions.length > 0,
-          emergencyContactName: Boolean(pd.emergencyContactName),
-          emergencyContactPhone: Boolean(pd.emergencyContactPhone),
-          referralSource: Boolean(pd.referralSource),
-          referringDoctorName: Boolean(pd.referringDoctorName),
-        });
-        setShowPatientValidationErrors(false);
-        const validation = validateDraftPatientForm(nextPatientForm);
-        setDraftViewTab(validation.isValid ? "rx" : "patient");
-      } else {
+        if (isFollowUpMerge) {
+          setDraftPatientDetails((prev) => ({
+            fullName: prev.fullName || pd.fullName || "",
+            phone: prev.phone || pd.phone || "",
+            gender:
+              prev.gender ||
+              (pd.gender === "male" || pd.gender === "female" || pd.gender === "other"
+                ? pd.gender
+                : ""),
+            age: prev.age || (pd.age !== null && pd.age !== undefined ? String(pd.age) : ""),
+            dateOfBirth: prev.dateOfBirth || pd.dateOfBirth || "",
+            email: prev.email || pd.email || "",
+            bloodGroup: prev.bloodGroup || pd.bloodGroup || "",
+            address: prev.address || pd.address || "",
+            city: prev.city || pd.city || "",
+            pincode: prev.pincode || pd.pincode || "",
+            allergies:
+              Array.isArray(pd.allergies) && pd.allergies.length > 0
+                ? Array.from(new Set([...prev.allergies, ...pd.allergies]))
+                : prev.allergies,
+            chronicConditions:
+              Array.isArray(pd.chronicConditions) && pd.chronicConditions.length > 0
+                ? Array.from(new Set([...prev.chronicConditions, ...pd.chronicConditions]))
+                : prev.chronicConditions,
+            emergencyContactName: prev.emergencyContactName || pd.emergencyContactName || "",
+            emergencyContactPhone: prev.emergencyContactPhone || pd.emergencyContactPhone || "",
+            referralSource: prev.referralSource || pd.referralSource || "",
+            referringDoctorName: prev.referringDoctorName || pd.referringDoctorName || "",
+          }));
+        } else {
+          const nextPatientForm: DraftPatientFormValue = {
+            fullName: pd.fullName || "",
+            phone: pd.phone || "",
+            gender: pd.gender === "male" || pd.gender === "female" || pd.gender === "other" ? pd.gender : "",
+            age: pd.age !== null && pd.age !== undefined ? String(pd.age) : "",
+            dateOfBirth: pd.dateOfBirth || "",
+            email: pd.email || "",
+            bloodGroup: pd.bloodGroup || "",
+            address: pd.address || "",
+            city: pd.city || "",
+            pincode: pd.pincode || "",
+            allergies: Array.isArray(pd.allergies) ? pd.allergies : [],
+            chronicConditions: Array.isArray(pd.chronicConditions) ? pd.chronicConditions : [],
+            emergencyContactName: pd.emergencyContactName || "",
+            emergencyContactPhone: pd.emergencyContactPhone || "",
+            referralSource: pd.referralSource || "",
+            referringDoctorName: pd.referringDoctorName || "",
+          };
+          setDraftPatientDetails(nextPatientForm);
+          setAiExtractedPatientFlags({
+            fullName: Boolean(pd.fullName),
+            phone: Boolean(pd.phone),
+            gender: pd.gender === "male" || pd.gender === "female" || pd.gender === "other",
+            age: pd.age !== null && pd.age !== undefined,
+            dateOfBirth: Boolean(pd.dateOfBirth),
+            email: Boolean(pd.email),
+            bloodGroup: Boolean(pd.bloodGroup),
+            address: Boolean(pd.address),
+            city: Boolean(pd.city),
+            pincode: Boolean(pd.pincode),
+            allergies: Array.isArray(pd.allergies) && pd.allergies.length > 0,
+            chronicConditions:
+              Array.isArray(pd.chronicConditions) && pd.chronicConditions.length > 0,
+            emergencyContactName: Boolean(pd.emergencyContactName),
+            emergencyContactPhone: Boolean(pd.emergencyContactPhone),
+            referralSource: Boolean(pd.referralSource),
+            referringDoctorName: Boolean(pd.referringDoctorName),
+          });
+          setShowPatientValidationErrors(false);
+          const validation = validateDraftPatientForm(nextPatientForm);
+          setDraftViewTab(validation.isValid ? "rx" : "patient");
+        }
+      } else if (!isFollowUpMerge) {
         setDraftViewTab("rx");
       }
-      setSavedWorkupId(null);
+      if (!isFollowUpMerge) {
+        setSavedWorkupId(null);
+      }
     },
-    [selectedPatient]
+    [
+      selectedPatient,
+      prescriptionId,
+      invoiceId,
+      chiefComplaint,
+      diagnosis,
+      symptoms.length,
+      prescriptionItems.length,
+      therapies.length,
+      invoiceItems.length,
+      rawTranscript,
+      isApproved,
+    ]
   );
 
   const buildDictationSummaryFromResponse = React.useCallback(
@@ -999,7 +1224,7 @@ export function CopilotWorkspace() {
     }
   };
 
-  // Handle Composer submission (Smart Routing: Dictation vs Query)
+  // Handle Composer submission (Smart Auto Routing: Dictation vs Chat)
   const handleComposerSubmit = async () => {
     const text = composerText.trim();
     if (!text || isStreaming || isDictating) return;
@@ -1008,9 +1233,7 @@ export function CopilotWorkspace() {
 
     const isClinicalDictation =
       composerMode === "dictation" ||
-      /\b(rx|tab|tablet|cap|capsule|syrup|inj|mg|tds|od|bd|sos|fever|cough|pain|bp|diagnos|provisional|prescrib|charge)\b/i.test(
-        text
-      );
+      (composerMode === "auto" && detectClinicalDictationIntent(text));
 
     if (isClinicalDictation) {
       setMessages((prev) => [
@@ -1018,7 +1241,7 @@ export function CopilotWorkspace() {
         {
           id: crypto.randomUUID(),
           role: "user",
-          content: `📝 Clinical Consultation Note:\n${text}`,
+          content: text,
         },
       ]);
       const summaryCard = await handleDictateText(text);
@@ -1028,10 +1251,10 @@ export function CopilotWorkspace() {
           {
             id: crypto.randomUUID(),
             role: "assistant",
-            content: `✅ Analyzed clinical notes and grounded formulary against hospital master catalog. Generated Draft Prescription and OPD Invoice${
+            content: `Analyzed clinical notes and grounded formulary against your clinic catalog. Updated the Draft Prescription and OPD Invoice${
               selectedPatient
                 ? ` for ${selectedPatient.fullName}.`
-                : ". Complete or verify the required patient details (*) below before saving or approving."
+                : ". Review the required patient details (*) in the right panel before saving or approving."
             }`,
             dictationSummary: summaryCard,
           },
@@ -1290,73 +1513,88 @@ export function CopilotWorkspace() {
       )}
 
       {/* Main Unified Canvas Area */}
-      <div className="flex-1 flex flex-col min-w-0 max-w-full overflow-hidden bg-white">
+      <div className="flex-1 flex flex-col min-w-0 max-w-full overflow-hidden bg-slate-50/40">
         {/* Top Header Bar */}
-        <div className="px-4 py-2 border-b border-slate-200 bg-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
+        <div className="px-4 py-2.5 border-b border-slate-200/80 bg-white/95 backdrop-blur-xs flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => setIsRailOpen((v) => !v)}
-              className="h-7 text-[11px] gap-1.5 border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+              className="h-8 text-xs gap-1.5 rounded-lg border-slate-200/90 text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] cursor-pointer shrink-0"
               title={isRailOpen ? "Hide patient & queue rail" : "Show patient & queue rail"}
             >
               <Users className="h-3.5 w-3.5 text-[#2563EB]" />
-              <span className="hidden sm:inline">{isRailOpen ? "Hide Queue" : "Patients & Queue"}</span>
+              <span className="hidden sm:inline font-medium">
+                {isRailOpen ? "Hide Queue" : "Patients & Queue"}
+              </span>
               {queue.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-blue-100 text-blue-800 text-[10px] font-bold">
+                <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-[#2563EB] text-[10px] font-bold tabular-nums">
                   {queue.length}
                 </span>
               )}
             </Button>
 
-            <div className="h-4 w-px bg-slate-200 hidden sm:block" />
+            <div className="h-4 w-px bg-slate-200 hidden sm:block shrink-0" />
 
-            <div className="flex items-center gap-2">
-              <div className="h-6 w-6 rounded-md bg-[#2563EB]/10 text-[#2563EB] flex items-center justify-center">
-                <Sparkles className="h-3.5 w-3.5" />
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="h-7 w-7 rounded-lg bg-[#2563EB] text-white flex items-center justify-center shadow-xs shrink-0">
+                <Stethoscope className="h-3.5 w-3.5" />
               </div>
-              <div className="flex items-center gap-1.5">
-                <h1 className="text-xs font-bold text-slate-800">Doctor AI Copilot</h1>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-[13px] font-semibold tracking-tight text-slate-900 truncate">
+                  Clinical Copilot
+                </h1>
                 {selectedPatient ? (
-                  <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                    {selectedPatient.fullName} ({selectedPatient.uhid})
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200/90 truncate">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
+                    <span className="truncate">{selectedPatient.fullName}</span>
+                    <span className="font-mono text-[10px] text-emerald-700/80 hidden md:inline">
+                      {selectedPatient.uhid}
+                    </span>
                   </span>
                 ) : hasDrafts ? (
                   <span
                     className={cn(
-                      "text-[10px] font-semibold px-2 py-0.5 rounded-full border",
+                      "inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border transition-colors",
                       patientDraftValidation.isValid
                         ? "text-emerald-800 bg-emerald-50 border-emerald-200"
                         : "text-amber-800 bg-amber-50 border-amber-200"
                     )}
                   >
-                    Walk-in Draft ({patientDraftValidation.isValid ? "Details Ready" : "Details Required"})
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full shrink-0",
+                        patientDraftValidation.isValid ? "bg-emerald-500" : "bg-amber-500"
+                      )}
+                    />
+                    Walk-in Draft ({patientDraftValidation.isValid ? "Ready" : `${patientDraftValidation.missingCount} req`})
                   </span>
                 ) : null}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {hasEncounterStarted && (
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 onClick={handleResetConsultation}
-                className="h-7 text-[11px] gap-1 text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
+                className="h-8 text-xs gap-1.5 rounded-lg border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] cursor-pointer"
                 title="Start a fresh consultation encounter"
               >
-                <RotateCcw className="h-3 w-3" />
-                <span className="hidden sm:inline">New Consultation</span>
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">New Consult</span>
               </Button>
             )}
 
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 px-2.5 py-1 rounded-md">
-              <span className="text-slate-400">Desk:</span>
-              <strong className="text-slate-800 font-semibold">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 rounded-lg">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB] shrink-0" />
+              <span className="text-slate-400 hidden sm:inline">Desk:</span>
+              <strong className="text-slate-800 font-semibold truncate max-w-[150px]">
                 {activeDoctorObj?.fullName
                   ? `Dr. ${activeDoctorObj.fullName.replace(/^(Dr\.?\s*)+/i, "")}`
                   : "Dr. Physician"}
@@ -1414,131 +1652,99 @@ export function CopilotWorkspace() {
 
         {/* Main Split Body: Conversation/Dictation on Left, Clinical Drafts & Actions on Right */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
-          {/* LEFT PANE: Hero / Voice Stream + Docked Composer */}
+          {/* LEFT PANE: Centered Modern AI Hero OR Active Conversation Stream + Unified Composer */}
           <div
             className={cn(
-              "flex flex-col min-w-0 min-h-0 bg-white",
+              "flex flex-col min-w-0 min-h-0 bg-white transition-all duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
               hasDrafts
-                ? "lg:w-[38%] xl:w-[36%] lg:shrink-0 lg:border-r lg:border-slate-200"
-                : "flex-1"
+                ? "lg:w-[39%] xl:w-[37%] lg:shrink-0 lg:border-r lg:border-slate-200/90"
+                : "flex-1",
+              !hasEncounterStarted && "justify-center"
             )}
           >
-            <div
-              className={cn(
-                "flex-1 overflow-x-hidden p-3 sm:p-4 min-w-0 max-w-full flex flex-col",
-                hasEncounterStarted
-                  ? "lg:overflow-y-auto space-y-3"
-                  : "overflow-y-auto lg:overflow-y-hidden justify-center"
-              )}
-            >
-              {/* 1. HERO VIEW (Compact starting state) */}
-              {!hasEncounterStarted && (
-                <div className="max-w-2xl w-full mx-auto space-y-3 animate-in fade-in-50 duration-300">
-                  <div className="text-left">
-                    <DictationWorkspace
-                      ref={dictationRef}
-                      onDictateAudio={handleDictateAudio}
-                      onDictateText={async (t) => Boolean(await handleDictateText(t))}
-                      isProcessing={isDictating}
-                      statusMessage={dictationStatus}
-                      hasPatient={!!selectedPatient}
-                      patientName={selectedPatient?.fullName}
-                      disabled={false}
-                      collapsed={false}
-                      onRecordingChange={handleRecordingChange}
-                    />
-                  </div>
-
-                  {/* Starter Prompt Chips */}
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    {STARTER_PROMPTS.map((chip, i) => {
-                      const Icon = chip.icon;
-                      return (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => {
-                            if (chip.query) {
-                              setComposerMode("chat");
-                              handleSendMessage(chip.query);
-                            }
-                          }}
-                          className={cn(
-                            "text-[11px] px-2.5 py-1 rounded-full border font-medium flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs hover:scale-102 active:scale-98",
-                            chip.color
-                          )}
-                        >
-                          <Icon className="h-3 w-3 shrink-0" />
-                          <span>{chip.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+            {/* 1. HERO GREETING HEADER (Only before encounter starts) */}
+            {!hasEncounterStarted && (
+              <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-6 pb-4 text-center space-y-2.5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100/90 border border-slate-200/80 text-[11px] font-medium text-slate-600">
+                  <span
+                    className={cn(
+                      "h-2 w-2 rounded-full",
+                      selectedPatient ? "bg-emerald-500" : "bg-[#2563EB]"
+                    )}
+                  />
+                  {selectedPatient ? (
+                    <span>
+                      Consulting{" "}
+                      <strong className="text-slate-900 font-semibold">
+                        {selectedPatient.fullName}
+                      </strong>
+                    </span>
+                  ) : (
+                    <span>Walk-in &amp; OPD Mode · Hindi, English &amp; medical shorthand</span>
+                  )}
                 </div>
-              )}
 
-              {/* 2. ACTIVE CONVERSATION STREAM & LIVE WAVEFORM */}
-              {hasEncounterStarted && (
+                <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+                  {activeDoctorObj?.fullName
+                    ? `Ready for your next consult, Dr. ${activeDoctorObj.fullName
+                        .replace(/^(Dr\.?\s*)+/i, "")
+                        .split(" ")[0]}`
+                    : "Ready for your next consultation"}
+                </h2>
+                <p className="text-xs sm:text-[13px] text-slate-500 max-w-lg mx-auto leading-relaxed">
+                  Dictate symptoms, prescriptions, therapies, or billing notes to auto-fill drafts—or
+                  ask about today&apos;s queue, open slots, and patient history.
+                </p>
+              </div>
+            )}
+
+            {/* 2. ACTIVE CONVERSATION STREAM (Only after encounter starts) */}
+            {hasEncounterStarted && (
+              <div className="flex-1 overflow-x-hidden lg:overflow-y-auto px-3.5 sm:px-5 py-4 min-w-0 max-w-full">
                 <div
                   className={cn(
-                    "space-y-3 w-full min-w-0 animate-in fade-in-50 duration-300",
+                    "space-y-4 w-full min-w-0 animate-in fade-in duration-200",
                     !hasDrafts && "max-w-3xl mx-auto"
                   )}
                 >
-                  {/* Live Voice Recording Console (Active only while recording or processing) */}
-                  <div className={cn(isRecordingState || isDictating ? "block" : "hidden")}>
-                    <DictationWorkspace
-                      ref={dictationRef}
-                      onDictateAudio={handleDictateAudio}
-                      onDictateText={async (t) => Boolean(await handleDictateText(t))}
-                      isProcessing={isDictating}
-                      statusMessage={dictationStatus}
-                      hasPatient={!!selectedPatient}
-                      patientName={selectedPatient?.fullName}
-                      disabled={false}
-                      collapsed={false}
-                      onRecordingChange={handleRecordingChange}
-                    />
-                  </div>
-
-                  {/* Conversation Messages Thread */}
                   {messages.length > 0 && (
-                    <div className="space-y-2.5 pt-1">
+                    <div className="space-y-4">
                       {messages.map((msg) => {
                         const isUser = msg.role === "user";
                         return (
                           <div
                             key={msg.id}
                             className={cn(
-                              "flex gap-2 max-w-[92%]",
-                              isUser ? "ml-auto flex-row-reverse" : "mr-auto"
+                              "flex gap-2.5 animate-in fade-in slide-in-from-bottom-1 duration-200",
+                              isUser
+                                ? "ml-auto max-w-[88%] flex-row-reverse"
+                                : "mr-auto max-w-[96%]"
                             )}
                           >
-                            <div
-                              className={cn(
-                                "h-6 w-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 shadow-2xs",
-                                isUser ? "bg-[#2563EB] text-white" : "bg-slate-200 text-slate-700"
-                              )}
-                            >
-                              {isUser ? <User className="h-3 w-3" /> : <Bot className="h-3 w-3" />}
-                            </div>
+                            {!isUser && (
+                              <div className="h-7 w-7 rounded-lg bg-[#2563EB]/10 border border-[#2563EB]/20 text-[#2563EB] flex items-center justify-center shrink-0 mt-0.5">
+                                <Bot className="h-3.5 w-3.5" />
+                              </div>
+                            )}
 
-                            <div className="space-y-2 min-w-0">
+                            <div className="space-y-2.5 min-w-0 flex-1">
                               <div
                                 className={cn(
-                                  "p-2.5 rounded-xl leading-relaxed whitespace-pre-wrap break-words text-xs shadow-2xs",
+                                  "leading-relaxed whitespace-pre-wrap break-words text-[13px]",
                                   isUser
-                                    ? "bg-[#2563EB] text-white rounded-tr-none font-medium"
-                                    : "bg-slate-50 text-slate-800 border border-slate-200/80 rounded-tl-none font-sans"
+                                    ? "px-3.5 py-2.5 rounded-2xl rounded-tr-sm bg-[#2563EB] text-white font-medium shadow-xs"
+                                    : "px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-slate-50/90 text-slate-800 border border-slate-200/80"
                                 )}
                               >
                                 {msg.content}
-                                {isStreaming && !isUser && msg === messages[messages.length - 1] && (
-                                  <span className="inline-block w-1.5 h-3.5 bg-[#2563EB] animate-pulse ml-0.5 align-middle" />
-                                )}
+                                {isStreaming &&
+                                  !isUser &&
+                                  msg === messages[messages.length - 1] && (
+                                    <span className="inline-block w-1.5 h-3.5 bg-[#2563EB] rounded-full animate-pulse ml-1 align-middle" />
+                                  )}
                               </div>
 
-                              {/* Structured Clinical Dictation Summary Card + Default-Checked Workup Toggle */}
+                              {/* Structured Clinical Dictation Summary Card */}
                               {!isUser && msg.dictationSummary && (
                                 <DictationSummaryCard
                                   summary={msg.dictationSummary}
@@ -1572,26 +1778,30 @@ export function CopilotWorkspace() {
                                 />
                               )}
 
-                              {/* Interactive Action Card (Slot Block / Followup) */}
+                              {/* Interactive Action Card (Slot Block / Followup / Notify Staff) */}
                               {msg.actionCard && (
-                                <div className="p-3 rounded-lg border-2 border-indigo-200 bg-indigo-50/40 text-xs shadow-xs space-y-2">
+                                <div className="p-3.5 rounded-xl border border-slate-200 bg-white text-xs shadow-xs space-y-2.5">
                                   {msg.actionCard.cardType === "BLOCK_SLOT" && (
-                                    <div>
-                                      <div className="flex items-center gap-1.5 font-bold text-indigo-900 uppercase tracking-wide text-[10px] mb-1">
-                                        <AlertTriangle className="h-3.5 w-3.5 text-indigo-600" />
-                                        <span>Doctor Slot Block Confirmation (2-Step Check)</span>
+                                    <div className="space-y-2">
+                                      <div className="flex items-center gap-1.5 font-semibold text-amber-800 uppercase tracking-wider text-[10px]">
+                                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                                        <span>Doctor Slot Block Confirmation</span>
                                       </div>
-                                      <p className="text-slate-700">
+                                      <p className="text-slate-700 leading-relaxed">
                                         <strong>Doctor:</strong>{" "}
                                         {msg.actionCard.payload.doctorName || "Assigned Doctor"}
                                         <br />
                                         <strong>Time:</strong>{" "}
-                                        {new Date(msg.actionCard.payload.startAt).toLocaleTimeString([], {
+                                        {new Date(
+                                          msg.actionCard.payload.startAt
+                                        ).toLocaleTimeString([], {
                                           hour: "2-digit",
                                           minute: "2-digit",
                                         })}{" "}
                                         –{" "}
-                                        {new Date(msg.actionCard.payload.endAt).toLocaleTimeString([], {
+                                        {new Date(
+                                          msg.actionCard.payload.endAt
+                                        ).toLocaleTimeString([], {
                                           hour: "2-digit",
                                           minute: "2-digit",
                                         })}
@@ -1603,22 +1813,26 @@ export function CopilotWorkspace() {
                                       </p>
 
                                       {msg.actionCard.payload.conflicts?.length > 0 && (
-                                        <div className="mt-1.5 p-2 rounded bg-white border border-slate-200 text-[11px] max-h-24 overflow-y-auto">
+                                        <div className="p-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] max-h-24 overflow-y-auto">
                                           <span className="font-semibold text-slate-700 block mb-1">
                                             Affected Patients:
                                           </span>
-                                          {msg.actionCard.payload.conflicts.map((c: any, i: number) => (
-                                            <div key={i} className="text-slate-600">
-                                              • {c.patientName} ({c.timeSlot || "Scheduled slot"})
-                                            </div>
-                                          ))}
+                                          {msg.actionCard.payload.conflicts.map(
+                                            (c: any, i: number) => (
+                                              <div key={i} className="text-slate-600">
+                                                • {c.patientName} ({c.timeSlot || "Scheduled slot"})
+                                              </div>
+                                            )
+                                          )}
                                         </div>
                                       )}
 
                                       {msg.actionCard.payload.isConfirmed ? (
-                                        <div className="flex items-center gap-1.5 text-emerald-700 font-bold mt-2">
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-semibold pt-1">
                                           <CheckCircle2 className="h-4 w-4" />
-                                          <span>Slot Block Executed &amp; Reschedule Webhooks Enqueued</span>
+                                          <span>
+                                            Slot Block Executed &amp; Reschedule Webhooks Enqueued
+                                          </span>
                                         </div>
                                       ) : (
                                         <div className="pt-1 flex justify-end">
@@ -1633,12 +1847,12 @@ export function CopilotWorkspace() {
                                               )
                                             }
                                             disabled={confirmingAction === msg.id}
-                                            className="h-7 text-xs bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                                            className="h-8 text-xs rounded-lg bg-amber-600 hover:bg-amber-700 text-white active:scale-[0.98] transition-all cursor-pointer"
                                           >
                                             {confirmingAction === msg.id ? (
-                                              <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
                                             ) : null}
-                                            Confirm &amp; Block Slot Now
+                                            Confirm &amp; Block Slot
                                           </Button>
                                         </div>
                                       )}
@@ -1646,23 +1860,25 @@ export function CopilotWorkspace() {
                                   )}
 
                                   {msg.actionCard.cardType === "BOOK_FOLLOWUP" && (
-                                    <div>
-                                      <div className="flex items-center gap-1.5 font-bold text-indigo-900 uppercase tracking-wide text-[10px] mb-1">
-                                        <Calendar className="h-3.5 w-3.5 text-indigo-600" />
+                                    <div className="space-y-2">
+                                      <div className="flex items-center gap-1.5 font-semibold text-[#2563EB] uppercase tracking-wider text-[10px]">
+                                        <Calendar className="h-3.5 w-3.5" />
                                         <span>Follow-Up Appointment Card</span>
                                       </div>
-                                      <p className="text-slate-700">
-                                        <strong>Patient:</strong> {msg.actionCard.payload.patientName}
+                                      <p className="text-slate-700 leading-relaxed">
+                                        <strong>Patient:</strong>{" "}
+                                        {msg.actionCard.payload.patientName}
                                         <br />
-                                        <strong>Doctor:</strong> {msg.actionCard.payload.doctorName}
+                                        <strong>Doctor:</strong>{" "}
+                                        {msg.actionCard.payload.doctorName}
                                         <br />
-                                        <strong>Proposed Date &amp; Slot:</strong>{" "}
+                                        <strong>Proposed Slot:</strong>{" "}
                                         {msg.actionCard.payload.appointmentDate} at{" "}
                                         {msg.actionCard.payload.timeSlot}
                                       </p>
 
                                       {msg.actionCard.payload.isConfirmed ? (
-                                        <div className="flex items-center gap-1.5 text-emerald-700 font-bold mt-2">
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-semibold pt-1">
                                           <CheckCircle2 className="h-4 w-4" />
                                           <span>Appointment Booked Successfully</span>
                                         </div>
@@ -1679,10 +1895,10 @@ export function CopilotWorkspace() {
                                               )
                                             }
                                             disabled={confirmingAction === msg.id}
-                                            className="h-7 text-xs bg-[#2563EB] hover:bg-blue-700 text-white cursor-pointer"
+                                            className="h-8 text-xs rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white active:scale-[0.98] transition-all cursor-pointer"
                                           >
                                             {confirmingAction === msg.id ? (
-                                              <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
                                             ) : null}
                                             Confirm &amp; Book Follow-Up
                                           </Button>
@@ -1694,8 +1910,8 @@ export function CopilotWorkspace() {
                                   {msg.actionCard.cardType === "NOTIFY_STAFF" && (
                                     <div className="space-y-2">
                                       <div className="flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-1.5 font-bold text-blue-900 uppercase tracking-wide text-[10px]">
-                                          <Send className="h-3.5 w-3.5 text-[#2563EB]" />
+                                        <div className="flex items-center gap-1.5 font-semibold text-[#2563EB] uppercase tracking-wider text-[10px]">
+                                          <Send className="h-3.5 w-3.5" />
                                           <span>Staff Notification &amp; @Tag Card</span>
                                         </div>
                                         {msg.actionCard.payload.sourcePage && (
@@ -1718,17 +1934,22 @@ export function CopilotWorkspace() {
                                               </span>
                                               {!msg.actionCard?.payload.isConfirmed &&
                                                 !msg.actionCard?.payload.isDismissed &&
-                                                Array.isArray(msg.actionCard?.payload.recipients) &&
+                                                Array.isArray(
+                                                  msg.actionCard?.payload.recipients
+                                                ) &&
                                                 msg.actionCard.payload.recipients.length > 1 && (
                                                   <button
                                                     type="button"
                                                     onClick={() => {
                                                       setMessages((prev) =>
                                                         prev.map((m) => {
-                                                          if (m.id !== msg.id || !m.actionCard) return m;
+                                                          if (m.id !== msg.id || !m.actionCard)
+                                                            return m;
                                                           const nextRecips = (
                                                             m.actionCard.payload.recipients || []
-                                                          ).filter((x: any) => x.userId !== r.userId);
+                                                          ).filter(
+                                                            (x: any) => x.userId !== r.userId
+                                                          );
                                                           return {
                                                             ...m,
                                                             actionCard: {
@@ -1756,8 +1977,9 @@ export function CopilotWorkspace() {
                                       </div>
 
                                       {msg.actionCard.payload.patientName && (
-                                        <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded px-2 py-1">
-                                          <strong>Patient:</strong> {msg.actionCard.payload.patientName}
+                                        <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                                          <strong>Patient:</strong>{" "}
+                                          {msg.actionCard.payload.patientName}
                                           {msg.actionCard.payload.patientUhid
                                             ? ` (${msg.actionCard.payload.patientUhid})`
                                             : ""}
@@ -1790,11 +2012,11 @@ export function CopilotWorkspace() {
                                           );
                                         }}
                                         rows={3}
-                                        className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-800 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
                                       />
 
                                       {msg.actionCard.payload.isConfirmed ? (
-                                        <div className="flex items-center gap-1.5 text-emerald-700 font-bold">
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-semibold">
                                           <CheckCircle2 className="h-4 w-4" />
                                           <span>
                                             Sent to{" "}
@@ -1832,7 +2054,7 @@ export function CopilotWorkspace() {
                                                 )
                                               );
                                             }}
-                                            className="h-7 text-xs text-slate-500 hover:text-slate-700 cursor-pointer"
+                                            className="h-8 text-xs text-slate-500 hover:text-slate-700 cursor-pointer"
                                           >
                                             Dismiss
                                           </Button>
@@ -1847,12 +2069,12 @@ export function CopilotWorkspace() {
                                               )
                                             }
                                             disabled={confirmingAction === msg.id}
-                                            className="h-7 text-xs bg-[#2563EB] hover:bg-blue-700 text-white cursor-pointer"
+                                            className="h-8 text-xs rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white active:scale-[0.98] transition-all cursor-pointer"
                                           >
                                             {confirmingAction === msg.id ? (
-                                              <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
                                             ) : (
-                                              <Send className="h-3 w-3 mr-1" />
+                                              <Send className="h-3.5 w-3.5 mr-1" />
                                             )}
                                             Send Staff Notification
                                           </Button>
@@ -1871,132 +2093,254 @@ export function CopilotWorkspace() {
 
                   {/* Streaming Status Indicator */}
                   {chatStatusMessage && (
-                    <div className="flex items-center gap-2 text-slate-400 text-[11px] italic pl-8 animate-pulse">
+                    <div className="flex items-center gap-2 text-[#2563EB] bg-blue-50/70 border border-blue-100 rounded-full px-3 py-1 text-[11px] font-medium w-fit ml-9 animate-in fade-in duration-200">
                       <Loader2 className="h-3 w-3 animate-spin" />
                       <span>{chatStatusMessage}</span>
                     </div>
                   )}
                 </div>
+                <div ref={messagesEndRef} />
+              </div>
+            )}
+
+            {/* 3. SINGLE UNIFIED COMPOSER + INLINE VOICE CONSOLE (Centered in Hero, Docked in Active) */}
+            <div
+              className={cn(
+                "shrink-0 transition-all duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                hasEncounterStarted
+                  ? "border-t border-slate-200/90 bg-white/95 backdrop-blur-xs p-3 sm:px-4"
+                  : "px-4 sm:px-6 pb-4"
               )}
+            >
+              <div
+                className={cn(
+                  "space-y-2.5 w-full mx-auto",
+                  !hasEncounterStarted
+                    ? "max-w-2xl"
+                    : !hasDrafts
+                    ? "max-w-3xl"
+                    : "max-w-full"
+                )}
+              >
+                {/* Live Inline Voice Recording & Extraction Console (Renders only when active) */}
+                <DictationWorkspace
+                  ref={dictationRef}
+                  onDictateAudio={handleDictateAudio}
+                  onDictateText={async (t) => Boolean(await handleDictateText(t))}
+                  isProcessing={isDictating}
+                  statusMessage={dictationStatus}
+                  hasPatient={!!selectedPatient}
+                  patientName={selectedPatient?.fullName}
+                  disabled={false}
+                  collapsed={false}
+                  onRecordingChange={handleRecordingChange}
+                />
 
-              <div ref={messagesEndRef} />
-            </div>
-
-            {/* Docked Bottom Composer Bar */}
-            <div className="border-t border-slate-200 bg-white p-2.5 sm:px-4 shrink-0">
-              <div className={cn("space-y-1.5", !hasDrafts && "max-w-3xl mx-auto")}>
-                <div className="flex items-center justify-between text-[11px]">
-                  <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
-                    <button
-                      type="button"
-                      onClick={() => setComposerMode("dictation")}
-                      className={cn(
-                        "px-2.5 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
+                {/* Elevated Modern AI Input Card */}
+                <div
+                  className={cn(
+                    "rounded-2xl border bg-white transition-all duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                    isRecordingState
+                      ? "border-rose-300 ring-4 ring-rose-500/10 shadow-sm"
+                      : "border-slate-200/90 shadow-sm hover:border-slate-300 focus-within:border-[#2563EB] focus-within:ring-4 focus-within:ring-[#2563EB]/10"
+                  )}
+                >
+                  <div className="px-3.5 pt-3 pb-1.5">
+                    <textarea
+                      ref={composerTextareaRef}
+                      value={composerText}
+                      onChange={(e) => setComposerText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          handleComposerSubmit();
+                        }
+                      }}
+                      rows={hasEncounterStarted ? 1 : 2}
+                      placeholder={
                         composerMode === "dictation"
-                          ? "bg-white text-[#2563EB] shadow-2xs"
-                          : "text-slate-600 hover:text-slate-900"
-                      )}
-                    >
-                      <Mic className="h-3 w-3" />
-                      Dictation
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setComposerMode("chat")}
-                      className={cn(
-                        "px-2.5 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
-                        composerMode === "chat"
-                          ? "bg-white text-[#2563EB] shadow-2xs"
-                          : "text-slate-600 hover:text-slate-900"
-                      )}
-                    >
-                      <Sparkles className="h-3 w-3 text-indigo-500" />
-                      Ask Copilot
-                    </button>
+                          ? "Type or paste clinical notes (e.g. 'Aarav 12M, blurred vision 5d, Refresh Tears QID 15d, Vision Therapy 3 sessions')..."
+                          : composerMode === "chat"
+                          ? "Ask Copilot (e.g. 'Who is next in queue?', 'Check tomorrow's slots', '@reception send follow-up')..."
+                          : hasDrafts
+                          ? "Dictate follow-up additions (merges into draft) or ask Copilot anything..."
+                          : "Dictate clinical notes to fill Rx & Bill, or ask Copilot about your clinic..."
+                      }
+                      className="w-full bg-transparent border-0 resize-none text-[13px] leading-5 text-slate-900 focus:outline-none max-h-36 min-h-[24px] placeholder:text-slate-400 font-sans"
+                    />
                   </div>
 
-                  {selectedPatient && (
-                    <div className="text-[11px] text-slate-500 hidden sm:flex items-center gap-1 truncate">
-                      <span>Target:</span>
-                      <strong className="text-slate-700 truncate">{selectedPatient.fullName}</strong>
+                  {/* Composer Action Toolbar */}
+                  <div className="px-2.5 pb-2.5 pt-1 flex flex-wrap items-center justify-between gap-2">
+                    {/* Left: Mode Segmented Pill (Auto | Dictate | Ask) + Live Intent Hint */}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100/90 border border-slate-200/70">
+                        {(
+                          [
+                            { id: "auto", label: "Auto", icon: Wand2 },
+                            { id: "dictation", label: "Dictate", icon: AudioLines },
+                            { id: "chat", label: "Ask", icon: MessageSquare },
+                          ] as const
+                        ).map((mode) => {
+                          const Icon = mode.icon;
+                          const isActive = composerMode === mode.id;
+                          return (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              onClick={() => setComposerMode(mode.id)}
+                              className={cn(
+                                "px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all duration-150 flex items-center gap-1 cursor-pointer",
+                                isActive
+                                  ? "bg-white text-[#2563EB] shadow-2xs"
+                                  : "text-slate-500 hover:text-slate-800"
+                              )}
+                            >
+                              <Icon className="h-3 w-3 shrink-0" />
+                              <span>{mode.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {composerMode === "auto" && composerText.trim().length > 0 && (
+                        <span
+                          className={cn(
+                            "hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border animate-in fade-in duration-150",
+                            resolvedComposerIntent === "dictation"
+                              ? "bg-blue-50 text-[#2563EB] border-blue-200/80"
+                              : "bg-slate-100 text-slate-600 border-slate-200/80"
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "h-1.5 w-1.5 rounded-full",
+                              resolvedComposerIntent === "dictation"
+                                ? "bg-[#2563EB]"
+                                : "bg-slate-400"
+                            )}
+                          />
+                          {resolvedComposerIntent === "dictation"
+                            ? hasDrafts
+                              ? "Will merge into Rx & Bill"
+                              : "Will extract Rx & Bill"
+                            : "Will ask Copilot"}
+                        </span>
+                      )}
                     </div>
-                  )}
-                </div>
 
-                <div className="flex items-end gap-2 bg-slate-50/80 border border-slate-200 rounded-xl p-1.5 focus-within:border-[#2563EB] focus-within:bg-white focus-within:ring-1 focus-within:ring-[#2563EB] transition-all">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsRailOpen(false);
-                      if (hasEncounterStarted) {
-                        setIsRecordingState(true);
-                      }
-                      dictationRef.current?.startRecording();
-                    }}
-                    disabled={isDictating}
-                    title="Start voice consultation dictation"
-                    className={cn(
-                      "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-95",
-                      isRecordingState
-                        ? "bg-rose-500 text-white animate-pulse"
-                        : "bg-blue-50 hover:bg-blue-100 text-[#2563EB]"
-                    )}
-                  >
-                    <Mic className="h-4 w-4" />
-                  </button>
+                    {/* Right: Primary Voice Dictation CTA + Submit Button */}
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsRailOpen(false);
+                          dictationRef.current?.startRecording();
+                        }}
+                        disabled={isDictating || isRecordingState}
+                        title="Start voice consultation dictation"
+                        className={cn(
+                          "h-8 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all duration-150 active:scale-[0.98] cursor-pointer border",
+                          isRecordingState
+                            ? "bg-rose-600 text-white border-rose-600 shadow-xs"
+                            : "bg-blue-50/90 hover:bg-blue-100 text-[#2563EB] border-blue-200/80"
+                        )}
+                      >
+                        <Mic className={cn("h-3.5 w-3.5", isRecordingState && "animate-pulse")} />
+                        <span>{isRecordingState ? "Listening..." : "Dictate"}</span>
+                      </button>
 
-                  <textarea
-                    value={composerText}
-                    onChange={(e) => setComposerText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        handleComposerSubmit();
-                      }
-                    }}
-                    rows={1}
-                    placeholder={
-                      composerMode === "dictation"
-                        ? "Dictate or type clinical notes (e.g. 'Rajesh 42M, fever 3d, Tab Dolo 650 TDS')..."
-                        : "Ask Copilot (e.g. 'Who is next in queue?', 'Block schedule 2-4 PM today')..."
-                    }
-                    className="flex-1 bg-transparent border-0 resize-none text-xs leading-5 py-2 px-1 focus:outline-none max-h-32 min-h-[36px] overflow-hidden placeholder:text-slate-400 font-sans"
-                  />
-
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={handleComposerSubmit}
-                    disabled={!composerText.trim() || isStreaming || isDictating}
-                    className="h-9 px-3 bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold gap-1.5 rounded-lg shrink-0 cursor-pointer shadow-xs active:scale-95"
-                  >
-                    {isStreaming || isDictating ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : composerMode === "dictation" ? (
-                      <>
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Extract</span>
-                      </>
-                    ) : (
-                      <Send className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
+                      <button
+                        type="button"
+                        onClick={handleComposerSubmit}
+                        disabled={!composerText.trim() || isStreaming || isDictating}
+                        title={
+                          resolvedComposerIntent === "dictation"
+                            ? "Extract clinical draft"
+                            : "Send to Copilot"
+                        }
+                        className={cn(
+                          "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-all duration-150 active:scale-[0.96] cursor-pointer",
+                          composerText.trim() && !isStreaming && !isDictating
+                            ? "bg-[#2563EB] hover:bg-blue-700 text-white shadow-xs"
+                            : "bg-slate-100 text-slate-400 cursor-not-allowed"
+                        )}
+                      >
+                        {isStreaming || isDictating ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <ArrowUp className="h-4 w-4 stroke-[2.25]" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
+
+            {/* 4. QUICK ACTIONS GRID (Only before encounter starts) */}
+            {!hasEncounterStarted && (
+              <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 pb-8 space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-300">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {STARTER_PROMPTS.map((chip, i) => {
+                    const Icon = chip.icon;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          setComposerMode("chat");
+                          handleSendMessage(chip.query);
+                        }}
+                        className="group text-left p-3 rounded-xl border border-slate-200/80 bg-white hover:border-[#2563EB]/40 hover:bg-slate-50/70 hover:shadow-xs transition-all duration-150 active:scale-[0.98] flex items-start gap-2.5 cursor-pointer"
+                      >
+                        <div
+                          className={cn(
+                            "h-7 w-7 rounded-lg flex items-center justify-center shrink-0 transition-colors duration-150",
+                            chip.accent
+                          )}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-800 group-hover:text-slate-950">
+                            {chip.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {chip.label}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={handleLoadSampleVisit}
+                    disabled={isDictating || isStreaming}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 hover:text-[#2563EB] transition-colors cursor-pointer"
+                  >
+                    <AudioLines className="h-3.5 w-3.5" />
+                    <span>Try a sample Hinglish clinical dictation</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* RIGHT PANE: Clinical Drafts (Patient Details, Rx, Bill) + Docked Right-Aligned Action Bar */}
           {hasDrafts && (
-            <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-slate-50/70 animate-in fade-in-50 slide-in-from-right-2 duration-200">
+            <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-slate-50/80 animate-in fade-in slide-in-from-right-3 duration-250 ease-[cubic-bezier(0.23,1,0.32,1)]">
               {/* Draft Panel Header & Segmented Section Tabs (Patient Details | Prescription | Bill) */}
-              <div className="shrink-0 bg-white border-b border-slate-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 overflow-x-auto max-w-full">
+              <div className="shrink-0 bg-white border-b border-slate-200/90 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 bg-slate-100/90 p-0.5 rounded-xl border border-slate-200/80 overflow-x-auto max-w-full">
                   <button
                     type="button"
                     onClick={() => setDraftViewTab("patient")}
                     className={cn(
-                      "px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+                      "px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
                       draftViewTab === "patient"
                         ? "bg-white text-[#2563EB] shadow-2xs"
                         : "text-slate-600 hover:text-slate-900"
@@ -2007,7 +2351,7 @@ export function CopilotWorkspace() {
                     {!selectedPatient && !patientDraftValidation.isValid ? (
                       <span
                         className={cn(
-                          "px-1.5 py-0.2 rounded-full text-[10px] font-bold",
+                          "px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums",
                           showPatientValidationErrors
                             ? "bg-rose-100 text-rose-700"
                             : "bg-amber-100 text-amber-800"
@@ -2016,7 +2360,7 @@ export function CopilotWorkspace() {
                         {patientDraftValidation.missingCount} req
                       </span>
                     ) : (
-                      <CheckCircle2 className="h-3 w-3 text-emerald-600 shrink-0" />
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                     )}
                   </button>
 
@@ -2024,7 +2368,7 @@ export function CopilotWorkspace() {
                     type="button"
                     onClick={() => setDraftViewTab("rx")}
                     className={cn(
-                      "px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+                      "px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
                       draftViewTab === "rx"
                         ? "bg-white text-[#2563EB] shadow-2xs"
                         : "text-slate-600 hover:text-slate-900"
@@ -2032,8 +2376,15 @@ export function CopilotWorkspace() {
                   >
                     <Pill className="h-3.5 w-3.5 shrink-0" />
                     <span>Prescription</span>
-                    <span className="px-1.5 py-0.2 rounded-full bg-slate-200/80 text-slate-700 text-[10px] font-bold">
-                      {prescriptionItems.length}
+                    <span
+                      className={cn(
+                        "px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums",
+                        draftViewTab === "rx"
+                          ? "bg-blue-50 text-[#2563EB]"
+                          : "bg-slate-200/80 text-slate-700"
+                      )}
+                    >
+                      {prescriptionItems.length + therapies.length}
                     </span>
                   </button>
 
@@ -2041,7 +2392,7 @@ export function CopilotWorkspace() {
                     type="button"
                     onClick={() => setDraftViewTab("bill")}
                     className={cn(
-                      "px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
+                      "px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 flex items-center gap-1.5 cursor-pointer whitespace-nowrap",
                       draftViewTab === "bill"
                         ? "bg-white text-[#2563EB] shadow-2xs"
                         : "text-slate-600 hover:text-slate-900"
@@ -2049,7 +2400,14 @@ export function CopilotWorkspace() {
                   >
                     <Receipt className="h-3.5 w-3.5 shrink-0" />
                     <span>Bill</span>
-                    <span className="px-1.5 py-0.2 rounded-full bg-slate-200/80 text-slate-700 text-[10px] font-bold">
+                    <span
+                      className={cn(
+                        "px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums",
+                        draftViewTab === "bill"
+                          ? "bg-blue-50 text-[#2563EB]"
+                          : "bg-slate-200/80 text-slate-700"
+                      )}
+                    >
                       {invoiceItems.length}
                     </span>
                   </button>
@@ -2057,13 +2415,19 @@ export function CopilotWorkspace() {
 
                 <span
                   className={cn(
-                    "font-semibold px-2 py-0.5 rounded-full text-[10px] border shrink-0",
+                    "inline-flex items-center gap-1.5 font-semibold px-2.5 py-1 rounded-full text-[10px] border shrink-0",
                     isApproved
                       ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : "bg-slate-100 text-slate-700 border-slate-200"
+                      : "bg-amber-50/80 text-amber-800 border-amber-200/80"
                   )}
                 >
-                  {isApproved ? "Approved" : "Draft Mode"}
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      isApproved ? "bg-emerald-500" : "bg-amber-500"
+                    )}
+                  />
+                  {isApproved ? "Approved & Locked" : "Draft Mode"}
                 </span>
               </div>
 

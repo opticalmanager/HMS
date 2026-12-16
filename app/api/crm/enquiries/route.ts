@@ -1,15 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { createEnquiryTicketSchema } from "@/lib/validations/intake-waitlist";
 import { EnquiryService, EnquiryDomainError } from "@/services/domain/enquiry-service";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { enquiry: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const { searchParams } = new URL(request.url);
     const branchId = searchParams.get("branchId") || undefined;
@@ -21,12 +22,24 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Invalid branchId UUID" }, { status: 400 });
     }
 
-    const tickets = await EnquiryService.listEnquiryTickets(clinicId, {
+    if (
+      scope.isRestricted &&
+      branchId &&
+      branchId !== "all" &&
+      !scope.allowedBranchIds.includes(branchId)
+    ) {
+      return NextResponse.json({ success: true, count: 0, tickets: [] });
+    }
+
+    const rawTickets = await EnquiryService.listEnquiryTickets(clinicId, {
       branchId,
       status,
       channel,
       limit,
     });
+    const tickets = scope.isRestricted
+      ? rawTickets.filter((t) => t.branchId && scope.allowedBranchIds.includes(t.branchId))
+      : rawTickets;
 
     return NextResponse.json({
       success: true,
@@ -60,6 +73,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: "Validation failed", details: parsed.error.flatten() },
         { status: 400 }
+      );
+    }
+
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+    if (
+      scope.isRestricted &&
+      parsed.data.branchId &&
+      !scope.allowedBranchIds.includes(parsed.data.branchId)
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: You do not have access to this branch" },
+        { status: 403 }
       );
     }
 

@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uuid, integer, numeric, index } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid, integer, numeric, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations";
 import { branches } from "./branches";
 import { profiles } from "./profiles";
@@ -13,7 +13,7 @@ export const inventoryItems = pgTable(
     branchId: uuid("branch_id")
       .notNull()
       .references(() => branches.id, { onDelete: "cascade" }),
-    sku: text("sku").notNull().unique(), // e.g. "MED-PCM-500"
+    sku: text("sku").notNull(), // e.g. "MED-PCM-500" (unique per org + branch)
     name: text("name").notNull(), // e.g. "Paracetamol 500mg"
     genericName: text("generic_name"), // e.g. "Paracetamol / Acetaminophen"
     category: text("category", {
@@ -27,7 +27,15 @@ export const inventoryItems = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("inventory_items_organization_id_idx").on(table.organizationId)]
+  (table) => [
+    index("inventory_items_organization_id_idx").on(table.organizationId),
+    index("inventory_items_org_branch_idx").on(table.organizationId, table.branchId),
+    uniqueIndex("inventory_items_org_branch_sku_uidx").on(
+      table.organizationId,
+      table.branchId,
+      table.sku
+    ),
+  ]
 );
 
 export const inventoryBatches = pgTable(

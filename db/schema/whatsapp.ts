@@ -48,7 +48,10 @@ export const whatsappMessages = pgTable(
     readAt: timestamp("read_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("whatsapp_messages_organization_id_idx").on(table.organizationId)]
+  (table) => [
+    index("whatsapp_messages_organization_id_idx").on(table.organizationId),
+    index("whatsapp_messages_org_branch_idx").on(table.organizationId, table.branchId),
+  ]
 );
 
 export type WhatsappTemplateEntity = typeof whatsappTemplates.$inferSelect;

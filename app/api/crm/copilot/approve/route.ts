@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
+import { clinicRoles } from "@/lib/auth-permissions";
 import { PrescriptionDomainService } from "@/services/domain/prescription-service";
 import { BillingDomainService } from "@/services/domain/billing-service";
+import { NotificationDomainService } from "@/services/domain/notification-service";
 
 const approveSchema = z.object({
   prescriptionId: z.string().uuid("Invalid prescription UUID"),
@@ -35,6 +37,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+    if (scope.isRestricted) {
+      const existingRx = await PrescriptionDomainService.getPrescriptionById(
+        clinicId,
+        parsed.data.prescriptionId
+      );
+      if (existingRx?.branchId && !scope.allowedBranchIds.includes(existingRx.branchId)) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: Prescription belongs to another branch" },
+          { status: 403 }
+        );
+      }
+    }
+
     // 1. Approve prescription (locks Rx, stamps approvedByUserId, enqueues prescription.approved)
     const approvedPrescription = await PrescriptionDomainService.approvePrescription({
       organizationId: clinicId,
@@ -47,7 +63,7 @@ export async function POST(request: NextRequest) {
     let invoiceStatus = "NO_INVOICE";
 
     if (parsed.data.invoiceId) {
-      const canIssueBilling = role === "owner" || role === "admin" || role === "receptionist";
+      const canIssueBilling = Boolean(clinicRoles[role]?.authorize({ billing: ["issue"] }).success);
 
       if (canIssueBilling && parsed.data.issueInvoiceNow) {
         approvedInvoice = await BillingDomainService.issueInvoice({
@@ -62,6 +78,12 @@ export async function POST(request: NextRequest) {
         invoiceStatus = "DRAFT_READY_FOR_DESK";
       }
     }
+
+    // Trigger deferred WhatsApp outbox dispatch for this clinic only
+    void NotificationDomainService.dispatchPendingOutboxEvents({
+      organizationId: clinicId,
+      batchSize: 10,
+    }).catch(() => {});
 
     return NextResponse.json({
       success: true,

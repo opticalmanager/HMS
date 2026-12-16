@@ -122,6 +122,7 @@ export async function POST(request: NextRequest) {
       { appointment: ["create"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     let body: unknown;
     try {
@@ -138,6 +139,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: "Validation failed", details: parsed.error.flatten() },
         { status: 400 }
+      );
+    }
+
+    if (
+      scope.isRestricted &&
+      parsed.data.branchId &&
+      !scope.allowedBranchIds.includes(parsed.data.branchId)
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: You do not have access to book in this branch" },
+        { status: 403 }
       );
     }
 

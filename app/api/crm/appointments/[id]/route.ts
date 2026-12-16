@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import {
   AppointmentDomainService,
   SlotConflictError,
@@ -54,10 +54,11 @@ interface RouteContext {
 export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { appointment: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     // IDOR Protection: Strict compound filter scoping via domain service
     const appointment = await AppointmentDomainService.getAppointmentById(clinicId, id);
@@ -70,6 +71,15 @@ export async function GET(request: NextRequest, context: RouteContext) {
           code: "NOT_FOUND",
         },
         { status: 404 }
+      );
+    }
+    if (
+      scope.isRestricted &&
+      (!appointment.branchId || !scope.allowedBranchIds.includes(appointment.branchId))
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: Appointment belongs to another branch" },
+        { status: 403 }
       );
     }
 
@@ -91,6 +101,16 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       { appointment: ["update"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+    if (scope.isRestricted) {
+      const existing = await AppointmentDomainService.getAppointmentById(clinicId, id);
+      if (existing && (!existing.branchId || !scope.allowedBranchIds.includes(existing.branchId))) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: Appointment belongs to another branch" },
+          { status: 403 }
+        );
+      }
+    }
 
     let body: unknown;
     try {
@@ -170,10 +190,20 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 export async function DELETE(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { appointment: ["cancel"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+    if (scope.isRestricted) {
+      const existing = await AppointmentDomainService.getAppointmentById(clinicId, id);
+      if (existing && (!existing.branchId || !scope.allowedBranchIds.includes(existing.branchId))) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: Appointment belongs to another branch" },
+          { status: 403 }
+        );
+      }
+    }
 
     // IDOR Protection: Soft cancel strictly scoped by clinicId and id, freeing slot lock
     const cancelled = await AppointmentDomainService.cancelAppointment(clinicId, id);

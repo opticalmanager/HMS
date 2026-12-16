@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import {
   OpdDomainService,
   OpdNotFoundError,
@@ -10,10 +10,11 @@ import { upsertOpdConsultationSchema } from "@/lib/validations/opd-workup";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { prescription: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const { searchParams } = new URL(request.url);
     const appointmentId = searchParams.get("appointmentId");
@@ -30,6 +31,16 @@ export async function GET(request: NextRequest) {
         clinicId,
         appointmentId
       );
+      if (
+        scope.isRestricted &&
+        result.consultation?.branchId &&
+        !scope.allowedBranchIds.includes(result.consultation.branchId)
+      ) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: Consultation belongs to another branch" },
+          { status: 403 }
+        );
+      }
       return NextResponse.json({
         success: true,
         ...result,

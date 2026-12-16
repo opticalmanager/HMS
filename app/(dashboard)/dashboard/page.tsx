@@ -98,7 +98,7 @@ export default function DashboardPage() {
           return null;
         }),
         fetchWithSwr<DbInvoiceRow[]>(invKey, async () => {
-          const r = await fetch("/api/crm/invoices?limit=100");
+          const r = await fetch(`/api/crm/invoices?limit=100${branchQs}`);
           const d = await r.json().catch(() => ({}));
           return d?.success && Array.isArray(d.invoices) ? d.invoices : null;
         }),

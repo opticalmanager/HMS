@@ -276,3 +276,12 @@ Designed today so adding Dograh later requires **zero CRM refactoring**:
 - **Phase 3 — Clinic RAG & Shared MCP Server:** Enable `pgvector` knowledge ingestion (`PUBLIC` vs `STAFF_ONLY`), build Streamable HTTP MCP Server wrapping `services/domain/*`, and implement 2-step `dryRun` slot blocking.
 - **Phase 4 — WhatsApp Broadcast Manager Integration:** Build phone-to-role identity resolver, wire Broadcast Manager's AI agent to the CRM MCP Server with hard role-based tool filtering, and verify end-to-end Doctor vs Patient RBAC.
 - **Phase 5 — Dograh Voice & Production Hardening:** Add Dograh Pre-Call/Post-Call REST routes, deploy self-hosted VPS stack (Next.js + Postgres + Redis + Dograh), enable FAQ-only semantic cache, model routing fallbacks, and observability dashboards.
+
+---
+
+## 11. Multi-Clinic & Multi-Branch Isolation Guarantees
+
+1. **Fail-Closed Auth & Organization Isolation (`lib/auth-guard.ts`):** When a session specifies an `activeOrganizationId`, `requireClinicSession()` validates membership strictly against `(activeOrganizationId, userId)` and fails closed (`403 Forbidden`) if membership is absent—never falling back to another organization's role.
+2. **Branch-Scoped Enforcement (`getEffectiveBranchScope`):** Staff with `dataScopeMode = ASSIGNED_BRANCHES` are restricted at the SQL query and single-record IDOR level across Patients, Appointments, Invoices, Prescriptions, OPD Consultations, Enquiries, Waitlist, Schedules, Copilot, and WhatsApp Outbox. Empty `allowedBranchIds` fails closed with zero rows.
+3. **Client Cache & HTTP Isolation (`lib/client-swr.ts`, `AppTopbar.tsx`):** Every SWR cache key is namespaced by active `organizationId` (`org:<orgId>:<key>`), `/api/crm/branches` and `/api/crm/doctors` return `Cache-Control: private, no-store` with `Vary: Cookie`, and switching clinics or signing out purges all SWR, Service Worker, and tenant `localStorage` caches.
+4. **Hardened Webhooks & Outbox Dispatch:** `/api/internal/outbox/dispatch` scopes session-triggered dispatches to the caller's `clinicId`; `/api/webhooks/whatsapp` enforces `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, verifies Meta `X-Hub-Signature-256` HMAC signatures, resolves tenants via `phone_number_id`, and logs zero PII.

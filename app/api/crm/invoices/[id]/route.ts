@@ -7,7 +7,7 @@ import { branches } from "@/db/schema/branches";
 import { appointments } from "@/db/schema/appointments";
 import { doctors } from "@/db/schema/doctors";
 import { invoices } from "@/db/schema/billing";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { BillingDomainService } from "@/services/domain/billing-service";
 
 const patchInvoiceSchema = z.object({
@@ -33,10 +33,11 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { billing: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const { id } = await context.params;
     if (!z.string().uuid().safeParse(id).success) {
@@ -51,6 +52,12 @@ export async function GET(
       return NextResponse.json(
         { success: false, error: "Invoice not found.", code: "INVOICE_NOT_FOUND" },
         { status: 404 }
+      );
+    }
+    if (scope.isRestricted && (!invoice.branchId || !scope.allowedBranchIds.includes(invoice.branchId))) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: Invoice belongs to another branch" },
+        { status: 403 }
       );
     }
 

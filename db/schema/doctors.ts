@@ -35,7 +35,7 @@ export const doctors = pgTable(
     blockedAppointmentTypeCodes: jsonb("blocked_appointment_type_codes").$type<string[]>().default([]).notNull(),
     notes: text("notes"),
     isActive: boolean("is_active").default(true).notNull(),
-    agentToken: text("agent_token").unique(),
+    agentToken: text("agent_token"),
     agentTokenCreatedAt: timestamp("agent_token_created_at", { withTimezone: true }),
     agentEnabled: boolean("agent_enabled").default(false).notNull(),
     whatsappPhone: text("whatsapp_phone"),

@@ -1,5 +1,6 @@
 import { pgTable, text, timestamp, uuid, jsonb, index } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations";
+import { branches } from "./branches";
 import { doctors } from "./doctors";
 import { patients } from "./patients";
 import { appointments } from "./appointments";
@@ -29,6 +30,7 @@ export const prescriptions = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
     appointmentId: uuid("appointment_id").references(() => appointments.id, { onDelete: "set null" }),
     doctorId: uuid("doctor_id")
       .notNull()
@@ -53,6 +55,7 @@ export const prescriptions = pgTable(
   },
   (table) => [
     index("prescriptions_organization_id_idx").on(table.organizationId),
+    index("prescriptions_org_branch_idx").on(table.organizationId, table.branchId),
     index("prescriptions_patient_id_idx").on(table.patientId),
     index("prescriptions_doctor_id_idx").on(table.doctorId),
   ]

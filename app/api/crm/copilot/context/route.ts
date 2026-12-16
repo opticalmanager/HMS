@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, sql, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { appointments } from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
 import { doctors } from "@/db/schema/doctors";
@@ -13,6 +13,7 @@ export async function GET(request: NextRequest) {
       { appointment: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const { searchParams } = new URL(request.url);
     const patientId = searchParams.get("patientId") || undefined;
@@ -69,8 +70,19 @@ export async function GET(request: NextRequest) {
     if (effectiveDoctorFilter) {
       queueConditions.push(eq(appointments.doctorId, effectiveDoctorFilter));
     }
+    if (scope.isRestricted) {
+      if (scope.allowedBranchIds.length === 0) {
+        queueConditions.push(sql`1 = 0`);
+      } else {
+        queueConditions.push(inArray(appointments.branchId, scope.allowedBranchIds));
+      }
+    }
     if (branchId && UUID_REGEX.test(branchId)) {
-      queueConditions.push(eq(appointments.branchId, branchId));
+      if (scope.isRestricted && !scope.allowedBranchIds.includes(branchId)) {
+        queueConditions.push(sql`1 = 0`);
+      } else {
+        queueConditions.push(eq(appointments.branchId, branchId));
+      }
     }
 
     const todayQueue = await db

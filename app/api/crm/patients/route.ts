@@ -144,20 +144,32 @@ export async function GET(request: NextRequest) {
     }
     if (
       !staffAccess.canAccessAllClinicPatients &&
-      staffAccess.dataScopeMode === "ASSIGNED_BRANCHES" &&
-      staffAccess.allowedBranchIds.length > 0
+      staffAccess.dataScopeMode === "ASSIGNED_BRANCHES"
     ) {
-      conditions.push(buildBranchMatchCondition(clinicId, staffAccess.allowedBranchIds, false));
+      if (staffAccess.allowedBranchIds.length === 0) {
+        // Fail closed: branch-restricted staff with zero assigned branches see no patients
+        conditions.push(sql`1 = 0`);
+      } else {
+        conditions.push(buildBranchMatchCondition(clinicId, staffAccess.allowedBranchIds, false));
+      }
     }
     if (branchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId)) {
-      const [targetBranch] = await db
-        .select({ id: branches.id, isPrimary: branches.isPrimary })
-        .from(branches)
-        .where(and(eq(branches.organizationId, clinicId), eq(branches.id, branchId)))
-        .limit(1);
-      conditions.push(
-        buildBranchMatchCondition(clinicId, [branchId], Boolean(targetBranch?.isPrimary))
-      );
+      if (
+        !staffAccess.canAccessAllClinicPatients &&
+        staffAccess.dataScopeMode === "ASSIGNED_BRANCHES" &&
+        !staffAccess.allowedBranchIds.includes(branchId)
+      ) {
+        conditions.push(sql`1 = 0`);
+      } else {
+        const [targetBranch] = await db
+          .select({ id: branches.id, isPrimary: branches.isPrimary })
+          .from(branches)
+          .where(and(eq(branches.organizationId, clinicId), eq(branches.id, branchId)))
+          .limit(1);
+        conditions.push(
+          buildBranchMatchCondition(clinicId, [branchId], Boolean(targetBranch?.isPrimary))
+        );
+      }
     }
     if (gender === "male" || gender === "female" || gender === "other") {
       conditions.push(eq(patients.gender, gender));

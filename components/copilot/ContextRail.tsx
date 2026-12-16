@@ -80,6 +80,7 @@ export function ContextRail({
   const [directoryResults, setDirectoryResults] = React.useState<SelectedPatient[]>([]);
   const [isSearchingDirectory, setIsSearchingDirectory] = React.useState(false);
   const [isRegisterOpen, setIsRegisterOpen] = React.useState(false);
+  const [showInactiveQueue, setShowInactiveQueue] = React.useState(false);
 
   // Filter in-memory today's appointment queue
   const filteredQueue = queue.filter(
@@ -88,6 +89,10 @@ export function ContextRail({
       q.patientUhid?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       q.tokenNumber.toString().includes(searchQuery)
   );
+
+  const INACTIVE_STATUSES = new Set(["completed", "cancelled", "no_show"]);
+  const activeQueue = filteredQueue.filter((q) => !INACTIVE_STATUSES.has(q.status));
+  const inactiveQueue = filteredQueue.filter((q) => INACTIVE_STATUSES.has(q.status));
 
   // Live async clinic patient directory search (walk-ins / any registered patient)
   const hasDirectoryQuery = searchQuery.trim().length >= 2;
@@ -257,9 +262,9 @@ export function ContextRail({
         </div>
       </div>
 
-        {/* 4. Section Strip with Count & Single Register Action */}
-      <div className="flex items-center justify-between px-3 py-1.5 bg-slate-100/60 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-        <span>Today&apos;s OPD Queue ({queue.length})</span>
+      {/* 4. Section Strip with Count & Single Register Action */}
+      <div className="flex items-center justify-between px-3 py-1.5 bg-slate-100/70 border-b border-slate-200/60 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+        <span>Active OPD Queue ({activeQueue.length})</span>
         <button
           type="button"
           onClick={() => setIsRegisterOpen(true)}
@@ -271,11 +276,17 @@ export function ContextRail({
       </div>
 
       {/* 5. Patient Queue & Directory List */}
-      <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-1">
-        {/* Today's Queue Items */}
-        {filteredQueue.map((item) => {
+      <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+        {/* Active OPD Queue Items */}
+        {activeQueue.map((item) => {
           const isSelected = selectedPatient?.id === item.patientId;
           const hasAllergies = (item.patientAllergies || []).length > 0;
+          const statusStyle =
+            item.status === "in_consultation"
+              ? { badge: "bg-amber-50 text-amber-800 border-amber-200/80", dot: "bg-amber-500" }
+              : item.status === "arrived"
+              ? { badge: "bg-emerald-50 text-emerald-800 border-emerald-200/80", dot: "bg-emerald-500" }
+              : { badge: "bg-blue-50/80 text-[#2563EB] border-blue-200/70", dot: "bg-[#2563EB]" };
 
           return (
             <button
@@ -288,18 +299,18 @@ export function ContextRail({
               }
               title={isSelected ? "Click to deselect patient" : `Select ${item.patientName}`}
               className={cn(
-                "w-full text-left p-2.5 rounded-lg transition-all duration-150 flex items-start gap-2 cursor-pointer mb-1 active:scale-[0.99]",
+                "w-full text-left p-2.5 rounded-xl transition-all duration-150 flex items-start gap-2.5 cursor-pointer active:scale-[0.98]",
                 isSelected
-                  ? "bg-blue-50/90 border border-[#2563EB] shadow-xs ring-1 ring-[#2563EB]/20"
-                  : "hover:bg-slate-50 border border-transparent"
+                  ? "bg-blue-50/90 border border-[#2563EB] shadow-2xs ring-2 ring-[#2563EB]/15"
+                  : "bg-white hover:bg-slate-50 border border-slate-200/60 hover:border-slate-300/80"
               )}
             >
               <div
                 className={cn(
-                  "h-6 w-6 rounded flex items-center justify-center font-bold text-[11px] shrink-0 mt-0.5",
+                  "h-6 w-6 rounded-lg flex items-center justify-center font-bold text-[11px] tabular-nums shrink-0 mt-0.5 transition-colors",
                   isSelected
-                    ? "bg-[#2563EB] text-white"
-                    : "bg-slate-200 text-slate-700"
+                    ? "bg-[#2563EB] text-white shadow-2xs"
+                    : "bg-slate-100 text-slate-700"
                 )}
               >
                 {item.tokenNumber}
@@ -307,31 +318,29 @@ export function ContextRail({
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="font-bold text-slate-900 truncate">
+                  <span className="font-semibold text-slate-900 truncate">
                     {item.patientName}
                   </span>
-                  <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                  <span className="text-[10px] font-mono tabular-nums text-slate-500 shrink-0">
                     {item.timeSlot}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="text-[10px] text-slate-500 truncate">{item.patientUhid}</span>
-                  <span className="text-slate-300">•</span>
+                <div className="flex items-center flex-wrap gap-1.5 mt-1">
+                  <span className="text-[10px] font-mono text-slate-400 truncate">
+                    {item.patientUhid}
+                  </span>
                   <span
                     className={cn(
-                      "text-[9px] font-semibold px-1 rounded uppercase",
-                      item.status === "in_consultation"
-                        ? "bg-amber-100 text-amber-800"
-                        : item.status === "completed"
-                        ? "bg-emerald-100 text-emerald-800"
-                        : "bg-slate-100 text-slate-600"
+                      "inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-full border uppercase tracking-wide",
+                      statusStyle.badge
                     )}
                   >
+                    <span className={cn("h-1.5 w-1.5 rounded-full", statusStyle.dot)} />
                     {item.status.replace("_", " ")}
                   </span>
                   {hasAllergies && (
-                    <span className="text-[9px] font-bold text-rose-600 bg-rose-50 px-1 rounded border border-rose-200">
+                    <span className="text-[9px] font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded-full border border-rose-200">
                       Allergy
                     </span>
                   )}
@@ -340,6 +349,82 @@ export function ContextRail({
             </button>
           );
         })}
+
+        {/* Collapsible Completed / Cancelled Section */}
+        {inactiveQueue.length > 0 && (
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() => setShowInactiveQueue((v) => !v)}
+              className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-[10px] font-semibold text-slate-500 hover:text-slate-800 hover:bg-slate-100/80 transition-colors cursor-pointer"
+            >
+              <span className="uppercase tracking-wider">
+                Completed &amp; Cancelled ({inactiveQueue.length})
+              </span>
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 text-slate-400 transition-transform duration-200",
+                  showInactiveQueue && "rotate-180"
+                )}
+              />
+            </button>
+
+            {(showInactiveQueue || searchQuery.trim().length > 0) && (
+              <div className="mt-1 space-y-1 animate-in fade-in duration-150">
+                {inactiveQueue.map((item) => {
+                  const isSelected = selectedPatient?.id === item.patientId;
+                  const isCompleted = item.status === "completed";
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        isSelected
+                          ? onSelectPatient("", undefined)
+                          : onSelectPatient(item.patientId, item.id)
+                      }
+                      className={cn(
+                        "w-full text-left p-2 rounded-lg transition-all duration-150 flex items-start gap-2 cursor-pointer",
+                        isSelected
+                          ? "bg-blue-50/80 border border-[#2563EB]/60"
+                          : "opacity-70 hover:opacity-100 hover:bg-slate-50 border border-transparent"
+                      )}
+                    >
+                      <div className="h-5 w-5 rounded bg-slate-100 text-slate-500 flex items-center justify-center font-semibold text-[10px] tabular-nums shrink-0 mt-0.5">
+                        {item.tokenNumber}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-medium text-slate-700 truncate">
+                            {item.patientName}
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                            {item.timeSlot}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <span className="text-[10px] font-mono text-slate-400 truncate">
+                            {item.patientUhid}
+                          </span>
+                          <span
+                            className={cn(
+                              "text-[9px] font-semibold px-1.5 py-0.2 rounded-full uppercase",
+                              isCompleted
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-slate-100 text-slate-500"
+                            )}
+                          >
+                            {item.status.replace("_", " ")}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Async Directory Results (Walk-in Consultations without today's appointment) */}
         {visibleDirectoryResults.length > 0 && (

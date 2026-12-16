@@ -2,8 +2,8 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Search, User, LogOut, ChevronDown, Settings, Menu, Download, WifiOff } from "lucide-react";
-import { useSession, signOut } from "@/lib/auth-client";
+import { Search, User, LogOut, ChevronDown, Settings, Menu, Download, WifiOff, Building2, Check } from "lucide-react";
+import { useSession, signOut, authClient } from "@/lib/auth-client";
 import { invalidateSwrCache } from "@/lib/client-swr";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
 import { usePwaInstall, clearServiceWorkerCaches } from "@/components/pwa/PwaProvider";
@@ -22,10 +22,62 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
   const { data: session } = useSession();
   const { canInstall, isOnline, triggerInstall } = usePwaInstall();
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const [userOrgs, setUserOrgs] = React.useState<Array<{ id: string; name: string; role: string }>>([]);
+  const [switchingOrgId, setSwitchingOrgId] = React.useState<string | null>(null);
+  const activeOrgId = (session?.session as { activeOrganizationId?: string | null } | undefined)?.activeOrganizationId ?? null;
 
-  const handleSignOut = async () => {
+  React.useEffect(() => {
+    if (!session?.user?.id) return;
+    let active = true;
+    fetch("/api/crm/me/organizations")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d?.success || !Array.isArray(d.organizations)) return;
+        setUserOrgs(d.organizations);
+        if (activeOrgId && typeof window !== "undefined") {
+          window.localStorage.setItem("hms_last_active_org_id", activeOrgId);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id, activeOrgId]);
+
+  const clearClientTenantState = () => {
     invalidateSwrCache();
     clearServiceWorkerCaches();
+    if (typeof window !== "undefined") {
+      try {
+        for (let i = window.localStorage.length - 1; i >= 0; i--) {
+          const k = window.localStorage.key(i);
+          if (k && (k.startsWith("hms_clinical_store") || k.startsWith("hms_patients_") || k.startsWith("hms_billing_"))) {
+            window.localStorage.removeItem(k);
+          }
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
+  const handleSwitchClinic = async (targetOrgId: string) => {
+    if (targetOrgId === activeOrgId || switchingOrgId) return;
+    setSwitchingOrgId(targetOrgId);
+    try {
+      await authClient.organization.setActive({ organizationId: targetOrgId });
+      clearClientTenantState();
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("hms_last_active_org_id", targetOrgId);
+        window.location.reload();
+      }
+    } catch {
+      setSwitchingOrgId(null);
+    }
+  };
+
+  const handleSignOut = async () => {
+    clearClientTenantState();
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("hms_last_active_user_id");
       window.localStorage.removeItem("hms_last_active_org_id");
@@ -125,6 +177,42 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
                   </div>
                 )}
               </div>
+
+              {userOrgs.length > 1 && (
+                <>
+                  <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Switch Clinic
+                  </div>
+                  <div className="max-h-36 overflow-y-auto">
+                    {userOrgs.map((org) => {
+                      const isCurrent = org.id === activeOrgId;
+                      return (
+                        <button
+                          key={org.id}
+                          type="button"
+                          disabled={isCurrent || Boolean(switchingOrgId)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleSwitchClinic(org.id);
+                          }}
+                          className={`w-full text-left px-3 py-1.5 text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                            isCurrent
+                              ? "bg-blue-50/70 text-blue-700 font-semibold"
+                              : "text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 truncate">
+                            <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            <span className="truncate">{org.name}</span>
+                          </span>
+                          {isCurrent && <Check className="h-3.5 w-3.5 shrink-0 text-blue-600" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="my-1 border-t border-slate-100" />
+                </>
+              )}
 
               <button
                 onClick={() => router.push("/settings")}

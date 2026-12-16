@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, ForbiddenError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { ScheduleService, ScheduleValidationError } from "@/services/domain/schedule-service";
 import { DoctorService } from "@/services/domain/doctor-service";
 import {
@@ -10,10 +10,11 @@ import { z } from "zod";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { schedule: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const { searchParams } = new URL(request.url);
     const doctorId = searchParams.get("doctorId") || undefined;
@@ -31,8 +32,14 @@ export async function GET(request: NextRequest) {
         { status: 400 }
       );
     }
+    if (scope.isRestricted && branchId && !scope.allowedBranchIds.includes(branchId)) {
+      return NextResponse.json({ success: true, count: 0, schedules: [] });
+    }
 
-    const schedules = await ScheduleService.listSchedules(clinicId, doctorId, branchId);
+    const rawSchedules = await ScheduleService.listSchedules(clinicId, doctorId, branchId);
+    const schedules = scope.isRestricted
+      ? rawSchedules.filter((s) => !s.branchId || scope.allowedBranchIds.includes(s.branchId))
+      : rawSchedules;
 
     return NextResponse.json({
       success: true,

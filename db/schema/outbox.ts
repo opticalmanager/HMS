@@ -1,6 +1,7 @@
 import { pgTable, text, timestamp, uuid, integer, jsonb, index } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { organizations } from "./organizations";
+import { branches } from "./branches";
 
 export const webhookOutbox = pgTable(
   "webhook_outbox",
@@ -9,6 +10,7 @@ export const webhookOutbox = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organizations.id, { onDelete: "cascade" }),
+    branchId: uuid("branch_id").references(() => branches.id, { onDelete: "set null" }),
     eventType: text("event_type").notNull(),
     payloadJson: jsonb("payload_json").$type<Record<string, unknown>>().notNull(),
     status: text("status", {
@@ -27,6 +29,7 @@ export const webhookOutbox = pgTable(
   },
   (table) => [
     index("webhook_outbox_org_id_idx").on(table.organizationId),
+    index("webhook_outbox_org_branch_idx").on(table.organizationId, table.branchId),
     index("webhook_outbox_status_retry_idx")
       .on(table.status, table.nextRetryAt)
       .where(sql`status IN ('PENDING', 'FAILED')`),

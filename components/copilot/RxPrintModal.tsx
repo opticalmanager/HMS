@@ -64,7 +64,7 @@ export function RxPrintModal({
   prescription,
   doctor,
   patient,
-  clinicName = "Visual Eyez India: RE-Vision Optometry",
+  clinicName = "Clinic",
 }: RxPrintModalProps) {
   const [templateType, setTemplateType] = React.useState<PrintTemplateType>("opd_treatment");
   const [config, setConfig] = React.useState<DefaultPrintConfig>(

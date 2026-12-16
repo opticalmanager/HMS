@@ -53,7 +53,8 @@ export async function GET(request: NextRequest) {
       },
       {
         headers: {
-          "Cache-Control": "private, max-age=15, stale-while-revalidate=60",
+          "Cache-Control": "private, no-store",
+          Vary: "Cookie",
         },
       }
     );

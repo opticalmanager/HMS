@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, desc, sql, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import {
   invoices,
@@ -194,6 +194,8 @@ export class BillingDomainService {
     organizationId: string,
     options: {
       patientId?: string;
+      branchId?: string;
+      allowedBranchIds?: string[];
       status?: "DRAFT" | "ISSUED" | "PAID" | "VOID";
       limit?: number;
     } = {}
@@ -206,10 +208,23 @@ export class BillingDomainService {
       }
     >
   > {
+    if (options.allowedBranchIds && options.allowedBranchIds.length === 0) {
+      return [];
+    }
+
     const conditions = [eq(invoices.organizationId, organizationId)];
 
     if (options.patientId) {
       conditions.push(eq(invoices.patientId, options.patientId));
+    }
+    if (options.allowedBranchIds) {
+      conditions.push(inArray(invoices.branchId, options.allowedBranchIds));
+    }
+    if (options.branchId) {
+      if (options.allowedBranchIds && !options.allowedBranchIds.includes(options.branchId)) {
+        return [];
+      }
+      conditions.push(eq(invoices.branchId, options.branchId));
     }
     if (options.status) {
       conditions.push(eq(invoices.status, options.status));
@@ -715,6 +730,7 @@ export class BillingDomainService {
         .values({
           receiptNumber,
           organizationId,
+          branchId: currentInv.branchId,
           invoiceId: currentInv.id,
           patientId: currentInv.patientId,
           collectedBy: billerId,

@@ -11,6 +11,7 @@ export async function POST(request: NextRequest) {
     const cronSecret = env.INTERNAL_CRON_SECRET;
 
     let isAuthorized = false;
+    let scopedClinicId: string | undefined;
 
     // Check Cron Bearer Secret
     if (cronSecret && authHeader) {
@@ -20,13 +21,14 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Fallback: Check owner/admin session
+    // Fallback: Check owner/admin session (strictly scoped to caller's active clinic)
     if (!isAuthorized) {
       try {
-        await requireClinicSession(
+        const session = await requireClinicSession(
           { organization: ["update"] },
           { headers: request.headers, redirectIfUnauthorized: false }
         );
+        scopedClinicId = session.clinicId;
         isAuthorized = true;
       } catch {
         // Not authorized via session either
@@ -66,6 +68,7 @@ export async function POST(request: NextRequest) {
         : 40;
 
     const result = await NotificationDomainService.dispatchPendingOutboxEvents({
+      organizationId: scopedClinicId,
       batchSize: safeBatchSize,
     });
 

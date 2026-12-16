@@ -2,6 +2,7 @@ import "server-only";
 import { eq, and, desc, or, isNull, gte } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { enquiryTickets, type EnquiryTicketEntity } from "@/db/schema/enquiry-tickets";
+import { organizations } from "@/db/schema/organizations";
 import { branches, type Branch, type OperatingHoursMap } from "@/db/schema/branches";
 import { clinicHolidays } from "@/db/schema/schedules";
 import { patients } from "@/db/schema/patients";
@@ -566,6 +567,13 @@ export class EnquiryService {
         .returning();
 
       if (isAfterHours && input.channel !== "WALK_IN") {
+        const [orgRow] = await tx
+          .select({ name: organizations.name })
+          .from(organizations)
+          .where(eq(organizations.id, clinicId))
+          .limit(1);
+        const clinicLabel = orgRow?.name || "our clinic";
+
         await enqueueWebhookEvent(tx, {
           organizationId: clinicId,
           eventType: "enquiry.after_hours_auto_reply",
@@ -577,8 +585,7 @@ export class EnquiryService {
             patientName: ticket.patientName,
             recipientPhone: ticket.phoneE164,
             slaCallbackDueAt: slaCallbackDueAt?.toISOString() ?? null,
-            message:
-              "Thank you for contacting Visual Eyez India. Our clinic hours are Mon-Sat 9:30 AM - 7:00 PM. Our desk will call you back by 10:30 AM on the next working day.",
+            message: `Thank you for contacting ${clinicLabel}. Our clinic hours are Mon-Sat 9:30 AM - 7:00 PM. Our desk will call you back by 10:30 AM on the next working day.`,
           },
         });
       } else if (

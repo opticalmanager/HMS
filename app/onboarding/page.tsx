@@ -11,8 +11,8 @@ import { authClient, organization } from "@/lib/auth-client";
 export default function OnboardingPage() {
   const router = useRouter();
 
-  const [clinicName, setClinicName] = React.useState("Visual Eyez India");
-  const [clinicSlug, setClinicSlug] = React.useState("visual-eyez");
+  const [clinicName, setClinicName] = React.useState("");
+  const [clinicSlug, setClinicSlug] = React.useState("");
   const [loading, setLoading] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 

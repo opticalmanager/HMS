@@ -9,7 +9,7 @@ import { branches } from "@/db/schema/branches";
 import { opdConsultations } from "@/db/schema/clinical";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { invoices } from "@/db/schema/billing";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getStaffAccessContext } from "@/lib/auth-guard";
 import { normalizePhoneE164 } from "@/lib/phone";
 
 const updatePatientSchema = z.object({
@@ -35,10 +35,11 @@ interface RouteContext {
 export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role, user } = await requireClinicSession(
       { patient: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const staffAccess = await getStaffAccessContext(clinicId, user.id, role);
 
     // IDOR Protection: Strict compound filter scoping by clinicId and id
     const [patient] = await db
@@ -56,6 +57,52 @@ export async function GET(request: NextRequest, context: RouteContext) {
         },
         { status: 404 }
       );
+    }
+
+    if (
+      !staffAccess.canAccessAllClinicPatients &&
+      staffAccess.dataScopeMode === "ASSIGNED_BRANCHES"
+    ) {
+      const allowedSet = new Set(staffAccess.allowedBranchIds);
+      const directMatch = Boolean(patient.branchId && allowedSet.has(patient.branchId));
+      if (!directMatch) {
+        if (staffAccess.allowedBranchIds.length === 0) {
+          return NextResponse.json(
+            { success: false, error: "Forbidden: No branch access assigned" },
+            { status: 403 }
+          );
+        }
+        const [apptMatch] = await db
+          .select({ id: appointments.id })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, clinicId),
+              eq(appointments.patientId, id)
+            )
+          )
+          .limit(20);
+        // Check if any appointment belongs to an allowed branch
+        const allowedAppt = apptMatch
+          ? await db
+              .select({ branchId: appointments.branchId })
+              .from(appointments)
+              .where(
+                and(
+                  eq(appointments.organizationId, clinicId),
+                  eq(appointments.patientId, id)
+                )
+              )
+              .limit(50)
+          : [];
+        const hasAllowedVisit = allowedAppt.some((a) => a.branchId && allowedSet.has(a.branchId));
+        if (!hasAllowedVisit) {
+          return NextResponse.json(
+            { success: false, error: "Forbidden: Patient belongs to another branch" },
+            { status: 403 }
+          );
+        }
+      }
     }
 
     const { searchParams } = new URL(request.url);

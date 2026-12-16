@@ -536,428 +536,206 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
     onRecordingChange?.(isRecording);
   }, [isRecording, onRecordingChange]);
 
-  const isEffectivelyCollapsed = collapsed && !isRecording && !isProcessing && !internalExpanded;
+  const isIdle =
+    !isRecording &&
+    !isProcessing &&
+    !showPermissionHelp &&
+    !showPermissionSuccess &&
+    !micError &&
+    !isRequestingPermission;
 
-  if (isEffectivelyCollapsed) {
-    return (
-      <div className="flex items-center justify-between p-2.5 px-3.5 bg-slate-50 border border-slate-200/90 rounded-xl mb-3 shadow-2xs animate-in fade-in-50 duration-200">
-        <div className="flex items-center gap-2">
-          <div className="h-6 w-6 rounded-md bg-[#2563EB]/10 text-[#2563EB] flex items-center justify-center">
-            <Sparkles className="h-3.5 w-3.5" />
-          </div>
-          <span className="text-xs font-semibold text-slate-800">
-            Consultation Encounter Active
-          </span>
-          {hasPatient && patientName && (
-            <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-              {patientName}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setInternalExpanded(true);
-              handleMicButtonClick();
-            }}
-            className="h-7 text-[11px] gap-1.5 border-blue-200 text-[#2563EB] hover:bg-blue-50 font-medium cursor-pointer"
-          >
-            <Mic className="h-3 w-3" />
-            Record Voice Note
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setInternalExpanded(true)}
-            className="h-7 text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
-          >
-            Expand Console
-          </Button>
-        </div>
-      </div>
-    );
+  // When idle, the unified composer's own microphone button is the single trigger (zero duplicate UI).
+  if (isIdle) {
+    return null;
   }
 
   return (
-    <Card className="border border-slate-200 shadow-xs bg-linear-to-b from-blue-50/40 via-white to-white overflow-hidden animate-in fade-in-50 duration-200">
-      <CardContent className="p-3.5 sm:p-4">
-        {/* Top Header / Mode Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <div className="w-full space-y-2 animate-in fade-in slide-in-from-bottom-2 duration-200">
+      {/* 1. Permission Granted Toast Strip */}
+      {showPermissionSuccess && !isRecording && !isProcessing && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200/90 text-emerald-900 text-xs flex items-center justify-between gap-2 shadow-2xs">
           <div className="flex items-center gap-2">
-            <div className="h-6 w-6 rounded-md bg-[#2563EB]/10 text-[#2563EB] flex items-center justify-center">
-              <Sparkles className="h-3.5 w-3.5" />
-            </div>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span className="font-medium">
+              Microphone ready —{" "}
+              {hasPatient && patientName
+                ? `dictating for ${patientName}.`
+                : "patient details mentioned will auto-fill."}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowPermissionSuccess(false)}
+            className="text-emerald-700 hover:text-emerald-950 p-0.5 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* 2. Requesting Browser Permission Strip */}
+      {isRequestingPermission && !isRecording && !isProcessing && (
+        <div className="px-3.5 py-2.5 rounded-xl bg-blue-50 border border-blue-200/90 text-blue-900 text-xs flex items-center gap-2.5 shadow-2xs">
+          <Loader2 className="h-4 w-4 text-[#2563EB] animate-spin shrink-0" />
+          <span className="font-medium">
+            Requesting microphone access — click <strong>Allow</strong> in your browser prompt to start dictating.
+          </span>
+        </div>
+      )}
+
+      {/* 3. Live Recording Console (Precision Waveform + Timer + Controls) */}
+      {isRecording && (
+        <div className="rounded-2xl border border-rose-200/90 bg-white shadow-sm overflow-hidden transition-all duration-200">
+          <div className="px-3.5 py-2 bg-rose-50/70 border-b border-rose-100 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                Clinical Voice Dictation
-              </h2>
-              {hasPatient && patientName ? (
-                <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                  Active: {patientName}
-                </span>
-              ) : (
-                <span className="text-[10px] font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
-                  Walk-in / Quick Dictation
-                </span>
-              )}
+              <span className="relative flex h-2.5 w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-600" />
+              </span>
+              <span className="text-[11px] font-semibold text-rose-900">Recording Voice Note</span>
+              <span className="font-mono text-xs font-bold text-slate-900 tabular-nums bg-white px-2 py-0.5 rounded-md border border-rose-200/70">
+                {formatTimer(recordingSeconds)}
+              </span>
+              <span className="text-[10px] text-slate-400 hidden sm:inline">/ 3:00</span>
             </div>
+
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border transition-colors duration-150",
+                audioVolume > 10
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : "bg-white text-slate-500 border-slate-200"
+              )}
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  audioVolume > 10 ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+                )}
+              />
+              {audioVolume > 10 ? `Voice Active (${audioVolume}%)` : "Listening..."}
+            </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {collapsed && (
+          <div className="p-3 space-y-2.5">
+            <div className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-1.5">
+              <canvas
+                ref={canvasRef}
+                width={520}
+                height={52}
+                className="w-full h-12 block rounded-lg"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => setInternalExpanded(false)}
-                className="h-7 text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                onClick={discardRecording}
+                className="h-8 px-2.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 text-xs font-medium gap-1.5 active:scale-95 transition-all cursor-pointer"
               >
-                Minimize
+                <Trash2 className="h-3.5 w-3.5" />
+                Discard
               </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowTextInput((v) => !v)}
-              disabled={isRecording || isProcessing || disabled}
-              className="h-7 text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer"
-            >
-              <FileText className="h-3 w-3 mr-1" />
-              {showTextInput ? "Hide Text Fallback" : "Type / Paste Notes"}
-            </Button>
-          </div>
-        </div>
 
-        {/* =========================================================================
-            1. PERMISSION GRANTED CONFIRMATION (Temporary reassurance)
-           ========================================================================= */}
-        {showPermissionSuccess && (
-          <div className="mb-3.5 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between gap-2 shadow-2xs">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-              <span className="font-medium">
-                Microphone permission is enabled &amp; active!{" "}
-                {hasPatient && patientName
-                  ? `Ready to dictate for ${patientName}.`
-                  : "Ready to dictate — patient details mentioned will auto-fill."}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowPermissionSuccess(false)}
-              className="text-emerald-700 hover:text-emerald-950 text-xs cursor-pointer p-0.5"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* Mic Visualizer / Record Hero Area */}
-        <div className="flex flex-col items-center justify-center py-3 px-3 bg-slate-50/60 rounded-xl border border-slate-200/80">
-          {isRecording ? (
-            <div className="flex flex-col items-center space-y-3.5 w-full max-w-xl animate-in fade-in-50 duration-200">
-              {/* Top Bar: Timer & Real-Time Voice Activity Status */}
-              <div className="flex items-center justify-between w-full px-2">
-                {/* Monospace Live Timer Badge */}
-                <div className="flex items-center gap-2">
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-600" />
-                  </span>
-                  <span className="font-mono text-xs font-bold text-slate-800 tabular-nums">
-                    {formatTimer(recordingSeconds)}
-                  </span>
-                  <span className="text-[11px] text-slate-400 font-medium">/ 3:00</span>
-                </div>
-
-                {/* Voice Volume Level Badge */}
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border transition-all duration-200",
-                      audioVolume > 10
-                        ? "bg-emerald-50 text-emerald-700 border-emerald-200 shadow-2xs"
-                        : "bg-slate-100 text-slate-500 border-slate-200"
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "h-1.5 w-1.5 rounded-full transition-colors",
-                        audioVolume > 10 ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
-                      )}
-                    />
-                    {audioVolume > 10 ? `Voice Detected (${audioVolume}%)` : "Listening for doctor..."}
-                  </span>
-                </div>
-              </div>
-
-              {/* Light Pristine Medical Waveform Canvas (Zero Black Box) */}
-              <div className="w-full relative px-1">
-                <div className="relative rounded-xl overflow-hidden bg-white border border-slate-200 shadow-xs p-2">
-                  <canvas
-                    ref={canvasRef}
-                    width={520}
-                    height={64}
-                    className="w-full h-16 block rounded-lg bg-slate-50/50"
-                  />
-                </div>
-              </div>
-
-              {/* Action Buttons: Calm Secondary Discard + Primary Medical Done & Extract */}
-              <div className="flex items-center justify-between w-full pt-1 px-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={discardRecording}
-                  className="h-9 px-3 text-slate-400 hover:text-rose-600 hover:bg-rose-50/80 text-xs font-medium gap-1.5 active:scale-95 transition-all cursor-pointer"
-                  title="Discard this recording without processing"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Discard Note
-                </Button>
-
-                <Button
-                  type="button"
-                  onClick={stopRecording}
-                  className="h-10 px-6 rounded-full bg-[#2563EB] hover:bg-blue-700 text-white font-semibold text-xs gap-2 shadow-sm shadow-blue-500/20 active:scale-95 transition-all cursor-pointer"
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                  Done & Extract Record
-                </Button>
-              </div>
-            </div>
-          ) : isProcessing ? (
-            <div className="flex flex-col items-center justify-center py-5 space-y-3 text-center max-w-md mx-auto animate-in fade-in-50 duration-300">
-              <div className="relative h-12 w-12 flex items-center justify-center">
-                <div className="absolute inset-0 rounded-full bg-blue-500/20 animate-ping" />
-                <div className="relative h-11 w-11 rounded-full bg-[#2563EB] text-white flex items-center justify-center shadow-md shadow-blue-500/30">
-                  <Sparkles className="h-5 w-5 animate-pulse" />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <p className="text-xs font-bold text-slate-900">
-                  {statusMessage || "Clinical Consultation Intelligence Active..."}
-                </p>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Transcribing audio notes, grounding drugs against pg_trgm catalog, and cross-checking allergies.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-1.5 text-[10px] text-blue-700 bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
-                <CheckCircle2 className="h-3 w-3 text-blue-600 shrink-0" />
-                <span>HITL Guardrail: Generates draft only. You verify before final approval.</span>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center space-y-3 text-center py-2 animate-in fade-in-50 duration-200">
-              <div className="relative group">
-                {/* Breathing ambient aura ring */}
-                <div
-                  className={cn(
-                    "absolute -inset-2.5 rounded-full transition-all duration-300 blur-xs",
-                    micPermission === "granted"
-                      ? "bg-blue-500/15 group-hover:bg-blue-500/25 group-hover:scale-110"
-                      : micPermission === "denied"
-                      ? "bg-amber-500/15 group-hover:bg-amber-500/25"
-                      : "bg-slate-400/10 group-hover:bg-blue-500/20"
-                  )}
-                />
-
-                <button
-                  type="button"
-                  onClick={handleMicButtonClick}
-                  disabled={isProcessing}
-                  className={cn(
-                    "relative h-16 w-16 rounded-full flex items-center justify-center text-white shadow-md transition-all duration-200 cursor-pointer",
-                    micPermission === "denied"
-                      ? "bg-amber-600 hover:bg-amber-700 hover:scale-105 active:scale-95 shadow-amber-500/25"
-                      : micPermission === "granted"
-                      ? "bg-linear-to-b from-[#2563EB] to-[#1D4ED8] hover:from-blue-600 hover:to-blue-800 hover:scale-105 active:scale-95 shadow-blue-500/30"
-                      : "bg-[#2563EB] hover:bg-blue-700 hover:scale-105 active:scale-95 shadow-blue-500/20"
-                  )}
-                  title={
-                    micPermission !== "granted"
-                      ? "Click to grant microphone permission"
-                      : "Click to start recording dictation"
-                  }
-                >
-                  {isRequestingPermission ? (
-                    <Loader2 className="h-7 w-7 animate-spin" />
-                  ) : (
-                    <Mic className="h-7 w-7 transition-transform group-hover:scale-110 duration-200" />
-                  )}
-                </button>
-
-                {micPermission === "denied" && (
-                  <span
-                    className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-amber-500 text-white flex items-center justify-center text-[10px] shadow-sm border-2 border-white"
-                    title="Microphone permission required"
-                  >
-                    <Lock className="h-3 w-3" />
-                  </span>
-                )}
-              </div>
-
-              <div className="space-y-1">
-                <span className="text-xs font-semibold text-slate-800 block">
-                  {isRequestingPermission
-                    ? "Requesting microphone permission in browser..."
-                    : micPermission === "denied"
-                    ? "Microphone access blocked — Click to unblock in browser"
-                    : micPermission !== "granted"
-                    ? "Click microphone to enable browser audio access"
-                    : hasPatient && patientName
-                    ? `Click microphone to start dictating for ${patientName}`
-                    : "Click microphone to start dictating (patient optional)"}
-                </span>
-                <span className="text-[11px] text-slate-400 block max-w-sm mx-auto">
-                  Speaks Hindi, English &amp; medical shorthand — auto-fills patient details only if mentioned
-                </span>
-              </div>
-
-              {isRequestingPermission && (
-                <div className="p-2 bg-blue-50 border border-blue-200 rounded-lg text-blue-700 text-[11px] animate-pulse flex items-center gap-1.5 mt-2">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>Please click <strong>&quot;Allow&quot;</strong> in your browser&apos;s permission popup to enable recording.</span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* =========================================================================
-              4. PRODUCTION PERMISSION RECOVERY & GUIDANCE CARD (When browser policy denies)
-             ========================================================================= */}
-          {showPermissionHelp && micPermission === "denied" && !isRecording && !isProcessing && (
-            <div className="w-full max-w-md mt-4 p-4 rounded-xl bg-amber-50/90 border border-amber-200 text-slate-800 text-xs shadow-2xs">
-              <div className="flex items-start gap-3">
-                <div className="h-8 w-8 rounded-lg bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0">
-                  <Lock className="h-4 w-4" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-bold text-amber-950 text-xs">
-                      Microphone Permission Required
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowPermissionHelp(false)}
-                      className="text-amber-700 hover:text-amber-950 p-0.5 cursor-pointer"
-                      title="Dismiss notice"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-amber-900 mt-1 leading-relaxed">
-                    Your browser has microphone access currently blocked for this site. To unblock it in 5 seconds:
-                  </p>
-
-                  <ol className="mt-2 space-y-1 text-[11px] text-slate-700 list-decimal list-inside bg-white/80 p-2.5 rounded-lg border border-amber-200/60 font-medium">
-                    <li>
-                      Click the <strong className="text-slate-900">Site Settings / Sliders (⚙/🎛) or Lock (🔒) icon</strong> in your browser&apos;s address bar (left of the URL).
-                    </li>
-                    <li>
-                      Find <strong className="text-slate-900">Microphone</strong> and switch it from <em>Block</em> to <strong className="text-emerald-700">Allow</strong>.
-                    </li>
-                    <li>
-                      Click the <strong className="text-blue-700">Re-check & Test</strong> button below.
-                    </li>
-                  </ol>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={requestMicPermission}
-                      className="h-7 text-xs bg-amber-600 hover:bg-amber-700 text-white font-semibold gap-1.5 shadow-2xs cursor-pointer"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      Re-check & Test Microphone
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setShowTextInput(true);
-                        setShowPermissionHelp(false);
-                      }}
-                      className="h-7 text-xs border-amber-300 text-amber-900 hover:bg-amber-100/60 gap-1.5 cursor-pointer"
-                    >
-                      <FileText className="h-3 w-3" />
-                      Use Text Note Fallback
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {micError && !showPermissionHelp && micPermission !== "denied" && (
-            <div className="flex items-center gap-1.5 text-xs text-rose-600 font-medium mt-2 text-center justify-center">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-              <span>Microphone error: {micError}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Text Fallback Section */}
-        {showTextInput && (
-          <form onSubmit={handleTextSubmit} className="space-y-2 pt-2 border-t border-slate-100">
-            <div className="flex items-center justify-between">
-              <label className="text-[11px] font-semibold text-slate-700 uppercase tracking-wider">
-                Direct Clinical Transcription / Notes (Fallback)
-              </label>
-              {textInput && (
-                <button
-                  type="button"
-                  onClick={() => setTextInput("")}
-                  className="text-[11px] text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-            <textarea
-              value={textInput}
-              onChange={(e) => setTextInput(e.target.value)}
-              placeholder="Paste or type consultation notes here (e.g. Patient Rajesh, 42M, complaints of fever 3 days. Rx: Tab Dolo 650 TDS, Pantocid 40 OD...)"
-              rows={4}
-              className="w-full text-xs p-3 rounded-lg border border-slate-200 bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2563EB] font-sans"
-              disabled={isProcessing}
-            />
-            <div className="flex items-center justify-between gap-2">
-              {!hasPatient ? (
-                <span className="text-[11px] text-slate-500 font-medium">
-                  Mention name/phone to auto-fill, or complete details after extraction.
-                </span>
-              ) : (
-                <span />
-              )}
               <Button
-                type="submit"
-                size="sm"
-                disabled={!textInput.trim() || isProcessing}
-                className="h-8 text-xs bg-[#2563EB] hover:bg-blue-700 text-white gap-1.5 cursor-pointer"
+                type="button"
+                onClick={stopRecording}
+                className="h-8 px-4 rounded-full bg-[#2563EB] hover:bg-blue-700 text-white font-semibold text-xs gap-1.5 shadow-xs active:scale-95 transition-all cursor-pointer"
               >
-                {isProcessing ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3 w-3" />
-                )}
-                Extract Structured Rx & Bill
+                <Square className="h-3 w-3 fill-current" />
+                Stop &amp; Extract
               </Button>
             </div>
-          </form>
-        )}
-      </CardContent>
-    </Card>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Multi-Stage Extraction Progress Card */}
+      {isProcessing && !isRecording && (
+        <div className="rounded-2xl border border-blue-200/80 bg-white p-3.5 shadow-xs space-y-2.5 animate-in fade-in duration-200">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-7 w-7 rounded-lg bg-blue-50 border border-blue-200/80 text-[#2563EB] flex items-center justify-center shrink-0">
+                <Loader2 className="h-4 w-4 animate-spin" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 truncate">
+                  {statusMessage || "Analyzing clinical dictation..."}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  Extracting symptoms, grounding formulary &amp; verifying allergy safety
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-full">
+              Draft Only · HITL
+            </span>
+          </div>
+
+          <div className="h-1 w-full rounded-full bg-slate-100 overflow-hidden">
+            <div className="h-full w-2/3 rounded-full bg-[#2563EB] animate-pulse" />
+          </div>
+        </div>
+      )}
+
+      {/* 5. Permission Recovery Card (When browser blocks microphone) */}
+      {showPermissionHelp && micPermission === "denied" && !isRecording && !isProcessing && (
+        <div className="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200 text-slate-800 text-xs shadow-2xs">
+          <div className="flex items-start gap-3">
+            <div className="h-8 w-8 rounded-lg bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0">
+              <Lock className="h-4 w-4" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-bold text-amber-950 text-xs">
+                  Microphone Permission Blocked
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPermissionHelp(false)}
+                  className="text-amber-700 hover:text-amber-950 p-0.5 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <p className="text-[11px] text-amber-900 mt-1 leading-relaxed">
+                Click the site settings/lock icon next to the URL, switch <strong>Microphone</strong> to{" "}
+                <strong className="text-emerald-700">Allow</strong>, then click Re-check below — or simply type your clinical notes in the composer.
+              </p>
+              <div className="mt-2.5 flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={requestMicPermission}
+                  className="h-7 text-xs bg-amber-600 hover:bg-amber-700 text-white font-semibold gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Re-check Microphone
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {micError && !showPermissionHelp && micPermission !== "denied" && !isRecording && (
+        <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-xs text-rose-700">
+          <div className="flex items-center gap-1.5">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <span className="font-medium">Microphone error: {micError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMicError(null)}
+            className="text-rose-500 hover:text-rose-800 p-0.5 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
   );
 });
 

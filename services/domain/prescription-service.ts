@@ -1,5 +1,5 @@
 import "server-only";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import {
   prescriptions,
@@ -51,6 +51,7 @@ export interface GroundedPrescriptionItem {
 
 export interface CreateDraftPrescriptionInput {
   organizationId: string;
+  branchId?: string | null;
   doctorId: string;
   patientId: string;
   appointmentId?: string | null;
@@ -101,10 +102,16 @@ export class PrescriptionDomainService {
     options: {
       patientId?: string;
       doctorId?: string;
+      branchId?: string;
+      allowedBranchIds?: string[];
       status?: "DRAFT" | "APPROVED";
       limit?: number;
     } = {}
   ): Promise<PrescriptionEntity[]> {
+    if (options.allowedBranchIds && options.allowedBranchIds.length === 0) {
+      return [];
+    }
+
     const conditions = [eq(prescriptions.organizationId, organizationId)];
 
     if (options.patientId) {
@@ -112,6 +119,15 @@ export class PrescriptionDomainService {
     }
     if (options.doctorId) {
       conditions.push(eq(prescriptions.doctorId, options.doctorId));
+    }
+    if (options.allowedBranchIds) {
+      conditions.push(inArray(prescriptions.branchId, options.allowedBranchIds));
+    }
+    if (options.branchId) {
+      if (options.allowedBranchIds && !options.allowedBranchIds.includes(options.branchId)) {
+        return [];
+      }
+      conditions.push(eq(prescriptions.branchId, options.branchId));
     }
     if (options.status) {
       conditions.push(eq(prescriptions.status, options.status));
@@ -179,6 +195,25 @@ export class PrescriptionDomainService {
   ): Promise<PrescriptionEntity> {
     const { organizationId, doctorId, patientId, appointmentId, rawTranscript, extraction } = input;
 
+    // Resolve branchId deterministically: explicit -> linked appointment -> patient's home branch
+    let resolvedBranchId: string | null = input.branchId ?? null;
+    if (!resolvedBranchId && appointmentId) {
+      const [apptRow] = await db
+        .select({ branchId: appointments.branchId })
+        .from(appointments)
+        .where(and(eq(appointments.organizationId, organizationId), eq(appointments.id, appointmentId)))
+        .limit(1);
+      resolvedBranchId = apptRow?.branchId ?? null;
+    }
+    if (!resolvedBranchId) {
+      const [ptRow] = await db
+        .select({ branchId: patients.branchId })
+        .from(patients)
+        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, patientId)))
+        .limit(1);
+      resolvedBranchId = ptRow?.branchId ?? null;
+    }
+
     const groundedItems =
       input.groundedItems ?? (await this.groundExtractionMedicines(organizationId, extraction.medicines));
 
@@ -191,6 +226,7 @@ export class PrescriptionDomainService {
       .insert(prescriptions)
       .values({
         organizationId,
+        branchId: resolvedBranchId,
         doctorId,
         patientId,
         appointmentId: appointmentId || null,
