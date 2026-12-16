@@ -120,12 +120,15 @@ export function UniversalPrintModal({
         </DialogHeader>
 
         {/* Viewport Canvas */}
-        <div className="p-6 bg-slate-100 overflow-y-auto max-h-[84vh] flex justify-center print:p-0 print:bg-white print:max-h-none print:overflow-visible">
+        <div
+          data-print-viewport
+          className="p-6 bg-slate-100 overflow-y-auto max-h-[84vh] flex justify-center print:p-0 print:bg-white print:max-h-none print:overflow-visible print:block"
+        >
           <PrintoutEngine
             templateType={activeTemplate}
             config={config}
             data={data}
-            zoom={0.92}
+            zoom={0.9}
           />
         </div>
       </DialogContent>

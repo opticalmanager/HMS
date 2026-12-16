@@ -1094,7 +1094,10 @@ export default function PrintoutsSettingsPage() {
               )}
 
               {/* Paper Viewport */}
-              <div className="flex-1 overflow-auto p-6 flex justify-center items-start bg-[#323639] print:p-0 print:bg-white print:overflow-visible print:block">
+              <div
+                data-print-viewport
+                className="flex-1 overflow-auto p-6 flex justify-center items-start bg-[#323639] print:p-0 print:bg-white print:overflow-visible print:block"
+              >
                 <PrintoutEngine
                   templateType={selectedTemplate}
                   config={currentConfig}

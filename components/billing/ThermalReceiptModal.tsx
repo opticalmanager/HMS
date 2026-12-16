@@ -180,7 +180,10 @@ export function ThermalReceiptModal({
         </DialogHeader>
 
         {/* Viewport */}
-        <div className="p-6 bg-slate-100 flex justify-center max-h-[82vh] overflow-y-auto print:p-0 print:bg-white print:max-h-none">
+        <div
+          data-print-viewport
+          className="p-6 bg-slate-100 flex justify-center max-h-[82vh] overflow-y-auto print:p-0 print:bg-white print:max-h-none print:overflow-visible print:block"
+        >
           <PrintoutEngine
             templateType={templateType}
             config={config}

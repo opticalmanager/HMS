@@ -47,7 +47,7 @@ export function PrintDayScheduleModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto p-6">
+      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto p-6 print:max-w-none print:w-full print:max-h-none print:border-none print:shadow-none print:p-0 print:overflow-visible">
         <DialogHeader className="print:hidden">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">

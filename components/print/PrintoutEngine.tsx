@@ -295,6 +295,7 @@ export function PrintoutEngine({
     ? {
         width: "78mm",
         minHeight: "130mm",
+        boxSizing: "border-box",
         padding: `${marginTop} ${marginRight} ${marginBottom} ${marginLeft}`,
         fontSize: `${fontSize}pt`,
         lineHeight: `${fontSize + lineSpacing}pt`,
@@ -304,6 +305,7 @@ export function PrintoutEngine({
     ? {
         width: "148mm",
         minHeight: "210mm",
+        boxSizing: "border-box",
         padding: `${marginTop} ${marginRight} ${marginBottom} ${marginLeft}`,
         fontSize: `${fontSize}pt`,
         lineHeight: `${fontSize + lineSpacing}pt`,
@@ -312,6 +314,7 @@ export function PrintoutEngine({
     : {
         width: "210mm",
         minHeight: "297mm",
+        boxSizing: "border-box",
         padding: `${marginTop} ${marginRight} ${marginBottom} ${marginLeft}`,
         fontSize: `${fontSize}pt`,
         lineHeight: `${fontSize + lineSpacing}pt`,
@@ -2580,15 +2583,29 @@ export function PrintoutEngine({
       content = renderOpdTreatment();
   }
 
+  const printPageSizeRule = isThermal
+    ? "80mm auto"
+    : pageSize === "A5"
+    ? "A5 portrait"
+    : "A4 portrait";
+
   return (
     <div
-      style={{
-        transform: `scale(${zoom})`,
-        transformOrigin: "top center",
-        transition: "transform 0.15s ease-out",
-      }}
+      data-print-zoom-wrapper
+      style={
+        zoom !== 1
+          ? {
+              transform: `scale(${zoom})`,
+              transformOrigin: "top center",
+              transition: "transform 0.15s ease-out",
+            }
+          : undefined
+      }
       className={cn("flex justify-center print:block print:transform-none", className)}
     >
+      {zoom >= 0.25 && (
+        <style media="print">{`@page { size: ${printPageSizeRule}; margin: 0; }`}</style>
+      )}
       {content}
     </div>
   );

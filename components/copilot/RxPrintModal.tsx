@@ -234,12 +234,15 @@ export function RxPrintModal({
         </div>
 
         {/* Clinical Document Canvas */}
-        <div className="p-6 bg-slate-100 overflow-y-auto max-h-[82vh] flex justify-center print:p-0 print:bg-white print:max-h-none print:overflow-visible">
+        <div
+          data-print-viewport
+          className="p-6 bg-slate-100 overflow-y-auto max-h-[82vh] flex justify-center print:p-0 print:bg-white print:max-h-none print:overflow-visible print:block"
+        >
           <PrintoutEngine
             templateType={templateType}
             config={config}
             data={printData}
-            zoom={0.92}
+            zoom={0.9}
           />
         </div>
       </DialogContent>

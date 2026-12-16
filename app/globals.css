@@ -86,12 +86,12 @@
 }
 
 /* ==============================================================================
- * GLOBAL PRINT STYLES: Layout unconstraining for A4 Letterheads & 80mm Thermal Slips
+ * GLOBAL PRINT STYLES: Layout unconstraining for A4, A5 & 80mm Thermal Slips
  * ============================================================================== */
 @media print {
   @page {
     margin: 0;
-    size: auto;
+    size: A4 portrait;
   }
 
   html,
@@ -109,7 +109,7 @@
     print-color-adjust: exact !important;
   }
 
-  /* Unconstrain full-screen dashboard app shell to allow multi-page document flow */
+  /* Hide navigation shell, buttons, overlays, and non-print controls */
   aside,
   header,
   nav,
@@ -123,7 +123,7 @@
     visibility: hidden !important;
   }
 
-  /* When printing a document from an open dialog modal, hide background app shell */
+  /* When printing from an open dialog modal, hide background page shell */
   body:has([role="dialog"]) main,
   body:has([role="dialog"]) [data-sidebar],
   body:has([role="dialog"]) [data-topbar] {
@@ -131,7 +131,7 @@
     visibility: hidden !important;
   }
 
-  /* Unconstrain dialog modal viewport for multi-page A4, A5, and 80mm thermal slips */
+  /* Unconstrain dialog modal viewport cleanly without stripping inner document borders */
   div[role="dialog"] {
     position: static !important;
     inset: auto !important;
@@ -153,12 +153,8 @@
     margin: 0 !important;
   }
 
-  .flex.h-screen.overflow-hidden,
-  .flex-col.h-screen,
-  div[class*="h-screen"],
-  div[class*="overflow-hidden"],
-  div[class*="overflow-y-auto"],
-  div[class*="overflow-x-auto"],
+  /* Unconstrain outer print viewports & main container only */
+  [data-print-viewport],
   main {
     display: block !important;
     height: auto !important;
@@ -171,6 +167,15 @@
     margin: 0 !important;
     border: none !important;
     box-shadow: none !important;
+  }
+
+  /* Force 1:1 scale on PrintoutEngine regardless of screen zoom level */
+  [data-print-zoom-wrapper] {
+    transform: none !important;
+    zoom: 1 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    display: block !important;
   }
 
   /* Page break utilities */

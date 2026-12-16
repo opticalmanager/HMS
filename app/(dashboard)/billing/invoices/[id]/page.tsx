@@ -523,7 +523,10 @@ export default function InvoiceDetailPage() {
       </div>
 
       {/* Live Clinic Printout Template Preview */}
-      <div className="rounded-xl border border-slate-200 bg-slate-900/95 p-4 sm:p-6 flex justify-center overflow-auto print:border-0 print:bg-white print:p-0">
+      <div
+        data-print-viewport
+        className="rounded-xl border border-slate-200 bg-slate-900/95 p-4 sm:p-6 flex justify-center overflow-auto print:border-0 print:bg-white print:p-0 print:block print:overflow-visible"
+      >
         <div className="shadow-2xl print:shadow-none">
           <PrintoutEngine
             templateType={templateType}

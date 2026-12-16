@@ -43,7 +43,7 @@ export function ComprehensivePatientReportModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[92vh] flex flex-col p-0">
+      <DialogContent className="max-w-3xl max-h-[92vh] flex flex-col p-0 print:max-w-none print:w-full print:max-h-none print:border-none print:shadow-none print:p-0 print:overflow-visible">
         <DialogHeader className="p-4 border-b border-slate-100 bg-slate-50/70">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
