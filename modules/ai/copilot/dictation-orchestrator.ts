@@ -1,9 +1,7 @@
 import "server-only";
-import { eq, and, sql, ilike } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients, type PatientEntity } from "@/db/schema/patients";
-import { doctors, type DoctorEntity } from "@/db/schema/doctors";
-import { serviceTariffs } from "@/db/schema/catalog";
 import { defaultLlmClient, LlmClient } from "../llm-client";
 import { DOCTOR_DICTATION_PROMPT_V1 } from "../prompts";
 import {
@@ -21,8 +19,10 @@ import {
   BillingDomainService,
   type GroundedInvoiceItem,
 } from "@/services/domain/billing-service";
+import { OpdDomainService } from "@/services/domain/opd-service";
 import { prescriptions, type PrescriptionEntity } from "@/db/schema/prescriptions";
 import type { InvoiceEntity } from "@/db/schema/billing";
+import type { OpdConsultationEntity } from "@/db/schema/clinical";
 
 export interface AllergyAlert {
   medicineName: string;
@@ -34,6 +34,7 @@ export interface AllergyAlert {
 
 export interface DictateVisitOptions {
   organizationId: string;
+  branchId?: string | null;
   doctorId: string;
   patientId?: string | null;
   appointmentId?: string | null;
@@ -49,6 +50,7 @@ export interface DictationResult {
   patientDetails: ExtractedPatientDetails;
   prescription: PrescriptionEntity | null;
   invoice: InvoiceEntity | null;
+  workupConsultation: OpdConsultationEntity | null;
   draftInvoiceNotes: string | null;
   requiresPatientBinding: boolean;
   allergyAlerts: AllergyAlert[];
@@ -254,6 +256,7 @@ export class DictationOrchestrator {
   async dictateVisit(options: DictateVisitOptions): Promise<DictationResult> {
     const {
       organizationId,
+      branchId,
       doctorId,
       patientId,
       appointmentId,
@@ -279,14 +282,7 @@ export class DictationOrchestrator {
       patient = found;
     }
 
-    // 2. Load doctor for fallback consultation fee
-    const [doctor] = await db
-      .select()
-      .from(doctors)
-      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
-      .limit(1);
-
-    // 3. AI Structured Extraction
+    // 2. AI Structured Extraction (Zero-Dummy Law: extract strictly what was dictated)
     let extraction: VisitExtraction;
 
     if (audioBase64 && mimeType) {
@@ -301,7 +297,7 @@ export class DictationOrchestrator {
           mimeType,
           systemPrompt: DOCTOR_DICTATION_PROMPT_V1,
           userPrompt:
-            "Extract complete clinical consultation details into structured JSON adhering to the VisitExtraction schema.",
+            "Extract ONLY the explicitly spoken clinical consultation details into structured JSON adhering to the VisitExtraction schema. Never invent or assume unstated values.",
           timeoutMs: 45000,
         },
         VisitExtractionSchema
@@ -328,53 +324,20 @@ export class DictationOrchestrator {
 
     const patientDetails = DictationOrchestrator.sanitizePatientDetails(extraction.patientDetails);
 
-    // 4. Prepare billable items with mandatory Consultation Tariff check
-    const billableItems: ExtractedBillableItem[] = [...(extraction.billableItems || [])];
-
-    const hasConsultationItem = billableItems.some((b) =>
-      /consult|opd|visit|checkup|doctor fee/i.test(b.spokenServiceName)
+    // 3. Strictly preserve ONLY billable items explicitly mentioned by the doctor (zero dummy fee injection)
+    const billableItems: ExtractedBillableItem[] = (extraction.billableItems || []).filter(
+      (b) => b && typeof b.spokenServiceName === "string" && b.spokenServiceName.trim().length > 0
     );
 
-    if (!hasConsultationItem) {
-      const [tariff] = await db
-        .select()
-        .from(serviceTariffs)
-        .where(
-          and(
-            eq(serviceTariffs.organizationId, organizationId),
-            eq(serviceTariffs.isActive, true),
-            sql`(${serviceTariffs.name} ILIKE '%consultation%' OR ${serviceTariffs.category} ILIKE '%consultation%' OR ${serviceTariffs.category} = 'opd')`
-          )
-        )
-        .limit(1);
+    const draftInvoiceNotes = extraction.billingHints?.notes?.trim() || null;
 
-      if (tariff) {
-        billableItems.unshift({
-          spokenServiceName: tariff.name,
-          quantity: 1,
-          customAmountIfStated: null,
-          confidence: 1.0,
-        });
-      } else {
-        const docFee = doctor?.consultationFee ? parseFloat(doctor.consultationFee) : 500;
-        billableItems.unshift({
-          spokenServiceName: "Doctor OPD Consultation",
-          quantity: 1,
-          customAmountIfStated: docFee,
-          confidence: 1.0,
-        });
-      }
-    }
-
-    const draftInvoiceNotes = extraction.diagnosis
-      ? `OPD Visit - Provisional Diagnosis: ${extraction.diagnosis}`
-      : null;
-
-    // 5A. Unbound Mode (No patient selected yet): Ground items without creating orphan DB rows
+    // 4A. Unbound Mode (No patient selected yet): Ground items without creating orphan DB rows
     if (!patient) {
       const [groundedMedicines, groundedBillableItems] = await Promise.all([
         PrescriptionDomainService.groundExtractionMedicines(organizationId, extraction.medicines),
-        BillingDomainService.groundBillableItems(organizationId, billableItems),
+        billableItems.length > 0
+          ? BillingDomainService.groundBillableItems(organizationId, billableItems)
+          : Promise.resolve([] as GroundedInvoiceItem[]),
       ]);
 
       const allergyAlerts = DictationOrchestrator.checkAllergies(
@@ -387,6 +350,7 @@ export class DictationOrchestrator {
         patientDetails,
         prescription: null,
         invoice: null,
+        workupConsultation: null,
         draftInvoiceNotes,
         requiresPatientBinding: true,
         allergyAlerts,
@@ -395,9 +359,10 @@ export class DictationOrchestrator {
       };
     }
 
-    // 5B. Bound Mode: Persist DRAFT Prescription + Allergy Cross-Check + DRAFT Invoice
+    // 4B. Bound Mode: Persist DRAFT Prescription + Allergy Cross-Check + Optional DRAFT Invoice + Auto Case Sheet Summary
     const prescription = await PrescriptionDomainService.createDraftPrescription({
       organizationId,
+      branchId: branchId || null,
       doctorId,
       patientId: patient.id,
       appointmentId: appointmentId || null,
@@ -425,23 +390,77 @@ export class DictationOrchestrator {
         );
     }
 
-    const invoice = await BillingDomainService.createDraftInvoiceFromItems({
-      organizationId,
-      patientId: patient.id,
-      appointmentId: appointmentId || null,
-      items: billableItems,
-      billerUserId: actorUserId,
-      invoiceType: "opd",
-      notes: draftInvoiceNotes ?? undefined,
-    });
+    // Only create a DRAFT invoice if billable items were explicitly dictated
+    let invoice: InvoiceEntity | null = null;
+    let groundedBillableItems: GroundedInvoiceItem[] = [];
+    if (billableItems.length > 0) {
+      invoice = await BillingDomainService.createDraftInvoiceFromItems({
+        organizationId,
+        branchId: branchId || null,
+        patientId: patient.id,
+        appointmentId: appointmentId || null,
+        items: billableItems,
+        billerUserId: actorUserId,
+        invoiceType: "opd",
+        notes: draftInvoiceNotes ?? undefined,
+      });
+      groundedBillableItems = (invoice.items || []) as unknown as GroundedInvoiceItem[];
+    }
 
-    const groundedBillableItems = (invoice.items || []) as unknown as GroundedInvoiceItem[];
+    // Auto-persist structured Clinical Case Sheet / Medical Workup (DRAFT) into patient's record
+    let workupConsultation: OpdConsultationEntity | null = null;
+    try {
+      let followUpDateStr: string | null = null;
+      if (extraction.followUpDays && extraction.followUpDays > 0) {
+        const d = new Date();
+        d.setDate(d.getDate() + extraction.followUpDays);
+        followUpDateStr = d.toISOString().slice(0, 10);
+      }
+
+      workupConsultation = await OpdDomainService.saveCopilotDictationWorkup(organizationId, {
+        patientId: patient.id,
+        doctorId,
+        appointmentId: appointmentId || null,
+        chiefComplaint: extraction.chiefComplaint || null,
+        symptoms: extraction.symptoms || [],
+        diagnosis: extraction.diagnosis || null,
+        rawTranscript: extraction.transcript || null,
+        clinicalAdvice: extraction.clinicalAdvice || null,
+        followUpInstructions: extraction.followUpInstructions || null,
+        followUpDate: followUpDateStr,
+        medicines: groundedMedicines.map((m) => ({
+          brandName: m.brandName,
+          genericName: m.genericName,
+          dosage: m.dosage,
+          frequency: m.frequency,
+          durationDays: m.durationDays,
+          instructions: m.instructions,
+        })),
+        therapies: (extraction.therapies || []).map((t) => ({
+          therapyName: t.therapyName,
+          frequency: t.frequency || "",
+          duration: t.duration || "",
+          instructions: t.instructions || "",
+        })),
+        billableItems: groundedBillableItems.map((b) => ({
+          description: b.description || b.name,
+          quantity: b.quantity,
+          amount: b.amount,
+        })),
+        missingInfoWarnings: extraction.missingInfoWarnings || [],
+        status: "DRAFT",
+      });
+    } catch {
+      // Non-fatal: dictation drafts still succeed even if workup summary save encounters an edge case
+      workupConsultation = null;
+    }
 
     return {
       extraction,
       patientDetails,
       prescription,
       invoice,
+      workupConsultation,
       draftInvoiceNotes,
       requiresPatientBinding: false,
       allergyAlerts,

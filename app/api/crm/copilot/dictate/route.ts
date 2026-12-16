@@ -14,6 +14,7 @@ const jsonDictateSchema = z.object({
   doctorId: z.string().uuid("Invalid doctor UUID"),
   patientId: z.string().uuid("Invalid patient UUID").optional().nullable(),
   appointmentId: z.string().uuid("Invalid appointment UUID").optional().nullable(),
+  branchId: z.string().uuid("Invalid branch UUID").optional().nullable(),
   text: z.string().min(3, "Clinical text must be at least 3 characters"),
 });
 
@@ -29,6 +30,7 @@ export async function POST(request: NextRequest) {
     let doctorId: string;
     let patientId: string | null = null;
     let appointmentId: string | null = null;
+    let branchId: string | null = null;
     let text: string | undefined;
     let audioBase64: string | undefined;
     let mimeType: string | undefined;
@@ -38,6 +40,7 @@ export async function POST(request: NextRequest) {
       const rawDoctorId = formData.get("doctorId") as string | null;
       const rawPatientId = formData.get("patientId") as string | null;
       const rawAppointmentId = formData.get("appointmentId") as string | null;
+      const rawBranchId = formData.get("branchId") as string | null;
       const rawText = formData.get("text") as string | null;
       const audioFile = formData.get("audio") as File | null;
 
@@ -60,6 +63,7 @@ export async function POST(request: NextRequest) {
 
       doctorId = rawDoctorId;
       appointmentId = rawAppointmentId || null;
+      branchId = rawBranchId && z.string().uuid().safeParse(rawBranchId.trim()).success ? rawBranchId.trim() : null;
       text = rawText || undefined;
 
       if (audioFile && audioFile.size > 0) {
@@ -96,6 +100,7 @@ export async function POST(request: NextRequest) {
       doctorId = parsed.data.doctorId;
       patientId = parsed.data.patientId || null;
       appointmentId = parsed.data.appointmentId || null;
+      branchId = parsed.data.branchId || null;
       text = parsed.data.text;
     }
 
@@ -119,6 +124,7 @@ export async function POST(request: NextRequest) {
 
     const result = await defaultDictationOrchestrator.dictateVisit({
       organizationId: clinicId,
+      branchId,
       doctorId,
       patientId,
       appointmentId,

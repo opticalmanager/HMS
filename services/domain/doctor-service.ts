@@ -376,6 +376,7 @@ export class DoctorService {
       .returning();
 
     if (!updated) return null;
+    invalidateCachePrefix(`clinic:${organizationId}:doctors`);
     return {
       doctor: toPublicDoctor(updated),
       agentToken: newToken,

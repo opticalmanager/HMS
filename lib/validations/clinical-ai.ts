@@ -6,26 +6,35 @@ import { z } from "zod";
 export const ExtractedMedicineSchema = z.object({
   spokenName: z
     .string()
-    .describe("Spoken name of the medicine, brand name, or salt (e.g. Paracetamol, Augmentin 625, Pantocid)"),
+    .describe("Spoken name of the medicine, brand name, or salt (e.g. Paracetamol, Augmentin 625, Refresh Tears)"),
   dosage: z
     .string()
-    .describe("Dosage strength or form spoken by doctor (e.g. 500mg, 650mg, 1 tablet, 5ml)"),
+    .nullish()
+    .default("")
+    .describe("Dosage strength or form ONLY if explicitly spoken by doctor (e.g. 500mg, 1 drop, 5ml). Return empty string if not stated — NEVER guess."),
   frequency: z
     .string()
-    .describe("Dosing frequency notation (e.g. 1-0-1, OD, BD, TDS, SOS, HS, once daily)"),
+    .nullish()
+    .default("")
+    .describe("Dosing frequency notation ONLY if explicitly spoken (e.g. 1-0-1, OD, BD, TDS, QID, SOS, HS). Return empty string if not stated — NEVER guess."),
   durationDays: z
     .number()
     .int()
-    .describe("Duration of treatment in days (e.g. 5 for 5 days, 7 for 1 week)"),
+    .min(0)
+    .nullish()
+    .default(0)
+    .describe("Duration of treatment in days ONLY if explicitly spoken (e.g. 5 for 5 days, 7 for 1 week). Return 0 or null if not stated — NEVER invent a default duration."),
   instructions: z
     .string()
     .nullish()
     .default("")
-    .describe("Specific administration instructions (e.g. After food, Before breakfast, At bedtime, With warm water)"),
+    .describe("Specific administration instructions ONLY if explicitly spoken (e.g. After food, At bedtime). Return empty string if not stated."),
   confidence: z
     .number()
     .min(0)
     .max(1)
+    .optional()
+    .default(0.9)
     .describe("Extraction confidence score between 0.0 and 1.0"),
 });
 
@@ -246,7 +255,7 @@ export const VisitExtractionSchema = z.object({
     .describe("Prescribed non-pharmacological therapies, vision exercises, patching, or clinical procedures ONLY if stated"),
   billableItems: z
     .array(ExtractedBillableItemSchema)
-    .describe("Billable clinical procedures, investigations, and services performed or ordered"),
+    .describe("Billable clinical procedures, consultations, investigations, or charges ONLY if explicitly mentioned by the doctor. Return [] if no billable services or fees were stated — NEVER invent a consultation fee."),
   followUpDays: z
     .number()
     .int()

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { validateAiInput } from "@/modules/ai/guardrails";
 import { defaultChatOrchestrator, type CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
 
@@ -11,6 +11,47 @@ const chatSchema = z.object({
   patientId: z.string().uuid().optional().nullable(),
   appointmentId: z.string().uuid().optional().nullable(),
   doctorId: z.string().uuid().optional().nullable(),
+  branchId: z.string().uuid().optional().nullable(),
+  activeDraft: z
+    .object({
+      chiefComplaint: z.string().optional(),
+      symptoms: z.array(z.string()).optional(),
+      diagnosis: z.string().optional(),
+      clinicalAdvice: z.string().optional(),
+      followUpDays: z.number().nullable().optional(),
+      followUpInstructions: z.string().optional(),
+      medicines: z
+        .array(
+          z.object({
+            brandName: z.string().optional(),
+            dosage: z.string().optional(),
+            frequency: z.string().optional(),
+            durationDays: z.number().optional(),
+          })
+        )
+        .optional(),
+      therapies: z
+        .array(
+          z.object({
+            therapyName: z.string().optional(),
+            frequency: z.string().optional(),
+            duration: z.string().optional(),
+          })
+        )
+        .optional(),
+      billableItems: z
+        .array(
+          z.object({
+            description: z.string().optional(),
+            quantity: z.number().optional(),
+            amount: z.number().optional(),
+          })
+        )
+        .optional(),
+      isApproved: z.boolean().optional(),
+    })
+    .optional()
+    .nullable(),
   history: z
     .array(
       z.object({
@@ -27,6 +68,7 @@ export async function POST(request: NextRequest) {
       { appointment: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+    const branchScope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     let body: unknown;
     try {
@@ -62,12 +104,15 @@ export async function POST(request: NextRequest) {
 
     const eventStream = defaultChatOrchestrator.streamChat({
       organizationId: clinicId,
+      branchId: parsed.data.branchId ?? null,
+      allowedBranchIds: branchScope.isRestricted ? branchScope.allowedBranchIds : undefined,
       actorUserId: user.id,
       actorRole: role,
       userMessage: parsed.data.message,
       patientId: parsed.data.patientId,
       appointmentId: parsed.data.appointmentId,
       doctorId: parsed.data.doctorId,
+      activeDraft: parsed.data.activeDraft ?? null,
       history: parsed.data.history,
     });
 

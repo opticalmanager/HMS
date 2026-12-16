@@ -158,12 +158,22 @@ export class PrescriptionDomainService {
       const topMatch = matches.length > 0 ? matches[0] : null;
       const matchScore = topMatch ? topMatch.score : 0;
 
-      const hasMissingDosage = !item.dosage || item.dosage.trim() === "";
-      const hasMissingDuration = !item.durationDays || item.durationDays <= 0;
-      const lowMatchScore = matchScore < 0.45;
-      const lowConfidence = item.confidence < 0.75;
+      const cleanDosage = (item.dosage || "").trim();
+      const cleanFrequency = (item.frequency || "").trim();
+      const cleanDuration =
+        typeof item.durationDays === "number" && Number.isFinite(item.durationDays) && item.durationDays > 0
+          ? Math.floor(item.durationDays)
+          : 0;
+      const confidence = typeof item.confidence === "number" ? item.confidence : 0.9;
 
-      const needsReview = lowMatchScore || lowConfidence || hasMissingDosage || hasMissingDuration;
+      const hasMissingDosage = cleanDosage === "";
+      const hasMissingFrequency = cleanFrequency === "";
+      const hasMissingDuration = cleanDuration <= 0;
+      const lowMatchScore = matchScore < 0.45;
+      const lowConfidence = confidence < 0.75;
+
+      const needsReview =
+        lowMatchScore || lowConfidence || hasMissingDosage || hasMissingFrequency || hasMissingDuration;
 
       groundedItems.push({
         spokenName: item.spokenName,
@@ -171,11 +181,11 @@ export class PrescriptionDomainService {
         genericName: topMatch?.genericName || null,
         medicineMasterId: topMatch?.id || null,
         strength: topMatch?.strength || null,
-        dosage: item.dosage,
-        frequency: item.frequency,
-        durationDays: item.durationDays,
-        instructions: item.instructions || undefined,
-        confidence: item.confidence,
+        dosage: cleanDosage,
+        frequency: cleanFrequency,
+        durationDays: cleanDuration,
+        instructions: item.instructions?.trim() || undefined,
+        confidence,
         matchScore,
         needsReview,
       });

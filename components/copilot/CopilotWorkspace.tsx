@@ -56,7 +56,11 @@ import type { AllergyAlert } from "@/modules/ai/copilot/dictation-orchestrator";
 import type { GroundedPrescriptionItem } from "@/services/domain/prescription-service";
 import type { PrescriptionTherapyItem } from "@/db/schema/prescriptions";
 import type { GroundedInvoiceItem } from "@/services/domain/billing-service";
-import type { CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
+import type {
+  CopilotStreamEvent,
+  CopilotActionCardType,
+  CopilotDraftPatch,
+} from "@/modules/ai/copilot/chat-orchestrator";
 import {
   DictationSummaryCard,
   type DictationSummaryData,
@@ -69,7 +73,7 @@ interface ChatMessage {
   timestamp?: string;
   dictationSummary?: DictationSummaryData;
   actionCard?: {
-    cardType: "BLOCK_SLOT" | "BOOK_FOLLOWUP" | "NOTIFY_STAFF";
+    cardType: CopilotActionCardType;
     payload: Record<string, any>;
   };
 }
@@ -579,7 +583,9 @@ export function CopilotWorkspace() {
       } else if (!isFollowUpMerge) {
         setDraftViewTab("rx");
       }
-      if (!isFollowUpMerge) {
+      if (data.workupConsultation?.id) {
+        setSavedWorkupId(data.workupConsultation.id);
+      } else if (!isFollowUpMerge) {
         setSavedWorkupId(null);
       }
     },
@@ -944,6 +950,7 @@ export function CopilotWorkspace() {
         formData.append("patientId", selectedPatient.id);
       }
       if (activeAppointmentId) formData.append("appointmentId", activeAppointmentId);
+      if (activeBranchId) formData.append("branchId", activeBranchId);
 
       const res = await fetch("/api/crm/copilot/dictate", {
         method: "POST",
@@ -959,19 +966,25 @@ export function CopilotWorkspace() {
 
       const summaryCard = buildDictationSummaryFromResponse(data);
       const rxCount = data.groundedMedicines?.length || 0;
+      const billCount = data.groundedBillableItems?.length || 0;
       const billSuffix = data.invoice?.invoiceNumber
-        ? ` and Draft Invoice #${data.invoice.invoiceNumber}`
-        : ` and ${data.groundedBillableItems?.length || 0} billable item(s)`;
+        ? ` and Draft Invoice #${data.invoice.invoiceNumber} (${billCount} item${billCount === 1 ? "" : "s"})`
+        : billCount > 0
+        ? ` and ${billCount} billable item(s)`
+        : "";
+      const workupNote = data.workupConsultation?.id
+        ? " Clinical Case Sheet saved to Medical Workup."
+        : "";
       const patientNote = data.requiresPatientBinding
-        ? " Fill or verify the required patient details (*) below before saving or approving."
-        : " Verify dosages and details below.";
+        ? " Complete or verify the required patient details (*) in the right panel before saving or approving."
+        : " Verify dosages and details in the right panel.";
 
       setMessages((prev) => [
         ...prev,
         {
           id: crypto.randomUUID(),
           role: "assistant",
-          content: `✅ Voice consultation transcribed and grounded against master formulary. Generated Draft Prescription (${rxCount} medications)${billSuffix}.${patientNote}`,
+          content: `Voice consultation transcribed and grounded against clinic formulary. Draft Prescription updated (${rxCount} medication${rxCount === 1 ? "" : "s"})${billSuffix}.${workupNote}${patientNote}`,
           dictationSummary: summaryCard,
         },
       ]);
@@ -1010,6 +1023,7 @@ export function CopilotWorkspace() {
           doctorId: effectiveDoctorId,
           patientId: selectedPatient?.id || undefined,
           appointmentId: activeAppointmentId || undefined,
+          branchId: activeBranchId || undefined,
         }),
       });
 
@@ -1031,6 +1045,124 @@ export function CopilotWorkspace() {
       setDictationStatus("");
     }
   };
+
+  // Apply live conversational draft edits from Copilot's `patch_active_draft` tool
+  const applyLiveDraftPatch = React.useCallback(
+    (patch: CopilotDraftPatch, summary: string) => {
+      if (isApproved) return;
+      if (typeof patch.chiefComplaint === "string") setChiefComplaint(patch.chiefComplaint);
+      if (typeof patch.diagnosis === "string") setDiagnosis(patch.diagnosis);
+      if (typeof patch.clinicalAdvice === "string") setClinicalAdvice(patch.clinicalAdvice);
+      if (typeof patch.followUpDays === "number") setFollowUpDays(patch.followUpDays);
+      if (typeof patch.followUpInstructions === "string") {
+        setFollowUpInstructions(patch.followUpInstructions);
+      }
+      if (patch.addSymptoms?.length || patch.removeSymptoms?.length) {
+        setSymptoms((prev) => {
+          const removeSet = new Set((patch.removeSymptoms || []).map((s) => s.toLowerCase()));
+          let next = prev.filter((s) => !removeSet.has(s.toLowerCase()));
+          const seen = new Set(next.map((s) => s.toLowerCase()));
+          for (const sym of patch.addSymptoms || []) {
+            if (!seen.has(sym.toLowerCase())) {
+              seen.add(sym.toLowerCase());
+              next = [...next, sym];
+            }
+          }
+          return next;
+        });
+      }
+      if (patch.addMedicines?.length || patch.removeMedicines?.length) {
+        setPrescriptionItems((prev) => {
+          const removeList = (patch.removeMedicines || []).map((s) => s.toLowerCase());
+          let next = prev.filter((m) => {
+            const name = (m.brandName || m.spokenName || "").toLowerCase();
+            return !removeList.some((r) => name.includes(r));
+          });
+          for (const med of patch.addMedicines || []) {
+            const idx = next.findIndex(
+              (m) => (m.brandName || m.spokenName || "").toLowerCase() === med.brandName.toLowerCase()
+            );
+            const entry: GroundedPrescriptionItem = {
+              spokenName: med.brandName,
+              brandName: med.brandName,
+              genericName: null,
+              medicineMasterId: null,
+              strength: null,
+              dosage: med.dosage || "",
+              frequency: med.frequency || "",
+              durationDays: med.durationDays || 0,
+              instructions: med.instructions || undefined,
+              confidence: 1,
+              matchScore: 1,
+              needsReview: !med.dosage || !med.frequency || !med.durationDays,
+            };
+            if (idx >= 0) {
+              next = next.map((m, i) => (i === idx ? { ...m, ...entry } : m));
+            } else {
+              next = [...next, entry];
+            }
+          }
+          return next;
+        });
+      }
+      if (patch.addTherapies?.length || patch.removeTherapies?.length) {
+        setTherapies((prev) => {
+          const removeList = (patch.removeTherapies || []).map((s) => s.toLowerCase());
+          let next = prev.filter(
+            (t) => !removeList.some((r) => t.therapyName.toLowerCase().includes(r))
+          );
+          for (const th of patch.addTherapies || []) {
+            next = [
+              ...next,
+              {
+                therapyName: th.therapyName,
+                frequency: th.frequency || "",
+                duration: th.duration || "",
+                instructions: th.instructions || "",
+              },
+            ];
+          }
+          return next;
+        });
+      }
+      if (patch.addBillableItems?.length || patch.removeBillableItems?.length) {
+        setInvoiceItems((prev) => {
+          const removeList = (patch.removeBillableItems || []).map((s) => s.toLowerCase());
+          let next = prev.filter((b) => {
+            const desc = (b.description || b.name || "").toLowerCase();
+            return !removeList.some((r) => desc.includes(r));
+          });
+          for (const b of patch.addBillableItems || []) {
+            const qty = b.quantity || 1;
+            const unitPrice = b.unitPrice || 0;
+            const amount = qty * unitPrice;
+            next = [
+              ...next,
+              {
+                id: crypto.randomUUID(),
+                name: b.description,
+                description: b.description,
+                quantity: qty,
+                unitPrice,
+                amount,
+                taxRate: 0,
+                taxAmount: 0,
+                total: amount,
+                tariffId: null,
+                priceSource: "DOCTOR_OVERRIDE",
+                confidence: 1,
+                matchScore: 1,
+                needsReview: unitPrice === 0,
+              },
+            ];
+          }
+          return next;
+        });
+      }
+      setToastNotification({ type: "success", message: summary });
+    },
+    [isApproved]
+  );
 
   // Handle Assistant Chat Streaming
   const handleSendMessage = async (textToSend?: string) => {
@@ -1059,7 +1191,35 @@ export function CopilotWorkspace() {
           patientId: selectedPatient?.id || undefined,
           appointmentId: activeAppointmentId || undefined,
           doctorId: selectedDoctorId || undefined,
-          history: messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+          branchId: activeBranchId || undefined,
+          activeDraft: hasDrafts
+            ? {
+                chiefComplaint,
+                symptoms,
+                diagnosis,
+                clinicalAdvice,
+                followUpDays,
+                followUpInstructions,
+                medicines: prescriptionItems.map((m) => ({
+                  brandName: m.brandName,
+                  dosage: m.dosage,
+                  frequency: m.frequency,
+                  durationDays: m.durationDays,
+                })),
+                therapies: therapies.map((t) => ({
+                  therapyName: t.therapyName,
+                  frequency: t.frequency,
+                  duration: t.duration,
+                })),
+                billableItems: invoiceItems.map((b) => ({
+                  description: b.description || b.name,
+                  quantity: b.quantity,
+                  amount: b.amount,
+                })),
+                isApproved,
+              }
+            : null,
+          history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
         }),
       });
 
@@ -1097,6 +1257,8 @@ export function CopilotWorkspace() {
                     : msg
                 )
               );
+            } else if (event.type === "draft_patch") {
+              applyLiveDraftPatch(event.patch, event.summary);
             } else if (event.type === "action_card") {
               setMessages((prev) =>
                 prev.map((msg) =>
@@ -1139,10 +1301,10 @@ export function CopilotWorkspace() {
     }
   };
 
-  // Handle interactive action card confirmations (Block slot / Followup / Notify staff)
+  // Handle interactive action card confirmations (all HITL CRM actions)
   const handleConfirmAction = async (
     msgId: string,
-    cardType: "BLOCK_SLOT" | "BOOK_FOLLOWUP" | "NOTIFY_STAFF",
+    cardType: CopilotActionCardType,
     payload: Record<string, any>
   ) => {
     setConfirmingAction(msgId);
@@ -1169,13 +1331,51 @@ export function CopilotWorkspace() {
           patientUhid: payload.patientUhid ?? null,
           patientPhone: payload.patientPhone ?? null,
           appointmentId: payload.appointmentId ?? null,
+          branchId: payload.branchId ?? activeBranchId ?? null,
           metadataJson: payload.metadataJson ?? {},
+        };
+      } else if (cardType === "REGISTER_PATIENT") {
+        body = {
+          action: "CONFIRM_REGISTER_PATIENT",
+          fullName: payload.fullName,
+          phone: payload.phone,
+          gender: payload.gender,
+          age: payload.age ?? null,
+          city: payload.city ?? null,
+          allergies: payload.allergies ?? [],
+          chronicConditions: payload.chronicConditions ?? [],
+          branchId: payload.branchId ?? activeBranchId ?? null,
+        };
+      } else if (cardType === "UPDATE_PATIENT") {
+        body = {
+          action: "CONFIRM_UPDATE_PATIENT",
+          patientId: payload.patientId,
+          updates: payload.updates,
+        };
+      } else if (cardType === "UPDATE_APPOINTMENT_STATUS") {
+        body = {
+          action: "CONFIRM_APPOINTMENT_STATUS",
+          appointmentId: payload.appointmentId,
+          nextStatus: payload.nextStatus,
+          reason: payload.reason ?? null,
+        };
+      } else if (cardType === "CREATE_ENQUIRY") {
+        body = {
+          action: "CONFIRM_CREATE_ENQUIRY",
+          patientName: payload.patientName,
+          phone: payload.phone,
+          chiefComplaint: payload.chiefComplaint ?? null,
+          preferredDate: payload.preferredDate ?? null,
+          channel: payload.channel || "WALK_IN",
+          notes: payload.notes ?? null,
+          branchId: payload.branchId ?? activeBranchId ?? null,
         };
       } else {
         body = {
           action: "CONFIRM_BOOK_FOLLOWUP",
           patientId: payload.patientId,
           doctorId: payload.doctorId,
+          branchId: payload.branchId ?? activeBranchId ?? null,
           department: payload.department,
           appointmentDate: payload.appointmentDate,
           timeSlot: payload.timeSlot,
@@ -2077,6 +2277,193 @@ export function CopilotWorkspace() {
                                               <Send className="h-3.5 w-3.5 mr-1" />
                                             )}
                                             Send Staff Notification
+                                          </Button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {msg.actionCard.cardType === "REGISTER_PATIENT" && (
+                                    <div className="space-y-2">
+                                      <div className="flex items-center gap-1.5 font-semibold text-[#2563EB] uppercase tracking-wider text-[10px]">
+                                        <User className="h-3.5 w-3.5" />
+                                        <span>New Patient Registration Confirmation</span>
+                                      </div>
+                                      <p className="text-slate-700 leading-relaxed">
+                                        <strong>Name:</strong> {msg.actionCard.payload.fullName}
+                                        <br />
+                                        <strong>Phone:</strong> {msg.actionCard.payload.phone} ·{" "}
+                                        <span className="capitalize">{msg.actionCard.payload.gender}</span>
+                                        {msg.actionCard.payload.age != null ? ` · ${msg.actionCard.payload.age} yrs` : ""}
+                                        {msg.actionCard.payload.city ? ` · ${msg.actionCard.payload.city}` : ""}
+                                      </p>
+                                      {msg.actionCard.payload.isConfirmed ? (
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-semibold pt-1">
+                                          <CheckCircle2 className="h-4 w-4" />
+                                          <span>Patient Registered in CRM</span>
+                                        </div>
+                                      ) : (
+                                        <div className="pt-1 flex justify-end">
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() =>
+                                              handleConfirmAction(
+                                                msg.id,
+                                                "REGISTER_PATIENT",
+                                                msg.actionCard!.payload
+                                              )
+                                            }
+                                            disabled={confirmingAction === msg.id}
+                                            className="h-8 text-xs rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white active:scale-[0.98] transition-all cursor-pointer"
+                                          >
+                                            {confirmingAction === msg.id && (
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
+                                            )}
+                                            Confirm &amp; Register Patient
+                                          </Button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {msg.actionCard.cardType === "UPDATE_PATIENT" && (
+                                    <div className="space-y-2">
+                                      <div className="flex items-center gap-1.5 font-semibold text-[#2563EB] uppercase tracking-wider text-[10px]">
+                                        <User className="h-3.5 w-3.5" />
+                                        <span>Update Patient Record Confirmation</span>
+                                      </div>
+                                      <p className="text-slate-700 leading-relaxed">
+                                        <strong>Patient:</strong> {msg.actionCard.payload.patientName}{" "}
+                                        ({msg.actionCard.payload.patientUhid})
+                                        <br />
+                                        <strong>Changes:</strong>{" "}
+                                        {Object.entries(msg.actionCard.payload.updates || {})
+                                          .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+                                          .join(" · ")}
+                                      </p>
+                                      {msg.actionCard.payload.isConfirmed ? (
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-semibold pt-1">
+                                          <CheckCircle2 className="h-4 w-4" />
+                                          <span>Patient Record Updated</span>
+                                        </div>
+                                      ) : (
+                                        <div className="pt-1 flex justify-end">
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() =>
+                                              handleConfirmAction(
+                                                msg.id,
+                                                "UPDATE_PATIENT",
+                                                msg.actionCard!.payload
+                                              )
+                                            }
+                                            disabled={confirmingAction === msg.id}
+                                            className="h-8 text-xs rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white active:scale-[0.98] transition-all cursor-pointer"
+                                          >
+                                            {confirmingAction === msg.id && (
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
+                                            )}
+                                            Confirm &amp; Update Patient
+                                          </Button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {msg.actionCard.cardType === "UPDATE_APPOINTMENT_STATUS" && (
+                                    <div className="space-y-2">
+                                      <div className="flex items-center gap-1.5 font-semibold text-amber-800 uppercase tracking-wider text-[10px]">
+                                        <Calendar className="h-3.5 w-3.5 text-amber-600" />
+                                        <span>Appointment Status Update</span>
+                                      </div>
+                                      <p className="text-slate-700 leading-relaxed">
+                                        <strong>Patient:</strong> {msg.actionCard.payload.patientName} (
+                                        {msg.actionCard.payload.appointmentDate} at{" "}
+                                        {msg.actionCard.payload.timeSlot})
+                                        <br />
+                                        <strong>Status:</strong>{" "}
+                                        <span className="uppercase">{msg.actionCard.payload.currentStatus}</span> →{" "}
+                                        <strong className="uppercase text-[#2563EB]">
+                                          {msg.actionCard.payload.nextStatus}
+                                        </strong>
+                                      </p>
+                                      {msg.actionCard.payload.isConfirmed ? (
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-semibold pt-1">
+                                          <CheckCircle2 className="h-4 w-4" />
+                                          <span>Appointment Status Updated</span>
+                                        </div>
+                                      ) : (
+                                        <div className="pt-1 flex justify-end">
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() =>
+                                              handleConfirmAction(
+                                                msg.id,
+                                                "UPDATE_APPOINTMENT_STATUS",
+                                                msg.actionCard!.payload
+                                              )
+                                            }
+                                            disabled={confirmingAction === msg.id}
+                                            className={cn(
+                                              "h-8 text-xs rounded-lg text-white active:scale-[0.98] transition-all cursor-pointer",
+                                              msg.actionCard.payload.nextStatus === "cancelled"
+                                                ? "bg-rose-600 hover:bg-rose-700"
+                                                : "bg-[#2563EB] hover:bg-blue-700"
+                                            )}
+                                          >
+                                            {confirmingAction === msg.id && (
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
+                                            )}
+                                            Confirm Status Change
+                                          </Button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {msg.actionCard.cardType === "CREATE_ENQUIRY" && (
+                                    <div className="space-y-2">
+                                      <div className="flex items-center gap-1.5 font-semibold text-[#2563EB] uppercase tracking-wider text-[10px]">
+                                        <FileText className="h-3.5 w-3.5" />
+                                        <span>New Enquiry Ticket Confirmation</span>
+                                      </div>
+                                      <p className="text-slate-700 leading-relaxed">
+                                        <strong>Lead:</strong> {msg.actionCard.payload.patientName} (
+                                        {msg.actionCard.payload.phone})
+                                        {msg.actionCard.payload.chiefComplaint && (
+                                          <>
+                                            <br />
+                                            <strong>Reason:</strong> {msg.actionCard.payload.chiefComplaint}
+                                          </>
+                                        )}
+                                      </p>
+                                      {msg.actionCard.payload.isConfirmed ? (
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-semibold pt-1">
+                                          <CheckCircle2 className="h-4 w-4" />
+                                          <span>Enquiry Ticket Created</span>
+                                        </div>
+                                      ) : (
+                                        <div className="pt-1 flex justify-end">
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() =>
+                                              handleConfirmAction(
+                                                msg.id,
+                                                "CREATE_ENQUIRY",
+                                                msg.actionCard!.payload
+                                              )
+                                            }
+                                            disabled={confirmingAction === msg.id}
+                                            className="h-8 text-xs rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white active:scale-[0.98] transition-all cursor-pointer"
+                                          >
+                                            {confirmingAction === msg.id && (
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
+                                            )}
+                                            Confirm &amp; Log Enquiry
                                           </Button>
                                         </div>
                                       )}

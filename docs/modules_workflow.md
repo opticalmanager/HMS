@@ -156,28 +156,19 @@ Hospital administrators, accountants, and clinical heads access 16 operational r
 The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace designed to eliminate clinical charting fatigue while maintaining uncompromising patient safety and deterministic billing:
 
 1. **Unified Conversational & Clinical Canvas (`CopilotWorkspace.tsx`)**:
-   - **Zero-Tab Single Canvas Architecture**: Eliminates disjointed tab switching between voice dictation and chat, uniting voice consultation, streaming copilot intelligence, and draft approvals into a single unified clinical stream (ChatGPT / Gemini modern assistant architecture).
-   - **Zero Horizontal Scrolling & Fluid POS Proportions**:
-     - Strict `overflow-x-hidden w-full min-w-0` layout across root dashboard layout (`app/(dashboard)/layout.tsx`), encounter main containers, and tables.
-      - Collapsible **Patients & Queue Rail** via topbar toggle button (`[ ?? Patients & Queue (N) ]`), which **automatically collapses when dictation starts** to maximize clinical workspace width and can be reopened anytime on demand.
-     - Container widths optimized for 1280px–1366px clinical laptop displays and responsive down to mobile viewports without horizontal scrollbar fatigue.
-   - **Sub-2.5s Streaming Copilot Latency & Fast Model Routing**:
-     - Copilot turns and clinical summaries are routed to `AI_MODEL_FAST` (`gemini-3.5-flash-lite`), cutting Time-to-First-Token (TTFT) from 40–60s down to ~2.07s.
-     - **Direct Context Protocol**: Pre-loaded consultation context (today's appointment queue, doctor desk profile, selected patient summary and allergies) is answered directly from the prompt without redundant tool iterations. Tools are strictly invoked only for explicit external writes or off-context lookups (e.g. date slot checking, schedule blocks, follow-up bookings).
-     - Streaming visual feedback with live pulsing cursor (`|`) during real-time token generation.
-   - **Dynamic Central Welcome Hero & Sanitized Jargon**:
-     - Presented on initial encounter load before active dictation or messages.
-     - Displays doctor desk credentials, active patient tag, and tactile central microphone console.
-     - 4 quick starter action chips: `Who is next in today's OPD queue?`, `Check open slots for tomorrow`, `Summarize active patient history & allergies`, `Block doctor schedule 2-4 PM today`.
-     - Zero AI model jargon: completely sanitized of internal model names (`Gemini 3.5`, `Multimodal`, `Monolith`) in favor of hospital-grade clinical CRM terms.
-     - Smoothly collapses (`animate-in fade-in-50 duration-300`) upon first voice dictation or text message.
-   - **Integrated Docked Bottom Composer**:
-     - Docked modern composer with mode-selection pill: `[ 🎙️ Clinical Dictation ]` vs `[ ✨ Ask Copilot ]`.
-     - Integrated mic button for instant voice dictation capture.
-     - Clean, modern single-line auto-expanding `textarea` with keyboard shortcuts (`Enter` to submit, `Shift+Enter` for newline).
-     - Smart routing: automatically detects clinical notes (presence of `Rx`, dosages, symptoms, medications) and triggers structured clinical extraction, or routes operational queries to the assistant chat engine.
+   - **Modern AI Hero → Docked Active Workspace**: Starts with a clean greeting, active patient/walk-in status badge, elevated unified `Auto | Dictate | Ask` composer, and 2×2 quick-action cards. On first dictation or message, transitions smoothly into a split-pane clinical workspace (conversation stream + docked composer on the left, sliding Right Clinical Canvas `Patient Details | Prescription | Bill` on the right).
+   - **Strict Zero-Dummy Dictation & Auto Case-Sheet Persistence (`dictation-orchestrator.ts`)**:
+     - Extracts **strictly** what the doctor explicitly speaks or writes. Never injects unsolicited consultation fees/tariffs and never invents unmentioned medicine dosages, frequencies, or durations (missing fields stay empty/0 and are flagged `needsReview: true`).
+     - Draft invoices are created **only** when billable services/charges are explicitly dictated.
+     - On bound patient dictation, automatically persists a structured `DRAFT` Clinical Case Sheet / Medical Workup (`opd_consultations`) linked to the patient's record (promoted to `FINALIZED` upon approval).
+     - Follow-up dictations incrementally merge new symptoms, medicines, therapies, and billable items into the active draft without overwriting prior doctor edits.
+   - **RBAC-Driven Full-CRM Tool Registry (`modules/ai/copilot/tool-registry.ts`)**:
+     - Dynamically resolves permissions from `clinicRoles[actorRole]` in `lib/auth-permissions.ts` and enforces `organizationId` + `branchId` / `allowedBranchIds` scoping on every tool. Unauthorized tools are physically omitted from both the prompt and executor.
+     - **Read tools:** `get_today_queue`, `list_appointments`, `search_patients`, `get_patient_full_record` (360° history, workups, Rx, invoices), `get_available_slots`, `search_catalog`, `list_enquiries`, `list_waitlist`, `list_patient_invoices`, `get_clinic_summary`, `list_staff_members`.
+     - **Live Draft Control (`patch_active_draft`):** Streams `draft_patch` events to conversationally add/update/remove medicines, therapies, symptoms, billable items, diagnosis, advice, or follow-up days on the open unapproved draft forms.
+     - **HITL Confirmation Cards (`/api/crm/copilot/actions/confirm`):** All CRM writes (`BLOCK_SLOT`, `BOOK_FOLLOWUP`, `NOTIFY_STAFF`, `REGISTER_PATIENT`, `UPDATE_PATIENT`, `UPDATE_APPOINTMENT_STATUS`, `CREATE_ENQUIRY`) require explicit human confirmation on an interactive card before execution.
    - **Context Rail (Left Pane - `ContextRail.tsx`)**:
-     - Compact `w-72` (288px) footprint with collapsible visibility state.
+     - Compact `w-72` (288px) footprint with collapsible visibility state, separating **Active OPD Queue** from a collapsible **Completed & Cancelled** group.
      - Live, searchable OPD queue with status badges (`Waiting`, `In Consultation`, `Completed`).
      - Doctor selector with auto-selection of the authenticated doctor's profile.
      - Selected patient profile card displaying age, gender, UHID, and a prominent **Red Allergy Alert Pill** if confirmed allergies are on file.
@@ -292,13 +283,17 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 1. **Top-Level Section Switcher (`/staff`)**:
    - Displays two primary tabs: **Doctors** (backed by `GET /api/crm/doctors?includeAssignments=true` + today's appointment counts) and **Staff** (backed by `GET /api/crm/staff` Better Auth organization members & pending invitations), with zero hardcoded dummy data.
    - Includes quick navigation to **Schedule Rules** (`/settings/schedules`), **Configure Doctors** (`/settings/practitioners`), and **Manage Team** (`/settings/team`).
-2. **Dedicated Doctor Workspace (`/staff/doctors/[id]`)**:
-   - Clicking any doctor opens their dedicated profile page backed by `GET /api/crm/doctors/[id]` and `GET /api/crm/appointments/slots`.
-   - Displays personal/professional info, branch assignments, live available time slots (interactive Date & Branch selector), weekly recurring schedules, upcoming slot blocks, and booked/upcoming appointments with 1-click links to `/appointments`, `/opd`, and `/copilot`.
+2. **Dedicated Doctor Control Center (`/staff/doctors/[id]`)**:
+   - Central single-source-of-truth workspace for each practitioner backed by `GET/PATCH /api/crm/doctors/[id]` (`no-store`), `GET /api/crm/doctors/[id]/slots`, `/api/crm/schedules`, `/api/crm/schedules/blocks`, `/api/crm/doctors/assignments`, and `/api/crm/doctors/[id]/agent`.
+   - Provides quick navigation buttons (`Edit Personal Details`, `Availability & Time Slots`, `Weekly Slots`, `Book Appointment`, `OPD Queue`) and 4 integrated tabs:
+     - **Overview & Appointments**: Live KPIs, today's slot snapshot, weekly hours, upcoming blocks (with quick unblock), and booked/upcoming appointments with 1-click links to `/copilot` and `/patients/[id]`.
+     - **Availability & Time Slots**: Shared `DoctorAvailabilityWorkspace` showing interactive date-wise slots (`Available`, `Booked`, `Not Available`, `Past`), multi-slot selection blocking, range/full-day blocking with dry-run conflict warnings, and one-click unblock.
+     - **Weekly Slot Setup**: Shared `DoctorWeeklyScheduleEditor` to add, pause/activate, or delete recurring shifts (`Mon–Sun`, branch, start/end time, slot duration) with live generated slot previews.
+     - **Edit Details, Branches & Agent**: Inline editor for personal/clinical details, appointment type exclusions, branch assignment modes, and Hermes WhatsApp Agent phone/enable/token rotation.
+   - All mutations invalidate server and client SWR caches (`appts:`, `doctors:`, `staff:`) so updates reflect immediately across Appointment Booking, CRM pages, and Hermes WhatsApp Agent.
 
 3. **Doctor Time Slots & Availability Studio (`/staff/doctors/[id]/availability`)**:
-   - Interactive 7-day quick strip + date/branch selector showing every slot (`Available`, `Booked`, `Not Available`, `Past`) from `GET /api/crm/doctors/:id/slots`.
-   - Allows marking individual slots, custom time ranges, or an entire day as Not Available (`POST /api/crm/schedules/blocks` with `dryRun` conflict check) and reopening blocked slots (`DELETE /api/crm/schedules/blocks?id=...`), propagating immediately across Web, Walk-In, and WhatsApp bookings at all centres.
+   - Standalone deep-link route powered by the same `DoctorAvailabilityWorkspace` component with quick links back to the Doctor Control Center, Weekly Slots, Edit Profile, and Appointment Booking.
 
 
 ### Patient Detail & Post-Finalize OPD Print Flow (`/patients/[id]` & `/opd`)

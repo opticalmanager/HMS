@@ -846,10 +846,13 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **Optional `sessions` Array (2–30 items)**: `{ appointmentDate, timeSlot, slotStart?, slotEnd? }[]`. When provided, calls `AppointmentDomainService.createRecurringAppointments(...)` which pre-validates all dates/slots against live schedules and blocks, assigns a shared `seriesId`, `sessionNumber` (`1..N`), and `totalSessions`, rolls back on concurrent conflicts, and returns `201 { success: true, appointment, appointments, seriesId, count }`.
 
 
-### 48. `GET /api/crm/doctors/:id`
-- **Purpose**: Loads a single clinic doctor's complete profile (`DoctorService.getDoctorById` without `agentToken`), branch assignments, clinic branches, weekly schedules, upcoming slot blocks, and recent/upcoming appointments scoped to `clinicId`.
-- **RBAC Requirement**: `{ clinic: ["read"] }`.
-- **Response (`200`)**: `{ success, clinicId, role, doctor, branches, schedules, blocks, appointments }` (`400` on invalid UUID, `404` if not found in `clinicId`).
+### 48. `GET / PATCH /api/crm/doctors/:id`
+- **`GET /api/crm/doctors/:id`**: Loads a single clinic doctor's complete profile (`DoctorService.getDoctorById` without `agentToken`), branch assignments, clinic branches, weekly schedules, upcoming slot blocks, recent/upcoming appointments, and active clinic `appointmentTypes` scoped to `clinicId` (`Cache-Control: private, no-store`).
+  - **RBAC Requirement**: `{ clinic: ["read"] }`.
+  - **Response (`200`)**: `{ success, clinicId, role, doctor, branches, schedules, blocks, appointments, appointmentTypes }` (`400` on invalid UUID, `404` if not found in `clinicId`).
+- **`PATCH /api/crm/doctors/:id`**: Updates personal/clinical details (`fullName`, `roleTitle`, `specialty`, `phone`, `consultationFee`, `minAdvanceNoticeHours`, `primaryBranchId`, `isVisitingConsultant`, `isActive`, `coveredAppointmentTypeCodes`, `blockedAppointmentTypeCodes`, `notes`) via `updateDoctorSchema` and immediately invalidates server doctor caches (`clinic:${clinicId}:doctors`).
+  - **RBAC Requirement**: `{ schedule: ["manage_own"] }` (`doctor` role restricted to own profile).
+  - **Response (`200`)**: `{ success: true, doctor }` (with `branchAssignments`).
 
 ### 49. `GET /api/crm/staff`
 - **Purpose**: Loads verified Better Auth organization `member` + `user` rows and pending `invitation` rows scoped to `clinicId`, cross-linked with any matching `doctors.userId` practitioner record.

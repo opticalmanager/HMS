@@ -1,0 +1,1333 @@
+import "server-only";
+import { eq, and, desc, ilike, or, inArray } from "drizzle-orm";
+import { db } from "@/lib/drizzle";
+import { appointments } from "@/db/schema/appointments";
+import { patients } from "@/db/schema/patients";
+import { doctors } from "@/db/schema/doctors";
+import { prescriptions } from "@/db/schema/prescriptions";
+import { opdConsultations } from "@/db/schema/clinical";
+import { invoices } from "@/db/schema/billing";
+import { enquiryTickets } from "@/db/schema/enquiry-tickets";
+import { waitlistEntries } from "@/db/schema/waitlist";
+import { AppointmentDomainService } from "@/services/domain/appointment-service";
+import { ScheduleService } from "@/services/domain/schedule-service";
+import { fuzzyMatchMedicines, fuzzyMatchTariffs } from "@/lib/fuzzy-search";
+import { clinicRoles, type ClinicRole, type ClinicPermissionStatement } from "@/lib/auth-permissions";
+
+export type CopilotActionCardType =
+  | "BLOCK_SLOT"
+  | "BOOK_FOLLOWUP"
+  | "NOTIFY_STAFF"
+  | "REGISTER_PATIENT"
+  | "UPDATE_PATIENT"
+  | "UPDATE_APPOINTMENT_STATUS"
+  | "CREATE_ENQUIRY";
+
+export interface CopilotDraftPatch {
+  chiefComplaint?: string | null;
+  diagnosis?: string | null;
+  clinicalAdvice?: string | null;
+  followUpDays?: number | null;
+  followUpInstructions?: string | null;
+  addSymptoms?: string[];
+  removeSymptoms?: string[];
+  addMedicines?: Array<{
+    brandName: string;
+    dosage?: string;
+    frequency?: string;
+    durationDays?: number;
+    instructions?: string;
+  }>;
+  removeMedicines?: string[];
+  addTherapies?: Array<{
+    therapyName: string;
+    frequency?: string;
+    duration?: string;
+    instructions?: string;
+  }>;
+  removeTherapies?: string[];
+  addBillableItems?: Array<{
+    description: string;
+    quantity?: number;
+    unitPrice?: number;
+  }>;
+  removeBillableItems?: string[];
+  patientDetails?: {
+    fullName?: string;
+    phone?: string;
+    gender?: "male" | "female" | "other";
+    age?: string;
+    allergies?: string[];
+    chronicConditions?: string[];
+    city?: string;
+    address?: string;
+  };
+}
+
+export type CopilotToolStreamEvent =
+  | {
+      type: "action_card";
+      cardType: CopilotActionCardType;
+      payload: Record<string, unknown>;
+    }
+  | {
+      type: "draft_patch";
+      patch: CopilotDraftPatch;
+      summary: string;
+    };
+
+export interface CopilotStaffMember {
+  userId: string;
+  memberId: string;
+  name: string;
+  role: string;
+  designation: string | null;
+  department: string | null;
+}
+
+export interface CopilotContextData {
+  todayDateStr: string;
+  timezone: string;
+  branchId: string | null;
+  allowedBranchIds?: string[];
+  queue: Array<{
+    id: string;
+    tokenNumber: number;
+    status: string;
+    timeSlot: string;
+    chiefComplaints: string | null;
+    patientId: string;
+    patientName: string | null;
+    patientUhid: string | null;
+    doctorId: string;
+    doctorName: string | null;
+  }>;
+  selectedPatient: {
+    id: string;
+    fullName: string;
+    uhid: string;
+    age: number | null;
+    gender: string;
+    phone: string;
+    phoneE164?: string | null;
+    bloodGroup: string | null;
+    allergies: unknown;
+    chronicConditions: unknown;
+  } | null;
+  doctor: {
+    id: string;
+    fullName: string;
+    specialty: string;
+    consultationFee: string;
+  } | null;
+  linkedDoctorId: string | null;
+  staffList: CopilotStaffMember[];
+}
+
+export interface ToolExecutionContext {
+  organizationId: string;
+  branchId: string | null;
+  allowedBranchIds?: string[];
+  actorUserId: string;
+  actorRole: ClinicRole;
+  ctx: CopilotContextData;
+  patientId?: string | null;
+  appointmentId?: string | null;
+  doctorId?: string | null;
+}
+
+type PermissionResource = keyof ClinicPermissionStatement;
+
+/**
+ * Single source of truth RBAC check directly against Better Auth `clinicRoles` in `lib/auth-permissions.ts`.
+ */
+export function hasRolePermission<R extends PermissionResource>(
+  role: ClinicRole,
+  resource: R,
+  action: ClinicPermissionStatement[R][number]
+): boolean {
+  const roleDef = clinicRoles[role];
+  if (!roleDef) return false;
+  const statements = roleDef.statements as Record<string, readonly string[] | undefined>;
+  const allowed = statements[resource];
+  if (!Array.isArray(allowed)) return false;
+  return allowed.includes(action as string);
+}
+
+export interface CopilotToolSpec {
+  name: string;
+  description: string;
+  argsHint: string;
+  isAllowed: (role: ClinicRole) => boolean;
+}
+
+export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
+  {
+    name: "get_today_queue",
+    description: "Check today's OPD queue for the active branch/clinic or a specific doctor.",
+    argsHint: '{"doctorId"?: string}',
+    isAllowed: (role) => hasRolePermission(role, "appointment", "read"),
+  },
+  {
+    name: "list_appointments",
+    description: "List appointments for any date (YYYY-MM-DD), status, or doctor.",
+    argsHint: '{"date"?: "YYYY-MM-DD", "doctorId"?: string, "status"?: string, "limit"?: number}',
+    isAllowed: (role) => hasRolePermission(role, "appointment", "read"),
+  },
+  {
+    name: "search_patients",
+    description: "Search clinic patients by name, phone number, or UHID.",
+    argsHint: '{"query": string}',
+    isAllowed: (role) => hasRolePermission(role, "patient", "read"),
+  },
+  {
+    name: "get_patient_full_record",
+    description:
+      "Retrieve a patient's complete 360-degree record: demographics, allergies, chronic conditions, recent OPD workups/case sheets, prescriptions, appointments, and billing dues.",
+    argsHint: '{"patientId"?: string, "query"?: string}',
+    isAllowed: (role) => hasRolePermission(role, "patient", "read"),
+  },
+  {
+    name: "get_available_slots",
+    description: "Check a doctor's open appointment slots for a given date (YYYY-MM-DD).",
+    argsHint: '{"doctorId"?: string, "date": "YYYY-MM-DD"}',
+    isAllowed: (role) => hasRolePermission(role, "appointment", "read"),
+  },
+  {
+    name: "search_catalog",
+    description: "Search the clinic's medicine master or official service tariffs & prices.",
+    argsHint: '{"query": string, "type"?: "medicines"|"tariffs"|"all"}',
+    isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
+  },
+  {
+    name: "list_enquiries",
+    description: "List clinic enquiry tickets / leads (open, callback due, or all).",
+    argsHint: '{"status"?: "OPEN"|"CALLBACK_DUE"|"IN_PROGRESS"|"CONVERTED"|"WAITLISTED"|"CLOSED_LOST", "limit"?: number}',
+    isAllowed: (role) => hasRolePermission(role, "enquiry", "read"),
+  },
+  {
+    name: "list_waitlist",
+    description: "List active patient waitlist entries.",
+    argsHint: '{"status"?: "WAITING"|"OFFERED"|"CONFIRMED", "limit"?: number}',
+    isAllowed: (role) => hasRolePermission(role, "waitlist", "read"),
+  },
+  {
+    name: "list_patient_invoices",
+    description: "List recent or pending invoices and balances for a patient or the clinic.",
+    argsHint: '{"patientId"?: string, "paymentStatus"?: "pending"|"partially_paid"|"paid", "limit"?: number}',
+    isAllowed: (role) => hasRolePermission(role, "billing", "read"),
+  },
+  {
+    name: "get_clinic_summary",
+    description: "Get today's clinic operational snapshot (OPD appointment breakdown, open enquiries, pending bills).",
+    argsHint: "{}",
+    isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
+  },
+  {
+    name: "list_staff_members",
+    description: "Search active clinic staff members for @tagging or notifications.",
+    argsHint: '{"query"?: string}',
+    isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
+  },
+  {
+    name: "patch_active_draft",
+    description:
+      "Live-edit the currently open Draft Prescription, Draft Bill, or Walk-in Patient Details form on screen (e.g. add/remove a medicine, therapy, symptom, bill item, update diagnosis, advice, or follow-up days). Only modifies the unapproved DRAFT form.",
+    argsHint:
+      '{"summary": string, "chiefComplaint"?: string, "diagnosis"?: string, "clinicalAdvice"?: string, "followUpDays"?: number, "followUpInstructions"?: string, "addSymptoms"?: string[], "removeSymptoms"?: string[], "addMedicines"?: [{"brandName": string, "dosage"?: string, "frequency"?: string, "durationDays"?: number, "instructions"?: string}], "removeMedicines"?: string[], "addTherapies"?: [{"therapyName": string, "frequency"?: string, "duration"?: string, "instructions"?: string}], "removeTherapies"?: string[], "addBillableItems"?: [{"description": string, "quantity"?: number, "unitPrice"?: number}], "removeBillableItems"?: string[]}',
+    isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
+  },
+  {
+    name: "prepare_followup_booking",
+    description: "Prepare an interactive confirmation card to book a follow-up or new appointment.",
+    argsHint:
+      '{"patientId"?: string, "doctorId"?: string, "date"?: "YYYY-MM-DD", "timeSlot"?: "HH:mm", "chiefComplaints"?: string}',
+    isAllowed: (role) => hasRolePermission(role, "appointment", "create"),
+  },
+  {
+    name: "prepare_appointment_status_update",
+    description:
+      "Prepare an interactive confirmation card to update an appointment status (arrived, in_consultation, completed, or cancelled).",
+    argsHint: '{"appointmentId": string, "status": "arrived"|"in_consultation"|"completed"|"cancelled", "reason"?: string}',
+    isAllowed: (role) =>
+      hasRolePermission(role, "appointment", "update") || hasRolePermission(role, "appointment", "cancel"),
+  },
+  {
+    name: "preview_block_doctor_slot",
+    description: "Run dryRun conflict check for blocking a doctor's schedule and present a 2-step confirmation card.",
+    argsHint: '{"doctorId"?: string, "startAt": "ISO timestamp", "endAt": "ISO timestamp", "reason": string}',
+    isAllowed: (role) =>
+      hasRolePermission(role, "schedule", "manage_own") || hasRolePermission(role, "schedule", "manage_all"),
+  },
+  {
+    name: "prepare_register_patient",
+    description: "Prepare an interactive confirmation card to register a new patient in the CRM.",
+    argsHint:
+      '{"fullName": string, "phone": string, "gender": "male"|"female"|"other", "age"?: number, "city"?: string, "allergies"?: string[], "chronicConditions"?: string[]}',
+    isAllowed: (role) => hasRolePermission(role, "patient", "create"),
+  },
+  {
+    name: "prepare_update_patient",
+    description:
+      "Prepare an interactive confirmation card to update an existing patient's record (phone, allergies, chronic conditions, city, address).",
+    argsHint:
+      '{"patientId"?: string, "phone"?: string, "city"?: string, "address"?: string, "allergies"?: string[], "chronicConditions"?: string[]}',
+    isAllowed: (role) => hasRolePermission(role, "patient", "update"),
+  },
+  {
+    name: "prepare_create_enquiry",
+    description: "Prepare an interactive confirmation card to log a new patient enquiry/lead ticket.",
+    argsHint:
+      '{"patientName": string, "phone": string, "chiefComplaint"?: string, "preferredDate"?: "YYYY-MM-DD", "channel"?: "WALK_IN"|"WHATSAPP"|"PHONE_IVR"|"WEBSITE"|"GOOGLE", "notes"?: string}',
+    isAllowed: (role) => hasRolePermission(role, "enquiry", "create"),
+  },
+  {
+    name: "prepare_staff_notification",
+    description: "Prepare an interactive staff notification card to @tag and notify one or more clinic staff members.",
+    argsHint:
+      '{"recipientNames"?: string[], "recipientQuery"?: string, "recipientUserIds"?: string[], "message": string, "targetModule"?: "copilot"|"opd"|"patient"|"billing", "includePatientContext"?: boolean}',
+    isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
+  },
+];
+
+export function getAuthorizedToolPromptList(role: ClinicRole): string[] {
+  return COPILOT_TOOL_SPECS.filter((t) => t.isAllowed(role)).map(
+    (t, idx) => `${idx + 1}. ${t.name}: ${t.description} Args: ${t.argsHint}`
+  );
+}
+
+/**
+ * Executes an authorized Copilot CRM tool with strict RBAC, multi-tenant (`organizationId`),
+ * and branch (`branchId` / `allowedBranchIds`) enforcement.
+ */
+export async function executeCopilotTool(
+  name: string,
+  args: Record<string, unknown>,
+  options: ToolExecutionContext
+): Promise<{ result: Record<string, unknown>; streamEvent?: CopilotToolStreamEvent }> {
+  const { organizationId, branchId, allowedBranchIds, actorRole, actorUserId, ctx, doctorId, patientId } =
+    options;
+
+  const spec = COPILOT_TOOL_SPECS.find((t) => t.name === name);
+  if (!spec) {
+    return { result: { error: `Unknown tool: ${name}` } };
+  }
+  if (!spec.isAllowed(actorRole)) {
+    return {
+      result: {
+        error: `Permission denied: role '${actorRole}' is not authorized to use '${name}'.`,
+      },
+    };
+  }
+
+  const effectiveBranchFilter = (column: typeof appointments.branchId | typeof patients.branchId | typeof invoices.branchId | typeof enquiryTickets.branchId | typeof waitlistEntries.branchId) => {
+    const conds = [];
+    if (allowedBranchIds && allowedBranchIds.length > 0) {
+      conds.push(inArray(column, allowedBranchIds));
+    }
+    if (branchId) {
+      if (!allowedBranchIds || allowedBranchIds.includes(branchId)) {
+        conds.push(eq(column, branchId));
+      }
+    }
+    return conds;
+  };
+
+  switch (name) {
+    case "get_today_queue": {
+      const targetDocId = (typeof args.doctorId === "string" && args.doctorId) || doctorId || ctx.doctor?.id;
+      const conditions = [
+        eq(appointments.organizationId, organizationId),
+        eq(appointments.appointmentDate, ctx.todayDateStr),
+        ...effectiveBranchFilter(appointments.branchId),
+      ];
+      if (targetDocId) {
+        conditions.push(eq(appointments.doctorId, targetDocId));
+      }
+
+      const queueRows = await db
+        .select({
+          id: appointments.id,
+          tokenNumber: appointments.tokenNumber,
+          status: appointments.status,
+          timeSlot: appointments.timeSlot,
+          chiefComplaints: appointments.chiefComplaints,
+          patientId: appointments.patientId,
+          patientName: patients.fullName,
+          patientUhid: patients.uhid,
+          doctorName: doctors.fullName,
+        })
+        .from(appointments)
+        .leftJoin(patients, eq(appointments.patientId, patients.id))
+        .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+        .where(and(...conditions))
+        .orderBy(appointments.tokenNumber)
+        .limit(25);
+
+      return { result: { date: ctx.todayDateStr, queue: queueRows, count: queueRows.length } };
+    }
+
+    case "list_appointments": {
+      const date = typeof args.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.date)
+        ? args.date
+        : ctx.todayDateStr;
+      const targetDocId = typeof args.doctorId === "string" && args.doctorId ? args.doctorId : undefined;
+      const status = typeof args.status === "string" && args.status ? args.status : undefined;
+      const limit = Math.max(1, Math.min(25, Number(args.limit) || 15));
+
+      const conditions = [
+        eq(appointments.organizationId, organizationId),
+        eq(appointments.appointmentDate, date),
+        ...effectiveBranchFilter(appointments.branchId),
+      ];
+      if (targetDocId) conditions.push(eq(appointments.doctorId, targetDocId));
+      if (status) {
+        conditions.push(
+          eq(
+            appointments.status,
+            status as "pending_approval" | "scheduled" | "arrived" | "in_consultation" | "completed" | "cancelled" | "no_show"
+          )
+        );
+      }
+
+      const rows = await db
+        .select({
+          id: appointments.id,
+          tokenNumber: appointments.tokenNumber,
+          appointmentDate: appointments.appointmentDate,
+          timeSlot: appointments.timeSlot,
+          status: appointments.status,
+          chiefComplaints: appointments.chiefComplaints,
+          patientId: appointments.patientId,
+          patientName: patients.fullName,
+          patientUhid: patients.uhid,
+          doctorName: doctors.fullName,
+        })
+        .from(appointments)
+        .leftJoin(patients, eq(appointments.patientId, patients.id))
+        .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+        .where(and(...conditions))
+        .orderBy(appointments.tokenNumber)
+        .limit(limit);
+
+      return { result: { date, count: rows.length, appointments: rows } };
+    }
+
+    case "search_patients": {
+      const query = String(args.query || "").trim();
+      if (!query) return { result: { patients: [], count: 0 } };
+
+      const rows = await db
+        .select({
+          id: patients.id,
+          fullName: patients.fullName,
+          uhid: patients.uhid,
+          phone: patients.phone,
+          age: patients.age,
+          gender: patients.gender,
+          allergies: patients.allergies,
+          chronicConditions: patients.chronicConditions,
+        })
+        .from(patients)
+        .where(
+          and(
+            eq(patients.organizationId, organizationId),
+            or(
+              ilike(patients.fullName, `%${query}%`),
+              ilike(patients.uhid, `%${query}%`),
+              ilike(patients.phone, `%${query}%`)
+            )
+          )
+        )
+        .limit(8);
+
+      return { result: { patients: rows, count: rows.length } };
+    }
+
+    case "get_patient_full_record": {
+      let targetPatId =
+        (typeof args.patientId === "string" && args.patientId) || patientId || ctx.selectedPatient?.id;
+
+      if (!targetPatId && typeof args.query === "string" && args.query.trim()) {
+        const q = args.query.trim();
+        const [found] = await db
+          .select({ id: patients.id })
+          .from(patients)
+          .where(
+            and(
+              eq(patients.organizationId, organizationId),
+              or(
+                ilike(patients.fullName, `%${q}%`),
+                ilike(patients.uhid, `%${q}%`),
+                ilike(patients.phone, `%${q}%`)
+              )
+            )
+          )
+          .limit(1);
+        targetPatId = found?.id;
+      }
+
+      if (!targetPatId) {
+        return { result: { error: "Please select a patient or specify a patient name/UHID." } };
+      }
+
+      const [patientRow] = await db
+        .select({
+          id: patients.id,
+          fullName: patients.fullName,
+          uhid: patients.uhid,
+          phone: patients.phone,
+          age: patients.age,
+          gender: patients.gender,
+          bloodGroup: patients.bloodGroup,
+          city: patients.city,
+          allergies: patients.allergies,
+          chronicConditions: patients.chronicConditions,
+        })
+        .from(patients)
+        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, targetPatId)))
+        .limit(1);
+
+      if (!patientRow) {
+        return { result: { error: "Patient not found in this clinic." } };
+      }
+
+      const canReadRx = hasRolePermission(actorRole, "prescription", "read");
+      const canReadBilling = hasRolePermission(actorRole, "billing", "read");
+
+      const [recentAppts, recentWorkups, recentRx, recentInvoices] = await Promise.all([
+        db
+          .select({
+            id: appointments.id,
+            appointmentDate: appointments.appointmentDate,
+            timeSlot: appointments.timeSlot,
+            status: appointments.status,
+            chiefComplaints: appointments.chiefComplaints,
+            doctorName: doctors.fullName,
+          })
+          .from(appointments)
+          .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+          .where(and(eq(appointments.organizationId, organizationId), eq(appointments.patientId, targetPatId)))
+          .orderBy(desc(appointments.appointmentDate))
+          .limit(5),
+        db
+          .select({
+            id: opdConsultations.id,
+            consultationDate: opdConsultations.consultationDate,
+            workupReason: opdConsultations.workupReason,
+            status: opdConsultations.status,
+            chiefComplaints: opdConsultations.chiefComplaints,
+            diagnoses: opdConsultations.diagnoses,
+            advice: opdConsultations.advice,
+            followUpDate: opdConsultations.followUpDate,
+          })
+          .from(opdConsultations)
+          .where(
+            and(eq(opdConsultations.organizationId, organizationId), eq(opdConsultations.patientId, targetPatId))
+          )
+          .orderBy(desc(opdConsultations.createdAt))
+          .limit(5),
+        canReadRx
+          ? db
+              .select({
+                id: prescriptions.id,
+                status: prescriptions.status,
+                chiefComplaint: prescriptions.chiefComplaint,
+                diagnosis: prescriptions.diagnosis,
+                itemsJson: prescriptions.itemsJson,
+                createdAt: prescriptions.createdAt,
+              })
+              .from(prescriptions)
+              .where(
+                and(eq(prescriptions.organizationId, organizationId), eq(prescriptions.patientId, targetPatId))
+              )
+              .orderBy(desc(prescriptions.createdAt))
+              .limit(5)
+          : Promise.resolve([]),
+        canReadBilling
+          ? db
+              .select({
+                id: invoices.id,
+                invoiceNumber: invoices.invoiceNumber,
+                status: invoices.status,
+                paymentStatus: invoices.paymentStatus,
+                grandTotal: invoices.grandTotal,
+                balanceDue: invoices.balanceDue,
+                createdAt: invoices.createdAt,
+              })
+              .from(invoices)
+              .where(and(eq(invoices.organizationId, organizationId), eq(invoices.patientId, targetPatId)))
+              .orderBy(desc(invoices.createdAt))
+              .limit(5)
+          : Promise.resolve([]),
+      ]);
+
+      return {
+        result: {
+          patient: patientRow,
+          recentAppointments: recentAppts,
+          recentWorkups,
+          recentPrescriptions: canReadRx ? recentRx : "Restricted by role",
+          recentInvoices: canReadBilling ? recentInvoices : "Restricted by role",
+        },
+      };
+    }
+
+    case "get_available_slots": {
+      const targetDocId = (typeof args.doctorId === "string" && args.doctorId) || doctorId || ctx.doctor?.id;
+      if (!targetDocId) {
+        return { result: { error: "Doctor ID is required to fetch available slots." } };
+      }
+      const date = typeof args.date === "string" && args.date ? args.date : ctx.todayDateStr;
+      try {
+        const slots = await AppointmentDomainService.getAvailableSlots({
+          organizationId,
+          doctorId: targetDocId,
+          date,
+          branchId: branchId || undefined,
+          maxSlots: 8,
+        });
+        return { result: { date, doctorId: targetDocId, availableSlots: slots } };
+      } catch (err: unknown) {
+        return {
+          result: { error: err instanceof Error ? err.message : "Failed to retrieve available slots." },
+        };
+      }
+    }
+
+    case "search_catalog": {
+      const query = String(args.query || "").trim();
+      if (!query) return { result: { medicines: [], tariffs: [] } };
+      const type = String(args.type || "all");
+      const [meds, tariffs] = await Promise.all([
+        type === "all" || type === "medicines" ? fuzzyMatchMedicines(organizationId, query, 5) : Promise.resolve([]),
+        type === "all" || type === "tariffs" ? fuzzyMatchTariffs(organizationId, query, 5) : Promise.resolve([]),
+      ]);
+      return {
+        result: {
+          medicines: meds.map((m) => ({
+            brandName: m.brandName,
+            genericName: m.genericName,
+            strength: m.strength,
+            score: m.score,
+          })),
+          tariffs: tariffs.map((t) => ({
+            name: t.name,
+            category: t.category,
+            price: t.price,
+            score: t.score,
+          })),
+        },
+      };
+    }
+
+    case "list_enquiries": {
+      const limit = Math.max(1, Math.min(20, Number(args.limit) || 10));
+      const conditions = [
+        eq(enquiryTickets.organizationId, organizationId),
+        ...effectiveBranchFilter(enquiryTickets.branchId),
+      ];
+      if (typeof args.status === "string" && args.status) {
+        conditions.push(
+          eq(
+            enquiryTickets.status,
+            args.status as "OPEN" | "CALLBACK_DUE" | "IN_PROGRESS" | "CONVERTED" | "WAITLISTED" | "CLOSED_LOST"
+          )
+        );
+      }
+
+      const rows = await db
+        .select({
+          id: enquiryTickets.id,
+          ticketNumber: enquiryTickets.ticketNumber,
+          patientName: enquiryTickets.patientName,
+          phone: enquiryTickets.phone,
+          channel: enquiryTickets.channel,
+          status: enquiryTickets.status,
+          chiefComplaint: enquiryTickets.chiefComplaint,
+          preferredDate: enquiryTickets.preferredDate,
+          createdAt: enquiryTickets.createdAt,
+        })
+        .from(enquiryTickets)
+        .where(and(...conditions))
+        .orderBy(desc(enquiryTickets.createdAt))
+        .limit(limit);
+
+      return { result: { count: rows.length, enquiries: rows } };
+    }
+
+    case "list_waitlist": {
+      const limit = Math.max(1, Math.min(20, Number(args.limit) || 10));
+      const conditions = [
+        eq(waitlistEntries.organizationId, organizationId),
+        ...effectiveBranchFilter(waitlistEntries.branchId),
+      ];
+      if (typeof args.status === "string" && args.status) {
+        conditions.push(
+          eq(waitlistEntries.status, args.status as "WAITING" | "OFFERED" | "CONFIRMED" | "EXPIRED" | "CANCELLED")
+        );
+      } else {
+        conditions.push(inArray(waitlistEntries.status, ["WAITING", "OFFERED"]));
+      }
+
+      const rows = await db
+        .select({
+          id: waitlistEntries.id,
+          status: waitlistEntries.status,
+          priority: waitlistEntries.priority,
+          preferredDateStart: waitlistEntries.preferredDateStart,
+          preferredDateEnd: waitlistEntries.preferredDateEnd,
+          preferredTimeWindow: waitlistEntries.preferredTimeWindow,
+          patientName: patients.fullName,
+          patientPhone: patients.phone,
+          doctorName: doctors.fullName,
+        })
+        .from(waitlistEntries)
+        .leftJoin(patients, eq(waitlistEntries.patientId, patients.id))
+        .leftJoin(doctors, eq(waitlistEntries.preferredDoctorId, doctors.id))
+        .where(and(...conditions))
+        .orderBy(desc(waitlistEntries.createdAt))
+        .limit(limit);
+
+      return { result: { count: rows.length, waitlist: rows } };
+    }
+
+    case "list_patient_invoices": {
+      const limit = Math.max(1, Math.min(20, Number(args.limit) || 10));
+      const targetPatId =
+        (typeof args.patientId === "string" && args.patientId) || patientId || ctx.selectedPatient?.id;
+      const conditions = [
+        eq(invoices.organizationId, organizationId),
+        ...effectiveBranchFilter(invoices.branchId),
+      ];
+      if (targetPatId) {
+        conditions.push(eq(invoices.patientId, targetPatId));
+      }
+      if (typeof args.paymentStatus === "string" && args.paymentStatus) {
+        conditions.push(
+          eq(invoices.paymentStatus, args.paymentStatus as "pending" | "partially_paid" | "paid" | "refunded")
+        );
+      }
+
+      const rows = await db
+        .select({
+          id: invoices.id,
+          invoiceNumber: invoices.invoiceNumber,
+          patientName: patients.fullName,
+          status: invoices.status,
+          paymentStatus: invoices.paymentStatus,
+          grandTotal: invoices.grandTotal,
+          amountPaid: invoices.amountPaid,
+          balanceDue: invoices.balanceDue,
+          createdAt: invoices.createdAt,
+        })
+        .from(invoices)
+        .leftJoin(patients, eq(invoices.patientId, patients.id))
+        .where(and(...conditions))
+        .orderBy(desc(invoices.createdAt))
+        .limit(limit);
+
+      return { result: { count: rows.length, invoices: rows } };
+    }
+
+    case "get_clinic_summary": {
+      const apptConds = [
+        eq(appointments.organizationId, organizationId),
+        eq(appointments.appointmentDate, ctx.todayDateStr),
+        ...effectiveBranchFilter(appointments.branchId),
+      ];
+      const todayAppts = await db
+        .select({ status: appointments.status })
+        .from(appointments)
+        .where(and(...apptConds));
+
+      const statusCounts: Record<string, number> = {};
+      for (const a of todayAppts) {
+        statusCounts[a.status] = (statusCounts[a.status] || 0) + 1;
+      }
+
+      let openEnquiriesCount: number | null = null;
+      if (hasRolePermission(actorRole, "enquiry", "read")) {
+        const openEnq = await db
+          .select({ id: enquiryTickets.id })
+          .from(enquiryTickets)
+          .where(
+            and(
+              eq(enquiryTickets.organizationId, organizationId),
+              inArray(enquiryTickets.status, ["OPEN", "CALLBACK_DUE"]),
+              ...effectiveBranchFilter(enquiryTickets.branchId)
+            )
+          );
+        openEnquiriesCount = openEnq.length;
+      }
+
+      let pendingBillingSummary: { count: number; totalDue: number } | null = null;
+      if (hasRolePermission(actorRole, "billing", "read")) {
+        const unpaid = await db
+          .select({ balanceDue: invoices.balanceDue })
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.organizationId, organizationId),
+              inArray(invoices.paymentStatus, ["pending", "partially_paid"]),
+              ...effectiveBranchFilter(invoices.branchId)
+            )
+          )
+          .limit(200);
+        pendingBillingSummary = {
+          count: unpaid.length,
+          totalDue: unpaid.reduce((sum, r) => sum + Number(r.balanceDue || 0), 0),
+        };
+      }
+
+      return {
+        result: {
+          date: ctx.todayDateStr,
+          totalAppointmentsToday: todayAppts.length,
+          appointmentsByStatus: statusCounts,
+          openEnquiriesCount,
+          pendingBillingSummary,
+        },
+      };
+    }
+
+    case "list_staff_members": {
+      const q = String(args.query || "").trim().toLowerCase();
+      const matches = !q
+        ? ctx.staffList
+        : ctx.staffList.filter(
+            (s) =>
+              s.name.toLowerCase().includes(q) ||
+              s.role.toLowerCase().includes(q) ||
+              (s.designation || "").toLowerCase().includes(q) ||
+              (s.department || "").toLowerCase().includes(q)
+          );
+      return { result: { count: matches.length, staff: matches } };
+    }
+
+    case "patch_active_draft": {
+      const patch: CopilotDraftPatch = {};
+      if (typeof args.chiefComplaint === "string") patch.chiefComplaint = args.chiefComplaint;
+      if (typeof args.diagnosis === "string") patch.diagnosis = args.diagnosis;
+      if (typeof args.clinicalAdvice === "string") patch.clinicalAdvice = args.clinicalAdvice;
+      if (typeof args.followUpDays === "number" && Number.isFinite(args.followUpDays)) {
+        patch.followUpDays = Math.max(0, Math.floor(args.followUpDays));
+      }
+      if (typeof args.followUpInstructions === "string") {
+        patch.followUpInstructions = args.followUpInstructions;
+      }
+      if (Array.isArray(args.addSymptoms)) {
+        patch.addSymptoms = args.addSymptoms.map((s) => String(s).trim()).filter(Boolean);
+      }
+      if (Array.isArray(args.removeSymptoms)) {
+        patch.removeSymptoms = args.removeSymptoms.map((s) => String(s).trim()).filter(Boolean);
+      }
+      if (Array.isArray(args.addMedicines)) {
+        patch.addMedicines = args.addMedicines
+          .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
+          .map((m) => ({
+            brandName: String(m.brandName || "").trim(),
+            dosage: typeof m.dosage === "string" ? m.dosage.trim() : "",
+            frequency: typeof m.frequency === "string" ? m.frequency.trim() : "",
+            durationDays: typeof m.durationDays === "number" ? Math.max(0, Math.floor(m.durationDays)) : 0,
+            instructions: typeof m.instructions === "string" ? m.instructions.trim() : "",
+          }))
+          .filter((m) => m.brandName.length > 0);
+      }
+      if (Array.isArray(args.removeMedicines)) {
+        patch.removeMedicines = args.removeMedicines.map((s) => String(s).trim()).filter(Boolean);
+      }
+      if (Array.isArray(args.addTherapies)) {
+        patch.addTherapies = args.addTherapies
+          .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === "object"))
+          .map((t) => ({
+            therapyName: String(t.therapyName || "").trim(),
+            frequency: typeof t.frequency === "string" ? t.frequency.trim() : "",
+            duration: typeof t.duration === "string" ? t.duration.trim() : "",
+            instructions: typeof t.instructions === "string" ? t.instructions.trim() : "",
+          }))
+          .filter((t) => t.therapyName.length > 0);
+      }
+      if (Array.isArray(args.removeTherapies)) {
+        patch.removeTherapies = args.removeTherapies.map((s) => String(s).trim()).filter(Boolean);
+      }
+      if (Array.isArray(args.addBillableItems)) {
+        patch.addBillableItems = args.addBillableItems
+          .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === "object"))
+          .map((b) => ({
+            description: String(b.description || "").trim(),
+            quantity: typeof b.quantity === "number" && b.quantity > 0 ? Math.floor(b.quantity) : 1,
+            unitPrice: typeof b.unitPrice === "number" && b.unitPrice >= 0 ? b.unitPrice : 0,
+          }))
+          .filter((b) => b.description.length > 0);
+      }
+      if (Array.isArray(args.removeBillableItems)) {
+        patch.removeBillableItems = args.removeBillableItems.map((s) => String(s).trim()).filter(Boolean);
+      }
+
+      const summary =
+        (typeof args.summary === "string" && args.summary.trim()) ||
+        "Updated active clinical draft form.";
+
+      return {
+        result: { applied: true, summary, patch },
+        streamEvent: {
+          type: "draft_patch",
+          patch,
+          summary,
+        },
+      };
+    }
+
+    case "prepare_followup_booking": {
+      const targetPatId =
+        (typeof args.patientId === "string" && args.patientId) || patientId || ctx.selectedPatient?.id;
+      const targetDocId =
+        (typeof args.doctorId === "string" && args.doctorId) || doctorId || ctx.doctor?.id;
+      if (!targetPatId || !targetDocId) {
+        return {
+          result: {
+            error: "Both patient and doctor must be selected or specified to prepare follow-up booking.",
+          },
+        };
+      }
+
+      let followUpDateStr =
+        (typeof args.date === "string" && args.date) ||
+        (typeof args.appointmentDate === "string" && args.appointmentDate);
+      if (!followUpDateStr) {
+        const d = new Date();
+        d.setDate(d.getDate() + 3);
+        followUpDateStr = d.toISOString().split("T")[0];
+      }
+
+      let slot = typeof args.timeSlot === "string" && args.timeSlot ? args.timeSlot : undefined;
+      if (!slot) {
+        try {
+          const openSlots = await AppointmentDomainService.getAvailableSlots({
+            organizationId,
+            doctorId: targetDocId,
+            date: followUpDateStr,
+            branchId: branchId || undefined,
+            maxSlots: 1,
+          });
+          slot = openSlots[0]?.timeSlot || "10:30";
+        } catch {
+          slot = "10:30";
+        }
+      }
+
+      const patName =
+        ctx.selectedPatient?.id === targetPatId ? ctx.selectedPatient.fullName : "Selected Patient";
+      const docName = ctx.doctor?.id === targetDocId ? ctx.doctor.fullName : "Assigned Doctor";
+      const payload = {
+        patientId: targetPatId,
+        patientName: patName,
+        doctorId: targetDocId,
+        doctorName: docName,
+        branchId: branchId || null,
+        department: ctx.doctor?.specialty || "General Medicine",
+        appointmentDate: followUpDateStr,
+        timeSlot: slot,
+        chiefComplaints:
+          (typeof args.chiefComplaints === "string" && args.chiefComplaints) || "Follow-up consultation",
+      };
+
+      return {
+        result: {
+          prepared: true,
+          cardType: "BOOK_FOLLOWUP",
+          payload,
+          message: "Follow-up booking card generated for human confirmation.",
+        },
+        streamEvent: {
+          type: "action_card",
+          cardType: "BOOK_FOLLOWUP",
+          payload,
+        },
+      };
+    }
+
+    case "prepare_appointment_status_update": {
+      const targetApptId =
+        (typeof args.appointmentId === "string" && args.appointmentId) || options.appointmentId;
+      const nextStatus = String(args.status || "").trim();
+      const allowedStatuses = ["arrived", "in_consultation", "completed", "cancelled"];
+      if (!targetApptId || !allowedStatuses.includes(nextStatus)) {
+        return {
+          result: {
+            error: "Valid appointmentId and status (arrived, in_consultation, completed, cancelled) are required.",
+          },
+        };
+      }
+      if (nextStatus === "cancelled" && !hasRolePermission(actorRole, "appointment", "cancel")) {
+        return { result: { error: `Permission denied: role '${actorRole}' cannot cancel appointments.` } };
+      }
+
+      const [appt] = await db
+        .select({
+          id: appointments.id,
+          tokenNumber: appointments.tokenNumber,
+          appointmentDate: appointments.appointmentDate,
+          timeSlot: appointments.timeSlot,
+          status: appointments.status,
+          patientName: patients.fullName,
+          doctorName: doctors.fullName,
+        })
+        .from(appointments)
+        .leftJoin(patients, eq(appointments.patientId, patients.id))
+        .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+        .where(and(eq(appointments.organizationId, organizationId), eq(appointments.id, targetApptId)))
+        .limit(1);
+
+      if (!appt) {
+        return { result: { error: "Appointment not found in this clinic." } };
+      }
+
+      const payload = {
+        appointmentId: appt.id,
+        patientName: appt.patientName || "Patient",
+        doctorName: appt.doctorName || "Doctor",
+        appointmentDate: appt.appointmentDate,
+        timeSlot: appt.timeSlot,
+        currentStatus: appt.status,
+        nextStatus,
+        reason: typeof args.reason === "string" ? args.reason.trim() : null,
+      };
+
+      return {
+        result: {
+          prepared: true,
+          cardType: "UPDATE_APPOINTMENT_STATUS",
+          payload,
+          message: `Prepared confirmation card to update appointment to '${nextStatus}'.`,
+        },
+        streamEvent: {
+          type: "action_card",
+          cardType: "UPDATE_APPOINTMENT_STATUS",
+          payload,
+        },
+      };
+    }
+
+    case "preview_block_doctor_slot": {
+      let targetDocId = (typeof args.doctorId === "string" && args.doctorId) || doctorId || ctx.doctor?.id;
+      if (actorRole === "doctor" && ctx.linkedDoctorId) {
+        targetDocId = ctx.linkedDoctorId;
+      }
+      if (!targetDocId) {
+        return { result: { error: "Doctor ID is required to preview slot blocking." } };
+      }
+
+      const startAt =
+        typeof args.startAt === "string" ? new Date(args.startAt) : new Date(Date.now() + 60 * 60 * 1000);
+      const endAt =
+        typeof args.endAt === "string" ? new Date(args.endAt) : new Date(startAt.getTime() + 2 * 60 * 60 * 1000);
+
+      try {
+        const blockDryRun = await ScheduleService.blockDoctorSlot(organizationId, {
+          doctorId: targetDocId,
+          startAt,
+          endAt,
+          reason: (typeof args.reason === "string" && args.reason) || "Doctor leave / surgery preview",
+          dryRun: true,
+        });
+
+        const payload = {
+          doctorId: targetDocId,
+          doctorName: ctx.doctor?.fullName || "Assigned Doctor",
+          startAt: startAt.toISOString(),
+          endAt: endAt.toISOString(),
+          reason: (typeof args.reason === "string" && args.reason) || "Doctor leave / surgery",
+          conflictCount: blockDryRun.conflictCount,
+          conflicts: blockDryRun.conflicts,
+          requiresConfirmation: true,
+        };
+
+        return {
+          result: {
+            dryRun: true,
+            conflictCount: blockDryRun.conflictCount,
+            conflicts: blockDryRun.conflicts,
+            message: `Simulated slot block. Found ${blockDryRun.conflictCount} conflict(s). Action card presented for confirmation.`,
+          },
+          streamEvent: {
+            type: "action_card",
+            cardType: "BLOCK_SLOT",
+            payload,
+          },
+        };
+      } catch (err: unknown) {
+        return {
+          result: { error: err instanceof Error ? err.message : "Failed to simulate slot block." },
+        };
+      }
+    }
+
+    case "prepare_register_patient": {
+      const fullName = String(args.fullName || "").trim();
+      const phone = String(args.phone || "").trim();
+      const gender = String(args.gender || "").toLowerCase();
+      if (!fullName || !phone || !["male", "female", "other"].includes(gender)) {
+        return {
+          result: {
+            error: "fullName, phone, and gender (male/female/other) are required to register a patient.",
+          },
+        };
+      }
+
+      const payload = {
+        fullName,
+        phone,
+        gender: gender as "male" | "female" | "other",
+        age: typeof args.age === "number" && Number.isFinite(args.age) ? Math.floor(args.age) : null,
+        city: typeof args.city === "string" ? args.city.trim() || null : null,
+        allergies: Array.isArray(args.allergies) ? args.allergies.map(String).filter(Boolean) : [],
+        chronicConditions: Array.isArray(args.chronicConditions)
+          ? args.chronicConditions.map(String).filter(Boolean)
+          : [],
+        branchId: branchId || null,
+      };
+
+      return {
+        result: {
+          prepared: true,
+          cardType: "REGISTER_PATIENT",
+          payload,
+          message: `Prepared patient registration card for ${fullName}. User must confirm to create record.`,
+        },
+        streamEvent: {
+          type: "action_card",
+          cardType: "REGISTER_PATIENT",
+          payload,
+        },
+      };
+    }
+
+    case "prepare_update_patient": {
+      const targetPatId =
+        (typeof args.patientId === "string" && args.patientId) || patientId || ctx.selectedPatient?.id;
+      if (!targetPatId) {
+        return { result: { error: "Please select or specify a patient to update." } };
+      }
+
+      const [existing] = await db
+        .select({ id: patients.id, fullName: patients.fullName, uhid: patients.uhid })
+        .from(patients)
+        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, targetPatId)))
+        .limit(1);
+
+      if (!existing) {
+        return { result: { error: "Patient not found in this clinic." } };
+      }
+
+      const updates: Record<string, unknown> = {};
+      if (typeof args.phone === "string" && args.phone.trim()) updates.phone = args.phone.trim();
+      if (typeof args.city === "string" && args.city.trim()) updates.city = args.city.trim();
+      if (typeof args.address === "string" && args.address.trim()) updates.address = args.address.trim();
+      if (Array.isArray(args.allergies)) updates.allergies = args.allergies.map(String).filter(Boolean);
+      if (Array.isArray(args.chronicConditions)) {
+        updates.chronicConditions = args.chronicConditions.map(String).filter(Boolean);
+      }
+
+      if (Object.keys(updates).length === 0) {
+        return { result: { error: "No valid patient fields provided to update." } };
+      }
+
+      const payload = {
+        patientId: existing.id,
+        patientName: existing.fullName,
+        patientUhid: existing.uhid,
+        updates,
+      };
+
+      return {
+        result: {
+          prepared: true,
+          cardType: "UPDATE_PATIENT",
+          payload,
+          message: `Prepared update confirmation card for ${existing.fullName}.`,
+        },
+        streamEvent: {
+          type: "action_card",
+          cardType: "UPDATE_PATIENT",
+          payload,
+        },
+      };
+    }
+
+    case "prepare_create_enquiry": {
+      const patientName = String(args.patientName || "").trim();
+      const phone = String(args.phone || "").trim();
+      if (!patientName || !phone) {
+        return { result: { error: "patientName and phone are required to log an enquiry." } };
+      }
+
+      const payload = {
+        patientName,
+        phone,
+        chiefComplaint: typeof args.chiefComplaint === "string" ? args.chiefComplaint.trim() || null : null,
+        preferredDate:
+          typeof args.preferredDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.preferredDate)
+            ? args.preferredDate
+            : null,
+        channel:
+          typeof args.channel === "string" &&
+          ["WALK_IN", "WHATSAPP", "PHONE_IVR", "WEBSITE", "GOOGLE", "JUSTDIAL", "SOCIAL_MEDIA"].includes(
+            args.channel
+          )
+            ? args.channel
+            : "WALK_IN",
+        notes: typeof args.notes === "string" ? args.notes.trim() || null : null,
+        branchId: branchId || null,
+      };
+
+      return {
+        result: {
+          prepared: true,
+          cardType: "CREATE_ENQUIRY",
+          payload,
+          message: `Prepared enquiry ticket card for ${patientName}.`,
+        },
+        streamEvent: {
+          type: "action_card",
+          cardType: "CREATE_ENQUIRY",
+          payload,
+        },
+      };
+    }
+
+    case "prepare_staff_notification": {
+      const toStringList = (val: unknown): string[] => {
+        if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
+        if (typeof val === "string") {
+          return val
+            .split(",")
+            .map((x) => x.trim())
+            .filter(Boolean);
+        }
+        return [];
+      };
+
+      const requestedIds = toStringList(args.recipientUserIds);
+      const requestedNames = toStringList(args.recipientNames).map((n) => n.replace(/^@+/, "").toLowerCase());
+      const singleQuery = String(args.recipientQuery || args.staffName || args.role || "")
+        .replace(/^@+/, "")
+        .trim()
+        .toLowerCase();
+
+      const matchedMap = new Map<string, CopilotStaffMember>();
+      for (const s of ctx.staffList) {
+        if (requestedIds.includes(s.userId)) {
+          matchedMap.set(s.userId, s);
+          continue;
+        }
+        const hay = `${s.name} ${s.role} ${s.designation || ""} ${s.department || ""}`.toLowerCase();
+        if (requestedNames.some((rn) => hay.includes(rn))) {
+          matchedMap.set(s.userId, s);
+          continue;
+        }
+        if (singleQuery) {
+          if (singleQuery === "all") {
+            if (s.userId !== actorUserId) matchedMap.set(s.userId, s);
+          } else if (hay.includes(singleQuery)) {
+            matchedMap.set(s.userId, s);
+          }
+        }
+      }
+
+      const recipients = Array.from(matchedMap.values());
+      if (recipients.length === 0) {
+        return {
+          result: {
+            error: "No matching active staff member found in this clinic.",
+            availableStaff: ctx.staffList.map((s) => ({
+              userId: s.userId,
+              name: s.name,
+              role: s.role,
+              designation: s.designation,
+            })),
+          },
+        };
+      }
+
+      const noteText = String(args.message || "").trim();
+      if (!noteText) return { result: { error: "Notification message text is required." } };
+
+      const includePatient = args.includePatientContext !== false && Boolean(ctx.selectedPatient);
+      const activePatientId = includePatient && ctx.selectedPatient ? ctx.selectedPatient.id : null;
+      const queueMatch = activePatientId
+        ? ctx.queue.find((q) => q.patientId === activePatientId)
+        : undefined;
+      const resolvedApptId = options.appointmentId || queueMatch?.id || null;
+
+      const targetModule = String(args.targetModule || "copilot").toLowerCase();
+      let sourcePage = "Doctor AI Copilot";
+      let sourcePath = "/dashboard/copilot";
+      const qp = new URLSearchParams();
+      if (activePatientId) qp.set("patientId", activePatientId);
+      if (resolvedApptId) qp.set("appointmentId", resolvedApptId);
+      const qs = qp.toString() ? `?${qp.toString()}` : "";
+
+      if (targetModule === "opd") {
+        sourcePage = "OPD Workup Form";
+        sourcePath = `/opd${qs}`;
+      } else if (targetModule === "patient" && activePatientId) {
+        sourcePage = "Patient Record";
+        sourcePath = `/patients/${activePatientId}`;
+      } else if (targetModule === "billing") {
+        sourcePage = "Billing & Invoices";
+        sourcePath = activePatientId ? `/billing?patientId=${activePatientId}` : "/billing";
+      } else {
+        sourcePage = "Doctor AI Copilot";
+        sourcePath = `/dashboard/copilot${qs}`;
+      }
+
+      const cardPayload = {
+        recipients: recipients.map((r) => ({
+          userId: r.userId,
+          name: r.name,
+          role: r.role,
+          designation: r.designation,
+        })),
+        recipientUserIds: recipients.map((r) => r.userId),
+        message: noteText,
+        sourcePage,
+        sourcePath,
+        patientId: activePatientId,
+        patientName: includePatient && ctx.selectedPatient ? ctx.selectedPatient.fullName : null,
+        patientUhid: includePatient && ctx.selectedPatient ? ctx.selectedPatient.uhid : null,
+        patientPhone:
+          includePatient && ctx.selectedPatient
+            ? ctx.selectedPatient.phoneE164 || ctx.selectedPatient.phone
+            : null,
+        appointmentId: resolvedApptId,
+        branchId: branchId || null,
+        metadataJson: {
+          doctorName: ctx.doctor?.fullName || queueMatch?.doctorName || null,
+          appointmentDate: ctx.todayDateStr,
+          timeSlot: queueMatch?.timeSlot || null,
+          tokenNumber: queueMatch?.tokenNumber ?? null,
+        },
+        isConfirmed: false,
+      };
+
+      return {
+        result: {
+          prepared: true,
+          recipientCount: recipients.length,
+          recipients: recipients.map((r) => `${r.name} (${r.role})`),
+          message: `Prepared staff notification card for ${recipients.map((r) => r.name).join(", ")}.`,
+        },
+        streamEvent: {
+          type: "action_card",
+          cardType: "NOTIFY_STAFF",
+          payload: cardPayload,
+        },
+      };
+    }
+
+    default:
+      return { result: { error: `Unknown tool: ${name}` } };
+  }
+}

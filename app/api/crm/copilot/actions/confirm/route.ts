@@ -3,13 +3,19 @@ import { z } from "zod";
 import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { doctors } from "@/db/schema/doctors";
+import { patients } from "@/db/schema/patients";
+import { appointments } from "@/db/schema/appointments";
 import { member } from "@/db/schema/auth";
 import { staffProfiles } from "@/db/schema/staff";
 import { staffNotifications } from "@/db/schema/notifications";
 import { publishStaffNotification } from "@/lib/realtime/notification-bus";
+import { normalizePhoneE164 } from "@/lib/phone";
 import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
 import { ScheduleService } from "@/services/domain/schedule-service";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
+import { PatientDomainService } from "@/services/domain/patient-service";
+import { EnquiryService } from "@/services/domain/enquiry-service";
+import { hasRolePermission } from "@/modules/ai/copilot/tool-registry";
 
 const confirmBlockSlotSchema = z.object({
   action: z.literal("CONFIRM_BLOCK_SLOT"),
@@ -24,10 +30,56 @@ const confirmBookFollowupSchema = z.object({
   action: z.literal("CONFIRM_BOOK_FOLLOWUP"),
   patientId: z.string().uuid("Invalid patient UUID"),
   doctorId: z.string().uuid("Invalid doctor UUID"),
+  branchId: z.string().uuid().optional().nullable(),
   department: z.string().default("General Medicine"),
   appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format must be YYYY-MM-DD"),
   timeSlot: z.string().regex(/^\d{1,2}:\d{2}$/, "Format must be HH:mm"),
   chiefComplaints: z.string().optional().nullable(),
+});
+
+const confirmRegisterPatientSchema = z.object({
+  action: z.literal("CONFIRM_REGISTER_PATIENT"),
+  fullName: z.string().trim().min(2).max(160),
+  phone: z.string().trim().min(7).max(32),
+  gender: z.enum(["male", "female", "other"]),
+  age: z.number().int().min(0).max(120).optional().nullable(),
+  city: z.string().trim().max(120).optional().nullable(),
+  allergies: z.array(z.string()).optional().default([]),
+  chronicConditions: z.array(z.string()).optional().default([]),
+  branchId: z.string().uuid().optional().nullable(),
+});
+
+const confirmUpdatePatientSchema = z.object({
+  action: z.literal("CONFIRM_UPDATE_PATIENT"),
+  patientId: z.string().uuid("Invalid patient UUID"),
+  updates: z.object({
+    phone: z.string().trim().min(7).max(32).optional(),
+    city: z.string().trim().max(120).optional(),
+    address: z.string().trim().max(300).optional(),
+    allergies: z.array(z.string()).optional(),
+    chronicConditions: z.array(z.string()).optional(),
+  }),
+});
+
+const confirmAppointmentStatusSchema = z.object({
+  action: z.literal("CONFIRM_APPOINTMENT_STATUS"),
+  appointmentId: z.string().uuid("Invalid appointment UUID"),
+  nextStatus: z.enum(["arrived", "in_consultation", "completed", "cancelled"]),
+  reason: z.string().trim().max(300).optional().nullable(),
+});
+
+const confirmCreateEnquirySchema = z.object({
+  action: z.literal("CONFIRM_CREATE_ENQUIRY"),
+  patientName: z.string().trim().min(2).max(160),
+  phone: z.string().trim().min(7).max(32),
+  chiefComplaint: z.string().trim().max(500).optional().nullable(),
+  preferredDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  channel: z
+    .enum(["WALK_IN", "WHATSAPP", "PHONE_IVR", "WEBSITE", "GOOGLE", "JUSTDIAL", "SOCIAL_MEDIA"])
+    .optional()
+    .default("WALK_IN"),
+  notes: z.string().trim().max(1000).optional().nullable(),
+  branchId: z.string().uuid().optional().nullable(),
 });
 
 const confirmNotifyStaffSchema = z.object({
@@ -59,6 +111,10 @@ const confirmActionSchema = z.discriminatedUnion("action", [
   confirmBlockSlotSchema,
   confirmBookFollowupSchema,
   confirmNotifyStaffSchema,
+  confirmRegisterPatientSchema,
+  confirmUpdatePatientSchema,
+  confirmAppointmentStatusSchema,
+  confirmCreateEnquirySchema,
 ]);
 
 export async function POST(request: NextRequest) {
@@ -128,10 +184,14 @@ export async function POST(request: NextRequest) {
     }
 
     if (parsed.data.action === "CONFIRM_BOOK_FOLLOWUP") {
-      // Book appointment atomically
+      if (!hasRolePermission(role, "appointment", "create")) {
+        throw new ForbiddenError("Insufficient permission to book appointments.");
+      }
+
       const appointment = await AppointmentDomainService.createAppointment(clinicId, {
         patientId: parsed.data.patientId,
         doctorId: parsed.data.doctorId,
+        branchId: parsed.data.branchId || undefined,
         department: parsed.data.department,
         appointmentDate: parsed.data.appointmentDate,
         timeSlot: parsed.data.timeSlot,
@@ -143,6 +203,127 @@ export async function POST(request: NextRequest) {
         success: true,
         action: "CONFIRM_BOOK_FOLLOWUP",
         appointment,
+      });
+    }
+
+    if (parsed.data.action === "CONFIRM_REGISTER_PATIENT") {
+      if (!hasRolePermission(role, "patient", "create")) {
+        throw new ForbiddenError("Insufficient permission to register patients.");
+      }
+
+      const created = await PatientDomainService.intakePatient(
+        clinicId,
+        {
+          fullName: parsed.data.fullName,
+          phone: parsed.data.phone,
+          gender: parsed.data.gender,
+          age: parsed.data.age ?? null,
+          city: parsed.data.city ?? null,
+          allergies: parsed.data.allergies,
+          chronicConditions: parsed.data.chronicConditions,
+          branchId: parsed.data.branchId ?? null,
+          source: "AI_COPILOT",
+        },
+        { userId: user.id, role, userEmail: user.email }
+      );
+
+      return NextResponse.json({
+        success: true,
+        action: "CONFIRM_REGISTER_PATIENT",
+        patient: created.patient,
+        isExisting: created.isExisting,
+      });
+    }
+
+    if (parsed.data.action === "CONFIRM_UPDATE_PATIENT") {
+      if (!hasRolePermission(role, "patient", "update")) {
+        throw new ForbiddenError("Insufficient permission to update patient records.");
+      }
+
+      const updateFields: Record<string, unknown> = { updatedAt: new Date() };
+      const u = parsed.data.updates;
+      if (u.phone) {
+        updateFields.phone = u.phone;
+        const e164 = normalizePhoneE164(u.phone);
+        if (e164) updateFields.phoneE164 = e164;
+      }
+      if (u.city !== undefined) updateFields.city = u.city;
+      if (u.address !== undefined) updateFields.address = u.address;
+      if (u.allergies !== undefined) updateFields.allergies = u.allergies;
+      if (u.chronicConditions !== undefined) updateFields.chronicConditions = u.chronicConditions;
+
+      const [updated] = await db
+        .update(patients)
+        .set(updateFields)
+        .where(and(eq(patients.organizationId, clinicId), eq(patients.id, parsed.data.patientId)))
+        .returning();
+
+      if (!updated) {
+        return NextResponse.json({ success: false, error: "Patient not found" }, { status: 404 });
+      }
+
+      return NextResponse.json({
+        success: true,
+        action: "CONFIRM_UPDATE_PATIENT",
+        patient: updated,
+      });
+    }
+
+    if (parsed.data.action === "CONFIRM_APPOINTMENT_STATUS") {
+      const neededPerm = parsed.data.nextStatus === "cancelled" ? "cancel" : "update";
+      if (!hasRolePermission(role, "appointment", neededPerm)) {
+        throw new ForbiddenError(`Insufficient permission to set appointment status to ${parsed.data.nextStatus}.`);
+      }
+
+      const now = new Date();
+      const [updated] = await db
+        .update(appointments)
+        .set({
+          status: parsed.data.nextStatus,
+          ...(parsed.data.nextStatus === "cancelled" && parsed.data.reason
+            ? { cancellationReason: parsed.data.reason }
+            : {}),
+          ...(parsed.data.nextStatus === "arrived" ? { checkedInAt: now } : {}),
+          ...(parsed.data.nextStatus === "completed" ? { completedAt: now } : {}),
+          updatedAt: now,
+        })
+        .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, parsed.data.appointmentId)))
+        .returning();
+
+      if (!updated) {
+        return NextResponse.json({ success: false, error: "Appointment not found" }, { status: 404 });
+      }
+
+      return NextResponse.json({
+        success: true,
+        action: "CONFIRM_APPOINTMENT_STATUS",
+        appointment: updated,
+      });
+    }
+
+    if (parsed.data.action === "CONFIRM_CREATE_ENQUIRY") {
+      if (!hasRolePermission(role, "enquiry", "create")) {
+        throw new ForbiddenError("Insufficient permission to create enquiries.");
+      }
+
+      const ticket = await EnquiryService.createEnquiryTicket(
+        clinicId,
+        {
+          branchId: parsed.data.branchId ?? null,
+          channel: parsed.data.channel,
+          patientName: parsed.data.patientName,
+          phone: parsed.data.phone,
+          chiefComplaint: parsed.data.chiefComplaint ?? null,
+          preferredDate: parsed.data.preferredDate ?? null,
+          notes: parsed.data.notes ?? null,
+        },
+        { userId: user.id, role, userEmail: user.email }
+      );
+
+      return NextResponse.json({
+        success: true,
+        action: "CONFIRM_CREATE_ENQUIRY",
+        ticket,
       });
     }
 
