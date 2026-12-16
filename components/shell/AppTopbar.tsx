@@ -1,12 +1,92 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
-import { Search, User, LogOut, ChevronDown, Settings, Menu, Download, WifiOff, Building2, Check } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  Search,
+  LogOut,
+  ChevronDown,
+  ChevronRight,
+  Settings,
+  Menu,
+  Download,
+  WifiOff,
+  Building2,
+  Check,
+} from "lucide-react";
 import { useSession, signOut, authClient } from "@/lib/auth-client";
 import { invalidateSwrCache } from "@/lib/client-swr";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
 import { usePwaInstall, clearServiceWorkerCaches } from "@/components/pwa/PwaProvider";
+
+interface RouteMeta {
+  label: string;
+  dotColor: string;
+  parent?: { label: string; href: string };
+}
+
+function getRouteMeta(pathname: string | null): RouteMeta {
+  const p = pathname || "/dashboard";
+  if (p === "/dashboard" || p === "/") return { label: "Executive Dashboard", dotColor: "bg-blue-500" };
+  if (p.startsWith("/dashboard/copilot") || p.startsWith("/copilot")) {
+    return { label: "Doctor AI Copilot", dotColor: "bg-violet-500", parent: { label: "Dashboard", href: "/dashboard" } };
+  }
+  if (p.startsWith("/appointments")) return { label: "Appointments & Queue", dotColor: "bg-blue-600" };
+  if (p.startsWith("/opd/prescription")) {
+    return { label: "Prescription Pad", dotColor: "bg-teal-500", parent: { label: "OPD Console", href: "/opd" } };
+  }
+  if (p.startsWith("/opd")) return { label: "OPD Clinical Console", dotColor: "bg-teal-500" };
+  if (p.startsWith("/patients/")) {
+    return { label: "Patient Chart", dotColor: "bg-emerald-500", parent: { label: "Patients", href: "/patients" } };
+  }
+  if (p.startsWith("/patients")) return { label: "Patients Directory", dotColor: "bg-emerald-500" };
+  if (p.startsWith("/billing/invoices/")) {
+    return { label: "Invoice Details", dotColor: "bg-indigo-500", parent: { label: "Billing", href: "/billing" } };
+  }
+  if (p.startsWith("/billing")) return { label: "Billing & Invoices", dotColor: "bg-indigo-500" };
+  if (p.startsWith("/inventory")) return { label: "Optical & Pharmacy Stock", dotColor: "bg-amber-500" };
+  if (p.startsWith("/reports")) return { label: "Analytics & Reports", dotColor: "bg-sky-500" };
+  if (p.startsWith("/whatsapp")) return { label: "WhatsApp Outbox", dotColor: "bg-emerald-500" };
+  if (p.startsWith("/notifications")) return { label: "Notifications", dotColor: "bg-rose-500" };
+  if (p.startsWith("/staff/doctors")) {
+    return { label: "Doctor Availability", dotColor: "bg-teal-500", parent: { label: "Staff", href: "/staff" } };
+  }
+  if (p.startsWith("/staff/")) {
+    return { label: "Staff Profile", dotColor: "bg-blue-500", parent: { label: "Staff", href: "/staff" } };
+  }
+  if (p.startsWith("/staff")) return { label: "Staff & Doctors", dotColor: "bg-blue-500" };
+  if (p.startsWith("/audit-logs")) return { label: "Audit Logs", dotColor: "bg-slate-500" };
+  if (p.startsWith("/settings/")) {
+    const sub = p.replace("/settings/", "").split("/")[0];
+    const subLabels: Record<string, string> = {
+      clinic: "Clinic Profile",
+      branches: "Branches",
+      practitioners: "Practitioners",
+      "appointment-types": "Appointment Types",
+      schedules: "Doctor Schedules",
+      catalog: "Master Catalog",
+      team: "Staff & RBAC",
+      printouts: "Printout Templates",
+      print: "Printout Templates",
+      notifications: "WhatsApp Notifications",
+    };
+    return {
+      label: subLabels[sub] || "Settings",
+      dotColor: "bg-slate-500",
+      parent: { label: "Settings", href: "/settings" },
+    };
+  }
+  if (p.startsWith("/settings")) return { label: "Clinic Settings", dotColor: "bg-slate-500" };
+  return { label: "Clinic CRM", dotColor: "bg-blue-500" };
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "ST";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
 
 interface AppTopbarProps {
   displayName?: string | null;
@@ -19,12 +99,26 @@ interface AppTopbarProps {
 
 export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppTopbarProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const { data: session } = useSession();
   const { canInstall, isOnline, triggerInstall } = usePwaInstall();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [userOrgs, setUserOrgs] = React.useState<Array<{ id: string; name: string; role: string }>>([]);
   const [switchingOrgId, setSwitchingOrgId] = React.useState<string | null>(null);
+  const menuRef = React.useRef<HTMLDivElement | null>(null);
   const activeOrgId = (session?.session as { activeOrganizationId?: string | null } | undefined)?.activeOrganizationId ?? null;
+  const routeMeta = React.useMemo(() => getRouteMeta(pathname), [pathname]);
+
+  React.useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [menuOpen]);
 
   React.useEffect(() => {
     if (!session?.user?.id) return;
@@ -91,41 +185,69 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
   };
 
   const userName = displayName || session?.user?.name || "Staff User";
+  const initials = getInitials(userName);
 
   return (
     <header
-      className="h-12 border-b border-slate-200 bg-white px-2.5 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 print:hidden select-none"
+      className="h-13 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 print:hidden select-none shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
       data-topbar
     >
-      <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 max-w-xl">
+      <div className="flex items-center gap-2 sm:gap-3.5 flex-1 min-w-0">
         {onOpenMobileMenu && (
           <button
             type="button"
             onClick={onOpenMobileMenu}
-            className="md:hidden p-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer"
+            className="md:hidden p-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer transition-colors"
             aria-label="Open navigation menu"
             title="Menu"
           >
             <Menu className="h-4 w-4" />
           </button>
         )}
+
+        {/* Smart Clinical Route Breadcrumb */}
+        <nav aria-label="Breadcrumb" className="hidden lg:flex items-center gap-1.5 text-xs min-w-0 shrink-0 pr-2 border-r border-slate-200/80">
+          <span className={`h-2 w-2 rounded-full shrink-0 ${routeMeta.dotColor}`} />
+          {routeMeta.parent ? (
+            <>
+              <Link
+                href={routeMeta.parent.href}
+                className="text-slate-500 hover:text-slate-900 font-medium transition-colors truncate"
+              >
+                {routeMeta.parent.label}
+              </Link>
+              <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              <span className="font-semibold text-slate-900 truncate max-w-[180px]">
+                {routeMeta.label}
+              </span>
+            </>
+          ) : (
+            <span className="font-semibold text-slate-900 truncate max-w-[200px]">
+              {routeMeta.label}
+            </span>
+          )}
+        </nav>
+
+        {/* Smart Command Search Trigger */}
         <button
           onClick={onOpenCommand}
-          className="flex items-center gap-2 w-auto sm:w-full max-w-md px-2.5 sm:px-3 py-1.5 sm:py-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-500 text-xs hover:border-slate-300 transition-colors text-left"
-          title="Quick Search (Ctrl+K)"
+          className="group flex items-center gap-2 w-auto sm:w-full max-w-sm px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200/90 bg-slate-50/80 hover:bg-white text-slate-500 text-xs hover:border-blue-300/80 hover:shadow-[0_0_0_3px_rgba(37,99,235,0.08)] transition-all duration-150 text-left cursor-pointer"
+          title="Quick Search Patients & Modules (Ctrl+K)"
         >
-          <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-          <span className="hidden sm:inline flex-1 truncate">Search patient UHID, phone, or doctor...</span>
-          <kbd className="hidden md:inline-block px-1.5 py-0.2 rounded bg-white border border-slate-200 text-[10px] font-mono font-medium shadow-2xs">
+          <Search className="h-3.5 w-3.5 text-slate-400 group-hover:text-blue-600 transition-colors shrink-0" />
+          <span className="hidden sm:inline flex-1 truncate group-hover:text-slate-700 transition-colors">
+            Search patients, UHID, phone, or modules...
+          </span>
+          <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-md bg-white border border-slate-200/90 text-[10px] font-mono font-semibold text-slate-500 shadow-2xs group-hover:border-blue-200 group-hover:text-blue-600 transition-colors">
             Ctrl+K
           </kbd>
         </button>
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-3 relative shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 relative shrink-0">
         {!isOnline && (
           <span
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold"
             title="Network disconnected"
           >
             <WifiOff className="h-3 w-3" />
@@ -136,7 +258,7 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
           <button
             type="button"
             onClick={() => void triggerInstall()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-semibold transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50/90 hover:bg-blue-100 text-blue-700 text-[11px] font-semibold transition-all cursor-pointer"
             title="Install Clinix HMS as a desktop/mobile app"
           >
             <Download className="h-3.5 w-3.5" />
@@ -146,27 +268,27 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
         <BranchSwitcher />
 
         {/* User Mini Profile with Sign Out Toggle */}
-        <div className="relative">
+        <div className="relative" ref={menuRef}>
           <button
             onClick={() => setMenuOpen(!menuOpen)}
-            className="flex items-center gap-2 pl-2 border-l border-slate-200 hover:opacity-80 transition-opacity text-left cursor-pointer"
+            className="flex items-center gap-2 pl-2.5 py-1 pr-1.5 rounded-xl border-l border-slate-200/80 hover:bg-slate-50 transition-colors text-left cursor-pointer"
           >
-            <div className="h-7 w-7 rounded-full bg-blue-100 text-[#2563EB] flex items-center justify-center font-bold text-xs">
-              <User className="h-3.5 w-3.5" />
+            <div className="h-7 w-7 rounded-full bg-gradient-to-br from-[#2563EB] to-indigo-600 text-white flex items-center justify-center font-bold text-[11px] shadow-xs ring-2 ring-blue-100">
+              {initials}
             </div>
             <div className="hidden md:block text-left">
-              <div className="text-[11px] font-semibold text-slate-900 leading-tight truncate max-w-[120px]">
+              <div className="text-[11px] font-semibold text-slate-900 leading-tight truncate max-w-[125px]">
                 {userName}
               </div>
               <div className="text-[9px] text-slate-500 leading-tight">Staff / Consultant</div>
             </div>
-            <ChevronDown className="h-3 w-3 text-slate-400 ml-0.5" />
+            <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-150 ${menuOpen ? "rotate-180 text-slate-700" : ""}`} />
           </button>
 
           {/* Quick Dropdown Menu */}
           {menuOpen && (
             <div
-              className="absolute right-0 top-10 w-48 bg-white border border-slate-200 shadow-lg rounded-lg py-1.5 z-50 text-xs"
+              className="crm-dropdown-enter absolute right-0 top-11 w-56 bg-white border border-slate-200/90 shadow-xl shadow-slate-900/10 rounded-xl py-1.5 z-50 text-xs"
               onClick={() => setMenuOpen(false)}
             >
               <div className="px-3 py-1.5 border-b border-slate-100 text-[11px]">

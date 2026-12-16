@@ -38,7 +38,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="antialiased min-h-screen bg-[#F6F7F9] text-slate-900">
+      <body className="antialiased min-h-screen bg-[#F4F7FB] text-slate-900">
         <PwaProvider>
           {children}
           <Toaster richColors position="top-right" />

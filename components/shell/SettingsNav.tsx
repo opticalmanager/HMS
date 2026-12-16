@@ -157,8 +157,8 @@ export function SettingsNav({ title, description, action }: SettingsNavProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-blue-50 border border-blue-100 text-[#2563EB] flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200/80 text-[#2563EB] flex items-center justify-center shrink-0 shadow-2xs">
               <Icon className="h-4 w-4" />
             </div>
             <div className="min-w-0">
@@ -176,6 +176,32 @@ export function SettingsNav({ title, description, action }: SettingsNavProps) {
 
         {action && <div className="shrink-0 flex items-center gap-2">{action}</div>}
       </div>
+
+      {/* Horizontal Quick-Switch Settings Pill Strip */}
+      {!isHub && (
+        <div className="mt-3.5 flex items-center gap-1.5 overflow-x-auto pb-1">
+          {SETTINGS_TABS.filter((t) => t.id !== "hub").map((tab) => {
+            const TabIcon = tab.icon;
+            const isActive =
+              pathname === tab.href || pathname.startsWith(`${tab.href}/`);
+            return (
+              <Link
+                key={tab.id}
+                href={tab.href}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all duration-150 shrink-0 border",
+                  isActive
+                    ? "bg-[#2563EB] text-white border-[#2563EB] shadow-[0_1px_4px_rgba(37,99,235,0.28)]"
+                    : "bg-white text-slate-600 border-slate-200/85 hover:border-blue-200 hover:bg-blue-50/50 hover:text-blue-700"
+                )}
+              >
+                <TabIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>{tab.label}</span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

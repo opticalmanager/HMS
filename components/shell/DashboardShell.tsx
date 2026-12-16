@@ -7,6 +7,7 @@ import { ShieldAlert } from "lucide-react";
 import { AppSidebar, type ClinicBranding } from "@/components/shell/AppSidebar";
 import { AppTopbar } from "@/components/shell/AppTopbar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
+import { RouteProgressBar } from "@/components/shell/RouteProgressBar";
 import { cn } from "@/lib/utils";
 import { getPageKeyForPath, STAFF_PAGE_CATALOG } from "@/lib/staff-access";
 import type { InitialStaffAccess } from "@/hooks/useStaffAccess";
@@ -65,7 +66,10 @@ export function DashboardShell({
   }, [initialAccess]);
 
   return (
-    <div className="flex min-h-screen bg-[#F6F7F9] w-full overflow-x-clip min-w-0">
+    <div className="flex min-h-screen bg-[#F4F7FB] w-full overflow-x-clip min-w-0">
+      <React.Suspense fallback={null}>
+        <RouteProgressBar />
+      </React.Suspense>
       <AppSidebar
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
@@ -84,12 +88,18 @@ export function DashboardShell({
           className={cn(
             "flex-1 min-w-0 overflow-x-clip",
             isDockedWorkspace
-              ? "h-[calc(100vh-3.5rem)] max-h-[calc(100vh-3.5rem)] overflow-hidden p-0 sm:p-2 flex flex-col"
-              : "overflow-y-auto p-3 sm:p-6"
+              ? "h-[calc(100vh-3.25rem)] max-h-[calc(100vh-3.25rem)] overflow-hidden p-0 sm:p-2 flex flex-col"
+              : "overflow-y-auto p-3.5 sm:p-6"
           )}
         >
           {isRouteAllowed ? (
-            children
+            isDockedWorkspace ? (
+              children
+            ) : (
+              <div key={pathname} className="crm-page-enter min-w-0">
+                {children}
+              </div>
+            )
           ) : (
             <div className="mx-auto mt-12 max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm space-y-3">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-rose-50 text-rose-600">

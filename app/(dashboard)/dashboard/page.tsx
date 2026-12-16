@@ -19,6 +19,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatCurrencyINR } from "@/utils/formatting";
 import { mapDbAppointmentToUi, formatSlot12h, getLocalDateStr } from "@/utils/appointment-time";
@@ -54,6 +55,7 @@ export default function DashboardPage() {
   const [clinicDoctors, setClinicDoctors] = React.useState<
     Array<{ id: string; name: string; department: string }>
   >([]);
+  const [isInitialLoading, setIsInitialLoading] = React.useState<boolean>(true);
 
   const loadDashboardData = React.useCallback(
     async (skipCache = false) => {
@@ -65,13 +67,18 @@ export default function DashboardPage() {
       const docKey = `doctors:${branchKey}`;
       const invKey = `dashboard:invoices:${branchKey}`;
 
+      let hadCached = false;
       if (!skipCache) {
         const cAppts = readSwrCache<Appointment[]>(apptKey);
-        if (cAppts) setDbAppointments(cAppts);
+        if (cAppts) {
+          setDbAppointments(cAppts);
+          hadCached = true;
+        }
         const cDocs = readSwrCache<Array<{ id: string; name: string; department: string }>>(docKey);
         if (cDocs) setClinicDoctors(cDocs);
         const cInvs = readSwrCache<DbInvoiceRow[]>(invKey);
         if (cInvs) setDbInvoices(cInvs);
+        if (hadCached) setIsInitialLoading(false);
       } else {
         invalidateSwrCache("dashboard:appts:");
       }
@@ -107,6 +114,7 @@ export default function DashboardPage() {
       if (rows) setDbAppointments(rows);
       if (docs) setClinicDoctors(docs);
       if (invs) setDbInvoices(invs);
+      setIsInitialLoading(false);
     },
     [activeBranchId]
   );
@@ -210,15 +218,21 @@ export default function DashboardPage() {
       value: String(todayAppointments.length),
       sub: `${todayAppointments.filter((a) => a.priority === "urgent" || a.priority === "emergency").length} urgent/emergency`,
       icon: CalendarDays,
-      color: "text-blue-600 bg-blue-50",
+      color: "text-blue-600 bg-blue-50 border border-blue-100",
+      accentBar: "from-blue-500 to-sky-400",
+      activeRing: "border-blue-500 ring-blue-100",
+      pillColor: "bg-blue-50 text-blue-700",
     },
     {
       id: "opd",
       title: "Active OPD Consults",
       value: String(activeConsults.length),
-      sub: "Avg consult time: 11 mins",
+      sub: "Live consultations in progress",
       icon: Stethoscope,
-      color: "text-emerald-600 bg-emerald-50",
+      color: "text-teal-600 bg-teal-50 border border-teal-100",
+      accentBar: "from-teal-500 to-emerald-400",
+      activeRing: "border-teal-500 ring-teal-100",
+      pillColor: "bg-teal-50 text-teal-700",
     },
     {
       id: "billing",
@@ -226,7 +240,10 @@ export default function DashboardPage() {
       value: formatCurrencyINR(totalBilling),
       sub: `${dbInvoices.length} invoices generated`,
       icon: Receipt,
-      color: "text-indigo-600 bg-indigo-50",
+      color: "text-indigo-600 bg-indigo-50 border border-indigo-100",
+      accentBar: "from-indigo-500 to-violet-400",
+      activeRing: "border-indigo-500 ring-indigo-100",
+      pillColor: "bg-indigo-50 text-indigo-700",
     },
   ];
 
@@ -241,22 +258,30 @@ export default function DashboardPage() {
   }, [selectedKpi, allAppointments, todayAppointments]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Top Header & Quick Action Row */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Clinical Executive Dashboard</h1>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+              Clinical Executive Dashboard
+            </h1>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-[11px] font-semibold">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Live Census
+            </span>
             {!isAllBranches && activeBranch?.name && (
-              <Badge variant="outline" className="text-[11px] font-semibold bg-blue-50 text-blue-700 border-blue-200">
+              <Badge variant="info" className="text-[11px] font-semibold">
                 {activeBranch.name}
               </Badge>
             )}
           </div>
-          <p className="text-xs text-slate-500">Live clinic census and OPD queue status</p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Real-time OPD triage queue, doctor throughput, and clinical billing overview
+          </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {selectedKpi !== "all" && (
             <Button
               size="sm"
@@ -264,16 +289,25 @@ export default function DashboardPage() {
               onClick={() => setSelectedKpi("all")}
               className="text-xs text-slate-500 hover:text-slate-800"
             >
-              Clear Filter
+              <Filter className="h-3.5 w-3.5" /> Clear Filter
             </Button>
           )}
+          <Link href="/dashboard/copilot">
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-xs gap-1.5 border-violet-200 bg-violet-50/70 text-violet-700 hover:bg-violet-100/80 hover:border-violet-300"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> AI Copilot
+            </Button>
+          </Link>
           <Link href="/appointments">
             <Button size="sm" variant="outline" className="text-xs gap-1.5">
-              <CalendarDays className="h-3.5 w-3.5" /> Book Slot
+              <CalendarDays className="h-3.5 w-3.5 text-blue-600" /> Book Slot
             </Button>
           </Link>
           <Link href="/opd">
-            <Button size="sm" className="bg-[#2563EB] hover:bg-blue-700 text-xs gap-1.5">
+            <Button size="sm" variant="clinical" className="text-xs gap-1.5">
               <Stethoscope className="h-3.5 w-3.5" /> Start OPD Session
             </Button>
           </Link>
@@ -282,31 +316,53 @@ export default function DashboardPage() {
 
       {/* KPI Cards Grid with Interactive Outline Filter State */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {KPIS.map((kpi) => {
-          const Icon = kpi.icon;
-          const isSelected = selectedKpi === kpi.id;
-          return (
-            <button
-              key={kpi.id}
-              type="button"
-              onClick={() => setSelectedKpi(isSelected ? "all" : kpi.id)}
-              className={`text-left p-4 rounded-xl border bg-white transition-all cursor-pointer ${
-                isSelected
-                  ? "border-2 border-[#2563EB] shadow-md scale-[1.01] ring-2 ring-blue-100"
-                  : "border-slate-200 hover:border-slate-300 hover:shadow-xs"
-              }`}
-            >
-              <div className="flex items-center justify-between pb-2">
-                <span className="text-xs font-semibold text-slate-500">{kpi.title}</span>
-                <div className={`p-2 rounded-lg ${kpi.color}`}>
-                  <Icon className="h-4 w-4" />
+        {isInitialLoading
+          ? Array.from({ length: 3 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="rounded-xl border border-slate-200/85 bg-white p-4 space-y-3 shadow-2xs"
+              >
+                <div className="flex items-center justify-between">
+                  <Skeleton className="h-3.5 w-32" />
+                  <Skeleton className="h-9 w-9 rounded-xl" />
                 </div>
+                <Skeleton className="h-8 w-24" />
+                <Skeleton className="h-3.5 w-40" />
               </div>
-              <div className="text-2xl font-extrabold text-slate-900 tracking-tight">{kpi.value}</div>
-              <p className="text-xs text-slate-500 mt-1">{kpi.sub}</p>
-            </button>
-          );
-        })}
+            ))
+          : KPIS.map((kpi) => {
+              const Icon = kpi.icon;
+              const isSelected = selectedKpi === kpi.id;
+              return (
+                <button
+                  key={kpi.id}
+                  type="button"
+                  onClick={() => setSelectedKpi(isSelected ? "all" : kpi.id)}
+                  className={`group relative overflow-hidden text-left p-4 rounded-xl border bg-white transition-all duration-200 cursor-pointer ${
+                    isSelected
+                      ? `border-2 ${kpi.activeRing} shadow-md ring-4 -translate-y-0.5`
+                      : "border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 hover:shadow-[0_6px_16px_rgba(15,23,42,0.06)] hover:-translate-y-0.5"
+                  }`}
+                >
+                  <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${kpi.accentBar}`} />
+                  <div className="flex items-center justify-between pb-2.5 pt-0.5">
+                    <span className="text-xs font-semibold text-slate-500">{kpi.title}</span>
+                    <div className={`p-2 rounded-xl transition-transform duration-200 group-hover:scale-105 ${kpi.color}`}>
+                      <Icon className="h-4 w-4" />
+                    </div>
+                  </div>
+                  <div className="text-2xl font-extrabold text-slate-900 tracking-tight tabular-nums">
+                    {kpi.value}
+                  </div>
+                  <div className="flex items-center justify-between mt-2">
+                    <p className="text-[11px] text-slate-500 font-medium">{kpi.sub}</p>
+                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${kpi.pillColor}`}>
+                      {isSelected ? "Filtered" : "Click to filter"}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
       </div>
 
       {/* Revenue & Footfall Throughput Charts */}
@@ -441,37 +497,90 @@ export default function DashboardPage() {
                 </Table>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {displayedAppointments.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-slate-400">
-                      No patient appointments matching active filter.
-                    </div>
-                  ) : (
-                    displayedAppointments.map((item) => (
-                      <div key={item.id} className="p-3.5 flex items-center justify-between hover:bg-slate-50 transition-colors">
+                  {isInitialLoading ? (
+                    Array.from({ length: 4 }).map((_, i) => (
+                      <div key={i} className="p-3.5 flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <div className="h-9 w-9 rounded-lg bg-blue-50 text-[#2563EB] flex items-center justify-center font-mono font-bold text-sm">
-                            #{item.tokenNumber}
-                          </div>
-                          <div>
-                            <div className="text-xs font-semibold text-slate-900">{item.patientName}</div>
-                            <div className="text-[11px] text-slate-500 font-mono">
-                              {item.patientUhid} • {item.doctorName} ({item.department})
-                            </div>
+                          <Skeleton className="h-9 w-9 rounded-xl shrink-0" />
+                          <div className="space-y-1.5">
+                            <Skeleton className="h-3.5 w-36" />
+                            <Skeleton className="h-3 w-52" />
                           </div>
                         </div>
-                        <div className="flex items-center gap-2.5">
-                          <Badge variant={item.priority === "emergency" ? "danger" : item.priority === "urgent" ? "warning" : "outline"}>
-                            {item.priority}
-                          </Badge>
-                          <Badge variant={item.status === "in_consultation" ? "info" : item.status === "completed" ? "success" : "outline"}>
-                            {item.status}
-                          </Badge>
-                          <span className="text-xs font-medium text-slate-500 flex items-center gap-1">
-                            <Clock className="h-3.5 w-3.5 text-slate-400" /> {formatSlot12h(item.timeSlot)}
-                          </span>
+                        <div className="flex items-center gap-2">
+                          <Skeleton className="h-5 w-16 rounded-full" />
+                          <Skeleton className="h-5 w-20 rounded-full" />
                         </div>
                       </div>
                     ))
+                  ) : displayedAppointments.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-400">
+                      No patient appointments matching active filter.
+                    </div>
+                  ) : (
+                    displayedAppointments.slice(0, 12).map((item) => {
+                      const isUrgent = item.priority === "emergency" || item.priority === "urgent";
+                      const isActive = item.status === "in_consultation";
+                      return (
+                        <div
+                          key={item.id}
+                          className={`p-3.5 flex items-center justify-between gap-3 hover:bg-blue-50/35 transition-colors border-l-2 ${
+                            item.priority === "emergency"
+                              ? "border-l-rose-500"
+                              : isActive
+                                ? "border-l-teal-500"
+                                : isUrgent
+                                  ? "border-l-amber-500"
+                                  : "border-l-transparent"
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className={`h-9 w-9 rounded-xl flex items-center justify-center font-mono font-bold text-xs shrink-0 border ${
+                                isActive
+                                  ? "bg-teal-50 text-teal-700 border-teal-200"
+                                  : isUrgent
+                                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                                    : "bg-blue-50 text-[#2563EB] border-blue-100"
+                              }`}
+                            >
+                              #{item.tokenNumber}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-900 truncate">
+                                {item.patientName}
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono truncate">
+                                {item.patientUhid} • {item.doctorName} ({item.department})
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                            {item.priority !== "normal" && (
+                              <Badge variant={item.priority === "emergency" ? "danger" : "warning"}>
+                                {item.priority}
+                              </Badge>
+                            )}
+                            <Badge
+                              variant={
+                                item.status === "in_consultation"
+                                  ? "clinical"
+                                  : item.status === "completed"
+                                    ? "success"
+                                    : item.status === "cancelled"
+                                      ? "danger"
+                                      : "info"
+                              }
+                            >
+                              {item.status.replace("_", " ")}
+                            </Badge>
+                            <span className="text-[11px] font-medium text-slate-500 flex items-center gap-1 tabular-nums">
+                              <Clock className="h-3 w-3 text-slate-400" /> {formatSlot12h(item.timeSlot)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -527,16 +636,26 @@ export default function DashboardPage() {
             </CardContent>
           </Card>
 
-          {/* Connected Gateways Status */}
-          <Card className="border-slate-200">
-            <CardContent className="p-3.5 space-y-2.5 text-xs">
-              <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 flex items-start gap-2">
-                <Sparkles className="h-4 w-4 text-[#2563EB] shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-semibold text-blue-900">Meta WhatsApp Cloud API v20+</div>
-                  <div className="text-[11px] text-blue-700">Official verified number ID 100000000000001</div>
+          {/* Doctor AI Copilot Quick-Launch Card */}
+          <Card className="border-violet-200/80 bg-gradient-to-br from-violet-50/70 via-white to-blue-50/60 overflow-hidden">
+            <CardContent className="p-4 space-y-2.5 text-xs">
+              <div className="flex items-start gap-2.5">
+                <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-violet-600 to-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <Sparkles className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold text-slate-900">Doctor AI Clinical Copilot</div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed mt-0.5">
+                    Dictate clinical notes to generate formal case summaries, grounded prescriptions, and draft bills.
+                  </p>
                 </div>
               </div>
+              <Link href="/dashboard/copilot" className="block">
+                <Button size="sm" variant="outline" className="w-full text-xs border-violet-200 bg-white/90 text-violet-700 hover:bg-violet-50 hover:border-violet-300 justify-between">
+                  <span>Open AI Copilot Workspace</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
             </CardContent>
           </Card>
         </div>

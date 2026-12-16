@@ -242,23 +242,25 @@ export default function PatientsDirectoryPage() {
     <div className="space-y-4">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              Patients Directory
-            </h1>
-            {!isAllBranches && activeBranch?.name && (
-              <Badge
-                variant="outline"
-                className="text-[11px] font-semibold bg-blue-50 text-blue-700 border-blue-200"
-              >
-                {activeBranch.name}
-              </Badge>
-            )}
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200/80 text-emerald-600 flex items-center justify-center shrink-0 shadow-2xs">
+            <Users className="h-5 w-5" />
           </div>
-          <p className="text-xs text-slate-500">
-            Search all registered patients, open clinical &amp; billing records, and send prescriptions or invoices on WhatsApp
-          </p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+                Patients Directory
+              </h1>
+              {!isAllBranches && activeBranch?.name && (
+                <Badge variant="clinical" className="text-[11px] font-semibold">
+                  {activeBranch.name}
+                </Badge>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              Search all registered patients, open clinical &amp; billing records, and send prescriptions or invoices on WhatsApp
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -298,23 +300,24 @@ export default function PatientsDirectoryPage() {
       </div>
 
       {/* Interactive Clickable KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <button
           type="button"
           onClick={() => setKpiFilter("all")}
-          className={`text-left rounded-xl border bg-white p-3.5 shadow-2xs transition cursor-pointer flex items-center justify-between ${
+          className={`relative overflow-hidden text-left rounded-xl border bg-white p-3.5 transition-all duration-200 cursor-pointer flex items-center justify-between hover:-translate-y-0.5 ${
             kpiFilter === "all"
-              ? "border-blue-500 ring-2 ring-blue-500/15"
-              : "border-slate-200 hover:border-slate-300"
+              ? "border-blue-500 ring-3 ring-blue-500/15 shadow-sm"
+              : "border-slate-200/85 shadow-2xs hover:border-slate-300 hover:shadow-sm"
           }`}
         >
+          <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-blue-500 to-sky-400" />
           <div>
             <span className="text-[11px] font-semibold text-slate-500">Total Patients</span>
             <div className="text-xl font-bold text-slate-900 tabular-nums mt-0.5">
               {summary.totalPatients}
             </div>
           </div>
-          <div className="h-9 w-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+          <div className="h-9 w-9 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center">
             <Users className="h-4 w-4" />
           </div>
         </button>
@@ -322,19 +325,20 @@ export default function PatientsDirectoryPage() {
         <button
           type="button"
           onClick={() => setKpiFilter((prev) => (prev === "active" ? "all" : "active"))}
-          className={`text-left rounded-xl border bg-white p-3.5 shadow-2xs transition cursor-pointer flex items-center justify-between ${
+          className={`relative overflow-hidden text-left rounded-xl border bg-white p-3.5 transition-all duration-200 cursor-pointer flex items-center justify-between hover:-translate-y-0.5 ${
             kpiFilter === "active"
-              ? "border-emerald-500 ring-2 ring-emerald-500/15"
-              : "border-slate-200 hover:border-slate-300"
+              ? "border-emerald-500 ring-3 ring-emerald-500/15 shadow-sm"
+              : "border-slate-200/85 shadow-2xs hover:border-slate-300 hover:shadow-sm"
           }`}
         >
+          <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-emerald-500 to-teal-400" />
           <div>
             <span className="text-[11px] font-semibold text-slate-500">Active Patients</span>
             <div className="text-xl font-bold text-emerald-700 tabular-nums mt-0.5">
               {summary.activePatients}
             </div>
           </div>
-          <div className="h-9 w-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+          <div className="h-9 w-9 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center">
             <UserCheck className="h-4 w-4" />
           </div>
         </button>
@@ -342,19 +346,20 @@ export default function PatientsDirectoryPage() {
         <button
           type="button"
           onClick={() => setKpiFilter((prev) => (prev === "confirmed" ? "all" : "confirmed"))}
-          className={`text-left rounded-xl border bg-white p-3.5 shadow-2xs transition cursor-pointer flex items-center justify-between ${
+          className={`relative overflow-hidden text-left rounded-xl border bg-white p-3.5 transition-all duration-200 cursor-pointer flex items-center justify-between hover:-translate-y-0.5 ${
             kpiFilter === "confirmed"
-              ? "border-indigo-500 ring-2 ring-indigo-500/15"
-              : "border-slate-200 hover:border-slate-300"
+              ? "border-indigo-500 ring-3 ring-indigo-500/15 shadow-sm"
+              : "border-slate-200/85 shadow-2xs hover:border-slate-300 hover:shadow-sm"
           }`}
         >
+          <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-indigo-500 to-violet-400" />
           <div>
             <span className="text-[11px] font-semibold text-slate-500">Confirmed Appointments</span>
             <div className="text-xl font-bold text-indigo-700 tabular-nums mt-0.5">
               {summary.confirmedAppointments}
             </div>
           </div>
-          <div className="h-9 w-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+          <div className="h-9 w-9 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center">
             <CalendarCheck className="h-4 w-4" />
           </div>
         </button>
@@ -362,12 +367,13 @@ export default function PatientsDirectoryPage() {
         <button
           type="button"
           onClick={() => setKpiFilter((prev) => (prev === "due" ? "all" : "due"))}
-          className={`text-left rounded-xl border bg-white p-3.5 shadow-2xs transition cursor-pointer flex items-center justify-between ${
+          className={`relative overflow-hidden text-left rounded-xl border bg-white p-3.5 transition-all duration-200 cursor-pointer flex items-center justify-between hover:-translate-y-0.5 ${
             kpiFilter === "due"
-              ? "border-amber-500 ring-2 ring-amber-500/15"
-              : "border-slate-200 hover:border-slate-300"
+              ? "border-amber-500 ring-3 ring-amber-500/15 shadow-sm"
+              : "border-slate-200/85 shadow-2xs hover:border-slate-300 hover:shadow-sm"
           }`}
         >
+          <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-amber-500 to-orange-400" />
           <div>
             <span className="text-[11px] font-semibold text-slate-500">
               Payment Dues ({summary.paymentDuesCount})
@@ -376,7 +382,7 @@ export default function PatientsDirectoryPage() {
               {formatCurrencyINR(summary.paymentDuesTotal)}
             </div>
           </div>
-          <div className="h-9 w-9 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+          <div className="h-9 w-9 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center">
             <Wallet className="h-4 w-4" />
           </div>
         </button>

@@ -6,26 +6,34 @@
   --color-primary: #2563EB;
   --color-primary-hover: #1d4ed8;
   --color-primary-light: #eff6ff;
-  --color-surface: #F6F7F9;
+  --color-surface: #F4F7FB;
   --color-card: #FFFFFF;
-  --color-text-main: #111827;
-  --color-text-muted: #6B7280;
-  --color-border: #E5E7EB;
+  --color-text-main: #0F172A;
+  --color-text-muted: #64748B;
+  --color-border: #E2E8F0;
 
-  /* Global Hospital Theme Palette */
-  --color-app-bg: #F6F7F9;
-  --color-table-header: #F3F6FA;
-  --color-table-hover: #F9FAFB;
+  /* Global Clinical CRM Theme Palette */
+  --color-app-bg: #F4F7FB;
+  --color-table-header: #F8FAFC;
+  --color-table-hover: #F1F5FF;
   --color-sidebar: #FFFFFF;
   --color-topbar: #FFFFFF;
+
+  /* Semantic Clinical Module Accents */
+  --color-clinical: #0D9488;
+  --color-clinical-bg: #F0FDFA;
+  --color-billing: #4F46E5;
+  --color-billing-bg: #EEF2FF;
+  --color-copilot: #6366F1;
+  --color-copilot-bg: #F5F3FF;
 
   /* Status Colors */
   --color-success: #059669;
   --color-success-bg: #ECFDF5;
   --color-warning: #D97706;
   --color-warning-bg: #FFFBEB;
-  --color-danger: #DC2626;
-  --color-danger-bg: #FEF2F2;
+  --color-danger: #E11D48;
+  --color-danger-bg: #FFF1F2;
   --color-info: #2563EB;
   --color-info-bg: #EFF6FF;
 
@@ -34,10 +42,11 @@
 
 @layer base {
   body {
-    background-color: #F6F7F9;
-    color: #111827;
+    background-color: #F4F7FB;
+    color: #0F172A;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   h1, h2, h3, h4, h5, h6 {
@@ -46,28 +55,47 @@
   }
 
   * {
-    border-color: #E5E7EB;
+    border-color: #E2E8F0;
   }
 
   html {
     scroll-behavior: smooth;
-    background-color: #F6F7F9;
+    background-color: #F4F7FB;
+  }
+
+  /* Subtle modern scrollbars for clinical tables & side drawers */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #CBD5E1;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94A3B8;
   }
 
   /* Global Clinical Table Styling */
   table {
-    border-color: #E5E7EB;
+    border-color: #E2E8F0;
   }
 
-  thead, 
+  thead,
   thead tr {
-    background-color: #F3F6FA !important;
-    border-color: #E5E7EB !important;
+    background-color: #F8FAFC !important;
+    border-color: #E2E8F0 !important;
   }
 
   thead th {
-    background-color: #F3F6FA !important;
-    border-color: #E5E7EB !important;
+    background-color: #F8FAFC !important;
+    border-color: #E2E8F0 !important;
     color: #475569;
   }
 
@@ -77,11 +105,87 @@
 
   tbody tr {
     background-color: #FFFFFF;
-    border-color: #E5E7EB;
+    border-color: #F1F5F9;
+    transition: background-color 140ms ease, box-shadow 140ms ease;
   }
 
   tbody tr:hover {
-    background-color: #F9FAFB !important;
+    background-color: #F5F9FF !important;
+  }
+}
+
+/* ==============================================================================
+ * MODERN CLINICAL CRM MOTION & SHIMMER UTILITIES
+ * ============================================================================== */
+@keyframes crm-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes crm-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes crm-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes crm-route-progress {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(-15%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.crm-page-enter {
+  animation: crm-fade-up 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.crm-dropdown-enter {
+  animation: crm-scale-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.crm-shimmer {
+  background: linear-gradient(
+    90deg,
+    #E2E8F0 0%,
+    #F1F5F9 40%,
+    #F8FAFC 50%,
+    #F1F5F9 60%,
+    #E2E8F0 100%
+  );
+  background-size: 200% 100%;
+  animation: crm-shimmer 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crm-page-enter,
+  .crm-dropdown-enter,
+  .crm-shimmer {
+    animation: none !important;
   }
 }
 

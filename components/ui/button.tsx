@@ -9,17 +9,21 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-[#2563EB] text-white shadow-xs hover:bg-blue-700 hover:shadow-sm",
+          "bg-[#2563EB] text-white shadow-[0_1px_2px_rgba(37,99,235,0.28)] hover:bg-blue-700 hover:shadow-[0_4px_12px_rgba(37,99,235,0.25)]",
+        clinical:
+          "bg-teal-600 text-white shadow-[0_1px_2px_rgba(13,148,136,0.28)] hover:bg-teal-700 hover:shadow-[0_4px_12px_rgba(13,148,136,0.25)]",
+        billing:
+          "bg-indigo-600 text-white shadow-[0_1px_2px_rgba(79,70,229,0.28)] hover:bg-indigo-700 hover:shadow-[0_4px_12px_rgba(79,70,229,0.25)]",
         elevated:
-          "bg-white text-slate-900 border border-slate-200/90 shadow-sm hover:shadow-md hover:bg-slate-50/80",
+          "bg-white text-slate-900 border border-slate-200/90 shadow-xs hover:shadow-md hover:border-slate-300 hover:bg-slate-50/70",
         tonal:
-          "bg-blue-50 text-blue-700 border border-blue-200/80 hover:bg-blue-100/80",
+          "bg-blue-50/90 text-blue-700 border border-blue-200/80 hover:bg-blue-100/90",
         success:
-          "bg-emerald-600 text-white shadow-xs hover:bg-emerald-700 hover:shadow-sm",
+          "bg-emerald-600 text-white shadow-[0_1px_2px_rgba(5,150,105,0.25)] hover:bg-emerald-700 hover:shadow-sm",
         destructive:
-          "bg-rose-600 text-white shadow-xs hover:bg-rose-700 hover:shadow-sm",
+          "bg-rose-600 text-white shadow-[0_1px_2px_rgba(225,29,72,0.25)] hover:bg-rose-700 hover:shadow-sm",
         outline:
-          "border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-50 hover:text-slate-900 hover:border-slate-300",
+          "border border-slate-200/90 bg-white text-slate-700 shadow-2xs hover:bg-slate-50 hover:text-slate-900 hover:border-slate-300",
         secondary:
           "bg-slate-100 text-slate-800 hover:bg-slate-200/80",
         ghost:

@@ -17,6 +17,7 @@ import {
   User,
   Send,
   AlertCircle,
+  Receipt,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -331,11 +332,16 @@ function BillingPageContent() {
     <div className="space-y-4">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Billing &amp; Invoicing</h1>
-          <p className="text-xs text-slate-500">
-            GST tax invoices, payment settlement, and live clinic collections
-          </p>
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-indigo-50 to-violet-50 border border-indigo-200/80 text-indigo-600 flex items-center justify-center shrink-0 shadow-2xs">
+            <Receipt className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold text-slate-900 tracking-tight">Billing &amp; Invoicing</h1>
+            <p className="text-xs text-slate-500">
+              GST tax invoices, payment settlement, and live clinic collections
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
@@ -1007,8 +1013,15 @@ export default function BillingPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-xs text-slate-500">
-          Loading Billing &amp; Invoicing...
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="space-y-2">
+              <div className="crm-shimmer h-6 w-48 rounded-lg" />
+              <div className="crm-shimmer h-3.5 w-72 rounded-md" />
+            </div>
+            <div className="crm-shimmer h-9 w-64 rounded-xl" />
+          </div>
+          <div className="crm-shimmer h-80 w-full rounded-xl" />
         </div>
       }
     >
