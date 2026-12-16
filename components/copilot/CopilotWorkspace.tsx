@@ -1693,9 +1693,16 @@ export function CopilotWorkspace() {
 
                                   {msg.actionCard.cardType === "NOTIFY_STAFF" && (
                                     <div className="space-y-2">
-                                      <div className="flex items-center gap-1.5 font-bold text-blue-900 uppercase tracking-wide text-[10px]">
-                                        <Send className="h-3.5 w-3.5 text-[#2563EB]" />
-                                        <span>Staff Notification &amp; @Tag Card</span>
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5 font-bold text-blue-900 uppercase tracking-wide text-[10px]">
+                                          <Send className="h-3.5 w-3.5 text-[#2563EB]" />
+                                          <span>Staff Notification &amp; @Tag Card</span>
+                                        </div>
+                                        {msg.actionCard.payload.sourcePage && (
+                                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium">
+                                            Link: {msg.actionCard.payload.sourcePage}
+                                          </span>
+                                        )}
                                       </div>
 
                                       <div className="flex flex-wrap gap-1.5">
@@ -1709,6 +1716,41 @@ export function CopilotWorkspace() {
                                               <span className="text-blue-500 font-normal">
                                                 ({r.role})
                                               </span>
+                                              {!msg.actionCard?.payload.isConfirmed &&
+                                                !msg.actionCard?.payload.isDismissed &&
+                                                Array.isArray(msg.actionCard?.payload.recipients) &&
+                                                msg.actionCard.payload.recipients.length > 1 && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      setMessages((prev) =>
+                                                        prev.map((m) => {
+                                                          if (m.id !== msg.id || !m.actionCard) return m;
+                                                          const nextRecips = (
+                                                            m.actionCard.payload.recipients || []
+                                                          ).filter((x: any) => x.userId !== r.userId);
+                                                          return {
+                                                            ...m,
+                                                            actionCard: {
+                                                              ...m.actionCard,
+                                                              payload: {
+                                                                ...m.actionCard.payload,
+                                                                recipients: nextRecips,
+                                                                recipientUserIds: nextRecips.map(
+                                                                  (x: any) => x.userId
+                                                                ),
+                                                              },
+                                                            },
+                                                          };
+                                                        })
+                                                      );
+                                                    }}
+                                                    className="ml-0.5 text-blue-400 hover:text-rose-600 cursor-pointer"
+                                                    title="Remove recipient"
+                                                  >
+                                                    ×
+                                                  </button>
+                                                )}
                                             </span>
                                           ))}
                                       </div>
@@ -1724,7 +1766,10 @@ export function CopilotWorkspace() {
 
                                       <textarea
                                         value={String(msg.actionCard.payload.message || "")}
-                                        disabled={Boolean(msg.actionCard.payload.isConfirmed)}
+                                        disabled={
+                                          Boolean(msg.actionCard.payload.isConfirmed) ||
+                                          Boolean(msg.actionCard.payload.isDismissed)
+                                        }
                                         onChange={(e) => {
                                           const nextVal = e.target.value;
                                           setMessages((prev) =>
@@ -1759,8 +1804,38 @@ export function CopilotWorkspace() {
                                             staff member(s) via Notification Panel
                                           </span>
                                         </div>
+                                      ) : msg.actionCard.payload.isDismissed ? (
+                                        <div className="text-[11px] text-slate-400 italic">
+                                          Notification dismissed.
+                                        </div>
                                       ) : (
-                                        <div className="pt-0.5 flex justify-end">
+                                        <div className="pt-0.5 flex items-center justify-end gap-2">
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() => {
+                                              setMessages((prev) =>
+                                                prev.map((m) =>
+                                                  m.id === msg.id && m.actionCard
+                                                    ? {
+                                                        ...m,
+                                                        actionCard: {
+                                                          ...m.actionCard,
+                                                          payload: {
+                                                            ...m.actionCard.payload,
+                                                            isDismissed: true,
+                                                          },
+                                                        },
+                                                      }
+                                                    : m
+                                                )
+                                              );
+                                            }}
+                                            className="h-7 text-xs text-slate-500 hover:text-slate-700 cursor-pointer"
+                                          >
+                                            Dismiss
+                                          </Button>
                                           <Button
                                             type="button"
                                             size="sm"

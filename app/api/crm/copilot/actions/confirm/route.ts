@@ -4,6 +4,7 @@ import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { doctors } from "@/db/schema/doctors";
 import { member } from "@/db/schema/auth";
+import { staffProfiles } from "@/db/schema/staff";
 import { staffNotifications } from "@/db/schema/notifications";
 import { publishStaffNotification } from "@/lib/realtime/notification-bus";
 import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
@@ -148,15 +149,27 @@ export async function POST(request: NextRequest) {
     if (parsed.data.action === "CONFIRM_NOTIFY_STAFF") {
       const notifyData = parsed.data;
       const uniqueRequestedIds = Array.from(new Set(notifyData.recipientUserIds));
-      const validMembers = await db
-        .select({ userId: member.userId })
-        .from(member)
-        .where(
-          and(
-            eq(member.organizationId, clinicId),
-            inArray(member.userId, uniqueRequestedIds)
+      const [senderProfileRows, validMembers] = await Promise.all([
+        db
+          .select({ fullName: staffProfiles.fullName })
+          .from(staffProfiles)
+          .where(
+            and(
+              eq(staffProfiles.organizationId, clinicId),
+              eq(staffProfiles.userId, user.id)
+            )
           )
-        );
+          .limit(1),
+        db
+          .select({ userId: member.userId })
+          .from(member)
+          .where(
+            and(
+              eq(member.organizationId, clinicId),
+              inArray(member.userId, uniqueRequestedIds)
+            )
+          ),
+      ]);
 
       const validIds = validMembers.map((m) => m.userId);
       if (validIds.length === 0) {
@@ -166,6 +179,12 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      const senderDisplayName =
+        senderProfileRows[0]?.fullName || user.name || user.email || "Clinic Staff";
+      const safeSourcePath = notifyData.sourcePath.startsWith("/")
+        ? notifyData.sourcePath
+        : "/dashboard/copilot";
+
       const now = new Date();
       const inserted = await db
         .insert(staffNotifications)
@@ -174,11 +193,11 @@ export async function POST(request: NextRequest) {
             organizationId: clinicId,
             recipientUserId,
             senderUserId: user.id,
-            senderName: user.name || user.email || "Clinic Staff",
+            senderName: senderDisplayName,
             senderRole: role,
             message: notifyData.message,
             sourcePage: notifyData.sourcePage,
-            sourcePath: notifyData.sourcePath,
+            sourcePath: safeSourcePath,
             patientId: notifyData.patientId ?? null,
             patientName: notifyData.patientName ?? null,
             patientUhid: notifyData.patientUhid ?? null,

@@ -523,13 +523,23 @@ export class ChatOrchestrator {
       }
 
       case "prepare_staff_notification": {
-        const requestedIds = Array.isArray(args.recipientUserIds)
-          ? args.recipientUserIds.map((id: unknown) => String(id))
-          : [];
-        const requestedNames = Array.isArray(args.recipientNames)
-          ? args.recipientNames.map((n: unknown) => String(n).trim().toLowerCase()).filter(Boolean)
-          : [];
+        const toStringList = (val: unknown): string[] => {
+          if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
+          if (typeof val === "string") {
+            return val
+              .split(",")
+              .map((x) => x.trim())
+              .filter(Boolean);
+          }
+          return [];
+        };
+
+        const requestedIds = toStringList(args.recipientUserIds);
+        const requestedNames = toStringList(args.recipientNames).map((n) =>
+          n.replace(/^@+/, "").toLowerCase()
+        );
         const singleQuery = String(args.recipientQuery || args.staffName || args.role || "")
+          .replace(/^@+/, "")
           .trim()
           .toLowerCase();
 
@@ -544,8 +554,14 @@ export class ChatOrchestrator {
             matchedMap.set(s.userId, s);
             continue;
           }
-          if (singleQuery && (singleQuery === "all" || hay.includes(singleQuery))) {
-            matchedMap.set(s.userId, s);
+          if (singleQuery) {
+            if (singleQuery === "all") {
+              if (s.userId !== options.actorUserId) {
+                matchedMap.set(s.userId, s);
+              }
+            } else if (hay.includes(singleQuery)) {
+              matchedMap.set(s.userId, s);
+            }
           }
         }
 
@@ -570,6 +586,34 @@ export class ChatOrchestrator {
         }
 
         const includePatient = args.includePatientContext !== false && Boolean(ctx.selectedPatient);
+        const activePatientId = includePatient ? (ctx.selectedPatient.id as string) : null;
+        const queueMatch = activePatientId
+          ? ctx.queue.find((q) => q.patientId === activePatientId)
+          : undefined;
+        const resolvedApptId = options.appointmentId || queueMatch?.id || null;
+
+        const targetModule = String(args.targetModule || "copilot").toLowerCase();
+        let sourcePage = "Doctor AI Copilot";
+        let sourcePath = "/dashboard/copilot";
+        const qp = new URLSearchParams();
+        if (activePatientId) qp.set("patientId", activePatientId);
+        if (resolvedApptId) qp.set("appointmentId", resolvedApptId);
+        const qs = qp.toString() ? `?${qp.toString()}` : "";
+
+        if (targetModule === "opd") {
+          sourcePage = "OPD Workup Form";
+          sourcePath = `/opd${qs}`;
+        } else if (targetModule === "patient" && activePatientId) {
+          sourcePage = "Patient Record";
+          sourcePath = `/patients/${activePatientId}`;
+        } else if (targetModule === "billing") {
+          sourcePage = "Billing & Invoices";
+          sourcePath = activePatientId ? `/billing?patientId=${activePatientId}` : "/billing";
+        } else {
+          sourcePage = "Doctor AI Copilot";
+          sourcePath = `/dashboard/copilot${qs}`;
+        }
+
         const cardPayload = {
           recipients: recipients.map((r) => ({
             userId: r.userId,
@@ -579,16 +623,18 @@ export class ChatOrchestrator {
           })),
           recipientUserIds: recipients.map((r) => r.userId),
           message: noteText,
-          sourcePage: "Doctor AI Copilot",
-          sourcePath: "/dashboard/copilot",
-          patientId: includePatient ? ctx.selectedPatient.id : null,
+          sourcePage,
+          sourcePath,
+          patientId: activePatientId,
           patientName: includePatient ? ctx.selectedPatient.fullName : null,
           patientUhid: includePatient ? ctx.selectedPatient.uhid : null,
           patientPhone: includePatient ? ctx.selectedPatient.phoneE164 || ctx.selectedPatient.phone : null,
-          appointmentId: options.appointmentId || null,
+          appointmentId: resolvedApptId,
           metadataJson: {
-            doctorName: ctx.doctor?.fullName || null,
+            doctorName: ctx.doctor?.fullName || queueMatch?.doctorName || null,
             appointmentDate: ctx.todayDateStr,
+            timeSlot: queueMatch?.timeSlot || null,
+            tokenNumber: queueMatch?.tokenNumber ?? null,
           },
           isConfirmed: false,
         };
@@ -674,7 +720,7 @@ Chronic Conditions: ${JSON.stringify(ctx.selectedPatient.chronicConditions || []
 
     toolList.push(
       "7. list_staff_members: search active clinic staff for @tagging. Args: {\"query\": string (optional)}",
-      "8. prepare_staff_notification: prepare an interactive staff notification card (like the web app notification panel) to tag and send a note/patient/form info to one or more clinic staff members. Args: {\"recipientNames\": string[] (optional), \"recipientQuery\": string (optional, e.g. 'receptionist' or staff name), \"recipientUserIds\": string[] (optional), \"message\": string, \"includePatientContext\": boolean (optional, default true)}"
+      "8. prepare_staff_notification: prepare an interactive staff notification card (like the web app notification panel) to tag and send a note/patient/form info to one or more clinic staff members. Args: {\"recipientNames\": string[] (optional), \"recipientQuery\": string (optional, e.g. 'receptionist', 'all', or staff name), \"recipientUserIds\": string[] (optional), \"message\": string, \"targetModule\": \"copilot\"|\"opd\"|\"patient\"|\"billing\" (optional, default 'copilot'), \"includePatientContext\": boolean (optional, default true)}"
     );
 
     const staffDirectorySummary =
