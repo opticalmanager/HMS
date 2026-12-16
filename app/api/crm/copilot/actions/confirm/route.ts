@@ -1,8 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { doctors } from "@/db/schema/doctors";
+import { member } from "@/db/schema/auth";
+import { staffNotifications } from "@/db/schema/notifications";
+import { publishStaffNotification } from "@/lib/realtime/notification-bus";
 import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
 import { ScheduleService } from "@/services/domain/schedule-service";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
@@ -26,9 +29,35 @@ const confirmBookFollowupSchema = z.object({
   chiefComplaints: z.string().optional().nullable(),
 });
 
+const confirmNotifyStaffSchema = z.object({
+  action: z.literal("CONFIRM_NOTIFY_STAFF"),
+  recipientUserIds: z.array(z.string().min(1)).min(1).max(20),
+  message: z.string().trim().min(1, "Notification message is required").max(2000),
+  sourcePage: z.string().trim().min(1).max(80).default("Doctor AI Copilot"),
+  sourcePath: z.string().trim().min(1).max(300).default("/dashboard/copilot"),
+  patientId: z.string().uuid().optional().nullable(),
+  patientName: z.string().trim().max(160).optional().nullable(),
+  patientUhid: z.string().trim().max(64).optional().nullable(),
+  patientPhone: z.string().trim().max(32).optional().nullable(),
+  appointmentId: z.string().uuid().optional().nullable(),
+  branchId: z.string().uuid().optional().nullable(),
+  metadataJson: z
+    .object({
+      doctorName: z.string().nullable().optional(),
+      department: z.string().nullable().optional(),
+      tokenNumber: z.number().int().nullable().optional(),
+      appointmentDate: z.string().nullable().optional(),
+      timeSlot: z.string().nullable().optional(),
+      extraNote: z.string().nullable().optional(),
+    })
+    .optional()
+    .nullable(),
+});
+
 const confirmActionSchema = z.discriminatedUnion("action", [
   confirmBlockSlotSchema,
   confirmBookFollowupSchema,
+  confirmNotifyStaffSchema,
 ]);
 
 export async function POST(request: NextRequest) {
@@ -113,6 +142,66 @@ export async function POST(request: NextRequest) {
         success: true,
         action: "CONFIRM_BOOK_FOLLOWUP",
         appointment,
+      });
+    }
+
+    if (parsed.data.action === "CONFIRM_NOTIFY_STAFF") {
+      const notifyData = parsed.data;
+      const uniqueRequestedIds = Array.from(new Set(notifyData.recipientUserIds));
+      const validMembers = await db
+        .select({ userId: member.userId })
+        .from(member)
+        .where(
+          and(
+            eq(member.organizationId, clinicId),
+            inArray(member.userId, uniqueRequestedIds)
+          )
+        );
+
+      const validIds = validMembers.map((m) => m.userId);
+      if (validIds.length === 0) {
+        return NextResponse.json(
+          { success: false, error: "No valid staff recipients found in this clinic" },
+          { status: 400 }
+        );
+      }
+
+      const now = new Date();
+      const inserted = await db
+        .insert(staffNotifications)
+        .values(
+          validIds.map((recipientUserId) => ({
+            organizationId: clinicId,
+            recipientUserId,
+            senderUserId: user.id,
+            senderName: user.name || user.email || "Clinic Staff",
+            senderRole: role,
+            message: notifyData.message,
+            sourcePage: notifyData.sourcePage,
+            sourcePath: notifyData.sourcePath,
+            patientId: notifyData.patientId ?? null,
+            patientName: notifyData.patientName ?? null,
+            patientUhid: notifyData.patientUhid ?? null,
+            patientPhone: notifyData.patientPhone ?? null,
+            appointmentId: notifyData.appointmentId ?? null,
+            branchId: notifyData.branchId ?? null,
+            metadataJson: notifyData.metadataJson ?? {},
+            isRead: false,
+            isActioned: false,
+            createdAt: now,
+          }))
+        )
+        .returning();
+
+      for (const row of inserted) {
+        publishStaffNotification(row);
+      }
+
+      return NextResponse.json({
+        success: true,
+        action: "CONFIRM_NOTIFY_STAFF",
+        count: inserted.length,
+        notifications: inserted,
       });
     }
 

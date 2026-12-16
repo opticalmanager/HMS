@@ -65,7 +65,7 @@ interface ChatMessage {
   timestamp?: string;
   dictationSummary?: DictationSummaryData;
   actionCard?: {
-    cardType: "BLOCK_SLOT" | "BOOK_FOLLOWUP";
+    cardType: "BLOCK_SLOT" | "BOOK_FOLLOWUP" | "NOTIFY_STAFF";
     payload: Record<string, any>;
   };
 }
@@ -914,10 +914,10 @@ export function CopilotWorkspace() {
     }
   };
 
-  // Handle interactive action card confirmations (Block slot / Followup)
+  // Handle interactive action card confirmations (Block slot / Followup / Notify staff)
   const handleConfirmAction = async (
     msgId: string,
-    cardType: "BLOCK_SLOT" | "BOOK_FOLLOWUP",
+    cardType: "BLOCK_SLOT" | "BOOK_FOLLOWUP" | "NOTIFY_STAFF",
     payload: Record<string, any>
   ) => {
     setConfirmingAction(msgId);
@@ -931,6 +931,20 @@ export function CopilotWorkspace() {
           endAt: payload.endAt,
           reason: payload.reason,
           notifyAffectedPatients: true,
+        };
+      } else if (cardType === "NOTIFY_STAFF") {
+        body = {
+          action: "CONFIRM_NOTIFY_STAFF",
+          recipientUserIds: payload.recipientUserIds,
+          message: payload.message,
+          sourcePage: payload.sourcePage || "Doctor AI Copilot",
+          sourcePath: payload.sourcePath || "/dashboard/copilot",
+          patientId: payload.patientId ?? null,
+          patientName: payload.patientName ?? null,
+          patientUhid: payload.patientUhid ?? null,
+          patientPhone: payload.patientPhone ?? null,
+          appointmentId: payload.appointmentId ?? null,
+          metadataJson: payload.metadataJson ?? {},
         };
       } else {
         body = {
@@ -1671,6 +1685,101 @@ export function CopilotWorkspace() {
                                               <Loader2 className="h-3 w-3 animate-spin mr-1" />
                                             ) : null}
                                             Confirm &amp; Book Follow-Up
+                                          </Button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {msg.actionCard.cardType === "NOTIFY_STAFF" && (
+                                    <div className="space-y-2">
+                                      <div className="flex items-center gap-1.5 font-bold text-blue-900 uppercase tracking-wide text-[10px]">
+                                        <Send className="h-3.5 w-3.5 text-[#2563EB]" />
+                                        <span>Staff Notification &amp; @Tag Card</span>
+                                      </div>
+
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {Array.isArray(msg.actionCard.payload.recipients) &&
+                                          msg.actionCard.payload.recipients.map((r: any) => (
+                                            <span
+                                              key={r.userId}
+                                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[10px] font-semibold text-blue-800"
+                                            >
+                                              @{r.name}
+                                              <span className="text-blue-500 font-normal">
+                                                ({r.role})
+                                              </span>
+                                            </span>
+                                          ))}
+                                      </div>
+
+                                      {msg.actionCard.payload.patientName && (
+                                        <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded px-2 py-1">
+                                          <strong>Patient:</strong> {msg.actionCard.payload.patientName}
+                                          {msg.actionCard.payload.patientUhid
+                                            ? ` (${msg.actionCard.payload.patientUhid})`
+                                            : ""}
+                                        </div>
+                                      )}
+
+                                      <textarea
+                                        value={String(msg.actionCard.payload.message || "")}
+                                        disabled={Boolean(msg.actionCard.payload.isConfirmed)}
+                                        onChange={(e) => {
+                                          const nextVal = e.target.value;
+                                          setMessages((prev) =>
+                                            prev.map((m) =>
+                                              m.id === msg.id && m.actionCard
+                                                ? {
+                                                    ...m,
+                                                    actionCard: {
+                                                      ...m.actionCard,
+                                                      payload: {
+                                                        ...m.actionCard.payload,
+                                                        message: nextVal,
+                                                      },
+                                                    },
+                                                  }
+                                                : m
+                                            )
+                                          );
+                                        }}
+                                        rows={3}
+                                        className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                      />
+
+                                      {msg.actionCard.payload.isConfirmed ? (
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-bold">
+                                          <CheckCircle2 className="h-4 w-4" />
+                                          <span>
+                                            Sent to{" "}
+                                            {Array.isArray(msg.actionCard.payload.recipients)
+                                              ? msg.actionCard.payload.recipients.length
+                                              : 1}{" "}
+                                            staff member(s) via Notification Panel
+                                          </span>
+                                        </div>
+                                      ) : (
+                                        <div className="pt-0.5 flex justify-end">
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() =>
+                                              handleConfirmAction(
+                                                msg.id,
+                                                "NOTIFY_STAFF",
+                                                msg.actionCard!.payload
+                                              )
+                                            }
+                                            disabled={confirmingAction === msg.id}
+                                            className="h-7 text-xs bg-[#2563EB] hover:bg-blue-700 text-white cursor-pointer"
+                                          >
+                                            {confirmingAction === msg.id ? (
+                                              <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                                            ) : (
+                                              <Send className="h-3 w-3 mr-1" />
+                                            )}
+                                            Send Staff Notification
                                           </Button>
                                         </div>
                                       )}

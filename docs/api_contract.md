@@ -903,3 +903,7 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 ### 59. `POST /api/crm/copilot/workup-summary` & `POST /api/crm/copilot/bind-drafts`
 - **`POST /api/crm/copilot/workup-summary`**: Saves or finalizes structured AI Copilot clinical dictation summaries into `opd_consultations`.
 - **`POST /api/crm/copilot/bind-drafts`**: Atomically binds an unbound walk-in Copilot dictation draft to an existing or newly created patient and re-runs deterministic allergy checks.
+
+### 60. `POST /api/crm/copilot/chat` & `POST /api/crm/copilot/actions/confirm` — Staff `@Tagging` & Notification Dispatch
+- **`ChatOrchestrator` Tools (`list_staff_members`, `prepare_staff_notification`)**: When asked to tag or notify clinic staff, resolves active clinic members from `member` + `staff_profiles` + `staff_access_controls` and streams a `NOTIFY_STAFF` action card with attached patient context.
+- **`POST /api/crm/copilot/actions/confirm` (`action: "CONFIRM_NOTIFY_STAFF"`)**: Validates tenant membership for `recipientUserIds`, inserts rows into `staff_notifications`, and emits real-time updates via `publishStaffNotification` to the in-app Notification Panel.

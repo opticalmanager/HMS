@@ -5,6 +5,8 @@ import { appointments } from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
 import { doctors } from "@/db/schema/doctors";
 import { clinicProfiles } from "@/db/schema/clinic-profiles";
+import { member, user } from "@/db/schema/auth";
+import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
 import { defaultLlmClient, LlmClient } from "../llm-client";
 import { DOCTOR_COPILOT_CHAT_PROMPT_V1 } from "../prompts";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
@@ -17,7 +19,7 @@ export type CopilotStreamEvent =
   | { type: "token"; text: string }
   | {
       type: "action_card";
-      cardType: "BLOCK_SLOT" | "BOOK_FOLLOWUP";
+      cardType: "BLOCK_SLOT" | "BOOK_FOLLOWUP" | "NOTIFY_STAFF";
       payload: Record<string, unknown>;
     }
   | { type: "error"; message: string }
@@ -181,6 +183,60 @@ export class ChatOrchestrator {
       linkedDoctorId = linkedDoc?.id || null;
     }
 
+    // 6. Active Clinic Staff Directory (for @tag / staff notification tool)
+    const [staffMembers, staffProfileRows, staffAccessRows] = await Promise.all([
+      db
+        .select({
+          memberId: member.id,
+          userId: member.userId,
+          role: member.role,
+          name: user.name,
+        })
+        .from(member)
+        .innerJoin(user, eq(member.userId, user.id))
+        .where(eq(member.organizationId, organizationId)),
+      db
+        .select({
+          memberId: staffProfiles.memberId,
+          fullName: staffProfiles.fullName,
+          designation: staffProfiles.designation,
+          department: staffProfiles.department,
+          isActive: staffProfiles.isActive,
+        })
+        .from(staffProfiles)
+        .where(eq(staffProfiles.organizationId, organizationId)),
+      db
+        .select({
+          memberId: staffAccessControls.memberId,
+          loginEnabled: staffAccessControls.loginEnabled,
+        })
+        .from(staffAccessControls)
+        .where(eq(staffAccessControls.organizationId, organizationId)),
+    ]);
+
+    const profileMap = new Map(staffProfileRows.map((p) => [p.memberId, p]));
+    const accessMap = new Map(staffAccessRows.map((a) => [a.memberId, a]));
+
+    const staffList = staffMembers
+      .filter((m) => {
+        const p = profileMap.get(m.memberId);
+        const a = accessMap.get(m.memberId);
+        if (p && p.isActive === false) return false;
+        if (a && a.loginEnabled === false) return false;
+        return true;
+      })
+      .map((m) => {
+        const p = profileMap.get(m.memberId);
+        return {
+          userId: m.userId,
+          memberId: m.memberId,
+          name: p?.fullName || m.name,
+          role: m.role,
+          designation: p?.designation ?? null,
+          department: p?.department ?? null,
+        };
+      });
+
     return {
       todayDateStr,
       timezone,
@@ -188,6 +244,7 @@ export class ChatOrchestrator {
       selectedPatient: patientRecord,
       doctor: doctorRecord,
       linkedDoctorId,
+      staffList,
     };
   }
 
@@ -446,6 +503,111 @@ export class ChatOrchestrator {
         }
       }
 
+      case "list_staff_members": {
+        const q = String(args.query || "").trim().toLowerCase();
+        const matches = !q
+          ? ctx.staffList
+          : ctx.staffList.filter(
+              (s) =>
+                s.name.toLowerCase().includes(q) ||
+                s.role.toLowerCase().includes(q) ||
+                (s.designation || "").toLowerCase().includes(q) ||
+                (s.department || "").toLowerCase().includes(q)
+            );
+        return {
+          result: {
+            count: matches.length,
+            staff: matches,
+          },
+        };
+      }
+
+      case "prepare_staff_notification": {
+        const requestedIds = Array.isArray(args.recipientUserIds)
+          ? args.recipientUserIds.map((id: unknown) => String(id))
+          : [];
+        const requestedNames = Array.isArray(args.recipientNames)
+          ? args.recipientNames.map((n: unknown) => String(n).trim().toLowerCase()).filter(Boolean)
+          : [];
+        const singleQuery = String(args.recipientQuery || args.staffName || args.role || "")
+          .trim()
+          .toLowerCase();
+
+        const matchedMap = new Map<string, (typeof ctx.staffList)[number]>();
+        for (const s of ctx.staffList) {
+          if (requestedIds.includes(s.userId)) {
+            matchedMap.set(s.userId, s);
+            continue;
+          }
+          const hay = `${s.name} ${s.role} ${s.designation || ""} ${s.department || ""}`.toLowerCase();
+          if (requestedNames.some((rn) => hay.includes(rn))) {
+            matchedMap.set(s.userId, s);
+            continue;
+          }
+          if (singleQuery && (singleQuery === "all" || hay.includes(singleQuery))) {
+            matchedMap.set(s.userId, s);
+          }
+        }
+
+        const recipients = Array.from(matchedMap.values());
+        if (recipients.length === 0) {
+          return {
+            result: {
+              error: "No matching active staff member found in this clinic.",
+              availableStaff: ctx.staffList.map((s) => ({
+                userId: s.userId,
+                name: s.name,
+                role: s.role,
+                designation: s.designation,
+              })),
+            },
+          };
+        }
+
+        const noteText = String(args.message || "").trim();
+        if (!noteText) {
+          return { result: { error: "Notification message text is required." } };
+        }
+
+        const includePatient = args.includePatientContext !== false && Boolean(ctx.selectedPatient);
+        const cardPayload = {
+          recipients: recipients.map((r) => ({
+            userId: r.userId,
+            name: r.name,
+            role: r.role,
+            designation: r.designation,
+          })),
+          recipientUserIds: recipients.map((r) => r.userId),
+          message: noteText,
+          sourcePage: "Doctor AI Copilot",
+          sourcePath: "/dashboard/copilot",
+          patientId: includePatient ? ctx.selectedPatient.id : null,
+          patientName: includePatient ? ctx.selectedPatient.fullName : null,
+          patientUhid: includePatient ? ctx.selectedPatient.uhid : null,
+          patientPhone: includePatient ? ctx.selectedPatient.phoneE164 || ctx.selectedPatient.phone : null,
+          appointmentId: options.appointmentId || null,
+          metadataJson: {
+            doctorName: ctx.doctor?.fullName || null,
+            appointmentDate: ctx.todayDateStr,
+          },
+          isConfirmed: false,
+        };
+
+        return {
+          result: {
+            prepared: true,
+            recipientCount: recipients.length,
+            recipients: recipients.map((r) => `${r.name} (${r.role})`),
+            message: `Prepared staff notification card for ${recipients.map((r) => r.name).join(", ")}. User can click Send Staff Notification on the card.`,
+          },
+          actionCard: {
+            type: "action_card",
+            cardType: "NOTIFY_STAFF",
+            payload: cardPayload,
+          },
+        };
+      }
+
       default:
         return { result: { error: `Unknown tool: ${name}` } };
     }
@@ -510,6 +672,18 @@ Chronic Conditions: ${JSON.stringify(ctx.selectedPatient.chronicConditions || []
       );
     }
 
+    toolList.push(
+      "7. list_staff_members: search active clinic staff for @tagging. Args: {\"query\": string (optional)}",
+      "8. prepare_staff_notification: prepare an interactive staff notification card (like the web app notification panel) to tag and send a note/patient/form info to one or more clinic staff members. Args: {\"recipientNames\": string[] (optional), \"recipientQuery\": string (optional, e.g. 'receptionist' or staff name), \"recipientUserIds\": string[] (optional), \"message\": string, \"includePatientContext\": boolean (optional, default true)}"
+    );
+
+    const staffDirectorySummary =
+      ctx.staffList.length === 0
+        ? "No active staff members loaded."
+        : ctx.staffList
+            .map((s) => `${s.name} [role: ${s.role}${s.designation ? `, ${s.designation}` : ""}] (userId: ${s.userId})`)
+            .join("\n");
+
     const systemInstruction = `${DOCTOR_COPILOT_CHAT_PROMPT_V1}
 
 CURRENT CLINIC CONTEXT:
@@ -521,6 +695,9 @@ ${doctorSummary}
 
 SELECTED PATIENT IN CONSOLE:
 ${patientSummary}
+
+CLINIC STAFF DIRECTORY (for @tagging / notifications):
+${staffDirectorySummary}
 
 TODAY'S OPD QUEUE (${ctx.queue.length} patients):
 ${queueSummary}
@@ -537,6 +714,7 @@ Only invoke a tool if:
 - User explicitly requests to block doctor schedule or take leave (preview_block_doctor_slot).
 - User explicitly requests to book a follow-up appointment (prepare_followup_booking).
 - User explicitly requests to search catalog prices/medicines (search_catalog).
+- User asks to tag, mention, notify, message, or send patient/form/clinical info to any staff member or role (prepare_staff_notification). Always pass the resolved recipientNames or recipientUserIds and a clear, actionable message.
 
 If invoking a tool, output ONLY a single JSON block on a new line:
 \`\`\`json
