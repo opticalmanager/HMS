@@ -98,7 +98,7 @@ const SETTING_CARDS: SettingCardItem[] = [
   },
   {
     id: "notifications",
-    title: "Notifications & WhatsApp",
+    title: "WhatsApp Notifications",
     description:
       "Customize WhatsApp message templates with dynamic variables and configure smart event triggers for bookings, updates, Rx & billing.",
     href: "/settings/notifications",

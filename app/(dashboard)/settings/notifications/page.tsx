@@ -151,7 +151,7 @@ export default function NotificationSettingsPage() {
   }, [showToast]);
 
   React.useEffect(() => {
-    void loadConfig();
+    void Promise.resolve().then(() => loadConfig());
   }, [loadConfig]);
 
   const selectedTemplate = React.useMemo(
@@ -162,11 +162,13 @@ export default function NotificationSettingsPage() {
 
   React.useEffect(() => {
     if (!selectedTemplate) return;
-    setDraftMetaName(selectedTemplate.metaTemplateName || "");
-    setDraftHeader(selectedTemplate.headerText || "");
-    setDraftBody(selectedTemplate.bodyTemplate || "");
-    setDraftFooter(selectedTemplate.footerText || "");
-    setDraftActive(selectedTemplate.isActive);
+    void Promise.resolve().then(() => {
+      setDraftMetaName(selectedTemplate.metaTemplateName || "");
+      setDraftHeader(selectedTemplate.headerText || "");
+      setDraftBody(selectedTemplate.bodyTemplate || "");
+      setDraftFooter(selectedTemplate.footerText || "");
+      setDraftActive(selectedTemplate.isActive);
+    });
   }, [selectedTemplate]);
 
   const filteredTemplates = React.useMemo(() => {
@@ -427,8 +429,8 @@ export default function NotificationSettingsPage() {
   return (
     <div className="space-y-5 max-w-6xl mx-auto pb-10">
       <SettingsNav
-        title="Notifications & WhatsApp"
-        description="Customize clinic-wide WhatsApp message templates and configure smart triggers across bookings, updates, Rx, and billing."
+        title="WhatsApp Notifications"
+        description="Configure clinic-wide WhatsApp message templates and automated event triggers across bookings, updates, Rx, and billing (separate from your Staff Notifications inbox)."
         action={
           <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100/80 p-1">
             <button

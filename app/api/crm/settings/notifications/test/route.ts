@@ -3,7 +3,10 @@ import { z } from "zod";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
 import { NotificationDomainService } from "@/services/domain/notification-service";
 import { NotificationConfigService } from "@/services/domain/notification-config-service";
-import { DEFAULT_NOTIFICATION_TEMPLATES } from "@/lib/whatsapp/default-notification-catalog";
+import {
+  DEFAULT_NOTIFICATION_TEMPLATES,
+  renderNotificationTemplate,
+} from "@/lib/whatsapp/default-notification-catalog";
 import { normalizePhoneE164 } from "@/lib/phone";
 import { ClinicService } from "@/services/domain/clinic-service";
 
@@ -60,6 +63,50 @@ export async function POST(request: NextRequest) {
     );
     const sample = def?.sampleValues || {};
     const todayStr = new Date().toISOString().split("T")[0];
+    const resolvedPatientName =
+      input.patientName || sample.patientName || "Test Patient";
+    const resolvedDoctorName =
+      input.doctorName || sample.doctorName || "Dr. Rajeev Prasad";
+    const resolvedBranchName =
+      primaryBranch?.name || orgData.organization?.name || "Clinic";
+    const resolvedBranchAddress =
+      primaryBranch?.addressLine1 || sample.branchAddress || "";
+    const resolvedTime = sample.time || "10:30 AM";
+    const resolvedDepartment = sample.department || "Consultation";
+    const resolvedInvoiceNumber = sample.invoiceNumber || "INV-TEST-001";
+    const resolvedAmount = sample.amount || "500.00";
+
+    const renderVars: Record<string, string> = {
+      ...sample,
+      clinicName: resolvedBranchName,
+      branchName: resolvedBranchName,
+      branchAddress: resolvedBranchAddress,
+      patientName: resolvedPatientName,
+      doctorName: resolvedDoctorName,
+      appointmentDate: todayStr,
+      date: todayStr,
+      timeSlot: resolvedTime,
+      time: resolvedTime,
+      tokenNumber: "#14",
+      token: "#14",
+      department: resolvedDepartment,
+      invoiceNumber: resolvedInvoiceNumber,
+      amount: resolvedAmount,
+    };
+
+    const renderedOverrideText = input.bodyOverride
+      ? [
+          input.headerOverride
+            ? `*${renderNotificationTemplate(input.headerOverride, renderVars)}*`
+            : "",
+          renderNotificationTemplate(input.bodyOverride, renderVars),
+          input.footerOverride
+            ? `_${renderNotificationTemplate(input.footerOverride, renderVars)}_`
+            : "",
+        ]
+          .filter((part) => part.trim().length > 0)
+          .join("\n\n")
+      : "";
 
     const outboxEvent = await NotificationDomainService.enqueueEvent({
       organizationId: clinicId,
@@ -69,30 +116,20 @@ export async function POST(request: NextRequest) {
         source: "SETTINGS_NOTIFICATION_TEST",
         channels: ["WHATSAPP"],
         recipientPhone: normalizedPhone,
-        patientName: input.patientName || sample.patientName || "Test Patient",
-        doctorName: input.doctorName || sample.doctorName || "Dr. Rajeev Prasad",
+        patientName: resolvedPatientName,
+        doctorName: resolvedDoctorName,
         branchId: primaryBranch?.id ?? null,
-        branchName: primaryBranch?.name || orgData.organization?.name || "Clinic",
-        branchAddress: primaryBranch?.addressLine1 || sample.branchAddress || "",
+        branchName: resolvedBranchName,
+        branchAddress: resolvedBranchAddress,
         appointmentDate: todayStr,
-        timeSlot: sample.time || "10:30 AM",
+        timeSlot: resolvedTime,
         tokenNumber: 14,
-        department: sample.department || "Consultation",
-        invoiceNumber: sample.invoiceNumber || "INV-TEST-001",
-        amount: sample.amount || "500.00",
+        department: resolvedDepartment,
+        invoiceNumber: resolvedInvoiceNumber,
+        amount: resolvedAmount,
         reason: sample.reason || "",
         documentSummary: sample.documentSummary || "",
-        ...(input.bodyOverride
-          ? {
-              messageText: [
-                input.headerOverride ? `*${input.headerOverride}*` : "",
-                input.bodyOverride,
-                input.footerOverride ? `_${input.footerOverride}_` : "",
-              ]
-                .filter(Boolean)
-                .join("\n\n"),
-            }
-          : {}),
+        ...(renderedOverrideText ? { messageText: renderedOverrideText } : {}),
         templateName: activeTpl?.metaTemplateName || def?.metaTemplateName,
       },
     });

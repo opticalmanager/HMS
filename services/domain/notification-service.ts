@@ -217,7 +217,11 @@ export async function enqueueWebhookEvent(
     input.eventType
   ).catch(() => null);
 
-  if (runtimeConfig && !runtimeConfig.isEnabled && !forceSend) {
+  if (
+    runtimeConfig &&
+    (!runtimeConfig.isEnabled || runtimeConfig.template?.isActive === false) &&
+    !forceSend
+  ) {
     const now = new Date();
     return {
       id: `skipped-${crypto.randomUUID()}`,
@@ -482,10 +486,15 @@ export class NotificationDomainService {
           }
         }
 
-        // Enrich legacy/raw outbox payloads with formatted WhatsApp message & recipientName
+        // Enrich legacy/raw outbox payloads with formatted WhatsApp message & clinic template overrides
+        const dispatchRuntimeConfig = await NotificationConfigService.resolveEventRuntimeConfig(
+          row.organizationId,
+          row.eventType
+        ).catch(() => null);
         const formattedPayload = buildNotificationTemplatePayload(
           row.eventType,
-          (row.payloadJson ?? {}) as Record<string, unknown>
+          (row.payloadJson ?? {}) as Record<string, unknown>,
+          dispatchRuntimeConfig?.template
         );
 
         // Serialize once into a byte buffer, sign exact bytes, and send that exact string

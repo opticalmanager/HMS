@@ -88,7 +88,7 @@ export const SETTINGS_TABS: SettingsTabItem[] = [
   },
   {
     id: "notifications",
-    label: "Notifications & WhatsApp",
+    label: "WhatsApp Notifications",
     href: "/settings/notifications",
     icon: Bell,
     description: "Editable WhatsApp templates & smart event notification triggers",
