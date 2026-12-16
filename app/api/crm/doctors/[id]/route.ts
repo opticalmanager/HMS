@@ -26,6 +26,36 @@ export async function GET(
       );
     }
 
+    const isLite = request.nextUrl.searchParams.get("lite") === "1";
+
+    if (isLite) {
+      const [doctor, clinicBranches] = await Promise.all([
+        DoctorService.getDoctorById(clinicId, id),
+        BranchService.listBranches(clinicId, {}),
+      ]);
+      if (!doctor) {
+        return NextResponse.json(
+          { success: false, error: "Doctor not found in this clinic" },
+          { status: 404 }
+        );
+      }
+      return NextResponse.json(
+        {
+          success: true,
+          clinicId,
+          role,
+          doctor,
+          branches: clinicBranches,
+        },
+        {
+          headers: {
+            "Cache-Control": "private, no-store",
+            Vary: "Cookie",
+          },
+        }
+      );
+    }
+
     const doctor = await DoctorService.getDoctorById(clinicId, id);
     if (!doctor) {
       return NextResponse.json(

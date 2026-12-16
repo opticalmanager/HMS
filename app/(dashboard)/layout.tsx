@@ -2,9 +2,12 @@ import * as React from "react";
 import { and, eq } from "drizzle-orm";
 import { requirePageSession, getStaffAccessContext } from "@/lib/auth-guard";
 import { db } from "@/lib/drizzle";
+import { organizations } from "@/db/schema/organizations";
 import { staffProfiles } from "@/db/schema/staff";
-import { ClinicService } from "@/services/domain/clinic-service";
+import { getOrSetCache } from "@/lib/server-cache";
 import { DashboardShell } from "@/components/shell/DashboardShell";
+
+const LAYOUT_META_TTL_MS = 60_000;
 
 export default async function DashboardLayout({
   children,
@@ -13,30 +16,50 @@ export default async function DashboardLayout({
 }) {
   const { clinicId, user, role } = await requirePageSession();
 
-  const [orgResult, accessResult, profileRows] = await Promise.all([
-    ClinicService.getClinicOrganizationAndBranches(clinicId),
+  const [branding, accessResult, staffFullName] = await Promise.all([
+    getOrSetCache(
+      `clinic:${clinicId}:branding`,
+      LAYOUT_META_TTL_MS,
+      async () => {
+        const [org] = await db
+          .select({
+            name: organizations.name,
+            logo: organizations.logo,
+            logoUrl: organizations.logoUrl,
+          })
+          .from(organizations)
+          .where(eq(organizations.id, clinicId))
+          .limit(1);
+        return {
+          clinicName: org?.name || "Clinic EMR",
+          clinicLogoUrl: org?.logoUrl || org?.logo || null,
+        };
+      }
+    ),
     getStaffAccessContext(clinicId, user.id, role),
-    db
-      .select({ fullName: staffProfiles.fullName })
-      .from(staffProfiles)
-      .where(
-        and(
-          eq(staffProfiles.organizationId, clinicId),
-          eq(staffProfiles.userId, user.id)
-        )
-      )
-      .limit(1),
+    getOrSetCache(
+      `clinic:${clinicId}:staff_name:${user.id}`,
+      LAYOUT_META_TTL_MS,
+      async () => {
+        const [profile] = await db
+          .select({ fullName: staffProfiles.fullName })
+          .from(staffProfiles)
+          .where(
+            and(
+              eq(staffProfiles.organizationId, clinicId),
+              eq(staffProfiles.userId, user.id)
+            )
+          )
+          .limit(1);
+        return profile?.fullName || null;
+      }
+    ),
   ]);
-
-  const initialBranding = {
-    clinicName: orgResult.organization?.name || "Clinic EMR",
-    clinicLogoUrl: orgResult.organization?.logoUrl || null,
-  };
 
   const initialAccess = {
     clinicId,
     userId: user.id,
-    displayName: profileRows[0]?.fullName || user.name || null,
+    displayName: staffFullName || user.name || null,
     role,
     allowedPages: accessResult.allowedPages,
     dataScopeMode: accessResult.dataScopeMode,
@@ -47,7 +70,7 @@ export default async function DashboardLayout({
 
   return (
     <DashboardShell
-      initialBranding={initialBranding}
+      initialBranding={branding}
       initialAccess={initialAccess}
     >
       {children}

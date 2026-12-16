@@ -87,47 +87,57 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const [patientHits, setPatientHits] = React.useState<PatientHit[]>([]);
   const [searchingPatients, setSearchingPatients] = React.useState(false);
 
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen) {
+        setQuery("");
+        setActiveIndex(0);
+        setPatientHits([]);
+        setSearchingPatients(false);
+      }
+      onOpenChange(nextOpen);
+    },
+    [onOpenChange]
+  );
+
   const navigate = React.useCallback(
     (href: string) => {
-      onOpenChange(false);
-      setQuery("");
+      handleOpenChange(false);
       router.push(href);
     },
-    [onOpenChange, router]
+    [handleOpenChange, router]
   );
+
+  const handleQueryChange = (nextValue: string) => {
+    setQuery(nextValue);
+    setActiveIndex(0);
+    if (nextValue.trim().length < 2) {
+      setPatientHits([]);
+      setSearchingPatients(false);
+    }
+  };
 
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        onOpenChange(!open);
+        handleOpenChange(!open);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onOpenChange]);
-
-  // Reset state when palette closes
-  React.useEffect(() => {
-    if (!open) {
-      setQuery("");
-      setActiveIndex(0);
-      setPatientHits([]);
-    }
-  }, [open]);
+  }, [open, handleOpenChange]);
 
   // Debounced live patient lookup when query >= 2 chars
   React.useEffect(() => {
     const trimmed = query.trim();
     if (!open || trimmed.length < 2) {
-      setPatientHits([]);
-      setSearchingPatients(false);
       return;
     }
 
     const controller = new AbortController();
-    setSearchingPatients(true);
     const timer = setTimeout(() => {
+      setSearchingPatients(true);
       const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
       fetch(`/api/crm/patients?q=${encodeURIComponent(trimmed)}&limit=5${branchQs}`, {
         signal: controller.signal,
@@ -191,9 +201,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     return [...patients, ...actions];
   }, [patientHits, filteredActions]);
 
-  React.useEffect(() => {
-    setActiveIndex(0);
-  }, [query, patientHits.length]);
+  const safeActiveIndex =
+    allItems.length === 0 ? 0 : Math.min(activeIndex, allItems.length - 1);
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (allItems.length === 0) return;
@@ -205,13 +214,13 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       setActiveIndex((prev) => (prev - 1 + allItems.length) % allItems.length);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const selected = allItems[activeIndex];
+      const selected = allItems[safeActiveIndex];
       if (selected) navigate(selected.href);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-xl p-0 gap-0 overflow-hidden rounded-2xl border-slate-200/90 shadow-2xl">
         <DialogHeader className="px-4 py-3 border-b border-slate-100 flex-row items-center gap-3 space-y-0 bg-slate-50/50">
           <DialogTitle className="sr-only">Quick Command Search</DialogTitle>
@@ -222,7 +231,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
           )}
           <Input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => handleQueryChange(e.target.value)}
             onKeyDown={handleInputKeyDown}
             placeholder="Search patient name, UHID, phone, or jump to any module..."
             className="border-0 bg-transparent shadow-none focus-visible:ring-0 text-sm h-9 px-0 placeholder:text-slate-400"
@@ -242,7 +251,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 <span className="text-slate-400 font-normal normal-case">{patientHits.length} found</span>
               </div>
               {patientHits.map((p, idx) => {
-                const isActive = activeIndex === idx;
+                const isActive = safeActiveIndex === idx;
                 return (
                   <button
                     key={p.id}
@@ -288,7 +297,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
             ) : (
               filteredActions.map((item, idx) => {
                 const flatIdx = patientHits.length + idx;
-                const isActive = activeIndex === flatIdx;
+                const isActive = safeActiveIndex === flatIdx;
                 const Icon = item.icon;
                 return (
                   <button

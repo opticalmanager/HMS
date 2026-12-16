@@ -51,9 +51,11 @@ export function RouteProgressBar() {
 
   // Finish whenever the route settles
   React.useEffect(() => {
-    if (visible) {
+    if (!visible) return;
+    const t = setTimeout(() => {
       finishProgress();
-    }
+    }, 0);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname, searchParams]);
 

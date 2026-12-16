@@ -32,7 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { invalidateSwrCache } from "@/lib/client-swr";
+import { invalidateSwrCache, readSwrCache, writeSwrCache } from "@/lib/client-swr";
 import {
   DoctorAvailabilityWorkspace,
   type SlotMatrixResponse,
@@ -168,16 +168,33 @@ function getInitials(name: string): string {
 function broadcastDoctorUpdate() {
   invalidateSwrCache("appts:");
   invalidateSwrCache("doctors:");
+  invalidateSwrCache("doctor:");
+  invalidateSwrCache("slots:");
   invalidateSwrCache("staff:");
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("hms-doctor-schedule-updated"));
   }
 }
 
+interface DoctorDetailCachePayload {
+  doctor: DoctorDetail;
+  role: string;
+  branches: BranchRow[];
+  schedules: DoctorScheduleItem[];
+  blocks: SlotBlockRow[];
+  appointments: AppointmentRow[];
+  appointmentTypes: AppointmentTypeOption[];
+}
+
 export default function DoctorDetailPage() {
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   const doctorId = params?.id;
+  const detailCacheKey = doctorId ? `doctor:detail:${doctorId}` : "";
+
+  const [cachedDetail] = useState<DoctorDetailCachePayload | null>(() =>
+    detailCacheKey ? readSwrCache<DoctorDetailCachePayload>(detailCacheKey, 3 * 60 * 1000) : null
+  );
 
   const initialTab = (searchParams.get("tab") as DoctorTab | null) || "overview";
   const [activeTab, setActiveTab] = useState<DoctorTab>(
@@ -186,17 +203,23 @@ export default function DoctorDetailPage() {
       : "overview"
   );
 
-  const [doctor, setDoctor] = useState<DoctorDetail | null>(null);
-  const [role, setRole] = useState<string>("");
-  const [branches, setBranches] = useState<BranchRow[]>([]);
-  const [schedules, setSchedules] = useState<DoctorScheduleItem[]>([]);
-  const [blocks, setBlocks] = useState<SlotBlockRow[]>([]);
-  const [appointments, setAppointments] = useState<AppointmentRow[]>([]);
-  const [appointmentTypes, setAppointmentTypes] = useState<AppointmentTypeOption[]>([]);
+  const [doctor, setDoctor] = useState<DoctorDetail | null>(() => cachedDetail?.doctor ?? null);
+  const [role, setRole] = useState<string>(() => cachedDetail?.role ?? "");
+  const [branches, setBranches] = useState<BranchRow[]>(() => cachedDetail?.branches ?? []);
+  const [schedules, setSchedules] = useState<DoctorScheduleItem[]>(
+    () => cachedDetail?.schedules ?? []
+  );
+  const [blocks, setBlocks] = useState<SlotBlockRow[]>(() => cachedDetail?.blocks ?? []);
+  const [appointments, setAppointments] = useState<AppointmentRow[]>(
+    () => cachedDetail?.appointments ?? []
+  );
+  const [appointmentTypes, setAppointmentTypes] = useState<AppointmentTypeOption[]>(
+    () => cachedDetail?.appointmentTypes ?? []
+  );
 
   const [todayMatrix, setTodayMatrix] = useState<SlotMatrixResponse | null>(null);
   const [apptFilter, setApptFilter] = useState<"upcoming" | "completed" | "all">("upcoming");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !cachedDetail);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [globalFeedback, setGlobalFeedback] = useState<string | null>(null);
@@ -257,7 +280,10 @@ export default function DoctorDetailPage() {
   const loadDoctor = useCallback(
     async (silent = false) => {
       if (!doctorId) return;
-      if (silent) {
+      const hasCached = Boolean(
+        detailCacheKey && readSwrCache<DoctorDetailCachePayload>(detailCacheKey, 3 * 60 * 1000)
+      );
+      if (silent || hasCached) {
         setRefreshing(true);
       } else {
         setLoading(true);
@@ -270,9 +296,9 @@ export default function DoctorDetailPage() {
           throw new Error(body.error || "Failed to load doctor details");
         }
         const data = await res.json();
+        const branchList: BranchRow[] = data.branches || [];
         setDoctor(data.doctor);
         setRole(data.role || "");
-        const branchList: BranchRow[] = data.branches || [];
         setBranches(branchList);
         setSchedules(data.schedules || []);
         setBlocks(data.blocks || []);
@@ -282,7 +308,21 @@ export default function DoctorDetailPage() {
           hydrateForms(data.doctor, branchList);
         }
 
-        // Also fetch today's slot summary for KPI & Overview card
+        if (detailCacheKey && data.doctor) {
+          writeSwrCache<DoctorDetailCachePayload>(detailCacheKey, {
+            doctor: data.doctor,
+            role: data.role || "",
+            branches: branchList,
+            schedules: data.schedules || [],
+            blocks: data.blocks || [],
+            appointments: data.appointments || [],
+            appointmentTypes: data.appointmentTypes || [],
+          });
+        }
+
+        // Unblock initial page render immediately; fetch today's slot summary non-blockingly
+        setLoading(false);
+
         const defaultBranch =
           data.doctor?.primaryBranchId ||
           data.doctor?.branchAssignments?.find(
@@ -292,13 +332,16 @@ export default function DoctorDetailPage() {
           "";
         const qs = new URLSearchParams({ date: getLocalTodayIso() });
         if (defaultBranch) qs.set("branchId", defaultBranch);
-        const slotRes = await fetch(`/api/crm/doctors/${doctorId}/slots?${qs.toString()}`, {
+        void fetch(`/api/crm/doctors/${doctorId}/slots?${qs.toString()}`, {
           cache: "no-store",
-        });
-        if (slotRes.ok) {
-          const slotData = await slotRes.json();
-          setTodayMatrix(slotData);
-        }
+        })
+          .then((slotRes) => (slotRes.ok ? slotRes.json() : null))
+          .then((slotData) => {
+            if (slotData?.success) {
+              setTodayMatrix(slotData);
+            }
+          })
+          .catch(() => {});
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load doctor");
       } finally {
@@ -306,7 +349,7 @@ export default function DoctorDetailPage() {
         setRefreshing(false);
       }
     },
-    [doctorId, hydrateForms]
+    [doctorId, detailCacheKey, hydrateForms]
   );
 
   useEffect(() => {

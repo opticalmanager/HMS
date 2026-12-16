@@ -1778,6 +1778,7 @@ export class AppointmentDomainService {
     durationOverrideMinutes?: number | null;
     now?: Date;
   }): Promise<{
+    doctorExists: boolean;
     date: string;
     branchId: string | null;
     timeZone: string;
@@ -1832,6 +1833,7 @@ export class AppointmentDomainService {
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
       return {
+        doctorExists: true,
         date: dateStr,
         branchId: branchId ?? null,
         timeZone: "Asia/Kolkata",
@@ -1979,6 +1981,7 @@ export class AppointmentDomainService {
         ),
     ]);
 
+    const doctorExists = Boolean(docRows[0]);
     const clinicTimeZone = profileRows[0]?.timezone || "Asia/Kolkata";
     const resolution = this.resolveDayScheduleAndContext({
       organizationId,
@@ -1999,6 +2002,7 @@ export class AppointmentDomainService {
     if ("unavailable" in resolution) {
       const u = resolution.unavailable;
       return {
+        doctorExists,
         date: dateStr,
         branchId: branchId ?? null,
         timeZone: clinicTimeZone,
@@ -2134,6 +2138,7 @@ export class AppointmentDomainService {
     }
 
     return {
+      doctorExists,
       date: dateStr,
       branchId: branchId ?? null,
       timeZone,

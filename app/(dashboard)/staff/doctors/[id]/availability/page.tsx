@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -13,10 +13,12 @@ import {
 import {
   DoctorAvailabilityWorkspace,
   type AvailabilityBranch,
+  type SlotMatrixResponse,
 } from "@/components/doctors/DoctorAvailabilityWorkspace";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 
 interface DoctorMeta {
   id: string;
@@ -26,42 +28,92 @@ interface DoctorMeta {
   primaryBranchId: string | null;
 }
 
+interface DoctorLiteCachePayload {
+  doctor: DoctorMeta;
+  role: string;
+  branches: AvailabilityBranch[];
+}
+
+function getLocalTodayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate()
+  ).padStart(2, "0")}`;
+}
+
 export default function DoctorAvailabilityPage() {
   const params = useParams<{ id: string }>();
   const doctorId = params?.id;
+  const todayIso = useMemo(() => getLocalTodayIso(), []);
+  const metaCacheKey = doctorId ? `doctor:meta:${doctorId}` : "";
 
-  const [doctor, setDoctor] = useState<DoctorMeta | null>(null);
-  const [role, setRole] = useState<string>("");
-  const [branches, setBranches] = useState<AvailabilityBranch[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [cachedInit] = useState<DoctorLiteCachePayload | null>(() =>
+    metaCacheKey ? readSwrCache<DoctorLiteCachePayload>(metaCacheKey, 5 * 60 * 1000) : null
+  );
+
+  const [doctor, setDoctor] = useState<DoctorMeta | null>(() => cachedInit?.doctor ?? null);
+  const [role, setRole] = useState<string>(() => cachedInit?.role ?? "");
+  const [branches, setBranches] = useState<AvailabilityBranch[]>(
+    () => cachedInit?.branches ?? []
+  );
+  const [initialMatrix, setInitialMatrix] = useState<SlotMatrixResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(() => !cachedInit);
   const [error, setError] = useState<string | null>(null);
 
   const loadDoctorMeta = useCallback(async () => {
     if (!doctorId) return;
-    setLoading(true);
+    const hasCache = Boolean(
+      metaCacheKey && readSwrCache<DoctorLiteCachePayload>(metaCacheKey, 5 * 60 * 1000)
+    );
+    if (!hasCache) setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/crm/doctors/${doctorId}`, { cache: "no-store" });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
+      // On cold load (no cached doctor meta), fetch lightweight metadata AND today's slots in parallel
+      // to eliminate the 2-step waterfall. On warm loads, DoctorAvailabilityWorkspace mounts immediately
+      // and handles its own SWR-cached slot fetch.
+      const [metaRes, slotRes] = await Promise.all([
+        fetch(`/api/crm/doctors/${doctorId}?lite=1`, { cache: "no-store" }),
+        !hasCache
+          ? fetch(`/api/crm/doctors/${doctorId}/slots?date=${todayIso}`, {
+              cache: "no-store",
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      if (!metaRes.ok) {
+        const body = await metaRes.json().catch(() => ({}));
         throw new Error(body.error || "Failed to load doctor");
       }
-      const data = await res.json();
+      const data = await metaRes.json();
       setDoctor(data.doctor);
       setRole(data.role || "");
       setBranches(data.branches || []);
+      if (metaCacheKey && data.doctor) {
+        writeSwrCache<DoctorLiteCachePayload>(metaCacheKey, {
+          doctor: data.doctor,
+          role: data.role || "",
+          branches: data.branches || [],
+        });
+      }
+
+      if (slotRes && slotRes.ok) {
+        const slotData = await slotRes.json().catch(() => null);
+        if (slotData?.success) {
+          setInitialMatrix(slotData);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load doctor");
     } finally {
       setLoading(false);
     }
-  }, [doctorId]);
+  }, [doctorId, metaCacheKey, todayIso]);
 
   useEffect(() => {
     void loadDoctorMeta();
   }, [loadDoctorMeta]);
 
-  if (loading) {
+  if (loading && !doctor) {
     return (
       <div className="space-y-4">
         <Skeleton className="h-20 rounded-xl" />
@@ -74,7 +126,7 @@ export default function DoctorAvailabilityPage() {
     );
   }
 
-  if (error || !doctor) {
+  if ((error && !doctor) || !doctor) {
     return (
       <div className="space-y-4">
         <Button asChild variant="ghost" size="sm" className="-ml-2 text-slate-600">
@@ -156,6 +208,7 @@ export default function DoctorAvailabilityPage() {
         branches={branches}
         defaultBranchId={doctor.primaryBranchId || branches[0]?.id || ""}
         canManage={canManage}
+        initialMatrix={initialMatrix}
       />
     </div>
   );

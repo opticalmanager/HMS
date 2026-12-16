@@ -19,7 +19,7 @@ import {
   CalendarClock,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { invalidateSwrCache } from "@/lib/client-swr";
+import { invalidateSwrCache, readSwrCache, writeSwrCache } from "@/lib/client-swr";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -127,19 +127,38 @@ const TIME_PRESETS = [
   { label: "Evening", start: "17:00", end: "20:00" },
 ] as const;
 
-// In-memory SWR cache for instant date switching with silent background revalidation
+// In-memory + sessionStorage SWR cache for instant date switching with silent background revalidation
 const slotMatrixCache = new Map<string, SlotMatrixResponse>();
+const SLOT_SWR_TTL_MS = 3 * 60 * 1000;
 
 function makeMatrixCacheKey(doctorId: string, date: string, branchId: string): string {
-  return `${doctorId}:${date}:${branchId || "all"}`;
+  return `slots:${doctorId}:${date}:${branchId || "all"}`;
+}
+
+function getCachedMatrix(key: string): SlotMatrixResponse | null {
+  const mem = slotMatrixCache.get(key);
+  if (mem) return mem;
+  const swr = readSwrCache<SlotMatrixResponse>(key, SLOT_SWR_TTL_MS);
+  if (swr) {
+    slotMatrixCache.set(key, swr);
+    return swr;
+  }
+  return null;
+}
+
+function setCachedMatrix(key: string, data: SlotMatrixResponse): void {
+  slotMatrixCache.set(key, data);
+  writeSwrCache(key, data);
 }
 
 function invalidateDoctorMatrixCache(doctorId: string) {
+  const prefix = `slots:${doctorId}:`;
   for (const key of slotMatrixCache.keys()) {
-    if (key.startsWith(`${doctorId}:`)) {
+    if (key.startsWith(prefix)) {
       slotMatrixCache.delete(key);
     }
   }
+  invalidateSwrCache(prefix);
 }
 
 function getLocalTodayIso(): string {
@@ -272,10 +291,11 @@ export function DoctorAvailabilityWorkspace({
   // Seed cache with initialMatrix if provided for today
   const [matrix, setMatrix] = useState<SlotMatrixResponse | null>(() => {
     const branchKey = defaultBranchId || branches[0]?.id || "";
-    const cached = slotMatrixCache.get(makeMatrixCacheKey(doctorId, todayIso, branchKey));
+    const key = makeMatrixCacheKey(doctorId, todayIso, branchKey);
+    const cached = getCachedMatrix(key);
     if (cached) return cached;
     if (initialMatrix && initialMatrix.date === todayIso) {
-      slotMatrixCache.set(makeMatrixCacheKey(doctorId, todayIso, branchKey), initialMatrix);
+      setCachedMatrix(key, initialMatrix);
       return initialMatrix;
     }
     return null;
@@ -376,7 +396,7 @@ export function DoctorAvailabilityWorkspace({
       if (!doctorId || !selectedDate) return;
 
       const cacheKey = makeMatrixCacheKey(doctorId, selectedDate, selectedBranchId);
-      const cached = !options?.forceNetwork ? slotMatrixCache.get(cacheKey) : undefined;
+      const cached = !options?.forceNetwork ? getCachedMatrix(cacheKey) : null;
 
       if (cached) {
         setMatrix(cached);
@@ -408,10 +428,28 @@ export function DoctorAvailabilityWorkspace({
         }
         if (controller.signal.aborted) return;
 
-        slotMatrixCache.set(cacheKey, data);
+        setCachedMatrix(cacheKey, data);
         setMatrix(data);
         setSelectedSlots([]);
         onMatrixLoadedRef.current?.(data);
+
+        // Silently prefetch tomorrow's slots once today loads so switching dates is instant
+        if (selectedDate === todayIso) {
+          const tomorrowIso = addDaysIso(todayIso, 1);
+          const tomorrowKey = makeMatrixCacheKey(doctorId, tomorrowIso, selectedBranchId);
+          if (!getCachedMatrix(tomorrowKey)) {
+            const pqs = new URLSearchParams({ date: tomorrowIso });
+            if (selectedBranchId) pqs.set("branchId", selectedBranchId);
+            fetch(`/api/crm/doctors/${doctorId}/slots?${pqs.toString()}`, {
+              cache: "no-store",
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((d) => {
+                if (d?.success) setCachedMatrix(tomorrowKey, d);
+              })
+              .catch(() => {});
+          }
+        }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -434,9 +472,18 @@ export function DoctorAvailabilityWorkspace({
     };
   }, [loadMatrix]);
 
+  // Only fetch upcoming blocks when the Upcoming tab is opened (or after a mutation)
+  const upcomingLoadedRef = useRef(false);
   useEffect(() => {
-    void loadUpcomingBlocks();
-  }, [loadUpcomingBlocks]);
+    upcomingLoadedRef.current = false;
+  }, [doctorId, selectedBranchId]);
+
+  useEffect(() => {
+    if (blocksTab === "upcoming" && !upcomingLoadedRef.current) {
+      upcomingLoadedRef.current = true;
+      void loadUpcomingBlocks();
+    }
+  }, [blocksTab, loadUpcomingBlocks]);
 
   // Silent refresh when returning to the browser tab
   useEffect(() => {

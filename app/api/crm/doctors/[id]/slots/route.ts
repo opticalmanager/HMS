@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
-import { DoctorService } from "@/services/domain/doctor-service";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
 
 export async function GET(
@@ -19,14 +18,6 @@ export async function GET(
       return NextResponse.json(
         { success: false, error: "Invalid doctor UUID" },
         { status: 400 }
-      );
-    }
-
-    const doctor = await DoctorService.getDoctorById(clinicId, id);
-    if (!doctor) {
-      return NextResponse.json(
-        { success: false, error: "Doctor not found in this clinic" },
-        { status: 404 }
       );
     }
 
@@ -53,6 +44,13 @@ export async function GET(
       date,
       branchId,
     });
+
+    if (!matrix.doctorExists) {
+      return NextResponse.json(
+        { success: false, error: "Doctor not found in this clinic" },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json(
       {
