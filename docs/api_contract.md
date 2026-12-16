@@ -661,9 +661,13 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Response**: `{ success: true, batchSize, result: { claimed, sent, failed, skipped, permanentFailed } }`
 
 ### 23b. `GET / POST /api/crm/whatsapp/outbox`
-- **Purpose**: Powers the `/whatsapp` Hermes WhatsApp Gateway dashboard (`app/(dashboard)/whatsapp/page.tsx`). `GET` returns sanitized Hermes gateway configuration (`broadcastWebhookUrl`, `hasBroadcastApiKey`, `wabaId`, `isConfigured`), active branch WABA sender numbers, outbox status counts, and the latest `webhook_outbox` rows. `POST` supports `send_test` (enqueues + dispatches a signed webhook event via `NotificationDomainService`), `dispatch_pending` (sweeps pending clinic outbox items), and `retry` (re-dispatches a single `outboxId`).
+- **Purpose**: Powers the `/whatsapp` Hermes WhatsApp Gateway dashboard (`app/(dashboard)/whatsapp/page.tsx`) and patient document WhatsApp sharing (`SendPatientWhatsAppModal`). `GET` returns sanitized Hermes gateway configuration (`broadcastWebhookUrl`, `hasBroadcastApiKey`, `wabaId`, `isConfigured`), active branch WABA sender numbers, outbox status counts, and the latest `webhook_outbox` rows. `POST` supports:
+  - `send_patient_document`: Loads the real tenant-scoped `patient` and selected (or latest) `prescription`, `invoice`, `medical_record` (`opd_consultations`), or `appointment` from PostgreSQL (returning `404` if not yet created — zero fabricated data), maps to the clinic's saved **Notification Settings** template (`prescription.approved`, `payment.received` / `invoice.issued`, `appointment.post_visit_thank_you`, `appointment.confirmed`), and dispatches immediately via `webhook_outbox` → Hermes with `forceSend: true`.
+  - `send_test`: Enqueues + dispatches a signed test webhook event via `NotificationDomainService`.
+  - `send_appointment_update`: Dispatches an appointment confirmation/reschedule update for a real `appointmentId`.
+  - `dispatch_pending` & `retry`: Sweeps pending clinic outbox items or retries a single `outboxId`.
 - **RBAC Requirement**: `GET` `{ clinic: ["read"] }`; `POST` `{ appointment: ["create"] }`.
-- **Payload (`POST`)**: `{ action: "send_test", recipientPhone, patientName, templateName, branchId?, doctorName? }` | `{ action: "dispatch_pending" }` | `{ action: "retry", outboxId }`
+- **Payload (`POST`)**: `{ action: "send_patient_document", patientId, recipientPhone, documentType: "prescription"|"invoice"|"medical_record"|"appointment", documentId?, branchId? }` | `{ action: "send_test", recipientPhone, patientName, templateName, branchId?, doctorName? }` | `{ action: "send_appointment_update", appointmentId }` | `{ action: "dispatch_pending" }` | `{ action: "retry", outboxId }`
 
 ### 24. `GET /api/crm/copilot/context`
 - **Purpose**: Fetch complete clinical context for the Doctor AI Copilot workspace (today's OPD queue, clinic doctors, linked logged-in doctor profile, currently selected patient profile with allergies, and role capabilities).
@@ -904,7 +908,7 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **`PUT /api/crm/print-settings`** (`{ clinic: ["update"] }`): Persists margins, font settings, headers/footers, section visibility, and custom print order.
 
 ### 59. `POST /api/crm/copilot/workup-summary` & `POST /api/crm/copilot/bind-drafts`
-- **`POST /api/crm/copilot/workup-summary`**: Saves or finalizes structured AI Copilot clinical dictation summaries into `opd_consultations`.
+- **`POST /api/crm/copilot/workup-summary`**: Saves or finalizes structured AI Copilot clinical summaries into `opd_consultations`. Accepts `clinicalSummary` (formal, patient-shareable clinical prose written strictly from doctor-stated facts, stored in `historyOfPresentIllness` and `workupDataJson.clinicalSummary`) separately from `rawTranscript` (stored strictly internally in `workupDataJson.internalDictationTranscript` for clinician reference only, never written to `historyOfPresentIllness` or patient printouts).
 - **`POST /api/crm/copilot/bind-drafts`**: Atomically binds an unbound walk-in Copilot dictation draft to an existing or newly created patient and re-runs deterministic allergy checks.
 
 ### 60. `POST /api/crm/copilot/chat` & `POST /api/crm/copilot/actions/confirm` — Staff `@Tagging` & Notification Dispatch

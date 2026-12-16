@@ -50,6 +50,10 @@ import {
   type PatientInvoiceRecord,
   type PatientDocumentSelection,
 } from "@/components/patients/PatientDocumentModal";
+import {
+  SendPatientWhatsAppModal,
+  type PatientWhatsAppDocType,
+} from "@/components/patients/SendPatientWhatsAppModal";
 import type { Appointment } from "@/types/hms";
 
 interface PatientEntity {
@@ -106,13 +110,8 @@ export default function PatientDetailPage() {
 
   // WhatsApp Send Modal
   const [waOpen, setWaOpen] = useState(false);
-  const [waPhone, setWaPhone] = useState("");
-  const [waTemplate, setWaTemplate] = useState<
-    "bill_receipt_v1" | "prescription_ready_v1" | "appointment_confirmation_v1"
-  >("prescription_ready_v1");
-  const [waDocContext, setWaDocContext] = useState<PatientDocumentSelection | null>(null);
-  const [waSending, setWaSending] = useState(false);
-  const [waFeedback, setWaFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [waInitialType, setWaInitialType] = useState<PatientWhatsAppDocType | undefined>(undefined);
+  const [waInitialDocId, setWaInitialDocId] = useState<string | null>(null);
 
   // Edit Patient Profile Modal
   const [editOpen, setEditOpen] = useState(false);
@@ -328,100 +327,23 @@ export default function PatientDetailPage() {
 
   const openWaModal = (docContext?: PatientDocumentSelection) => {
     if (!patient) return;
-    setWaPhone(patient.phoneE164 || patient.phone || "");
-    setWaDocContext(docContext || null);
     if (docContext?.type === "invoice") {
-      setWaTemplate("bill_receipt_v1");
-    } else if (docContext?.type === "appointment" || docContext?.type === "workup") {
-      setWaTemplate(
-        docContext.type === "appointment"
-          ? "appointment_confirmation_v1"
-          : "prescription_ready_v1"
-      );
+      setWaInitialType("invoice");
+      setWaInitialDocId(docContext.data.id);
+    } else if (docContext?.type === "prescription") {
+      setWaInitialType("prescription");
+      setWaInitialDocId(docContext.data.id);
+    } else if (docContext?.type === "workup") {
+      setWaInitialType("medical_record");
+      setWaInitialDocId(docContext.data.id);
+    } else if (docContext?.type === "appointment") {
+      setWaInitialType("appointment");
+      setWaInitialDocId(docContext.data.id);
     } else {
-      setWaTemplate("prescription_ready_v1");
+      setWaInitialType(undefined);
+      setWaInitialDocId(null);
     }
-    setWaFeedback(null);
     setWaOpen(true);
-  };
-
-  const handleSendWhatsApp = async () => {
-    if (!patient) return;
-    if (!waPhone.trim() || waPhone.replace(/\D/g, "").length < 10) {
-      setWaFeedback({ type: "err", text: "Valid 10-digit patient mobile number is required." });
-      return;
-    }
-    setWaSending(true);
-    setWaFeedback(null);
-    try {
-      const docPayload: Record<string, unknown> = {};
-      if (waDocContext?.type === "workup") {
-        const w = waDocContext.data;
-        docPayload.consultationNumber = w.consultationNumber || undefined;
-        docPayload.appointmentDate = w.consultationDate;
-        docPayload.doctorName = w.doctorName || undefined;
-        docPayload.documentSummary = [
-          OPD_WORKUP_META[w.workupReason]?.label || w.workupReason,
-          w.chiefComplaints?.length ? `Complaints: ${w.chiefComplaints.join(", ")}` : null,
-          w.advice ? `Advice: ${w.advice}` : null,
-        ]
-          .filter(Boolean)
-          .join(" | ");
-      } else if (waDocContext?.type === "prescription") {
-        const rx = waDocContext.data;
-        docPayload.doctorName = rx.doctorName || undefined;
-        docPayload.appointmentDate = new Date(rx.createdAt).toISOString().slice(0, 10);
-        docPayload.documentSummary = [
-          rx.diagnosis ? `Diagnosis: ${rx.diagnosis}` : "OPD Prescription",
-          rx.itemsJson?.length
-            ? `Rx: ${rx.itemsJson.map((m) => `${m.brandName || m.genericName} (${m.dosage || ""})`).join(", ")}`
-            : null,
-        ]
-          .filter(Boolean)
-          .join(" | ");
-      } else if (waDocContext?.type === "invoice") {
-        const inv = waDocContext.data;
-        const total = Number(inv.grandTotal ?? inv.totalAmount ?? 0).toFixed(2);
-        docPayload.invoiceNumber = inv.invoiceNumber;
-        docPayload.amount = total;
-        docPayload.documentSummary = `Invoice ${inv.invoiceNumber} — Total ₹${total} (${inv.status})`;
-      } else if (waDocContext?.type === "appointment") {
-        const apt = waDocContext.data;
-        docPayload.doctorName = apt.doctorName || undefined;
-        docPayload.branchId = apt.branchId || undefined;
-        docPayload.appointmentDate = apt.appointmentDate;
-        docPayload.timeSlot = apt.timeSlot;
-        docPayload.tokenNumber = apt.tokenNumber;
-        docPayload.documentSummary = `Token #${apt.tokenNumber || "-"} on ${apt.appointmentDate} at ${apt.timeSlot}`;
-      }
-
-      const res = await fetch("/api/crm/whatsapp/outbox", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "send_test",
-          recipientPhone: waPhone.trim(),
-          patientName: patient.fullName,
-          templateName: waTemplate,
-          ...docPayload,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to queue WhatsApp message");
-      }
-      setWaFeedback({
-        type: "ok",
-        text: "Document queued for WhatsApp delivery to patient.",
-      });
-    } catch (err) {
-      setWaFeedback({
-        type: "err",
-        text: err instanceof Error ? err.message : "Failed to send WhatsApp message",
-      });
-    } finally {
-      setWaSending(false);
-    }
   };
 
   const openEditModal = () => {
@@ -1164,94 +1086,14 @@ export default function PatientDetailPage() {
         availableTemplates={printTemplatesList}
       />
 
-      {/* Send via WhatsApp Modal */}
-      <Dialog open={waOpen} onOpenChange={setWaOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <MessageSquare className="h-4 w-4 text-emerald-600" />
-              Send to Patient via WhatsApp
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500">
-              Send prescription, invoice, or medical record to <strong>{patient.fullName}</strong>
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-1 text-xs">
-            {waDocContext && (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-900">
-                <span className="font-bold uppercase tracking-wider text-[10px] block text-emerald-700">
-                  Selected Document Attached
-                </span>
-                {waDocContext.type === "workup" &&
-                  `${OPD_WORKUP_META[waDocContext.data.workupReason]?.label || waDocContext.data.workupReason} (${waDocContext.data.consultationDate})`}
-                {waDocContext.type === "prescription" &&
-                  `Prescription: ${waDocContext.data.diagnosis || "OPD Rx"} (${new Date(waDocContext.data.createdAt).toLocaleDateString("en-IN")})`}
-                {waDocContext.type === "invoice" &&
-                  `Invoice ${waDocContext.data.invoiceNumber} — ₹${Number(waDocContext.data.grandTotal ?? waDocContext.data.totalAmount ?? 0).toLocaleString("en-IN")}`}
-                {waDocContext.type === "appointment" &&
-                  `Appointment ${waDocContext.data.tokenNumber ? `#${waDocContext.data.tokenNumber}` : ""} on ${waDocContext.data.appointmentDate} · ${waDocContext.data.timeSlot}`}
-              </div>
-            )}
-            <div>
-              <label className="font-semibold text-slate-700 block mb-1">WhatsApp Mobile</label>
-              <Input
-                value={waPhone}
-                onChange={(e) => setWaPhone(e.target.value)}
-                className="h-8 text-xs tabular-nums"
-              />
-            </div>
-            <div className="space-y-1.5">
-              {(
-                [
-                  { id: "prescription_ready_v1", title: "Prescription (Rx)", desc: "Latest digital prescription & instructions" },
-                  { id: "bill_receipt_v1", title: "Invoice / Bill Receipt", desc: "Tax invoice & payment receipt details" },
-                  { id: "appointment_confirmation_v1", title: "Medical Record Summary", desc: "Visit & clinical care summary" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setWaTemplate(opt.id)}
-                  className={`w-full text-left rounded-lg border p-2.5 transition ${
-                    waTemplate === opt.id
-                      ? "border-emerald-500 bg-emerald-50/70"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="font-semibold text-slate-900">{opt.title}</div>
-                  <div className="text-[11px] text-slate-500">{opt.desc}</div>
-                </button>
-              ))}
-            </div>
-            {waFeedback && (
-              <div
-                className={`rounded-lg border p-2 font-medium ${
-                  waFeedback.type === "ok"
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                    : "border-rose-200 bg-rose-50 text-rose-700"
-                }`}
-              >
-                {waFeedback.text}
-              </div>
-            )}
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-              <Button type="button" variant="outline" size="sm" onClick={() => setWaOpen(false)} className="h-8 text-xs">
-                Close
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={waSending}
-                onClick={handleSendWhatsApp}
-                className="h-8 bg-emerald-600 hover:bg-emerald-700 text-xs font-bold gap-1.5"
-              >
-                {waSending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                Send on WhatsApp
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Send via WhatsApp Modal (Real Document Availability + Notification Settings Template) */}
+      <SendPatientWhatsAppModal
+        open={waOpen}
+        onOpenChange={setWaOpen}
+        patient={patient}
+        initialDocType={waInitialType}
+        initialDocId={waInitialDocId}
+      />
 
       {/* Edit Patient Profile Modal */}
       <Dialog open={editOpen} onOpenChange={setEditOpen}>

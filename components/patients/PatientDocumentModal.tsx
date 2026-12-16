@@ -766,9 +766,15 @@ export function PatientDocumentModal({
                 )}
               </div>
 
-              {/* Specialty Workup Data */}
+              {/* Specialty Workup Data (Excludes internal-only dictation transcript) */}
               {Object.entries(doc.data.workupDataJson || {}).filter(
-                ([, val]) => val !== null && val !== undefined && val !== ""
+                ([k, val]) =>
+                  k !== "internalDictationTranscript" &&
+                  k !== "source" &&
+                  k !== "capturedAt" &&
+                  val !== null &&
+                  val !== undefined &&
+                  val !== ""
               ).length > 0 && (
                 <div className="rounded-xl border border-slate-200 p-4 space-y-2.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -776,7 +782,15 @@ export function PatientDocumentModal({
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {Object.entries(doc.data.workupDataJson || {})
-                      .filter(([, val]) => val !== null && val !== undefined && val !== "")
+                      .filter(
+                        ([k, val]) =>
+                          k !== "internalDictationTranscript" &&
+                          k !== "source" &&
+                          k !== "capturedAt" &&
+                          val !== null &&
+                          val !== undefined &&
+                          val !== ""
+                      )
                       .map(([k, v]) => (
                         <div
                           key={k}
@@ -793,6 +807,19 @@ export function PatientDocumentModal({
                   </div>
                 </div>
               )}
+
+              {/* Internal-Only Verbatim Dictation Reference (Never Printed / Shared with Patient) */}
+              {typeof doc.data.workupDataJson?.internalDictationTranscript === "string" &&
+                doc.data.workupDataJson.internalDictationTranscript.trim().length > 0 && (
+                  <details className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-2.5 print:hidden">
+                    <summary className="cursor-pointer text-[11px] font-semibold text-slate-600 hover:text-slate-900 select-none">
+                      Internal Doctor Dictation Transcript (Staff Reference Only — Excluded from Patient Printouts)
+                    </summary>
+                    <p className="mt-2 pt-2 border-t border-slate-200/80 text-xs text-slate-600 italic whitespace-pre-wrap leading-relaxed">
+                      &ldquo;{String(doc.data.workupDataJson.internalDictationTranscript)}&rdquo;
+                    </p>
+                  </details>
+                )}
             </div>
           )}
 

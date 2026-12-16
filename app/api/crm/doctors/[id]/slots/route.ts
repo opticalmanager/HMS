@@ -54,11 +54,18 @@ export async function GET(
       branchId,
     });
 
-    return NextResponse.json({
-      success: true,
-      doctorId: id,
-      ...matrix,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        doctorId: id,
+        ...matrix,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     return handleAuthError(error);
   }

@@ -120,10 +120,10 @@ export function RxPrintModal({
 
   const transformedMedicines = (prescription?.items || []).map((m) => ({
     name: m.brandName || m.spokenName,
-    dosage: m.dosage || m.strength || "1 Tab",
-    frequency: m.frequency || "OD",
-    duration: `${m.durationDays || 5} Days`,
-    instructions: m.instructions || "After meals",
+    dosage: m.dosage || m.strength || "—",
+    frequency: m.frequency || "—",
+    duration: m.durationDays && m.durationDays > 0 ? `${m.durationDays} Days` : "—",
+    instructions: m.instructions || "",
   }));
 
   const transformedTherapies = (prescription?.therapies || [])

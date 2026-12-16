@@ -74,6 +74,7 @@ flowchart LR
 
 - **Settings Hub (`/settings`):** Clean categorized cards with live search filter (`Clinic & Infrastructure`, `Clinical Operations`, `Catalog & Access`) and `← All Settings` upper navigation (`SettingsNav.tsx`).
 - **Printout Studio (`/settings/printouts`):** Configure OPD Treatment, OPD Case Paper, OPD Consent Form, IPD templates, Lab/Pharmacy Order, OPD Billing, and 80mm Thermal formats (margins, header/footer, font size, print section order, live preview).
-- **Notifications & WhatsApp (`/settings/notifications`):**
+- **Notifications & WhatsApp (`/settings/notifications` & `SendPatientWhatsAppModal`):**
   - **WhatsApp Templates:** Customize all 21+ clinic WhatsApp templates with `{{variable}}` insertion chips, active/paused toggle, live WhatsApp chat bubble preview, Reset to Default, and Send Test WhatsApp.
   - **Smart Triggers:** Toggle event triggers (`Appointment Booked` Core ON by default, `Appointment Rescheduled`, `Appointment Cancelled`, `Checked In`, `Doctor Alerts`, `Prescription Approved`, `Invoice Issued`, `Payment Received`, `24h/48h & 2h Reminders`, `Pre-Visit Form`, `Post-Visit Thank You`, `Waitlist Slot Offered`), configure delay minutes, quiet hours, and bulk presets.
+  - **Patient Document WhatsApp Share (`/patients` & `/patients/[id]`):** Opens `SendPatientWhatsAppModal`, which inspects the patient's real PostgreSQL records (`prescriptions`, `invoices`, `opd_consultations`, `appointments`), marks missing documents as **Not Created** (disabled), lets staff select a specific available record, previews the live WhatsApp message rendered from the clinic's saved Notification Settings template, and dispatches via `POST /api/crm/whatsapp/outbox` (`action: "send_patient_document"`).

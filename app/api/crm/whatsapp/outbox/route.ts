@@ -1,5 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { eq, and, desc } from "drizzle-orm";
+import { db } from "@/lib/drizzle";
+import { patients } from "@/db/schema/patients";
+import { doctors } from "@/db/schema/doctors";
+import { prescriptions } from "@/db/schema/prescriptions";
+import { invoices } from "@/db/schema/billing";
+import { opdConsultations } from "@/db/schema/clinical";
+import { appointments } from "@/db/schema/appointments";
 import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { ClinicService } from "@/services/domain/clinic-service";
 import { BranchService } from "@/services/domain/branch-service";
@@ -28,6 +36,14 @@ const outboxPostSchema = z.discriminatedUnion("action", [
     timeSlot: z.string().trim().optional(),
     tokenNumber: z.number().int().optional().nullable(),
     documentSummary: z.string().trim().optional(),
+  }),
+  z.object({
+    action: z.literal("send_patient_document"),
+    patientId: z.string().uuid("Invalid patient UUID"),
+    recipientPhone: z.string().trim().min(10, "Valid mobile number is required"),
+    documentType: z.enum(["prescription", "invoice", "medical_record", "appointment"]),
+    documentId: z.string().uuid("Invalid document UUID").optional().nullable(),
+    branchId: z.string().uuid().optional().nullable(),
   }),
   z.object({
     action: z.literal("dispatch_pending"),
@@ -347,6 +363,325 @@ export async function POST(request: NextRequest) {
               "Notification queued in outbox. Configure Hermes Webhook URL in WhatsApp Alerts if needed.",
         },
         { status: delivered ? 200 : 202 }
+      );
+    }
+
+    if (parsed.data.action === "send_patient_document") {
+      const docInput = parsed.data;
+      const normalizedPhone = normalizePhoneE164(docInput.recipientPhone);
+      if (!normalizedPhone) {
+        return NextResponse.json(
+          { success: false, error: "Please enter a valid 10-digit mobile number." },
+          { status: 400 }
+        );
+      }
+
+      const [patientRow] = await db
+        .select({
+          id: patients.id,
+          fullName: patients.fullName,
+          uhid: patients.uhid,
+          branchId: patients.branchId,
+        })
+        .from(patients)
+        .where(
+          and(eq(patients.organizationId, clinicId), eq(patients.id, docInput.patientId))
+        )
+        .limit(1);
+
+      if (!patientRow) {
+        return NextResponse.json(
+          { success: false, error: "Patient not found in this clinic." },
+          { status: 404 }
+        );
+      }
+
+      const activeBranches = await BranchService.listBranches(clinicId, { isActiveOnly: true });
+      const resolveBranch = (preferredBranchId?: string | null) =>
+        (preferredBranchId
+          ? activeBranches.find((b) => b.id === preferredBranchId)
+          : null) ||
+        (docInput.branchId
+          ? activeBranches.find((b) => b.id === docInput.branchId)
+          : null) ||
+        (patientRow.branchId
+          ? activeBranches.find((b) => b.id === patientRow.branchId)
+          : null) ||
+        activeBranches.find((b) => b.wabaPhoneNumber) ||
+        activeBranches[0] ||
+        null;
+
+      let eventType = "prescription.approved";
+      let payload: Record<string, unknown> = {};
+      let resolvedBranch = resolveBranch(null);
+
+      if (docInput.documentType === "prescription") {
+        const rxConditions = [
+          eq(prescriptions.organizationId, clinicId),
+          eq(prescriptions.patientId, patientRow.id),
+        ];
+        if (docInput.documentId) {
+          rxConditions.push(eq(prescriptions.id, docInput.documentId));
+        }
+
+        const [rx] = await db
+          .select({
+            id: prescriptions.id,
+            diagnosis: prescriptions.diagnosis,
+            chiefComplaint: prescriptions.chiefComplaint,
+            itemsJson: prescriptions.itemsJson,
+            followUpDate: prescriptions.followUpDate,
+            createdAt: prescriptions.createdAt,
+            doctorName: doctors.fullName,
+          })
+          .from(prescriptions)
+          .leftJoin(doctors, eq(prescriptions.doctorId, doctors.id))
+          .where(and(...rxConditions))
+          .orderBy(desc(prescriptions.createdAt))
+          .limit(1);
+
+        if (!rx) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "DOCUMENT_NOT_FOUND",
+              error:
+                "No prescription has been created for this patient yet. Create or approve an Rx first.",
+            },
+            { status: 404 }
+          );
+        }
+
+        const meds = Array.isArray(rx.itemsJson) ? rx.itemsJson : [];
+        const medsSummary = meds
+          .slice(0, 6)
+          .map((m: { brandName?: string; genericName?: string; dosage?: string }) =>
+            `${m.brandName || m.genericName || "Medicine"}${m.dosage ? ` (${m.dosage})` : ""}`
+          )
+          .join(", ");
+
+        eventType = "prescription.approved";
+        payload = {
+          prescriptionId: rx.id,
+          patientId: patientRow.id,
+          patientName: patientRow.fullName,
+          recipientPhone: normalizedPhone,
+          doctorName: rx.doctorName || "Consulting Physician",
+          appointmentDate: new Date(rx.createdAt).toISOString().slice(0, 10),
+          diagnosis: rx.diagnosis || "OPD Consultation",
+          followUpDate: rx.followUpDate || null,
+          documentSummary: [
+            rx.diagnosis ? `Diagnosis: ${rx.diagnosis}` : null,
+            medsSummary ? `Rx: ${medsSummary}` : null,
+          ]
+            .filter(Boolean)
+            .join(" | "),
+        };
+      } else if (docInput.documentType === "invoice") {
+        const invConditions = [
+          eq(invoices.organizationId, clinicId),
+          eq(invoices.patientId, patientRow.id),
+        ];
+        if (docInput.documentId) {
+          invConditions.push(eq(invoices.id, docInput.documentId));
+        }
+
+        const [inv] = await db
+          .select()
+          .from(invoices)
+          .where(and(...invConditions))
+          .orderBy(desc(invoices.createdAt))
+          .limit(1);
+
+        if (!inv) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "DOCUMENT_NOT_FOUND",
+              error:
+                "No invoice or billing receipt has been created for this patient yet.",
+            },
+            { status: 404 }
+          );
+        }
+
+        resolvedBranch = resolveBranch(inv.branchId);
+        const grandTotal = Number(inv.grandTotal ?? 0);
+        const paidAmount = Number(inv.amountPaid ?? 0);
+        const balanceDue = Math.max(0, grandTotal - paidAmount);
+        const isPaid = inv.status === "PAID" || balanceDue <= 0.01;
+
+        eventType = isPaid ? "payment.received" : "invoice.issued";
+        payload = {
+          invoiceId: inv.id,
+          patientId: patientRow.id,
+          patientName: patientRow.fullName,
+          recipientPhone: normalizedPhone,
+          invoiceNumber: inv.invoiceNumber,
+          amount: (isPaid ? paidAmount || grandTotal : grandTotal).toFixed(2),
+          grandTotal: grandTotal.toFixed(2),
+          amountPaid: paidAmount.toFixed(2),
+          balanceDue: balanceDue.toFixed(2),
+          paymentMode: inv.paymentMode || "upi",
+          documentSummary: `Invoice ${inv.invoiceNumber} — Total ₹${grandTotal.toFixed(2)} (${inv.status})`,
+        };
+      } else if (docInput.documentType === "medical_record") {
+        const workupConditions = [
+          eq(opdConsultations.organizationId, clinicId),
+          eq(opdConsultations.patientId, patientRow.id),
+        ];
+        if (docInput.documentId) {
+          workupConditions.push(eq(opdConsultations.id, docInput.documentId));
+        }
+
+        const [workup] = await db
+          .select({
+            id: opdConsultations.id,
+            consultationNumber: opdConsultations.consultationNumber,
+            consultationDate: opdConsultations.consultationDate,
+            workupReason: opdConsultations.workupReason,
+            chiefComplaints: opdConsultations.chiefComplaints,
+            advice: opdConsultations.advice,
+            followUpDate: opdConsultations.followUpDate,
+            doctorName: doctors.fullName,
+          })
+          .from(opdConsultations)
+          .leftJoin(doctors, eq(opdConsultations.doctorRecordId, doctors.id))
+          .where(and(...workupConditions))
+          .orderBy(desc(opdConsultations.updatedAt))
+          .limit(1);
+
+        if (!workup) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "DOCUMENT_NOT_FOUND",
+              error:
+                "No OPD medical record or clinical workup has been created for this patient yet.",
+            },
+            { status: 404 }
+          );
+        }
+
+        const complaints = Array.isArray(workup.chiefComplaints)
+          ? workup.chiefComplaints.join(", ")
+          : "";
+        eventType = "appointment.post_visit_thank_you";
+        payload = {
+          consultationId: workup.id,
+          consultationNumber: workup.consultationNumber,
+          patientId: patientRow.id,
+          patientName: patientRow.fullName,
+          recipientPhone: normalizedPhone,
+          doctorName: workup.doctorName || "Consulting Physician",
+          appointmentDate: workup.consultationDate,
+          followUpDate: workup.followUpDate || null,
+          documentSummary: [
+            workup.workupReason ? `Workup: ${workup.workupReason}` : null,
+            complaints ? `Complaints: ${complaints}` : null,
+            workup.advice ? `Advice: ${workup.advice}` : null,
+          ]
+            .filter(Boolean)
+            .join(" | "),
+        };
+      } else {
+        // appointment
+        const aptConditions = [
+          eq(appointments.organizationId, clinicId),
+          eq(appointments.patientId, patientRow.id),
+        ];
+        if (docInput.documentId) {
+          aptConditions.push(eq(appointments.id, docInput.documentId));
+        }
+
+        const [apt] = await db
+          .select({
+            id: appointments.id,
+            branchId: appointments.branchId,
+            appointmentDate: appointments.appointmentDate,
+            timeSlot: appointments.timeSlot,
+            tokenNumber: appointments.tokenNumber,
+            department: appointments.department,
+            doctorName: doctors.fullName,
+          })
+          .from(appointments)
+          .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+          .where(and(...aptConditions))
+          .orderBy(desc(appointments.appointmentDate), desc(appointments.createdAt))
+          .limit(1);
+
+        if (!apt) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "DOCUMENT_NOT_FOUND",
+              error: "No appointment found for this patient.",
+            },
+            { status: 404 }
+          );
+        }
+
+        resolvedBranch = resolveBranch(apt.branchId);
+        eventType = "appointment.confirmed";
+        payload = {
+          appointmentId: apt.id,
+          patientId: patientRow.id,
+          patientName: patientRow.fullName,
+          recipientPhone: normalizedPhone,
+          doctorName: apt.doctorName || "Consulting Physician",
+          department: apt.department,
+          appointmentDate: apt.appointmentDate,
+          timeSlot: apt.timeSlot,
+          tokenNumber: apt.tokenNumber,
+        };
+      }
+
+      const queued = await NotificationDomainService.enqueueEvent({
+        organizationId: clinicId,
+        eventType,
+        payload: {
+          ...payload,
+          branchId: resolvedBranch?.id ?? null,
+          branchCode: resolvedBranch?.branchCode ?? null,
+          branchName: resolvedBranch?.name ?? null,
+          branchPhone: resolvedBranch?.phone ?? null,
+          senderWabaPhone:
+            resolvedBranch?.wabaPhoneNumber || resolvedBranch?.phone || null,
+          senderBranchCode: resolvedBranch?.branchCode ?? null,
+          channels: ["WHATSAPP"],
+          source: "CRM_PATIENT_DOCUMENT_SEND",
+          forceSend: true,
+        },
+      });
+
+      const dispatch = await NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: clinicId,
+        outboxId: queued.id,
+        batchSize: 1,
+      });
+
+      const finalEvent =
+        (await NotificationDomainService.getOutboxEventById(clinicId, queued.id)) || queued;
+      const delivered = dispatch.sent > 0 || finalEvent.status === "SENT";
+
+      return NextResponse.json(
+        {
+          success: delivered,
+          delivered,
+          action: "send_patient_document",
+          eventType,
+          webhookUrl: profile.broadcastWebhookUrl,
+          event: finalEvent,
+          dispatch,
+          ...(delivered
+            ? {}
+            : {
+                error:
+                  finalEvent.lastError ||
+                  "Hermes webhook did not confirm delivery. Check your Hermes VPS service and Broadcast Webhook URL.",
+              }),
+        },
+        { status: delivered ? 200 : 502 }
       );
     }
 

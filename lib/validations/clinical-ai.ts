@@ -229,7 +229,14 @@ export type ExtractedPatientDetails = z.infer<typeof ExtractedPatientDetailsSche
 export const VisitExtractionSchema = z.object({
   transcript: z
     .string()
-    .describe("Cleaned verbatim transcript of the clinical consultation in English or Hinglish"),
+    .describe("Cleaned verbatim transcript of the clinical consultation in English or Hinglish (internal doctor reference only, never printed on patient documents)"),
+  clinicalSummary: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      "Formal, professional, patient-shareable clinical consultation summary written in crisp third-person medical English (2-4 sentences summarizing presenting complaints, clinical assessment/diagnosis, treatment/therapy plan, and follow-up ONLY from what the doctor stated). NEVER copy colloquial Hinglish or raw spoken dictation verbatim."
+    ),
   patientDetails: ExtractedPatientDetailsSchema
     .nullish()
     .describe(

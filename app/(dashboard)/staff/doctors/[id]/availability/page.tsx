@@ -6,7 +6,6 @@ import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   Calendar,
-  Globe,
   CalendarClock,
   Pencil,
   AlertCircle,
@@ -15,6 +14,9 @@ import {
   DoctorAvailabilityWorkspace,
   type AvailabilityBranch,
 } from "@/components/doctors/DoctorAvailabilityWorkspace";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface DoctorMeta {
   id: string;
@@ -56,14 +58,18 @@ export default function DoctorAvailabilityPage() {
   }, [doctorId]);
 
   useEffect(() => {
-    loadDoctorMeta();
+    void loadDoctorMeta();
   }, [loadDoctorMeta]);
 
   if (loading) {
     return (
       <div className="space-y-4">
-        <div className="h-24 animate-pulse rounded-xl border border-slate-200 bg-white" />
-        <div className="h-96 animate-pulse rounded-xl border border-slate-200 bg-white" />
+        <Skeleton className="h-20 rounded-xl" />
+        <Skeleton className="h-24 rounded-xl" />
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <Skeleton className="h-96 rounded-xl lg:col-span-8" />
+          <Skeleton className="h-96 rounded-xl lg:col-span-4" />
+        </div>
       </div>
     );
   }
@@ -71,16 +77,20 @@ export default function DoctorAvailabilityPage() {
   if (error || !doctor) {
     return (
       <div className="space-y-4">
-        <Link
-          href="/staff"
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:underline"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to All Doctors
-        </Link>
-        <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs font-semibold text-rose-700">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error || "Doctor not found"}</span>
+        <Button asChild variant="ghost" size="sm" className="-ml-2 text-slate-600">
+          <Link href="/staff">
+            <ArrowLeft className="h-3.5 w-3.5" />
+            All Doctors
+          </Link>
+        </Button>
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/80 p-4 text-xs font-medium text-rose-700">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error || "Doctor not found"}</span>
+          </div>
+          <Button variant="outline" size="xs" onClick={() => void loadDoctorMeta()}>
+            Retry
+          </Button>
         </div>
       </div>
     );
@@ -89,57 +99,55 @@ export default function DoctorAvailabilityPage() {
   const canManage = role === "owner" || role === "admin" || role === "doctor";
 
   return (
-    <div className="space-y-5 animate-fade-in">
-      {/* Header */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-5">
+      {/* Clean Page Header */}
+      <div className="flex flex-col gap-3 border-b border-slate-200/80 pb-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-xs text-slate-500">
             <Link
               href={`/staff/doctors/${doctorId}`}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Doctor Control Center
+              Doctor Profile
             </Link>
-            <Link
-              href="/staff"
-              className="text-xs font-medium text-slate-500 hover:text-slate-800"
-            >
-              All Doctors
+            <span className="text-slate-300">/</span>
+            <Link href="/staff" className="hover:text-slate-800">
+              Doctors
             </Link>
           </div>
-          <h1 className="text-lg font-bold text-slate-900">
-            {doctor.fullName} — Time Slots &amp; Availability
-          </h1>
-          <p className="flex items-center gap-1.5 text-xs text-slate-500">
-            <Globe className="h-3.5 w-3.5 text-blue-600" />
-            Single Source of Truth: Changes here sync instantly across Appointment
-            Booking, Walk-In &amp; Hermes WhatsApp Agent.
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+              {doctor.fullName}
+            </h1>
+            {doctor.specialty && (
+              <Badge variant="secondary">{doctor.specialty}</Badge>
+            )}
+          </div>
+          <p className="text-xs text-slate-500">
+            Manage date-wise time slots, leave ranges, and unavailability blocks.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={`/staff/doctors/${doctorId}?tab=schedule`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <CalendarClock className="h-3.5 w-3.5 text-blue-600" />
-            Weekly Slots
-          </Link>
-          <Link
-            href={`/staff/doctors/${doctorId}?tab=profile`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Pencil className="h-3.5 w-3.5 text-slate-600" />
-            Edit Profile
-          </Link>
-          <Link
-            href="/appointments"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-          >
-            <Calendar className="h-3.5 w-3.5" />
-            Book Appointment
-          </Link>
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/staff/doctors/${doctorId}?tab=schedule`}>
+              <CalendarClock className="h-3.5 w-3.5" />
+              Weekly Schedule
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/staff/doctors/${doctorId}?tab=profile`}>
+              <Pencil className="h-3.5 w-3.5" />
+              Edit Profile
+            </Link>
+          </Button>
+          <Button asChild size="sm">
+            <Link href="/appointments">
+              <Calendar className="h-3.5 w-3.5" />
+              Book Appointment
+            </Link>
+          </Button>
         </div>
       </div>
 

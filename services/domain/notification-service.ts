@@ -620,13 +620,24 @@ export class NotificationDomainService {
               ? null
               : new Date(Date.now() + backoffMinutes * 60 * 1000);
 
+            let errorText = `HTTP ${res.status}: ${res.statusText}`;
+            if (res.status === 404) {
+              try {
+                const parsedUrl = new URL(profile.broadcastWebhookUrl);
+                errorText = `Hermes webhook returned HTTP 404 Not Found at ${parsedUrl.host}${parsedUrl.pathname} — check the Hermes VPS service route or update Broadcast Webhook URL in Settings -> Clinic Profile.`;
+              } catch {
+                errorText =
+                  "Hermes webhook returned HTTP 404 Not Found — verify Broadcast Webhook URL in Settings -> Clinic Profile.";
+              }
+            }
+
             await db
               .update(webhookOutbox)
               .set({
                 status: "FAILED",
                 attempts: nextAttempts,
                 nextRetryAt: nextRetry,
-                lastError: `HTTP ${res.status}: ${res.statusText}`,
+                lastError: errorText,
                 updatedAt: new Date(),
               })
               .where(eq(webhookOutbox.id, row.id));

@@ -162,8 +162,62 @@ export function CopilotWorkspace() {
   const [clinicalAdvice, setClinicalAdvice] = React.useState("");
   const [prescriptionItems, setPrescriptionItems] = React.useState<GroundedPrescriptionItem[]>([]);
   const [therapies, setTherapies] = React.useState<PrescriptionTherapyItem[]>([]);
+  const [clinicalSummary, setClinicalSummary] = React.useState("");
   const [rawTranscript, setRawTranscript] = React.useState("");
   const [isApproved, setIsApproved] = React.useState(false);
+
+  // Formal patient-shareable clinical summary (NEVER falls back to raw dictation transcript)
+  const resolvedClinicalSummary = React.useMemo(() => {
+    if (clinicalSummary.trim()) return clinicalSummary.trim();
+    const parts: string[] = [];
+    const complaints = [
+      ...(chiefComplaint.trim() ? [chiefComplaint.trim()] : []),
+      ...symptoms.filter((s) => s.trim() && s.trim() !== chiefComplaint.trim()),
+    ];
+    if (complaints.length > 0) {
+      parts.push(`Patient presented with ${complaints.join(", ")}.`);
+    }
+    if (diagnosis.trim()) {
+      parts.push(`Clinical assessment / provisional diagnosis: ${diagnosis.trim()}.`);
+    }
+    if (prescriptionItems.length > 0) {
+      const meds = prescriptionItems
+        .map((m) => m.brandName || m.spokenName)
+        .filter(Boolean);
+      if (meds.length > 0) {
+        parts.push(`Prescribed medications: ${meds.join(", ")}.`);
+      }
+    }
+    if (therapies.length > 0) {
+      const ths = therapies.map((t) => t.therapyName).filter(Boolean);
+      if (ths.length > 0) {
+        parts.push(`Advised therapies/procedures: ${ths.join(", ")}.`);
+      }
+    }
+    if (clinicalAdvice.trim()) {
+      parts.push(`Clinical advice: ${clinicalAdvice.trim()}.`);
+    }
+    if (followUpDays && followUpDays > 0) {
+      parts.push(
+        `Follow-up advised after ${followUpDays} day${followUpDays === 1 ? "" : "s"}${
+          followUpInstructions.trim() ? ` (${followUpInstructions.trim()})` : ""
+        }.`
+      );
+    } else if (followUpInstructions.trim()) {
+      parts.push(`Follow-up instructions: ${followUpInstructions.trim()}.`);
+    }
+    return parts.join(" ");
+  }, [
+    clinicalSummary,
+    chiefComplaint,
+    symptoms,
+    diagnosis,
+    prescriptionItems,
+    therapies,
+    clinicalAdvice,
+    followUpDays,
+    followUpInstructions,
+  ]);
 
   // Unbound Walk-in Patient Draft State (when dictating without pre-selected patient)
   const [draftPatientDetails, setDraftPatientDetails] = React.useState<DraftPatientFormValue>(
@@ -436,6 +490,15 @@ export function CopilotWorkspace() {
             return merged;
           });
         }
+        if (data.extraction?.clinicalSummary) {
+          setClinicalSummary((prev) =>
+            prev.trim()
+              ? prev.includes(data.extraction.clinicalSummary)
+                ? prev
+                : `${prev.trim()} ${data.extraction.clinicalSummary.trim()}`
+              : data.extraction.clinicalSummary.trim()
+          );
+        }
         if (incomingTranscript) {
           setRawTranscript((prev) =>
             prev.trim() ? `${prev.trim()}\n\n[Follow-up] ${incomingTranscript}` : incomingTranscript
@@ -480,6 +543,7 @@ export function CopilotWorkspace() {
         setClinicalAdvice(data.extraction?.clinicalAdvice || "");
         setPrescriptionItems(incomingMeds);
         setTherapies(incomingTherapies);
+        setClinicalSummary(data.extraction?.clinicalSummary || "");
         setRawTranscript(incomingTranscript);
         setIsApproved(false);
 
@@ -617,6 +681,7 @@ export function CopilotWorkspace() {
         : [];
       return {
         transcript: ext.transcript || data.rawTranscript || "",
+        clinicalSummary: ext.clinicalSummary || null,
         chiefComplaint: ext.chiefComplaint || null,
         symptoms: Array.isArray(ext.symptoms) ? ext.symptoms : [],
         diagnosis: ext.diagnosis || null,
@@ -671,6 +736,7 @@ export function CopilotWorkspace() {
             chiefComplaint: chiefComplaint || null,
             symptoms,
             diagnosis: diagnosis || null,
+            clinicalSummary: resolvedClinicalSummary || null,
             rawTranscript: rawTranscript || null,
             clinicalAdvice: clinicalAdvice || null,
             followUpInstructions: followUpInstructions || null,
@@ -895,6 +961,7 @@ export function CopilotWorkspace() {
     setClinicalAdvice("");
     setTherapies([]);
     setBillingMeta(DEFAULT_COPILOT_BILLING_META);
+    setClinicalSummary("");
     setRawTranscript("");
     setIsApproved(false);
     setSavedWorkupId(null);
@@ -1639,7 +1706,13 @@ export function CopilotWorkspace() {
     setInvoiceNumber(undefined);
     setInvoiceItems([]);
     setChiefComplaint("");
+    setSymptoms([]);
     setDiagnosis("");
+    setFollowUpDays(null);
+    setFollowUpInstructions("");
+    setClinicalAdvice("");
+    setTherapies([]);
+    setClinicalSummary("");
     setRawTranscript("");
     setAllergyAlerts([]);
     setMessages([]);
@@ -2983,8 +3056,8 @@ export function CopilotWorkspace() {
           advice: clinicalAdvice,
           items: prescriptionItems,
           therapies,
-          workupSummary: rawTranscript?.trim() || undefined,
-          causeLabel: "AI Copilot Dictation",
+          workupSummary: resolvedClinicalSummary || undefined,
+          causeLabel: undefined,
         }}
         doctor={activeDoctorObj}
         patient={printablePatient}

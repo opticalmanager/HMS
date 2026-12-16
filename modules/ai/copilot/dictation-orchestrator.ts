@@ -424,6 +424,7 @@ export class DictationOrchestrator {
         chiefComplaint: extraction.chiefComplaint || null,
         symptoms: extraction.symptoms || [],
         diagnosis: extraction.diagnosis || null,
+        clinicalSummary: extraction.clinicalSummary || null,
         rawTranscript: extraction.transcript || null,
         clinicalAdvice: extraction.clinicalAdvice || null,
         followUpInstructions: extraction.followUpInstructions || null,

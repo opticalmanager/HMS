@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Calendar,
@@ -12,14 +12,28 @@ import {
   RefreshCw,
   ShieldAlert,
   Unlock,
-  UserCheck,
-  Sparkles,
-  CheckSquare,
-  Square,
+  Check,
   X,
+  ArrowUpRight,
+  CalendarRange,
+  CalendarClock,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { invalidateSwrCache } from "@/lib/client-swr";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { DateInputDDMMYYYY, formatIsoToDDMMYYYY } from "@/components/ui/date-input-ddmmyyyy";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 export interface AvailabilityBranch {
   id: string;
@@ -89,13 +103,44 @@ interface DryRunConflict {
   appointmentDate?: string;
 }
 
+interface BlockIntervalPayload {
+  startAt: string;
+  endAt: string;
+  reason: string;
+}
+
+type BlockMode = "SINGLE" | "RANGE";
+type SingleTimingMode = "WINDOW" | "FULL_DAY";
+type RangeTimingMode = "FULL_DAYS" | "CONTINUOUS" | "DAILY_WINDOW";
+
 const PRESET_REASONS = [
   "OT / Surgery",
-  "Leave / Out of Office",
+  "Leave",
   "Outstation Clinic",
-  "Lunch / Personal Break",
+  "Personal Break",
   "Conference / CME",
-];
+] as const;
+
+const TIME_PRESETS = [
+  { label: "Morning", start: "09:00", end: "13:00" },
+  { label: "Afternoon", start: "14:00", end: "18:00" },
+  { label: "Evening", start: "17:00", end: "20:00" },
+] as const;
+
+// In-memory SWR cache for instant date switching with silent background revalidation
+const slotMatrixCache = new Map<string, SlotMatrixResponse>();
+
+function makeMatrixCacheKey(doctorId: string, date: string, branchId: string): string {
+  return `${doctorId}:${date}:${branchId || "all"}`;
+}
+
+function invalidateDoctorMatrixCache(doctorId: string) {
+  for (const key of slotMatrixCache.keys()) {
+    if (key.startsWith(`${doctorId}:`)) {
+      slotMatrixCache.delete(key);
+    }
+  }
+}
 
 function getLocalTodayIso(): string {
   const now = new Date();
@@ -105,8 +150,36 @@ function getLocalTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
-function buildNextDays(count: number): Array<{ iso: string; label: string; sub: string }> {
-  const result: Array<{ iso: string; label: string; sub: string }> = [];
+function addDaysIso(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(
+    dt.getDate()
+  ).padStart(2, "0")}`;
+}
+
+function enumerateDatesInclusive(fromIso: string, toIso: string, maxDays = 31): string[] {
+  if (!fromIso || !toIso || fromIso > toIso) return [];
+  const dates: string[] = [];
+  let current = fromIso;
+  while (current <= toIso && dates.length < maxDays) {
+    dates.push(current);
+    current = addDaysIso(current, 1);
+  }
+  return dates;
+}
+
+function countDaysInclusive(fromIso: string, toIso: string): number {
+  if (!fromIso || !toIso || fromIso > toIso) return 0;
+  const [fy, fm, fd] = fromIso.split("-").map(Number);
+  const [ty, tm, td] = toIso.split("-").map(Number);
+  const diffMs = Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd);
+  return Math.floor(diffMs / 86_400_000) + 1;
+}
+
+function buildNextDays(count: number): Array<{ iso: string; dayLabel: string; dateNum: string; month: string }> {
+  const result: Array<{ iso: string; dayLabel: string; dateNum: string; month: string }> = [];
   const base = new Date();
   for (let i = 0; i < count; i++) {
     const dt = new Date(base);
@@ -115,19 +188,52 @@ function buildNextDays(count: number): Array<{ iso: string; label: string; sub: 
     const m = String(dt.getMonth() + 1).padStart(2, "0");
     const d = String(dt.getDate()).padStart(2, "0");
     const iso = `${y}-${m}-${d}`;
-    const label =
+    const dayLabel =
       i === 0
         ? "Today"
         : i === 1
-        ? "Tomorrow"
+        ? "Tmrw"
         : dt.toLocaleDateString("en-IN", { weekday: "short" });
-    const sub = dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
-    result.push({ iso, label, sub });
+    const dateNum = String(dt.getDate()).padStart(2, "0");
+    const month = dt.toLocaleDateString("en-IN", { month: "short" });
+    result.push({ iso, dayLabel, dateNum, month });
   }
   return result;
 }
 
-function invalidateAllDoctorCaches() {
+function formatBlockWindow(startIso: string, endIso: string): string {
+  const start = new Date(startIso);
+  const end = new Date(endIso);
+  if (isNaN(start.getTime()) || isNaN(end.getTime())) return "Scheduled block";
+
+  const sameDay =
+    start.getFullYear() === end.getFullYear() &&
+    start.getMonth() === end.getMonth() &&
+    start.getDate() === end.getDate();
+
+  const fmtDate = (d: Date) =>
+    d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+  const fmtTime = (d: Date) =>
+    d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+
+  const isFullDayStart = start.getHours() === 0 && start.getMinutes() === 0;
+  const isFullDayEnd = end.getHours() === 23 && end.getMinutes() >= 58;
+
+  if (sameDay) {
+    if (isFullDayStart && isFullDayEnd) {
+      return `${fmtDate(start)} · Full day`;
+    }
+    return `${fmtDate(start)} · ${fmtTime(start)} – ${fmtTime(end)}`;
+  }
+
+  if (isFullDayStart && isFullDayEnd) {
+    return `${fmtDate(start)} – ${fmtDate(end)} · Full days`;
+  }
+  return `${fmtDate(start)}, ${fmtTime(start)} – ${fmtDate(end)}, ${fmtTime(end)}`;
+}
+
+function invalidateAllDoctorCaches(doctorId: string) {
+  invalidateDoctorMatrixCache(doctorId);
   invalidateSwrCache("appts:");
   invalidateSwrCache("doctors:");
   invalidateSwrCache("staff:");
@@ -141,6 +247,7 @@ interface DoctorAvailabilityWorkspaceProps {
   branches: AvailabilityBranch[];
   defaultBranchId?: string;
   canManage?: boolean;
+  initialMatrix?: SlotMatrixResponse | null;
   onDataMutated?: () => void;
   onMatrixLoaded?: (matrix: SlotMatrixResponse) => void;
 }
@@ -150,40 +257,79 @@ export function DoctorAvailabilityWorkspace({
   branches,
   defaultBranchId,
   canManage = true,
+  initialMatrix = null,
   onDataMutated,
   onMatrixLoaded,
 }: DoctorAvailabilityWorkspaceProps) {
-  const [selectedDate, setSelectedDate] = useState<string>(getLocalTodayIso());
+  const todayIso = useMemo(() => getLocalTodayIso(), []);
+  const quickDays = useMemo(() => buildNextDays(7), []);
+
+  const [selectedDate, setSelectedDate] = useState<string>(todayIso);
   const [selectedBranchId, setSelectedBranchId] = useState<string>(
     defaultBranchId || branches[0]?.id || ""
   );
 
-  const [matrix, setMatrix] = useState<SlotMatrixResponse | null>(null);
-  const [loadingMatrix, setLoadingMatrix] = useState(false);
+  // Seed cache with initialMatrix if provided for today
+  const [matrix, setMatrix] = useState<SlotMatrixResponse | null>(() => {
+    const branchKey = defaultBranchId || branches[0]?.id || "";
+    const cached = slotMatrixCache.get(makeMatrixCacheKey(doctorId, todayIso, branchKey));
+    if (cached) return cached;
+    if (initialMatrix && initialMatrix.date === todayIso) {
+      slotMatrixCache.set(makeMatrixCacheKey(doctorId, todayIso, branchKey), initialMatrix);
+      return initialMatrix;
+    }
+    return null;
+  });
+
+  const [loadingMatrix, setLoadingMatrix] = useState<boolean>(() => !matrix);
+  const [revalidating, setRevalidating] = useState<boolean>(false);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  // Upcoming blocks list (for "All Upcoming" tab in right column)
+  const [blocksTab, setBlocksTab] = useState<"selected" | "upcoming">("selected");
+  const [upcomingBlocks, setUpcomingBlocks] = useState<ActiveBlockItem[]>([]);
+  const [loadingUpcoming, setLoadingUpcoming] = useState<boolean>(false);
+
   // Multi-slot selection state
   const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
-  const [multiReason, setMultiReason] = useState("Doctor Unavailable / Busy");
+  const [multiReason, setMultiReason] = useState("Doctor Unavailable");
 
-  // Range / Full-Day Block Form
+  // Flexible Block Form state: Single Date vs Date Range
+  const [blockMode, setBlockMode] = useState<BlockMode>("SINGLE");
+  const [singleDate, setSingleDate] = useState<string>(todayIso);
+  const [singleTiming, setSingleTiming] = useState<SingleTimingMode>("WINDOW");
+
+  const [rangeFromDate, setRangeFromDate] = useState<string>(todayIso);
+  const [rangeToDate, setRangeToDate] = useState<string>(() => addDaysIso(todayIso, 2));
+  const [rangeTiming, setRangeTiming] = useState<RangeTimingMode>("FULL_DAYS");
+
   const [blockStartTime, setBlockStartTime] = useState("09:00");
   const [blockEndTime, setBlockEndTime] = useState("13:00");
-  const [blockReason, setBlockReason] = useState("Doctor Unavailable / Busy");
+  const [blockReason, setBlockReason] = useState("Doctor Unavailable");
   const [notifyPatients, setNotifyPatients] = useState(true);
-  const [dryRunConflicts, setDryRunConflicts] = useState<DryRunConflict[] | null>(null);
-  const [pendingRangePayload, setPendingRangePayload] = useState<{
-    startAt: string;
-    endAt: string;
-    reason: string;
-  } | null>(null);
 
-  // Filter slot status view
+  const [dryRunConflicts, setDryRunConflicts] = useState<DryRunConflict[] | null>(null);
+  const [pendingIntervals, setPendingIntervals] = useState<BlockIntervalPayload[] | null>(null);
+
+  // Slot filter
   const [statusFilter, setStatusFilter] = useState<"ALL" | "AVAILABLE" | "BOOKED" | "BLOCKED">(
     "ALL"
   );
+
+  // Store callback props in refs so parent inline arrows NEVER trigger infinite fetch loops
+  const onMatrixLoadedRef = useRef(onMatrixLoaded);
+  const onDataMutatedRef = useRef(onDataMutated);
+  useEffect(() => {
+    onMatrixLoadedRef.current = onMatrixLoaded;
+  }, [onMatrixLoaded]);
+  useEffect(() => {
+    onDataMutatedRef.current = onDataMutated;
+  }, [onDataMutated]);
+
+  // AbortController ref to prevent race conditions when rapidly switching dates
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!selectedBranchId && (defaultBranchId || branches[0]?.id)) {
@@ -191,48 +337,117 @@ export function DoctorAvailabilityWorkspace({
     }
   }, [defaultBranchId, branches, selectedBranchId]);
 
-  const quickDays = useMemo(() => buildNextDays(7), []);
+  // Keep singleDate synced when user changes selectedDate from top calendar bar
+  const handleSelectDate = useCallback((iso: string) => {
+    if (!iso) return;
+    setSelectedDate(iso);
+    setSingleDate(iso);
+    setDryRunConflicts(null);
+    setPendingIntervals(null);
+  }, []);
 
-  const loadMatrix = useCallback(async () => {
-    if (!doctorId || !selectedDate) return;
-    setLoadingMatrix(true);
-    setError(null);
+  const loadUpcomingBlocks = useCallback(async () => {
+    if (!doctorId) return;
+    setLoadingUpcoming(true);
     try {
-      const qs = new URLSearchParams({ date: selectedDate });
+      const fromIso = new Date(`${todayIso}T00:00:00+05:30`).toISOString();
+      const qs = new URLSearchParams({ doctorId, fromDate: fromIso });
       if (selectedBranchId) qs.set("branchId", selectedBranchId);
-      const res = await fetch(`/api/crm/doctors/${doctorId}/slots?${qs.toString()}`, {
+      const res = await fetch(`/api/crm/schedules/blocks?${qs.toString()}`, {
         cache: "no-store",
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to load slot matrix");
+      if (res.ok) {
+        const data = await res.json();
+        const rows: ActiveBlockItem[] = (data.blocks || []).sort(
+          (a: ActiveBlockItem, b: ActiveBlockItem) =>
+            new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
+        );
+        setUpcomingBlocks(rows);
       }
-      setMatrix(data);
-      setSelectedSlots([]);
-      onMatrixLoaded?.(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load slot matrix");
+    } catch {
+      // Non-blocking secondary list
     } finally {
-      setLoadingMatrix(false);
+      setLoadingUpcoming(false);
     }
-  }, [doctorId, selectedDate, selectedBranchId, onMatrixLoaded]);
+  }, [doctorId, selectedBranchId, todayIso]);
+
+  const loadMatrix = useCallback(
+    async (options?: { forceNetwork?: boolean }) => {
+      if (!doctorId || !selectedDate) return;
+
+      const cacheKey = makeMatrixCacheKey(doctorId, selectedDate, selectedBranchId);
+      const cached = !options?.forceNetwork ? slotMatrixCache.get(cacheKey) : undefined;
+
+      if (cached) {
+        setMatrix(cached);
+        setLoadingMatrix(false);
+        setRevalidating(true);
+      } else {
+        setLoadingMatrix(true);
+        setRevalidating(false);
+      }
+      setError(null);
+
+      // Cancel any prior in-flight request
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        const qs = new URLSearchParams({ date: selectedDate });
+        if (selectedBranchId) qs.set("branchId", selectedBranchId);
+        const res = await fetch(`/api/crm/doctors/${doctorId}/slots?${qs.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to load time slots");
+        }
+        if (controller.signal.aborted) return;
+
+        slotMatrixCache.set(cacheKey, data);
+        setMatrix(data);
+        setSelectedSlots([]);
+        onMatrixLoadedRef.current?.(data);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        setError(err instanceof Error ? err.message : "Failed to load time slots");
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingMatrix(false);
+          setRevalidating(false);
+        }
+      }
+    },
+    [doctorId, selectedDate, selectedBranchId]
+  );
 
   useEffect(() => {
-    loadMatrix();
+    void loadMatrix();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [loadMatrix]);
 
-  // Auto-refresh on window focus so changes from Appointment Booking or Hermes Agent reflect instantly
   useEffect(() => {
-    const handleFocus = () => {
+    void loadUpcomingBlocks();
+  }, [loadUpcomingBlocks]);
+
+  // Silent refresh when returning to the browser tab
+  useEffect(() => {
+    const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         void loadMatrix();
       }
     };
-    window.addEventListener("focus", handleFocus);
-    document.addEventListener("visibilitychange", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
-      window.removeEventListener("focus", handleFocus);
-      document.removeEventListener("visibilitychange", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [loadMatrix]);
 
@@ -256,21 +471,19 @@ export function DoctorAvailabilityWorkspace({
           branchId: selectedBranchId || null,
           startAt: slot.slotStart,
           endAt: slot.slotEnd,
-          reason: `Marked unavailable (${slot.timeSlot})`,
+          reason: `Blocked slot (${slot.timeSlot})`,
           dryRun: false,
           notifyAffectedPatients: notifyPatients,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Could not mark slot unavailable");
+        throw new Error(data.error || "Could not block slot");
       }
-      invalidateAllDoctorCaches();
-      setFeedback(
-        `Slot ${slot.timeSlot} marked Not Available — synced across Booking, CRM & Hermes Agent.`
-      );
-      await loadMatrix();
-      onDataMutated?.();
+      invalidateAllDoctorCaches(doctorId);
+      setFeedback(`Slot ${slot.timeSlot} marked unavailable.`);
+      await Promise.all([loadMatrix({ forceNetwork: true }), loadUpcomingBlocks()]);
+      onDataMutatedRef.current?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to block slot");
     } finally {
@@ -324,13 +537,11 @@ export function DoctorAvailabilityWorkspace({
         }
       }
 
-      invalidateAllDoctorCaches();
+      invalidateAllDoctorCaches(doctorId);
       setSelectedSlots([]);
-      setFeedback(
-        `${chosen.length} selected slot(s) marked Not Available across all channels.`
-      );
-      await loadMatrix();
-      onDataMutated?.();
+      setFeedback(`${chosen.length} slot${chosen.length > 1 ? "s" : ""} marked unavailable.`);
+      await Promise.all([loadMatrix({ forceNetwork: true }), loadUpcomingBlocks()]);
+      onDataMutatedRef.current?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to block selected slots");
     } finally {
@@ -351,53 +562,144 @@ export function DoctorAvailabilityWorkspace({
       if (!res.ok) {
         throw new Error(data.error || "Could not remove block");
       }
-      invalidateAllDoctorCaches();
-      setFeedback(
-        `${label || "Time range"} is now Available again across Booking, CRM & Hermes Agent.`
-      );
-      await loadMatrix();
-      onDataMutated?.();
+      invalidateAllDoctorCaches(doctorId);
+      setFeedback(`${label || "Block"} removed — slots are available again.`);
+      await Promise.all([loadMatrix({ forceNetwork: true }), loadUpcomingBlocks()]);
+      onDataMutatedRef.current?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to unblock slot");
+      setError(err instanceof Error ? err.message : "Failed to remove block");
     } finally {
       setMutatingId(null);
     }
   };
 
-  const commitRangeBlock = async (payload: {
-    startAt: string;
-    endAt: string;
-    reason: string;
-  }) => {
-    if (!doctorId || !canManage) return;
+  const buildBlockIntervals = (): { intervals: BlockIntervalPayload[]; error?: string } => {
+    const reasonText =
+      blockReason.trim() ||
+      (blockMode === "RANGE" ? "Out of Office / Leave" : "Doctor Unavailable");
+
+    if (blockMode === "SINGLE") {
+      if (!singleDate) {
+        return { intervals: [], error: "Please select a date to block." };
+      }
+      if (singleTiming === "WINDOW" && blockStartTime >= blockEndTime) {
+        return { intervals: [], error: "From Time must be earlier than To Time." };
+      }
+      const startLocal = singleTiming === "FULL_DAY" ? "00:00" : blockStartTime;
+      const endLocal = singleTiming === "FULL_DAY" ? "23:59" : blockEndTime;
+      return {
+        intervals: [
+          {
+            startAt: new Date(`${singleDate}T${startLocal}:00+05:30`).toISOString(),
+            endAt: new Date(`${singleDate}T${endLocal}:00+05:30`).toISOString(),
+            reason: reasonText,
+          },
+        ],
+      };
+    }
+
+    // RANGE mode
+    if (!rangeFromDate || !rangeToDate) {
+      return { intervals: [], error: "Please select both From Date and To Date." };
+    }
+    if (rangeFromDate > rangeToDate) {
+      return { intervals: [], error: "From Date cannot be after To Date." };
+    }
+
+    const totalDays = countDaysInclusive(rangeFromDate, rangeToDate);
+    if (totalDays > 60) {
+      return { intervals: [], error: "Date range cannot exceed 60 days at once." };
+    }
+
+    if (rangeTiming === "FULL_DAYS") {
+      return {
+        intervals: [
+          {
+            startAt: new Date(`${rangeFromDate}T00:00:00+05:30`).toISOString(),
+            endAt: new Date(`${rangeToDate}T23:59:00+05:30`).toISOString(),
+            reason: reasonText,
+          },
+        ],
+      };
+    }
+
+    if (rangeTiming === "CONTINUOUS") {
+      const startDt = new Date(`${rangeFromDate}T${blockStartTime}:00+05:30`);
+      const endDt = new Date(`${rangeToDate}T${blockEndTime}:00+05:30`);
+      if (startDt >= endDt) {
+        return {
+          intervals: [],
+          error: "End date & time must be strictly after start date & time.",
+        };
+      }
+      return {
+        intervals: [
+          {
+            startAt: startDt.toISOString(),
+            endAt: endDt.toISOString(),
+            reason: reasonText,
+          },
+        ],
+      };
+    }
+
+    // DAILY_WINDOW: same time window on each day in [rangeFromDate, rangeToDate]
+    if (blockStartTime >= blockEndTime) {
+      return { intervals: [], error: "From Time must be earlier than To Time." };
+    }
+    if (totalDays > 31) {
+      return {
+        intervals: [],
+        error: "Daily time-window blocks support up to 31 days at once.",
+      };
+    }
+    const dates = enumerateDatesInclusive(rangeFromDate, rangeToDate, 31);
+    return {
+      intervals: dates.map((d) => ({
+        startAt: new Date(`${d}T${blockStartTime}:00+05:30`).toISOString(),
+        endAt: new Date(`${d}T${blockEndTime}:00+05:30`).toISOString(),
+        reason: reasonText,
+      })),
+    };
+  };
+
+  const commitIntervals = async (intervals: BlockIntervalPayload[]) => {
+    if (!doctorId || !canManage || intervals.length === 0) return;
     setMutatingId("range");
     setError(null);
     try {
-      const res = await fetch("/api/crm/schedules/blocks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          doctorId,
-          branchId: selectedBranchId || null,
-          startAt: payload.startAt,
-          endAt: payload.endAt,
-          reason: payload.reason,
-          dryRun: false,
-          notifyAffectedPatients: notifyPatients,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to save unavailability block");
+      for (const payload of intervals) {
+        const res = await fetch("/api/crm/schedules/blocks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            doctorId,
+            branchId: selectedBranchId || null,
+            startAt: payload.startAt,
+            endAt: payload.endAt,
+            reason: payload.reason,
+            dryRun: false,
+            notifyAffectedPatients: notifyPatients,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to save unavailability block");
+        }
       }
-      invalidateAllDoctorCaches();
+      invalidateAllDoctorCaches(doctorId);
       setDryRunConflicts(null);
-      setPendingRangePayload(null);
+      setPendingIntervals(null);
       setFeedback(
-        "Unavailability saved and propagated instantly across Booking, Walk-In & WhatsApp Agent."
+        intervals.length > 1
+          ? `${intervals.length} daily blocks saved and synced.`
+          : "Unavailability block saved and synced across booking channels."
       );
-      await loadMatrix();
-      onDataMutated?.();
+      if (blockMode === "RANGE") {
+        setBlocksTab("upcoming");
+      }
+      await Promise.all([loadMatrix({ forceNetwork: true }), loadUpcomingBlocks()]);
+      onDataMutatedRef.current?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save block");
     } finally {
@@ -405,66 +707,95 @@ export function DoctorAvailabilityWorkspace({
     }
   };
 
-  const submitRangeBlock = async (fullDay: boolean) => {
+  const handleSubmitBlockForm = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!doctorId || !canManage) return;
     setError(null);
     setFeedback(null);
 
-    if (!fullDay && blockStartTime >= blockEndTime) {
-      setError("From Time must be earlier than To Time.");
+    const { intervals, error: validationError } = buildBlockIntervals();
+    if (validationError || intervals.length === 0) {
+      setError(validationError || "Please enter a valid date and time range.");
       return;
     }
 
-    const startLocal = fullDay ? "00:00" : blockStartTime;
-    const endLocal = fullDay ? "23:59" : blockEndTime;
-    const startIso = new Date(`${selectedDate}T${startLocal}:00+05:30`).toISOString();
-    const endIso = new Date(`${selectedDate}T${endLocal}:00+05:30`).toISOString();
-    const reasonText =
-      blockReason.trim() || (fullDay ? "Full Day Unavailable" : "Marked Busy");
-
     setMutatingId("range");
     try {
-      const dryRes = await fetch("/api/crm/schedules/blocks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          doctorId,
-          branchId: selectedBranchId || null,
-          startAt: startIso,
-          endAt: endIso,
-          reason: reasonText,
-          dryRun: true,
-          notifyAffectedPatients: notifyPatients,
-        }),
-      });
-      const dryData = await dryRes.json();
-      if (!dryRes.ok) {
-        throw new Error(dryData.error || "Failed to preview block");
+      // Dry-run conflict check across all intervals
+      const allConflicts: DryRunConflict[] = [];
+      const seenAppointmentIds = new Set<string>();
+
+      for (const interval of intervals) {
+        const dryRes = await fetch("/api/crm/schedules/blocks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            doctorId,
+            branchId: selectedBranchId || null,
+            startAt: interval.startAt,
+            endAt: interval.endAt,
+            reason: interval.reason,
+            dryRun: true,
+            notifyAffectedPatients: notifyPatients,
+          }),
+        });
+        const dryData = await dryRes.json();
+        if (!dryRes.ok) {
+          throw new Error(dryData.error || "Failed to check appointment conflicts");
+        }
+        const found: DryRunConflict[] =
+          dryData.conflicts || dryData.affectedAppointments || [];
+        for (const c of found) {
+          if (!seenAppointmentIds.has(c.appointmentId)) {
+            seenAppointmentIds.add(c.appointmentId);
+            allConflicts.push(c);
+          }
+        }
       }
 
-      const conflicts: DryRunConflict[] =
-        dryData.conflicts || dryData.affectedAppointments || [];
-      if (conflicts.length > 0) {
-        setDryRunConflicts(conflicts);
-        setPendingRangePayload({
-          startAt: startIso,
-          endAt: endIso,
-          reason: reasonText,
-        });
+      if (allConflicts.length > 0) {
+        setDryRunConflicts(allConflicts);
+        setPendingIntervals(intervals);
         return;
       }
 
-      await commitRangeBlock({
-        startAt: startIso,
-        endAt: endIso,
-        reason: reasonText,
-      });
+      await commitIntervals(intervals);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to block range");
+      setError(err instanceof Error ? err.message : "Failed to block availability");
     } finally {
       setMutatingId(null);
     }
   };
+
+  const blockPreviewSummary = useMemo(() => {
+    if (blockMode === "SINGLE") {
+      const dateDisp = formatIsoToDDMMYYYY(singleDate);
+      if (singleTiming === "FULL_DAY") {
+        return `${dateDisp} · Full day (00:00 – 23:59)`;
+      }
+      return `${dateDisp} · ${blockStartTime} – ${blockEndTime}`;
+    }
+    const days = countDaysInclusive(rangeFromDate, rangeToDate);
+    if (days <= 0) return "Select a valid date range";
+    const fromDisp = formatIsoToDDMMYYYY(rangeFromDate);
+    const toDisp = formatIsoToDDMMYYYY(rangeToDate);
+    if (rangeTiming === "FULL_DAYS") {
+      return `${days} day${days > 1 ? "s" : ""} · ${fromDisp} to ${toDisp} (All day)`;
+    }
+    if (rangeTiming === "CONTINUOUS") {
+      return `${fromDisp} ${blockStartTime} → ${toDisp} ${blockEndTime}`;
+    }
+    return `${days} day${days > 1 ? "s" : ""} · ${blockStartTime} – ${blockEndTime} each day`;
+  }, [
+    blockMode,
+    singleDate,
+    singleTiming,
+    rangeFromDate,
+    rangeToDate,
+    rangeTiming,
+    blockStartTime,
+    blockEndTime,
+  ]);
 
   const visibleSlots = useMemo(() => {
     if (!matrix) return [];
@@ -472,293 +803,293 @@ export function DoctorAvailabilityWorkspace({
     return matrix.slots.filter((s) => s.status === statusFilter);
   }, [matrix, statusFilter]);
 
+  const displayedBlocks =
+    blocksTab === "selected" ? matrix?.activeBlocks ?? [] : upcomingBlocks;
+
   return (
     <div className="space-y-4">
-      {/* Date & Branch Selector Bar */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3.5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          {/* Quick 7-day strip */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {quickDays.map((d) => (
-              <button
-                key={d.iso}
-                type="button"
-                onClick={() => {
-                  setSelectedDate(d.iso);
-                  setDryRunConflicts(null);
-                }}
-                className={cn(
-                  "flex flex-col items-center rounded-lg border px-3 py-1.5 text-center transition",
-                  selectedDate === d.iso
-                    ? "border-blue-600 bg-blue-600 text-white shadow-xs"
-                    : "border-slate-200 bg-slate-50/60 text-slate-700 hover:border-slate-300 hover:bg-slate-100"
-                )}
-              >
-                <span className="text-[11px] font-bold">{d.label}</span>
-                <span
-                  className={cn(
-                    "text-[10px] tabular-nums",
-                    selectedDate === d.iso ? "text-blue-100" : "text-slate-500"
-                  )}
-                >
-                  {d.sub}
-                </span>
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-end gap-2.5">
-            <div>
-              <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                Custom Date
-              </label>
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => {
-                  setSelectedDate(e.target.value);
-                  setDryRunConflicts(null);
-                }}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
-              />
+      {/* Top Toolbar: 7-Day Date Strip, Custom Date, Branch & Refresh */}
+      <Card className="border-slate-200/90 shadow-none">
+        <CardContent className="p-4 space-y-3.5">
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            {/* 7-day quick strip */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {quickDays.map((d) => {
+                const isSelected = selectedDate === d.iso;
+                return (
+                  <button
+                    key={d.iso}
+                    type="button"
+                    onClick={() => handleSelectDate(d.iso)}
+                    className={cn(
+                      "flex min-w-[60px] flex-col items-center rounded-lg border px-2.5 py-1.5 text-center transition-colors cursor-pointer",
+                      isSelected
+                        ? "border-blue-600 bg-blue-600 text-white"
+                        : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "text-[10px] font-semibold uppercase tracking-wide",
+                        isSelected ? "text-blue-100" : "text-slate-500"
+                      )}
+                    >
+                      {d.dayLabel}
+                    </span>
+                    <span className="text-xs font-bold tabular-nums leading-tight mt-0.5">
+                      {d.dateNum} {d.month}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
-            {branches.length > 0 && (
-              <div>
-                <label className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  Centre Schedule
-                </label>
-                <select
-                  value={selectedBranchId}
-                  onChange={(e) => setSelectedBranchId(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
-                >
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.code} — {b.name}
-                    </option>
-                  ))}
-                </select>
+            {/* Date Picker, Centre Select & Refresh */}
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="w-[144px]">
+                <Label className="mb-1 block text-[11px] font-medium text-slate-500">
+                  Jump to Date
+                </Label>
+                <DateInputDDMMYYYY
+                  value={selectedDate}
+                  onChange={handleSelectDate}
+                  className="h-8 text-xs"
+                />
               </div>
-            )}
 
-            <button
-              type="button"
-              onClick={loadMatrix}
-              disabled={loadingMatrix}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <RefreshCw className={cn("h-3.5 w-3.5", loadingMatrix && "animate-spin")} />
-              Refresh
-            </button>
-          </div>
-        </div>
+              {branches.length > 0 && (
+                <div className="min-w-[180px]">
+                  <Label className="mb-1 block text-[11px] font-medium text-slate-500">
+                    Centre
+                  </Label>
+                  <Select value={selectedBranchId} onValueChange={setSelectedBranchId}>
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue placeholder="Select centre" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {branches.map((b) => (
+                        <SelectItem key={b.id} value={b.id}>
+                          {b.code} — {b.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
 
-        {/* Summary Strip (Interactive Filters) */}
-        {matrix && (
-          <div className="grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-3 sm:grid-cols-5">
-            <button
-              type="button"
-              onClick={() => setStatusFilter("ALL")}
-              className={cn(
-                "rounded-lg border px-3 py-2 text-left transition",
-                statusFilter === "ALL"
-                  ? "border-slate-900 bg-slate-900 text-white"
-                  : "border-slate-200 bg-slate-50 text-slate-900 hover:bg-slate-100"
-              )}
-            >
-              <p
-                className={cn(
-                  "text-[10px] font-semibold uppercase",
-                  statusFilter === "ALL" ? "text-slate-300" : "text-slate-500"
-                )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void loadMatrix({ forceNetwork: true })}
+                disabled={loadingMatrix}
+                className="h-8"
               >
-                Total Slots
-              </p>
-              <p className="text-base font-bold tabular-nums">{matrix.summary.total}</p>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter("AVAILABLE")}
-              className={cn(
-                "rounded-lg border px-3 py-2 text-left transition",
-                statusFilter === "AVAILABLE"
-                  ? "border-emerald-600 bg-emerald-600 text-white"
-                  : "border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100/70"
-              )}
-            >
-              <p
-                className={cn(
-                  "text-[10px] font-semibold uppercase",
-                  statusFilter === "AVAILABLE" ? "text-emerald-100" : "text-emerald-700"
-                )}
-              >
-                Available
-              </p>
-              <p className="text-base font-bold tabular-nums">{matrix.summary.available}</p>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter("BOOKED")}
-              className={cn(
-                "rounded-lg border px-3 py-2 text-left transition",
-                statusFilter === "BOOKED"
-                  ? "border-blue-600 bg-blue-600 text-white"
-                  : "border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100/70"
-              )}
-            >
-              <p
-                className={cn(
-                  "text-[10px] font-semibold uppercase",
-                  statusFilter === "BOOKED" ? "text-blue-100" : "text-blue-700"
-                )}
-              >
-                Booked
-              </p>
-              <p className="text-base font-bold tabular-nums">{matrix.summary.booked}</p>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter("BLOCKED")}
-              className={cn(
-                "rounded-lg border px-3 py-2 text-left transition",
-                statusFilter === "BLOCKED"
-                  ? "border-rose-600 bg-rose-600 text-white"
-                  : "border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-100/70"
-              )}
-            >
-              <p
-                className={cn(
-                  "text-[10px] font-semibold uppercase",
-                  statusFilter === "BLOCKED" ? "text-rose-100" : "text-rose-700"
-                )}
-              >
-                Not Available
-              </p>
-              <p className="text-base font-bold tabular-nums">{matrix.summary.blocked}</p>
-            </button>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2">
-              <p className="text-[10px] font-semibold uppercase text-slate-500">
-                Past / Elapsed
-              </p>
-              <p className="text-base font-bold text-slate-600 tabular-nums">
-                {matrix.summary.past}
-              </p>
+                <RefreshCw
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    (loadingMatrix || revalidating) && "animate-spin"
+                  )}
+                />
+                Refresh
+              </Button>
             </div>
           </div>
-        )}
-      </div>
 
-      {/* Feedback / Error Banners */}
+          {/* Compact Filter Pills Bar */}
+          {matrix && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { key: "ALL", label: "All Slots", count: matrix.summary.total, dot: "bg-slate-400" },
+                    { key: "AVAILABLE", label: "Available", count: matrix.summary.available, dot: "bg-emerald-500" },
+                    { key: "BOOKED", label: "Booked", count: matrix.summary.booked, dot: "bg-blue-600" },
+                    { key: "BLOCKED", label: "Blocked", count: matrix.summary.blocked, dot: "bg-rose-500" },
+                  ] as const
+                ).map((item) => {
+                  const active = statusFilter === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setStatusFilter(item.key)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer",
+                        active
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "h-1.5 w-1.5 rounded-full",
+                          active ? "bg-white" : item.dot
+                        )}
+                      />
+                      <span>{item.label}</span>
+                      <span
+                        className={cn(
+                          "tabular-nums font-semibold",
+                          active ? "text-slate-200" : "text-slate-500"
+                        )}
+                      >
+                        {item.count}
+                      </span>
+                    </button>
+                  );
+                })}
+                {matrix.summary.past > 0 && (
+                  <span className="ml-1 text-xs text-slate-400 tabular-nums">
+                    · {matrix.summary.past} past
+                  </span>
+                )}
+              </div>
+
+              {matrix.effectiveDurationMinutes > 0 && (
+                <span className="text-xs text-slate-500 tabular-nums">
+                  {matrix.effectiveDurationMinutes} min / slot
+                </span>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Inline Feedback / Error Alerts */}
       {feedback && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
             <span>{feedback}</span>
           </div>
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="text-emerald-700 hover:text-emerald-900"
+            className="rounded p-0.5 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+            aria-label="Dismiss message"
           >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
       {error && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50/80 px-3.5 py-2.5 text-xs font-medium text-rose-700">
           <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
             <span>{error}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setError(null)}
-            className="text-rose-600 hover:text-rose-900"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void loadMatrix({ forceNetwork: true })}
+              className="border-rose-200 text-rose-700 hover:bg-rose-100"
+            >
+              Retry
+            </Button>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              className="rounded p-0.5 text-rose-600 hover:bg-rose-100 cursor-pointer"
+              aria-label="Dismiss error"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Multi-Select Bulk Action Bar */}
+      {/* Multi-Select Action Bar */}
       {canManage && selectedSlots.length > 0 && (
-        <div className="flex flex-col gap-2.5 rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-bold text-white tabular-nums">
+        <div className="flex flex-col gap-2.5 rounded-xl border border-slate-300 bg-slate-900 px-4 py-3 text-white sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Badge className="bg-blue-600 text-white border-transparent tabular-nums">
               {selectedSlots.length} selected
-            </span>
-            <input
+            </Badge>
+            <Input
               type="text"
               value={multiReason}
               onChange={(e) => setMultiReason(e.target.value)}
-              placeholder="Reason for blocking selected slots..."
-              className="w-60 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs text-slate-800 focus:border-rose-400 focus:outline-none"
+              placeholder="Reason for blocking..."
+              className="h-8 w-60 border-slate-700 bg-slate-800 text-xs text-white placeholder:text-slate-400 focus-visible:ring-blue-500"
             />
           </div>
           <div className="flex items-center gap-2">
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => setSelectedSlots([])}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              className="text-slate-300 hover:bg-slate-800 hover:text-white"
             >
               Clear
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="destructive"
+              size="sm"
               disabled={mutatingId === "multi"}
               onClick={handleBlockSelectedSlots}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
             >
               <Ban className="h-3.5 w-3.5" />
               {mutatingId === "multi"
                 ? "Blocking..."
                 : `Block ${selectedSlots.length} Slot${selectedSlots.length > 1 ? "s" : ""}`}
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
-      {/* Main 2-Column Layout: Slot Matrix + Range/Full-Day Block Controls */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* LEFT: Full Date-Wise Slot Matrix */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs lg:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+      {/* Main 2-Column Workspace */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
+        {/* LEFT (8 cols): Clean Slot Matrix */}
+        <Card className="border-slate-200/90 shadow-none lg:col-span-8">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
             <div>
-              <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <Clock className="h-4 w-4 text-blue-600" />
-                Date-Wise Time Slots ({selectedDate})
-                {matrix?.effectiveDurationMinutes ? (
-                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 tabular-nums">
-                    {matrix.effectiveDurationMinutes} min / slot
-                  </span>
-                ) : null}
-              </h2>
-              <p className="text-[11px] text-slate-500">
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Clock className="h-4 w-4 text-slate-500" />
+                <span>Time Slots</span>
+                <span className="font-normal text-slate-400">·</span>
+                <span className="font-medium text-slate-600 tabular-nums">
+                  {formatIsoToDDMMYYYY(selectedDate)}
+                </span>
+              </CardTitle>
+              <CardDescription className="mt-0.5 text-xs">
                 {canManage
-                  ? "Select multiple slots or click Mark Unavailable to block, or Mark Available to reopen a blocked slot."
-                  : "Live view of available, booked, and blocked consultation slots."}
-              </p>
+                  ? "Click available slots to select in bulk, or block/reopen individual slots."
+                  : "Live schedule of available, booked, and blocked slots."}
+              </CardDescription>
             </div>
-          </div>
+            {revalidating && (
+              <span className="text-[11px] font-medium text-slate-400">Updating…</span>
+            )}
+          </CardHeader>
 
-          <div className="mt-4">
+          <CardContent className="pt-4">
             {loadingMatrix ? (
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
-                {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-                  <div key={i} className="h-20 animate-pulse rounded-lg bg-slate-100" />
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                {Array.from({ length: 12 }).map((_, i) => (
+                  <Skeleton key={i} className="h-[88px] rounded-xl" />
                 ))}
               </div>
             ) : !matrix || visibleSlots.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center">
-                <Calendar className="mx-auto h-8 w-8 text-slate-300" />
-                <p className="mt-2 text-sm font-semibold text-slate-800">
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-6 py-12 text-center">
+                <Calendar className="h-7 w-7 text-slate-300" />
+                <p className="mt-2.5 text-sm font-semibold text-slate-800">
                   {statusFilter === "ALL"
-                    ? `No scheduled slots on ${selectedDate}`
-                    : `No ${statusFilter.toLowerCase()} slots on ${selectedDate}`}
+                    ? `No slots scheduled on ${formatIsoToDDMMYYYY(selectedDate)}`
+                    : `No ${statusFilter.toLowerCase()} slots on ${formatIsoToDDMMYYYY(selectedDate)}`}
                 </p>
-                {matrix?.unavailableReason && statusFilter === "ALL" && (
-                  <p className="mt-1 text-xs text-slate-500">{matrix.unavailableReason}</p>
+                {matrix?.unavailableReason && statusFilter === "ALL" ? (
+                  <p className="mt-1 max-w-sm text-xs text-slate-500">
+                    {matrix.unavailableReason}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-slate-500">
+                    Choose another date or adjust the weekly schedule template.
+                  </p>
                 )}
               </div>
             ) : (
@@ -773,10 +1104,10 @@ export function DoctorAvailabilityWorkspace({
                       <div
                         key={slot.timeSlot}
                         className={cn(
-                          "flex flex-col justify-between rounded-xl border p-3 transition",
+                          "group flex flex-col justify-between rounded-xl border bg-white p-3 transition-colors",
                           isChecked
-                            ? "border-rose-400 bg-rose-50/40 ring-1 ring-rose-300"
-                            : "border-emerald-200 bg-emerald-50/50 hover:border-emerald-300"
+                            ? "border-blue-600 bg-blue-50/40 ring-1 ring-blue-600/20"
+                            : "border-slate-200 hover:border-slate-300"
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -784,31 +1115,40 @@ export function DoctorAvailabilityWorkspace({
                             type="button"
                             disabled={!canManage}
                             onClick={() => canManage && toggleSlotSelection(slot.timeSlot)}
-                            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 tabular-nums"
+                            className="inline-flex items-center gap-2 text-xs font-semibold text-slate-900 tabular-nums cursor-pointer disabled:cursor-default"
                           >
-                            {canManage ? (
-                              isChecked ? (
-                                <CheckSquare className="h-3.5 w-3.5 text-rose-600" />
-                              ) : (
-                                <Square className="h-3.5 w-3.5 text-emerald-600" />
-                              )
-                            ) : null}
-                            {slot.timeSlot}
+                            {canManage && (
+                              <span
+                                className={cn(
+                                  "flex h-4 w-4 items-center justify-center rounded border transition-colors",
+                                  isChecked
+                                    ? "border-blue-600 bg-blue-600 text-white"
+                                    : "border-slate-300 bg-white group-hover:border-slate-400"
+                                )}
+                              >
+                                {isChecked && <Check className="h-3 w-3 stroke-[3]" />}
+                              </span>
+                            )}
+                            <span>{slot.timeSlot}</span>
                           </button>
-                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                            Available
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            Open
                           </span>
                         </div>
+
                         {canManage && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleMarkSlotUnavailable(slot)}
-                            className="mt-2.5 inline-flex w-full items-center justify-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
-                          >
-                            <Ban className="h-3 w-3" />
-                            {isBusy ? "Blocking..." : "Mark Unavailable"}
-                          </button>
+                          <div className="mt-3 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleMarkSlotUnavailable(slot)}
+                              className="inline-flex w-full items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium text-slate-600 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Ban className="h-3 w-3" />
+                              {isBusy ? "Blocking…" : "Block slot"}
+                            </button>
+                          </div>
                         )}
                       </div>
                     );
@@ -818,17 +1158,16 @@ export function DoctorAvailabilityWorkspace({
                     return (
                       <div
                         key={slot.timeSlot}
-                        className="flex flex-col justify-between rounded-xl border border-blue-200 bg-blue-50/60 p-3"
+                        className="flex flex-col justify-between rounded-xl border border-blue-200/80 bg-blue-50/30 p-3"
                       >
                         <div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-slate-900 tabular-nums">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-xs font-semibold text-slate-900 tabular-nums">
                               {slot.timeSlot}
                             </span>
-                            <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
-                              <UserCheck className="h-2.5 w-2.5" />
+                            <Badge variant="info" className="px-2 py-0 text-[10px]">
                               Booked
-                            </span>
+                            </Badge>
                           </div>
                           <p className="mt-1.5 truncate text-xs font-semibold text-slate-900">
                             {slot.appointment.tokenNumber
@@ -836,9 +1175,9 @@ export function DoctorAvailabilityWorkspace({
                               : ""}
                             {slot.appointment.patientName}
                           </p>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-600">
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
                             {slot.appointment.branchCode && (
-                              <span className="inline-flex items-center gap-0.5 font-semibold text-blue-700">
+                              <span className="inline-flex items-center gap-0.5 font-medium text-slate-600">
                                 <Building2 className="h-2.5 w-2.5" />
                                 {slot.appointment.branchCode}
                               </span>
@@ -848,13 +1187,16 @@ export function DoctorAvailabilityWorkspace({
                             </span>
                           </div>
                         </div>
-                        <Link
-                          href={`/copilot?patientId=${slot.appointment.patientId}&appointmentId=${slot.appointment.id}`}
-                          className="mt-2 inline-flex items-center justify-center gap-1 rounded-lg border border-blue-200 bg-white px-2 py-1 text-[10px] font-semibold text-blue-700 hover:bg-blue-50"
-                        >
-                          <Sparkles className="h-2.5 w-2.5" />
-                          Open in Copilot
-                        </Link>
+
+                        <div className="mt-2.5 pt-2 border-t border-blue-100/80">
+                          <Link
+                            href={`/copilot?patientId=${slot.appointment.patientId}&appointmentId=${slot.appointment.id}`}
+                            className="inline-flex w-full items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium text-blue-700 transition-colors hover:bg-blue-100/60"
+                          >
+                            <span>Open consultation</span>
+                            <ArrowUpRight className="h-3 w-3" />
+                          </Link>
+                        </div>
                       </div>
                     );
                   }
@@ -863,31 +1205,34 @@ export function DoctorAvailabilityWorkspace({
                     return (
                       <div
                         key={slot.timeSlot}
-                        className="flex flex-col justify-between rounded-xl border border-rose-200 bg-rose-50/60 p-3"
+                        className="flex flex-col justify-between rounded-xl border border-rose-200/80 bg-rose-50/30 p-3"
                       >
                         <div>
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-bold text-slate-900 tabular-nums">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-xs font-semibold text-slate-900 tabular-nums">
                               {slot.timeSlot}
                             </span>
-                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-800">
-                              {slot.block.createdVia === "WHATSAPP" ? "Hermes" : "Blocked"}
-                            </span>
+                            <Badge variant="destructive" className="px-2 py-0 text-[10px]">
+                              {slot.block.createdVia === "WHATSAPP" ? "WhatsApp" : "Blocked"}
+                            </Badge>
                           </div>
-                          <p className="mt-1.5 line-clamp-2 text-[11px] text-rose-800">
-                            {slot.block.reason || "Not Available"}
+                          <p className="mt-1.5 line-clamp-2 text-[11px] text-slate-600">
+                            {slot.block.reason || "Unavailable"}
                           </p>
                         </div>
+
                         {canManage && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleUnblock(slot.block!.id, slot.timeSlot)}
-                            className="mt-2.5 inline-flex w-full items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-50 disabled:opacity-50"
-                          >
-                            <Unlock className="h-3 w-3" />
-                            {isBusy ? "Reopening..." : "Mark Available"}
-                          </button>
+                          <div className="mt-2.5 pt-2 border-t border-rose-100/80">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleUnblock(slot.block!.id, slot.timeSlot)}
+                              className="inline-flex w-full items-center justify-center gap-1 rounded-md py-1 text-[11px] font-medium text-emerald-700 transition-colors hover:bg-emerald-50 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Unlock className="h-3 w-3" />
+                              {isBusy ? "Reopening…" : "Reopen slot"}
+                            </button>
+                          </div>
                         )}
                       </div>
                     );
@@ -896,213 +1241,437 @@ export function DoctorAvailabilityWorkspace({
                   return (
                     <div
                       key={slot.timeSlot}
-                      className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50 p-3 opacity-60"
+                      className="flex flex-col justify-between rounded-xl border border-slate-100 bg-slate-50/70 p-3 text-slate-400"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                        <span className="text-xs font-medium tabular-nums">
                           {slot.timeSlot}
                         </span>
-                        <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                          Past
-                        </span>
+                        <span className="text-[10px] font-medium">Past</span>
                       </div>
-                      <p className="mt-2 text-[10px] text-slate-400">Elapsed time</p>
+                      <p className="mt-3 text-[11px]">Elapsed</p>
                     </div>
                   );
                 })}
               </div>
             )}
-          </div>
-        </div>
+          </CardContent>
+        </Card>
 
-        {/* RIGHT: Custom Range / Full-Day Block Controls & Active Blocks */}
+        {/* RIGHT (4 cols): Flexible Date/Time Blocker + Active & Upcoming Blocks */}
         <div className="space-y-4 lg:col-span-4">
           {canManage && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3.5">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <Ban className="h-4 w-4 text-rose-600" />
-                Block Time Range / Full Day
-              </h2>
-              <p className="text-[11px] text-slate-500">
-                Blocks apply immediately across Appointment Booking, Walk-In &amp; Hermes
-                WhatsApp Agent for <strong>{selectedDate}</strong>.
-              </p>
+            <Card className="border-slate-200/90 shadow-none">
+              <CardHeader className="border-b border-slate-100 pb-3">
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <CalendarRange className="h-4 w-4 text-slate-500" />
+                  Block Availability
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Block a specific time window on one date or across a date range.
+                </CardDescription>
+              </CardHeader>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    From Time
-                  </label>
-                  <input
-                    type="time"
-                    value={blockStartTime}
-                    onChange={(e) => setBlockStartTime(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    To Time
-                  </label>
-                  <input
-                    type="time"
-                    value={blockEndTime}
-                    onChange={(e) => setBlockEndTime(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-800"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Reason
-                </label>
-                <input
-                  type="text"
-                  value={blockReason}
-                  onChange={(e) => setBlockReason(e.target.value)}
-                  placeholder="e.g., OT / Surgery, Leave, Outstation"
-                  className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-800"
-                />
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {PRESET_REASONS.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setBlockReason(preset)}
-                      className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:border-slate-300 hover:bg-slate-100"
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <label className="flex items-center gap-2 text-xs text-slate-600">
-                <input
-                  type="checkbox"
-                  checked={notifyPatients}
-                  onChange={(e) => setNotifyPatients(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
-                />
-                Notify affected patients via WhatsApp if booked
-              </label>
-
-              <div className="flex flex-col gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={mutatingId === "range"}
-                  onClick={() => submitRangeBlock(false)}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
-                >
-                  <Ban className="h-3.5 w-3.5" />
-                  {mutatingId === "range" ? "Checking..." : "Block Selected Time Range"}
-                </button>
-                <button
-                  type="button"
-                  disabled={mutatingId === "range"}
-                  onClick={() => submitRangeBlock(true)}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
-                >
-                  Block Entire Day ({selectedDate})
-                </button>
-              </div>
-
-              {/* Dry-Run Conflict Warning */}
-              {dryRunConflicts && dryRunConflicts.length > 0 && pendingRangePayload && (
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-                    <ShieldAlert className="h-4 w-4 text-amber-600" />
-                    {dryRunConflicts.length} Booked Appointment(s) Overlap
-                  </div>
-                  <ul className="space-y-1 text-[11px] text-amber-900">
-                    {dryRunConflicts.map((c) => (
-                      <li key={c.appointmentId}>
-                        • <strong>{c.patientName}</strong>
-                        {c.timeSlot ? ` at ${c.timeSlot}` : ""}
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="flex items-center gap-2 pt-1">
+              <CardContent className="pt-4">
+                <form onSubmit={handleSubmitBlockForm} className="space-y-3.5">
+                  {/* Segmented Mode Toggle: Single Date vs Date Range */}
+                  <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-1">
                     <button
                       type="button"
-                      disabled={mutatingId === "range"}
-                      onClick={() => commitRangeBlock(pendingRangePayload)}
-                      className="flex-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                      onClick={() => {
+                        setBlockMode("SINGLE");
+                        setDryRunConflicts(null);
+                        setPendingIntervals(null);
+                      }}
+                      className={cn(
+                        "flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition-all cursor-pointer",
+                        blockMode === "SINGLE"
+                          ? "bg-white text-slate-900 shadow-2xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      )}
                     >
-                      Confirm &amp; Block
+                      <CalendarClock className="h-3.5 w-3.5" />
+                      Single Date
                     </button>
                     <button
                       type="button"
                       onClick={() => {
+                        setBlockMode("RANGE");
                         setDryRunConflicts(null);
-                        setPendingRangePayload(null);
+                        setPendingIntervals(null);
                       }}
-                      className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                      className={cn(
+                        "flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-semibold transition-all cursor-pointer",
+                        blockMode === "RANGE"
+                          ? "bg-white text-slate-900 shadow-2xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      )}
                     >
-                      Cancel
+                      <CalendarRange className="h-3.5 w-3.5" />
+                      Date Range
                     </button>
                   </div>
-                </div>
-              )}
-            </div>
+
+                  {/* SINGLE DATE INPUTS */}
+                  {blockMode === "SINGLE" ? (
+                    <div className="space-y-3">
+                      <div>
+                        <Label className="mb-1 block text-xs text-slate-600">Date</Label>
+                        <DateInputDDMMYYYY
+                          value={singleDate}
+                          onChange={(iso) => {
+                            setSingleDate(iso);
+                            setDryRunConflicts(null);
+                          }}
+                          className="h-9 text-xs"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSingleTiming("WINDOW")}
+                          className={cn(
+                            "rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                            singleTiming === "WINDOW"
+                              ? "border-blue-600 bg-blue-50 text-blue-700"
+                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                          )}
+                        >
+                          Specific Time
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSingleTiming("FULL_DAY")}
+                          className={cn(
+                            "rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                            singleTiming === "FULL_DAY"
+                              ? "border-blue-600 bg-blue-50 text-blue-700"
+                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                          )}
+                        >
+                          Full Day
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    /* DATE RANGE INPUTS */
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <Label className="mb-1 block text-xs text-slate-600">
+                            From Date
+                          </Label>
+                          <DateInputDDMMYYYY
+                            value={rangeFromDate}
+                            onChange={(iso) => {
+                              setRangeFromDate(iso);
+                              if (iso > rangeToDate) {
+                                setRangeToDate(iso);
+                              }
+                              setDryRunConflicts(null);
+                            }}
+                            className="h-9 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <Label className="mb-1 block text-xs text-slate-600">
+                            To Date
+                          </Label>
+                          <DateInputDDMMYYYY
+                            value={rangeToDate}
+                            min={rangeFromDate}
+                            onChange={(iso) => {
+                              setRangeToDate(iso);
+                              setDryRunConflicts(null);
+                            }}
+                            className="h-9 text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: "FULL_DAYS", label: "All Day" },
+                            { id: "CONTINUOUS", label: "Start → End" },
+                            { id: "DAILY_WINDOW", label: "Daily Hours" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setRangeTiming(opt.id)}
+                            className={cn(
+                              "rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors cursor-pointer",
+                              rangeTiming === opt.id
+                                ? "border-blue-600 bg-blue-50 text-blue-700"
+                                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TIME INPUTS (shown whenever not full-day) */}
+                  {((blockMode === "SINGLE" && singleTiming === "WINDOW") ||
+                    (blockMode === "RANGE" && rangeTiming !== "FULL_DAYS")) && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <Label className="mb-1 block text-xs text-slate-600">
+                            {blockMode === "RANGE" && rangeTiming === "CONTINUOUS"
+                              ? "Start Date Time"
+                              : "From Time"}
+                          </Label>
+                          <Input
+                            type="time"
+                            value={blockStartTime}
+                            onChange={(e) => setBlockStartTime(e.target.value)}
+                            className="h-9 text-xs tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <Label className="mb-1 block text-xs text-slate-600">
+                            {blockMode === "RANGE" && rangeTiming === "CONTINUOUS"
+                              ? "End Date Time"
+                              : "To Time"}
+                          </Label>
+                          <Input
+                            type="time"
+                            value={blockEndTime}
+                            onChange={(e) => setBlockEndTime(e.target.value)}
+                            className="h-9 text-xs tabular-nums"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1">
+                        {TIME_PRESETS.map((p) => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() => {
+                              setBlockStartTime(p.start);
+                              setBlockEndTime(p.end);
+                            }}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
+                          >
+                            {p.label} ({p.start}–{p.end})
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Reason */}
+                  <div>
+                    <Label className="mb-1 block text-xs text-slate-600">Reason</Label>
+                    <Input
+                      type="text"
+                      value={blockReason}
+                      onChange={(e) => setBlockReason(e.target.value)}
+                      placeholder="e.g., OT / Surgery, Leave, Conference"
+                      className="h-9 text-xs"
+                    />
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {PRESET_REASONS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setBlockReason(preset)}
+                          className={cn(
+                            "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
+                            blockReason === preset
+                              ? "border-slate-800 bg-slate-800 text-white"
+                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                          )}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Summary Preview */}
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                    <span className="font-medium text-slate-500">Blocking: </span>
+                    <span className="font-semibold text-slate-900 tabular-nums">
+                      {blockPreviewSummary}
+                    </span>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={notifyPatients}
+                      onChange={(e) => setNotifyPatients(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    Notify affected patients via WhatsApp if booked
+                  </label>
+
+                  <Button
+                    type="submit"
+                    variant="destructive"
+                    className="w-full"
+                    disabled={mutatingId === "range"}
+                  >
+                    <Ban className="h-3.5 w-3.5" />
+                    {mutatingId === "range"
+                      ? "Checking conflicts…"
+                      : blockMode === "RANGE"
+                      ? "Block Date Range"
+                      : singleTiming === "FULL_DAY"
+                      ? "Block Full Day"
+                      : "Block Time Window"}
+                  </Button>
+
+                  {/* Dry-Run Conflict Confirmation */}
+                  {dryRunConflicts &&
+                    dryRunConflicts.length > 0 &&
+                    pendingIntervals && (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+                          <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0" />
+                          <span>
+                            {dryRunConflicts.length} Booked Appointment
+                            {dryRunConflicts.length > 1 ? "s" : ""} Overlap
+                          </span>
+                        </div>
+                        <ul className="max-h-28 overflow-y-auto space-y-1 text-xs text-amber-900">
+                          {dryRunConflicts.map((c) => (
+                            <li key={c.appointmentId} className="truncate">
+                              • <strong>{c.patientName}</strong>
+                              {c.appointmentDate
+                                ? ` · ${formatIsoToDDMMYYYY(c.appointmentDate)}`
+                                : ""}
+                              {c.timeSlot ? ` at ${c.timeSlot}` : ""}
+                            </li>
+                          ))}
+                        </ul>
+                        <div className="flex items-center gap-2 pt-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={mutatingId === "range"}
+                            onClick={() => void commitIntervals(pendingIntervals)}
+                            className="flex-1 bg-amber-600 hover:bg-amber-700 text-white"
+                          >
+                            Confirm &amp; Block
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setDryRunConflicts(null);
+                              setPendingIntervals(null);
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                </form>
+              </CardContent>
+            </Card>
           )}
 
-          {/* Active Blocks on Selected Date */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
-            <h3 className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-700">
-              <span>Active Blocks ({matrix?.activeBlocks.length ?? 0})</span>
-              <span className="text-[10px] font-medium text-slate-400">{selectedDate}</span>
-            </h3>
-            {!matrix || matrix.activeBlocks.length === 0 ? (
-              <p className="mt-2.5 text-xs text-slate-500">
-                No unavailability blocks set on {selectedDate}.
-              </p>
-            ) : (
-              <div className="mt-3 space-y-2">
-                {matrix.activeBlocks.map((b) => (
-                  <div
-                    key={b.id}
-                    className="flex items-start justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50/40 p-2.5"
+          {/* Active & Upcoming Blocks Card */}
+          <Card className="border-slate-200/90 shadow-none">
+            <CardHeader className="border-b border-slate-100 pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="text-sm font-semibold text-slate-900">
+                  Scheduled Blocks
+                </CardTitle>
+                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setBlocksTab("selected")}
+                    className={cn(
+                      "rounded-md px-2 py-1 transition-colors cursor-pointer",
+                      blocksTab === "selected"
+                        ? "bg-white text-slate-900 shadow-2xs"
+                        : "text-slate-500 hover:text-slate-800"
+                    )}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <p className="text-xs font-bold text-slate-900 tabular-nums">
-                          {new Date(b.startAt).toLocaleTimeString("en-IN", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}{" "}
-                          –{" "}
-                          {new Date(b.endAt).toLocaleTimeString("en-IN", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
+                    Day ({matrix?.activeBlocks.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBlocksTab("upcoming")}
+                    className={cn(
+                      "rounded-md px-2 py-1 transition-colors cursor-pointer",
+                      blocksTab === "upcoming"
+                        ? "bg-white text-slate-900 shadow-2xs"
+                        : "text-slate-500 hover:text-slate-800"
+                    )}
+                  >
+                    Upcoming ({upcomingBlocks.length})
+                  </button>
+                </div>
+              </div>
+            </CardHeader>
+
+            <CardContent className="pt-3.5">
+              {blocksTab === "upcoming" && loadingUpcoming ? (
+                <div className="space-y-2">
+                  <Skeleton className="h-14 rounded-lg" />
+                  <Skeleton className="h-14 rounded-lg" />
+                </div>
+              ) : displayedBlocks.length === 0 ? (
+                <p className="py-4 text-center text-xs text-slate-500">
+                  {blocksTab === "selected"
+                    ? `No blocks on ${formatIsoToDDMMYYYY(selectedDate)}.`
+                    : "No upcoming unavailability blocks."}
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+                  {displayedBlocks.map((b) => (
+                    <div
+                      key={b.id}
+                      className="flex items-start justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50/50 p-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 tabular-nums">
+                          {formatBlockWindow(b.startAt, b.endAt)}
                         </p>
-                        <span className="rounded bg-white px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-600 ring-1 ring-slate-200">
-                          {b.createdVia === "WHATSAPP" ? "Hermes" : "Web"}
-                        </span>
+                        <div className="mt-0.5 flex items-center gap-1.5">
+                          {b.reason && (
+                            <p className="truncate text-[11px] text-slate-600">
+                              {b.reason}
+                            </p>
+                          )}
+                          {b.createdVia === "WHATSAPP" && (
+                            <Badge variant="secondary" className="px-1.5 py-0 text-[9px]">
+                              WhatsApp
+                            </Badge>
+                          )}
+                        </div>
                       </div>
-                      {b.reason && (
-                        <p className="mt-0.5 truncate text-[11px] text-slate-600">
-                          {b.reason}
-                        </p>
+                      {canManage && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          disabled={mutatingId === b.id}
+                          onClick={() => void handleUnblock(b.id)}
+                          className="shrink-0 text-slate-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                        >
+                          {mutatingId === b.id ? "…" : "Unblock"}
+                        </Button>
                       )}
                     </div>
-                    {canManage && (
-                      <button
-                        type="button"
-                        disabled={mutatingId === b.id}
-                        onClick={() => handleUnblock(b.id)}
-                        className="shrink-0 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
-                      >
-                        Unblock
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>

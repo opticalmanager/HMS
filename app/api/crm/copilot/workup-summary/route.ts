@@ -11,6 +11,7 @@ const workupSummarySchema = z.object({
   chiefComplaint: z.string().nullable().optional(),
   symptoms: z.array(z.string()).optional().default([]),
   diagnosis: z.string().nullable().optional(),
+  clinicalSummary: z.string().nullable().optional(),
   rawTranscript: z.string().nullable().optional(),
   clinicalAdvice: z.string().nullable().optional(),
   followUpInstructions: z.string().nullable().optional(),

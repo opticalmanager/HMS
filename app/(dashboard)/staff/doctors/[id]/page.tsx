@@ -500,7 +500,18 @@ export default function DoctorDetailPage() {
   };
 
   const branchMap = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
-  const todayIso = getLocalTodayIso();
+  const todayIso = useMemo(() => getLocalTodayIso(), []);
+
+  const handleAvailabilityMutated = useCallback(() => {
+    void loadDoctor(true);
+  }, [loadDoctor]);
+
+  const handleAvailabilityMatrixLoaded = useCallback(
+    (m: SlotMatrixResponse) => {
+      if (m.date === todayIso) setTodayMatrix(m);
+    },
+    [todayIso]
+  );
 
   const filteredAppointments = useMemo(() => {
     return appointments.filter((a) => {
@@ -1251,10 +1262,9 @@ export default function DoctorDetailPage() {
           branches={branches}
           defaultBranchId={defaultBranchId}
           canManage={canManageSchedule}
-          onDataMutated={() => void loadDoctor(true)}
-          onMatrixLoaded={(m) => {
-            if (m.date === todayIso) setTodayMatrix(m);
-          }}
+          initialMatrix={todayMatrix}
+          onDataMutated={handleAvailabilityMutated}
+          onMatrixLoaded={handleAvailabilityMatrixLoaded}
         />
       )}
 

@@ -21,6 +21,7 @@ import { formatCurrencyINR } from "@/utils/formatting";
 
 export interface DictationSummaryData {
   transcript: string;
+  clinicalSummary?: string | null;
   chiefComplaint: string | null;
   symptoms: string[];
   diagnosis: string | null;
@@ -112,8 +113,24 @@ export function DictationSummaryCard({
 
       {/* Structured Clinical Body */}
       <div className="p-3.5 space-y-2.5">
-        {!hasClinicalContent && summary.transcript && (
-          <div className="text-slate-700 leading-relaxed">{summary.transcript}</div>
+        {summary.clinicalSummary && (
+          <div className="rounded-lg bg-blue-50/50 border border-blue-200/70 p-2.5 space-y-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#2563EB] flex items-center justify-between gap-2">
+              <span>Formal Clinical Summary</span>
+              <span className="text-[9px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.5 rounded-full normal-case tracking-normal">
+                Patient-Shareable
+              </span>
+            </div>
+            <p className="text-[11.5px] text-slate-800 leading-relaxed">
+              {summary.clinicalSummary}
+            </p>
+          </div>
+        )}
+
+        {!hasClinicalContent && !summary.clinicalSummary && (
+          <div className="text-slate-500 italic leading-relaxed">
+            No structured clinical findings extracted yet.
+          </div>
         )}
 
         {/* Chief Complaint & Symptoms */}
@@ -264,11 +281,11 @@ export function DictationSummaryCard({
           </div>
         )}
 
-        {/* Collapsible Verbatim Transcript */}
+        {/* Collapsible Verbatim Transcript (Internal Doctor Audit Only) */}
         {summary.transcript && (
           <details className="group rounded-lg border border-slate-200/80 bg-slate-50/60 px-2.5 py-1.5">
             <summary className="cursor-pointer text-[10px] font-semibold text-slate-500 hover:text-slate-800 select-none">
-              View Verbatim Dictation Transcript
+              Internal Doctor Dictation Transcript (Not Printed on Rx / Case Sheet)
             </summary>
             <p className="mt-1.5 pt-1.5 border-t border-slate-200/70 text-[11px] text-slate-600 italic leading-relaxed">
               &ldquo;{summary.transcript}&rdquo;

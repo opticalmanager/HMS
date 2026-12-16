@@ -27,9 +27,11 @@ CLINICAL & PHARMACEUTICAL RULES:
    - "1-1-1" -> morning, afternoon, night
    - "0-0-1" -> night only
    - "1-0-0" -> morning only
-3. Multi-Lingual Hinglish Recognition:
-   - Comprehend common Hindi/Hinglish clinical complaints (e.g., "sir dard", "pet kharab", "chhati me jalan", "bukhar 3 din se hai", "kamzori lag rahi hai").
-   - Extract chief complaints and symptoms accurately into English clinical equivalents.
+3. Multi-Lingual Hinglish Recognition & Formal Clinical Summary Separation:
+   - Comprehend common Hindi/Hinglish clinical complaints (e.g., "sir dard", "pet kharab", "chhati me jalan", "bukhar 3 din se hai", "kamzori lag rahi hai") and translate them into standard medical English.
+   - STRICT SEPARATION OF TRANSCRIPT vs CLINICAL SUMMARY:
+     * "transcript": Store the cleaned verbatim dictation for internal clinician audit only.
+     * "clinicalSummary": Write a polished, formal, patient-shareable clinical consultation summary in professional medical English (2–4 concise sentences covering chief complaint/symptoms, provisional diagnosis if stated, prescribed medication/therapy plan, and follow-up/advice if stated). Use ONLY facts explicitly stated by the doctor. NEVER paste raw conversational speech, Hinglish phrases, filler words, or internal remarks into clinicalSummary.
 4. Output Format:
    - Respond ONLY with valid JSON strictly conforming to the requested response schema.`;
 

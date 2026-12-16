@@ -50,6 +50,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { QuickPatientRegistrationModal } from "@/components/appointments/QuickPatientRegistrationModal";
+import { SendPatientWhatsAppModal } from "@/components/patients/SendPatientWhatsAppModal";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 import { formatCurrencyINR } from "@/utils/formatting";
@@ -132,15 +133,6 @@ export default function PatientsDirectoryPage() {
 
   // WhatsApp Send Modal
   const [waPatient, setWaPatient] = React.useState<DirectoryPatient | null>(null);
-  const [waPhone, setWaPhone] = React.useState("");
-  const [waTemplate, setWaTemplate] = React.useState<
-    "bill_receipt_v1" | "prescription_ready_v1" | "appointment_confirmation_v1"
-  >("prescription_ready_v1");
-  const [waSending, setWaSending] = React.useState(false);
-  const [waFeedback, setWaFeedback] = React.useState<{
-    type: "ok" | "err";
-    text: string;
-  } | null>(null);
 
   React.useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQuery(searchQuery.trim()), 200);
@@ -244,57 +236,6 @@ export default function PatientsDirectoryPage() {
   const openWhatsAppModal = (e: React.MouseEvent, p: DirectoryPatient) => {
     e.stopPropagation();
     setWaPatient(p);
-    setWaPhone(p.phoneE164 || p.phone || "");
-    setWaTemplate("prescription_ready_v1");
-    setWaFeedback(null);
-  };
-
-  const handleSendWhatsApp = async () => {
-    if (!waPatient) return;
-    if (!waPhone.trim() || waPhone.replace(/\D/g, "").length < 10) {
-      setWaFeedback({
-        type: "err",
-        text: "Valid 10-digit patient mobile number is required.",
-      });
-      return;
-    }
-
-    setWaSending(true);
-    setWaFeedback(null);
-    try {
-      const res = await fetch("/api/crm/whatsapp/outbox", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "send_test",
-          recipientPhone: waPhone.trim(),
-          patientName: waPatient.fullName,
-          templateName: waTemplate,
-          branchId: activeBranchId || waPatient.branchId || null,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to queue WhatsApp message");
-      }
-      const docLabel =
-        waTemplate === "bill_receipt_v1"
-          ? "Invoice / Bill Receipt"
-          : waTemplate === "prescription_ready_v1"
-          ? "Prescription"
-          : "Medical Record Summary";
-      setWaFeedback({
-        type: "ok",
-        text: `${docLabel} queued for ${waPatient.fullName} on WhatsApp.`,
-      });
-    } catch (err) {
-      setWaFeedback({
-        type: "err",
-        text: err instanceof Error ? err.message : "Failed to send WhatsApp message",
-      });
-    } finally {
-      setWaSending(false);
-    }
   };
 
   return (
@@ -723,113 +664,13 @@ export default function PatientsDirectoryPage() {
         }}
       />
 
-      {/* Send via WhatsApp Modal */}
-      <Dialog open={Boolean(waPatient)} onOpenChange={(o) => !o && setWaPatient(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <MessageSquare className="h-4 w-4 text-emerald-600" />
-              Send to Patient via WhatsApp
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500">
-              Patient: <strong>{waPatient?.fullName}</strong> ({waPatient?.uhid})
-            </DialogDescription>
-          </DialogHeader>
-
-          {waPatient && (
-            <div className="space-y-3 py-1 text-xs">
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">
-                  WhatsApp Mobile Number
-                </label>
-                <Input
-                  value={waPhone}
-                  onChange={(e) => setWaPhone(e.target.value)}
-                  placeholder="10-digit mobile number"
-                  className="h-8 text-xs tabular-nums"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="font-semibold text-slate-700 block">
-                  Select Document to Send
-                </label>
-                {(
-                  [
-                    {
-                      id: "prescription_ready_v1",
-                      title: "Prescription (Rx)",
-                      desc: "Send latest approved digital prescription & medication instructions",
-                    },
-                    {
-                      id: "bill_receipt_v1",
-                      title: "Invoice / Billing Receipt",
-                      desc: "Send tax invoice & payment receipt details",
-                    },
-                    {
-                      id: "appointment_confirmation_v1",
-                      title: "Medical Record & Visit Summary",
-                      desc: "Send clinical visit summary & follow-up care note",
-                    },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setWaTemplate(opt.id)}
-                    className={`w-full text-left rounded-lg border p-2.5 transition ${
-                      waTemplate === opt.id
-                        ? "border-emerald-500 bg-emerald-50/70"
-                        : "border-slate-200 bg-white hover:bg-slate-50"
-                    }`}
-                  >
-                    <div className="font-semibold text-slate-900">{opt.title}</div>
-                    <div className="text-[11px] text-slate-500">{opt.desc}</div>
-                  </button>
-                ))}
-              </div>
-
-              {waFeedback && (
-                <div
-                  className={`rounded-lg border p-2.5 font-medium ${
-                    waFeedback.type === "ok"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-rose-200 bg-rose-50 text-rose-700"
-                  }`}
-                >
-                  {waFeedback.text}
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setWaPatient(null)}
-                  className="h-8 text-xs"
-                >
-                  Close
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={waSending}
-                  onClick={handleSendWhatsApp}
-                  className="h-8 bg-emerald-600 hover:bg-emerald-700 text-xs font-bold gap-1.5"
-                >
-                  {waSending ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Send className="h-3.5 w-3.5" />
-                  )}
-                  Send on WhatsApp
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* Send via WhatsApp Modal (Real Document Availability + Notification Settings Template) */}
+      <SendPatientWhatsAppModal
+        open={Boolean(waPatient)}
+        onOpenChange={(o) => !o && setWaPatient(null)}
+        patient={waPatient}
+        branchId={activeBranchId || waPatient?.branchId || null}
+      />
     </div>
   );
 }

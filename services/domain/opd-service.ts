@@ -405,6 +405,7 @@ export class OpdDomainService {
       chiefComplaint?: string | null;
       symptoms?: string[];
       diagnosis?: string | null;
+      clinicalSummary?: string | null;
       rawTranscript?: string | null;
       clinicalAdvice?: string | null;
       followUpInstructions?: string | null;
@@ -523,9 +524,41 @@ export class OpdDomainService {
           ? input.followUpDate.slice(0, 10)
           : null;
 
+      // Build formal, patient-shareable clinical summary (NEVER falls back to raw dictation transcript)
+      const explicitSummary = (input.clinicalSummary || "").trim();
+      let formalClinicalSummary = explicitSummary;
+      if (!formalClinicalSummary) {
+        const parts: string[] = [];
+        if (combinedComplaints.length > 0) {
+          parts.push(`Patient presented with ${combinedComplaints.join(", ")}.`);
+        }
+        if (input.diagnosis && input.diagnosis.trim()) {
+          parts.push(`Clinical assessment / provisional diagnosis: ${input.diagnosis.trim()}.`);
+        }
+        const medNames = (input.medicines || [])
+          .map((m) => m.brandName || m.genericName)
+          .filter(Boolean);
+        if (medNames.length > 0) {
+          parts.push(`Prescribed medications: ${medNames.join(", ")}.`);
+        }
+        const therapyNames = (input.therapies || [])
+          .map((t) => t.therapyName)
+          .filter(Boolean);
+        if (therapyNames.length > 0) {
+          parts.push(`Advised therapies/procedures: ${therapyNames.join(", ")}.`);
+        }
+        if (combinedAdvice) {
+          parts.push(`Advice & follow-up: ${combinedAdvice.replace(/\n+/g, "; ")}.`);
+        } else if (normalizedFollowUp) {
+          parts.push(`Follow-up scheduled for ${normalizedFollowUp}.`);
+        }
+        formalClinicalSummary = parts.join(" ");
+      }
+
       const workupPayload: Record<string, unknown> = {
-        source: "AI_COPILOT_DICTATION",
+        source: "AI_COPILOT_SUMMARY",
         capturedAt: new Date().toISOString(),
+        clinicalSummary: formalClinicalSummary || null,
         chiefComplaint: input.chiefComplaint || null,
         symptoms: input.symptoms || [],
         diagnosis: input.diagnosis || null,
@@ -540,6 +573,10 @@ export class OpdDomainService {
             .filter(Boolean)
             .join(" · ")
         ),
+        // Stored strictly internally for clinician audit — NEVER rendered on patient-shareable printouts
+        ...(input.rawTranscript?.trim()
+          ? { internalDictationTranscript: input.rawTranscript.trim() }
+          : {}),
         ...(input.missingInfoWarnings?.length
           ? { clinicalAlerts: input.missingInfoWarnings }
           : {}),
@@ -586,7 +623,7 @@ export class OpdDomainService {
             chiefComplaints:
               combinedComplaints.length > 0 ? combinedComplaints : existingRow.chiefComplaints,
             historyOfPresentIllness:
-              input.rawTranscript?.trim() || existingRow.historyOfPresentIllness,
+              formalClinicalSummary || existingRow.historyOfPresentIllness,
             diagnoses: diagnosesList.length > 0 ? diagnosesList : existingRow.diagnoses,
             advice: combinedAdvice ?? existingRow.advice,
             followUpDate: normalizedFollowUp ?? existingRow.followUpDate,
@@ -623,7 +660,7 @@ export class OpdDomainService {
           status: targetStatus,
           finalizedAt: targetStatus === "FINALIZED" ? now : null,
           chiefComplaints: combinedComplaints,
-          historyOfPresentIllness: input.rawTranscript?.trim() || null,
+          historyOfPresentIllness: formalClinicalSummary || null,
           diagnoses: diagnosesList,
           advice: combinedAdvice,
           followUpDate: normalizedFollowUp,
