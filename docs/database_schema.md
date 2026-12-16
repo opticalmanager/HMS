@@ -285,7 +285,6 @@ Rate-limiting & immutable write audit log for doctor-facing `/api/agent/*` opera
 - `payloadJson` (JSONB, nullable), `ipAddress` (TEXT, nullable), `createdAt` (TIMESTAMPTZ, Indexed with `doctorId`)
 - `isFrequentRescheduler` (BOOLEAN, default: `false`), `rescheduleCount90d` (INTEGER, default: `0`), `frequentRescheduleFlaggedAt` (TIMESTAMPTZ, nullable)
 - `mergedIntoPatientId` (UUID, nullable; tombstone link after duplicate merge, indexed via `patients_org_merged_idx`)
-- `abhaId` (TEXT, 14-digit ABHA ID)
 - `allergies` (JSONB)
 - `chronicConditions` (JSONB)
 - `createdAt`, `updatedAt` (TIMESTAMPTZ)
@@ -357,6 +356,19 @@ Reason-driven outpatient consultation and specialty workup records:
 - `workupDataJson` (JSONB: validated against discriminated Zod schemas per `workupReason`)
 - `status` (`DRAFT` | `FINALIZED`), `finalizedAt` (TIMESTAMPTZ, nullable)
 - **Indexes**: `opd_consultations_organization_id_idx` (`organization_id`), `opd_consultations_org_appt_idx` (`organization_id`, `appointment_id`), `opd_consultations_org_patient_idx` (`organization_id`, `patient_id`).
+
+### 13. `staff_profiles` & `staff_access_controls` (`db/schema/staff.ts`)
+- **`staff_profiles`**: `id` (UUID PK), `organizationId` (FK), `memberId` (FK -> `member.id`, unique per org), `userId` (FK -> `user.id`), `employeeCode`, `fullName`, `designation`, `department`, `phone`, `alternatePhone`, `gender`, `dateOfBirth`, `joiningDate`, `address`, `city`, `state`, `pincode`, `emergencyContactName`, `emergencyContactPhone`, `qualification`, `registrationNumber`, `notes`, `isActive`, `createdAt`, `updatedAt`.
+- **`staff_access_controls`**: `id` (UUID PK), `organizationId` (FK), `memberId` (FK -> `member.id`, unique per org), `userId` (FK -> `user.id`), `allowedPages` (JSONB `string[]`), `dataScopeMode` (`ALL_BRANCHES` | `ASSIGNED_BRANCHES`), `allowedBranchIds` (JSONB `string[]`), `canAccessAllClinicPatients` (BOOLEAN), `controls` (JSONB operational flags), `loginEnabled` (BOOLEAN kill-switch), `updatedBy`, `createdAt`, `updatedAt`.
+
+### 14. `notification_templates` & `notification_triggers` (`db/schema/notifications.ts`)
+Clinic-configurable WhatsApp message templates and smart event triggers:
+- **`notification_templates`**: `id` (UUID PK), `organizationId` (FK -> `organizations.id`), `templateKey` (TEXT, unique per org via `notification_templates_org_key_uidx`), `category` (`APPOINTMENT` | `DOCTOR_ALERT` | `CLINICAL_RX` | `BILLING` | `REMINDER_FOLLOWUP` | `WAITLIST_ENQUIRY`), `label`, `description`, `recipientType` (`PATIENT` | `DOCTOR` | `STAFF`), `metaTemplateName`, `language` (default `'en'`), `headerText`, `bodyTemplate`, `footerText`, `availableVariables` (JSONB `string[]`), `isActive`, `updatedBy`, `createdAt`, `updatedAt`.
+- **`notification_triggers`**: `id` (UUID PK), `organizationId` (FK -> `organizations.id`), `eventType` (TEXT, unique per org via `notification_triggers_org_event_uidx`), `category`, `label`, `description`, `isEnabled` (BOOLEAN), `isCore` (BOOLEAN), `channels` (JSONB `string[]`, default `["WHATSAPP"]`), `recipientRole` (`PATIENT` | `DOCTOR` | `BOTH`), `delayMinutes` (INTEGER), `respectQuietHours` (BOOLEAN), `templateKey`, `updatedBy`, `createdAt`, `updatedAt`.
+
+### 15. `webhook_outbox` & `ai_audit_logs` (`db/schema/outbox.ts`, `db/schema/ai-audit.ts`)
+- **`webhook_outbox`**: `id` (UUID PK), `organizationId` (FK), `eventType`, `payloadJson` (JSONB), `status` (`PENDING` | `PROCESSING` | `SENT` | `FAILED` | `FAILED_PERMANENT`), `attempts`, `maxAttempts`, `nextRetryAt`, `lastError`, `externalMessageId`, `sentAt`, `createdAt`, `updatedAt` (with partial retry index on `PENDING`/`FAILED`).
+- **`ai_audit_logs`**: `id` (UUID PK), `organizationId` (FK), `userId`, `channel` (`WEB_COPILOT` | `WHATSAPP` | `VOICE_DOGRAH`), `taskType`, `model`, `promptVersion`, `inputTokens`, `outputTokens`, `latencyMs`, `status`, `createdAt` (strictly zero raw transcripts or PII).
 
 ---
 

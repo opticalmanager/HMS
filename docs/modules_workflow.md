@@ -32,8 +32,8 @@
      - **Master Catalog & Tariffs (`/settings/catalog`)**: Formularies for prescription drugs (`medicine_master`) with `pg_trgm` fuzzy matching, and clinic service tariffs (`service_tariffs`) with GST calculations.
      - **Clinic Staff & RBAC (`/settings/team`)**: Staff membership, invitation status, and 5-role (`owner`, `admin`, `branch_incharge`, `doctor`, `receptionist`) access management.
      - **Printout Templates (`/settings/printouts`)**: OPD, IPD, Billing & Thermal print layouts and field ordering.
-     - **Hospital Branding & Letterhead (`/settings`)**: A4 letterhead designer, document sequence codes, branch GSTIN, and ABDM gateway.
-   - All panels are unified via `components/shell/SettingsNav.tsx` (1-click tab switching), accessed directly from `/settings` Overview Hub cards, indexed in the `Ctrl+K` Global Command Palette, and linked without primary sidebar clutter.
+     - **Notifications & WhatsApp (`/settings/notifications`)**: Editable clinic-wide WhatsApp templates (`notification_templates`) with variable chips and live preview, plus Smart Triggers (`notification_triggers`) governing bookings, updates, cancellations, Rx, billing, reminders, and waitlist.
+   - All panels are unified via `components/shell/SettingsNav.tsx` (upper `← All Settings` navigation + breadcrumbs), accessed directly from `/settings` categorized Setting Cards, and indexed in the `Ctrl+K` Global Command Palette.
    - Topbar `BranchSwitcher` dynamically fetches active branches from `/api/crm/branches` for multi-branch tenant switching.
 6. **Multi-Origin & Reverse Proxy Resilience**:
    - `lib/auth.ts` dynamically validates incoming request origins against trusted local patterns (`localhost:*`, `127.0.0.1:*`, private LAN subnets) and production domains, eliminating `Invalid origin` rejections across reverse proxies, Docker standalone environments, and local dev ports.
@@ -69,7 +69,7 @@ The hospital monolith coordinates patient care through a seamless multi-departme
             └─────────────────┬─────────────────┘
                               │
                               ▼
-           [ABDM NHA Care Context Linked (FHIR R4)]
+        [Longitudinal Patient Record & Follow-up]
 ```
 
 ---
@@ -127,7 +127,7 @@ Hospital administrators, accountants, and clinical heads access 16 operational r
 2. **Collection Reports**: Total Collection (with formula summary: Current Period + Past Bill Collections = Net Collection), Operator Wise, Department Wise, Refund Report, Daily Cashier Shift Summary, Hospital Status
 3. **Revenue Sharing**: Treating Doctor Share (40/60 split), Department Payout Split
 4. **Referral Reports**: Doctor & Agent Referrals, Diagnostic Referrals
-5. **Patient Report**: Ledger Report, Patient Directory with ABHA, Patient Due / Deposit
+5. **Patient Report**: Ledger Report, Patient Directory & Visit History, Patient Due / Deposit
 6. **Rx Report**: Drug Dispense & Prescription Frequency, Near-Expiry Stock Valuation
 7. **Consultation Report**: OPD Daily Footfall, Speciality-wise Census, Wait Times
 8. **Hospital Expenses**: Operational & Petty Cash Register, Vendor Purchase Register
@@ -138,7 +138,7 @@ Hospital administrators, accountants, and clinical heads access 16 operational r
 13. **TAT Reports**: Turnaround Time (Registration to Consultation), Diagnostic Lab TAT
 14. **Download History**: Export Audit Log, User Access Log
 15. **Revenue Leakage Reports**: Concessions, Waivers & Discounts Audit, Cancelled Invoices Register
-16. **OTP & ABDM Authorization**: ABHA Milestone Linkage (M1 KYC & M2 Care Context), Consent & Auth Logs
+16. **Consent & Authorization**: Clinical Consent Forms, Patient Portal & Auth Logs
 
 #### UI/UX Architecture & Ergonomics:
 - **Left Collapsible Category Drawer (`w-56` / 224px)**: Real-time search filtering, active category badge counts, and `<` / `>` toggle button for maximizing tabular workspace.

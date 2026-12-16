@@ -2,7 +2,7 @@
 
 ## 1. Executive Summary
 
-**Apex HMS & Clinical EMR** is an enterprise-grade, high-density, multi-tenant Monolithic Hospital Management System and Electronic Medical Record designed to deliver zero-latency clinical operations, streamline multi-department communication, and comply with the national healthcare standards established by the **National Health Authority (NHA)** under the **Ayushman Bharat Digital Mission (ABDM)**.
+**Visual Eyez Clinic CRM & EMR** is an enterprise-grade, high-density, multi-tenant Monolithic Clinic Management System and Electronic Medical Record designed to deliver zero-latency clinical operations, streamline multi-branch coordination, and power AI-assisted consultations and automated WhatsApp patient communications.
 
 The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) via **Better Auth**, server-side session guards (`requireClinicSession`), and comprehensive compound query isolation.
 
@@ -97,14 +97,14 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
 | **02** | **Appointments & Scheduling** | Branch-aware slot engine, intake & waitlist cascade | Branch -> Type -> Eligible Practitioner booking, omnichannel enquiry tickets & SLAs, E.164 duplicate/merge & returning summary, referral & consent governance, waitlist 2h auto-cascade, 14-step lifecycle automation (48h/2h/pre-visit/no-show/feedback), Therapy/Rehab continuity approvals & 90d reschedule tagging. |
 | **03** | **OPD (Outpatient Department)** | Clinical consultation & EMR | Patient triage, vital sign anomaly detection, in-memory ICD-10 search, e-Prescription builder. |
 | **04** | **IPD (Inpatient Department)** | Wards, beds, & admissions | Interactive bed visualizer, ward occupancy tracking, nurse round charts, discharge summaries. |
-| **05** | **Patient Master & Records** | Demographics & longitudinal PHI | UHID sequence generation, ABHA ID linking, E.164 phone normalization, allergy tracking. |
-| **06** | **Billing & Invoicing** | Hospital cash counter & accounts | OPD/IPD invoice generation, advance deductions, Indian GST (CGST/SGST/IGST), 80mm thermal POS slips. |
-| **07** | **Pharmacy & Inventory** | Stock & medicine dispensing | Batch & lot number tracking, expiry date monitoring (<30d alerts), reorder triggers, GRN logs. |
+| **05** | **Patient Master & Records** | Demographics & longitudinal PHI | UHID sequence generation, E.164 phone normalization, allergy tracking, branch-scoped directory & longitudinal clinical timeline. |
+| **06** | **Billing & Invoicing** | Hospital cash counter & accounts | OPD/IPD invoice generation, Place of Supply (all Indian states), GST (Include/Exclude/Exempt), partial/full payment collection, ledger, 80mm thermal & A4 printouts. |
+| **07** | **Optical Stock & Pharmacy** | Stock & medicine dispensing | Batch & lot number tracking, expiry date monitoring (<30d alerts), reorder triggers, GRN logs. |
 | **08** | **Diagnostic & Lab Services** | Pathology & Radiology | Service tariff master, test sample tracking, investigation requests, report publishing. |
-| **09** | **WhatsApp Patient Alerts & Doctor Agent** | Patient engagement & clinician MCP API | Hermes WhatsApp outbox notifications (`payment.received`, reminders, Rx/bills) and bearer-token Doctor Agent API (`/api/agent/*`, 60 req/min rate limit, `agent_audit_log`). |
-| **10** | **Staff & Doctor Directory** | Credentialing & WhatsApp Assistant | Practitioner branch matrix, exclusion guards, shift schedules, and WhatsApp Assistant phone/token controls (`/settings/practitioners`). |
-| **11** | **Reports & Analytics** | Executive & clinical intelligence | Daily patient footfall, department revenue splits, bed turnover, GST tax liabilities. |
-| **12** | **Audit Logs & Settings** | Governance & system config | Immutable HIPAA/DISHA PHI access audit trail, print letterhead setup, multi-branch control. |
+| **09** | **WhatsApp Alerts, Templates & Doctor Agent** | Patient engagement & clinician API | Configurable WhatsApp templates & smart event triggers (`/settings/notifications`), Hermes outbox (`webhook_outbox`), and bearer-token Doctor Agent API (`/api/agent/*`, `agent_audit_log`). |
+| **10** | **Staff, RBAC & Doctor Directory** | Credentialing & WhatsApp Assistant | Staff profiles, page & branch access controls (`staff_access_controls`), doctor branch matrix, date-wise slot availability, and WhatsApp Assistant controls. |
+| **11** | **Reports & Analytics** | Executive & clinical intelligence | Daily patient footfall, department revenue splits, collections ledger, GST tax liabilities. |
+| **12** | **Audit Logs, Printouts & Settings** | Governance & system config | Categorized Settings Hub (`/settings`), Printout Studio (`/settings/printouts`), Notification Studio (`/settings/notifications`), immutable PHI access audit trail. |
 
 ---
 

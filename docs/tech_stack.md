@@ -1,30 +1,25 @@
-# Apex HMS — Technology Stack Rationale
+# Clinic CRM & EMR — Technology Stack
 
 ## 1. Full-Stack Framework & Core Libraries
 
 | Technology | Version | Operational Purpose | Architecture Rationale |
 |---|---|---|---|
-| **Next.js** | `16.2.4` | App Router Full-Stack Framework | Turbopack compilation, React Server Components (RSC), asynchronous cookies, server action body limits (15MB). |
-| **React** | `19.2.4` | Core UI Rendering Engine | Seamless hydration, actions, and server-side streaming without client waterfall delays. |
-| **TypeScript** | `^5.0.0` | End-to-End Type Safety | Unified type contracts across database schemas, API routes, and clinical form props. |
-| **Drizzle ORM** | `^0.40.1` | Relational Database ORM | Zero-overhead SQL generation, strict TypeScript type inference, and instant relational queries. |
-| **Drizzle Kit** | `^0.31.1` | Schema Migration CLI | Fast declarative migrations and database inspection via direct session connection (`DIRECT_DATABASE_URL`). |
-| **PostgreSQL** | `^3.4.5` (driver) | Relational Database | ACID compliant, high-concurrency transactional database hosted on Supabase (Dev) & Self-Hosted Postgres on VPS (Prod). |
-| **Jose / Native RBAC** | `^5.0.0` | Authentication & Session Management | Modern database-native cookie auth (`public.users`) with zero vendor lock-in and Next.js 16 async cookie storage. |
-| **Dexie.js** | `^4.4.5` | Client-Side Offline Database (IndexedDB) | Reactive IndexedDB wrapper for local patient caching and offline queue management. |
-| **Tailwind CSS** | `^4.0.0` | Styling & Design System | High-density utility styling with CSS theme variables, zero-runtime overhead. |
-| **Lucide React** | `^0.487.0` | Clinical & System Icons | Consistent, lightweight vector icon suite for all 12 hospital modules. |
-| **TanStack Table** | `^8.21.2` | Data Table Logic | Headless sorting, filtering, and pagination for high-volume patient and billing registers. |
-| **Cloudflare R2 (S3 SDK)** | `@aws-sdk/client-s3` | Medical Image & PDF Object Storage | Zero-egress cost object storage for X-rays, lab reports, and clinical attachments. |
+| **Next.js** | `16.2.4` | App Router Full-Stack Framework | Turbopack compilation, React Server Components (RSC), standalone output support, API route handlers. |
+| **React** | `19.2.4` | Core UI Rendering Engine | Seamless hydration, server/client split boundaries, and streaming responses. |
+| **TypeScript** | `^5.0.0` | End-to-End Type Safety | Unified type contracts across Drizzle schemas, Zod validators, API routes, and UI components. |
+| **Drizzle ORM** | `^0.40.1` | Relational Database ORM | Zero-overhead SQL generation, strict TypeScript type inference, and transactional integrity. |
+| **Drizzle Kit** | `^0.31.1` | Schema Migration CLI | Declarative schema synchronization against Neon/PostgreSQL (`DATABASE_URL`). |
+| **PostgreSQL (`postgres`)** | `^3.4.5` | Relational Database + `pg_trgm` | ACID-compliant transactional database (Neon serverless Postgres / VPS Postgres) with GIN trigram indexes for medicine & tariff matching. |
+| **Better Auth** | `^1.x` | Multi-Tenant Auth & RBAC | `organization` plugin (`1 organization = 1 clinic`), `apiKey` plugin (Doctor Agent bearer tokens), `nextCookies()`, and `createAccessControl`. |
+| **Google GenAI SDK (`@google/genai`)** | Latest | Doctor AI Copilot | Multimodal audio dictation + structured clinical extraction (`TIER_REASONING`) and fast chat/tool loops (`TIER_FAST`) via `modules/ai/`. |
+| **Zod** | Latest | Schema & Input Validation | Runtime request validation across every API route and structured LLM output schema. |
+| **Tailwind CSS** | `^4.0.0` | Styling & Design System | High-density clinical utility styling with zero-runtime overhead. |
+| **Lucide React** | `^0.487.0` | Clinical & System Icons | Consistent lightweight vector icon suite across navigation, copilot, printouts, and settings. |
 
 ---
 
 ## 2. Infrastructure & External Services
 
-- **Database Portability (Dev to Prod)**:
-  - Development: Cloud PostgreSQL (Supabase Free Tier / Neon) or VPS `hms_dev` via Tailscale.
-  - Production: Self-hosted PostgreSQL 16 on 8 GB VPS with dedicated databases (`hms_prod`, `dograh_db`, `wacrm_prod`).
-- **Cloudflare R2 Object Storage**: S3-compatible cloud storage preserving 100% of VPS disk capacity.
-- **Dograh Voice AI**: Dedicated real-time WebRTC and telephony voice agent running on the 8 GB VPS.
-- **Meta WhatsApp Cloud API (WABA v20+)**: Official Graph API endpoints for reliable transactional messaging.
-- **ABDM (National Health Authority Sandbox)**: REST API gateway adhering to NHA Milestone 1 & 2 FHIR R4 standard.
+- **Database:** Neon Serverless PostgreSQL (with `pg_trgm` extension) or self-hosted PostgreSQL 16 on VPS.
+- **Meta WhatsApp Cloud API (WABA v20+) & Hermes Outbox:** Official Graph API + transactional `webhook_outbox` with HMAC-SHA256 signing, governed by `notification_templates` and `notification_triggers` (`/settings/notifications`).
+- **Voice AI (Dograh):** Real-time WebRTC/telephony integration running on VPS.

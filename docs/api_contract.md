@@ -875,4 +875,31 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 
 ### 53. `GET /api/crm/patients?directory=true`
 - **Purpose**: Loads the clinic-scoped patient directory with optional filters (`query`, `branchId`, `gender`, `ageGroup`, `source`, `hasAllergies`, `hasDue`, `limit`), aggregated per-patient metrics (`visitCount`, `lastVisitDate`, `rxCount`, `invoiceCount`, `outstandingBalance`, `branchName`, `branchCode`), and directory `summary` KPIs.
-- **RBAC Requirement**: `{ patient: ["read"] }`.
+- **RBAC Requirement**: `{ patient: ["read"] }` (also filters by `staffAccess.allowedBranchIds` when `dataScopeMode === "ASSIGNED_BRANCHES"`).
+
+---
+
+### 54. `GET /api/crm/me/organizations` & `GET /api/crm/me/access`
+- **`GET /api/crm/me/organizations`**: Returns the authenticated user's clinic memberships ordered by `COALESCE(login_enabled, true) DESC`, `staff_access_controls.updated_at DESC NULLS LAST`, `member.created_at DESC` (`Cache-Control: no-store`) so login activates the newly configured clinic rather than an older empty org.
+- **`GET /api/crm/me/access`**: Returns `{ clinicId, memberId, userId, role, allowedPages, dataScopeMode, allowedBranchIds, canAccessAllClinicPatients, controls }` (`Cache-Control: no-store`), returning `403` if `loginEnabled === false`.
+
+### 55. `POST /api/crm/staff` & `GET/PATCH /api/crm/staff/:memberId`
+- **`POST /api/crm/staff`**: Creates or links a Better Auth `user` + `account` (syncing `user.name` for existing accounts) + `member` + `staff_profiles` + `staff_access_controls` (and optional `doctors` row for `doctor` role).
+- **`GET/PATCH /api/crm/staff/:memberId`**: Reads or updates staff profile, role, `allowedPages`, `dataScopeMode` (`ALL_BRANCHES` / `ASSIGNED_BRANCHES`), `allowedBranchIds`, and `loginEnabled`.
+
+### 56. `GET /api/crm/appointments/slots` (Single & Multi-Date Batch)
+- **Single Date (`?doctorId=...&date=YYYY-MM-DD&includeMatrix=true`)**: Runs `AppointmentDomainService.getSlotsAndMatrixBatch` in 1 parallel DB batch and returns `{ slots, matrixSlots, unavailableCode, unavailableReason, recommendations }`.
+- **Multi-Date Batch (`?doctorId=...&dates=YYYY-MM-DD,YYYY-MM-DD,...&includeMatrix=true`)**: Evaluates up to 60 dates in 1 single DB batch across `[minDate, maxDate]` and returns `{ byDate: Record<date, { slots, matrixSlots, unavailableCode, unavailableReason }> }` for zero-latency Service (Follow-ups) scheduling.
+
+### 57. `GET/PUT /api/crm/settings/notifications` & `POST /api/crm/settings/notifications/test`
+- **`GET /api/crm/settings/notifications`** (`{ clinic: ["read"] }`): Returns all 21+ merged `templates`, `triggers`, and summary counts for the clinic (`Cache-Control: no-store`).
+- **`PUT /api/crm/settings/notifications`** (`{ clinic: ["update"] }`): Zod-validated discriminated union supporting `update_template`, `reset_template`, `update_trigger` (`isEnabled`, `delayMinutes`, `respectQuietHours`, `templateKey`), and `bulk_update_triggers`; invalidates clinic notification cache and writes an `audit_logs` record.
+- **`POST /api/crm/settings/notifications/test`** (`{ clinic: ["update"] }`): Enqueues and dispatches a live test WhatsApp message (`forceSend: true`) for any template key with sample/override content.
+
+### 58. `GET /api/crm/print-settings` & `PUT /api/crm/print-settings`
+- **`GET /api/crm/print-settings?templateType=...`** (`{ clinic: ["read"] }`): Loads clinic printout template settings (`opd_treatment`, `opd_case_paper`, `opd_consent_form`, `ipd_document`, `ipd_treatment`, `ipd_initial_assessment`, `lab_order`, `opd_billing`, `thermal_print`).
+- **`PUT /api/crm/print-settings`** (`{ clinic: ["update"] }`): Persists margins, font settings, headers/footers, section visibility, and custom print order.
+
+### 59. `POST /api/crm/copilot/workup-summary` & `POST /api/crm/copilot/bind-drafts`
+- **`POST /api/crm/copilot/workup-summary`**: Saves or finalizes structured AI Copilot clinical dictation summaries into `opd_consultations`.
+- **`POST /api/crm/copilot/bind-drafts`**: Atomically binds an unbound walk-in Copilot dictation draft to an existing or newly created patient and re-runs deterministic allergy checks.

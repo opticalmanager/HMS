@@ -62,3 +62,22 @@ Better Auth manages clinic multi-tenancy (`1 Organization = 1 Clinic`) with cust
 4. **Sole Owner Protection**: A clinic must retain at least one active `owner`. The team management panel strictly prevents demoting or removing the last remaining owner.
 5. **No Client Trust for Tenancy**: Neither `clinicId`, `organizationId`, nor user `role` is ever accepted from client HTTP request bodies, URL params, or AI tool calls. All permissions are verified server-side via `requireClinicSession()`.
 6. **IDOR Hardening**: All individual entity queries (appointments, patients, schedules, blocks) combine `organization_id` equality with entity `id` equality to physically isolate data across tenants.
+
+---
+
+## 4. Per-Staff Page Access, Branch Data Scope & Multi-Clinic Resolution
+
+In addition to role-level RBAC (`lib/auth-permissions.ts`), each staff member has a clinic-scoped `staff_access_controls` and `staff_profiles` record (`db/schema/staff.ts`):
+
+1. **Page-Level Access (`allowedPages`):**
+   - Controls visible sidebar navigation items (`AppSidebar.tsx`) and route access (`DashboardShell.tsx`).
+   - On login (`/login` and `/`), non-owners without `"dashboard"` in `allowedPages` are automatically routed to their first permitted module in `STAFF_PAGE_CATALOG`.
+2. **Branch Data Scope (`dataScopeMode` & `allowedBranchIds`):**
+   - `ALL_BRANCHES`: Staff can switch across all active clinic centres (`BranchSwitcher.tsx` shows `"All Centres"`).
+   - `ASSIGNED_BRANCHES`: Server guards (`getEffectiveBranchScope` / `getStaffAccessContext` in `lib/auth-guard.ts`) restrict Appointments, Patients, Invoices, Doctors, and Branches to `allowedBranchIds`, and `BranchSwitcher.tsx` hides `"All Centres"`.
+3. **Login Kill-Switch (`loginEnabled`):**
+   - `requireClinicSession()` and `/api/crm/me/access` return `403` when `loginEnabled === false` for non-owners, immediately signing out blocked staff on login.
+4. **Multi-Clinic Ordering on Login (`/api/crm/me/organizations`):**
+   - Orders a user's clinic memberships by `COALESCE(login_enabled, true) DESC`, `staff_access_controls.updated_at DESC NULLS LAST`, `member.created_at DESC` so newly configured staff memberships always activate ahead of older/empty organizations.
+5. **Clinic Display Name (`staffProfiles.fullName`):**
+   - `app/(dashboard)/layout.tsx` loads `staffProfiles.fullName` for the active clinic and passes `displayName` to `AppTopbar.tsx`, ensuring the topbar reflects the staff name saved in Staff Settings.

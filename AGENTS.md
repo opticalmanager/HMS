@@ -19,6 +19,7 @@ Multi-tenant healthcare Clinic CRM (**clinical, financial & patient-privacy crit
 - Laptop: **i3-7020U, 8 GB RAM, ~10 GB free on `C:`**.
 - **NEVER install or run Docker Desktop or WSL2 locally.** Use lightweight `npm run dev` (Next.js Turbopack); containerized DB/Dograh workloads run only on the VPS.
 
-## 4. Pre-Completion Verification & Hygiene
-- Verify tenant scoping, `requireClinicSession()` + RBAC, Zod validation, `npm run typecheck` (`tsc --noEmit`), and relevant `docs/` updates (for feature/schema/API/workflow changes).
+## 4. Pre-Completion Verification, Documentation Sync & Hygiene
+- **Mandatory Docs Synchronization:** Whenever a feature is added/updated or a DB schema, API route, RBAC permission, or user workflow changes, you **MUST** update the corresponding file(s) in `docs/` (`docs/database_schema.md`, `docs/api_contract.md`, `docs/user_workflows.md`, `docs/rbac_matrix.md`, `docs/modules_workflow.md`, `docs/waba_integration.md`, `docs/overview.md`, `docs/architecture.md`, `docs/README.md`) before marking the task complete.
+- Verify tenant scoping, `requireClinicSession()` + RBAC, Zod validation, `npm run typecheck` (`tsc --noEmit`), and relevant `docs/` updates before finishing.
 - Delete all temporary/scratch scripts or dumps from the workspace and verify `git status` is clean before finishing.
