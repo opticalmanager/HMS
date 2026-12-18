@@ -99,17 +99,17 @@ export function DoctorWeeklyScheduleEditor({
   canManage = true,
   onSchedulesChanged,
 }: DoctorWeeklyScheduleEditorProps) {
-  const initialDuration =
-    schedules.find((s) => s.isActive)?.slotDurationMins ||
-    schedules[0]?.slotDurationMins ||
-    15;
-  const initialStart =
-    schedules.find((s) => s.isActive)?.startTime.slice(0, 5) || "09:30";
-  const initialEnd =
-    schedules.find((s) => s.isActive)?.endTime.slice(0, 5) || "13:30";
+  const initialBranchId = defaultBranchId || branches[0]?.id || "";
+  const initialBranchSched =
+    schedules.find((s) => s.isActive && (!initialBranchId || s.branchId === initialBranchId || s.branchId === null)) ||
+    schedules.find((s) => s.isActive) ||
+    schedules[0];
+  const initialDuration = initialBranchSched?.slotDurationMins || 15;
+  const initialStart = initialBranchSched?.startTime.slice(0, 5) || "09:30";
+  const initialEnd = initialBranchSched?.endTime.slice(0, 5) || "19:00";
 
   const [selectedDays, setSelectedDays] = useState<number[]>([1, 2, 3, 4, 5, 6]);
-  const [branchId, setBranchId] = useState<string>(defaultBranchId || branches[0]?.id || "");
+  const [branchId, setBranchId] = useState<string>(initialBranchId);
   const [startTime, setStartTime] = useState(initialStart);
   const [endTime, setEndTime] = useState(initialEnd);
   const [slotDurationMinsState, setSlotDurationMins] = useState<number>(initialDuration);
@@ -528,7 +528,24 @@ export function DoctorWeeklyScheduleEditor({
                 </label>
                 <select
                   value={branchId}
-                  onChange={(e) => setBranchId(e.target.value)}
+                  onChange={(e) => {
+                    const nextBranch = e.target.value;
+                    setBranchId(nextBranch);
+                    const match =
+                      schedules.find(
+                        (s) => s.isActive && (!nextBranch || s.branchId === nextBranch || s.branchId === null)
+                      ) || schedules.find((s) => !nextBranch || s.branchId === nextBranch);
+                    if (match) {
+                      setStartTime(match.startTime.slice(0, 5));
+                      setEndTime(match.endTime.slice(0, 5));
+                      if (!durationTouched) {
+                        setSlotDurationMins(match.slotDurationMins || 15);
+                      }
+                    } else {
+                      setStartTime("09:30");
+                      setEndTime("19:00");
+                    }
+                  }}
                   className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
                 >
                   <option value="">All Branches (Clinic-wide)</option>

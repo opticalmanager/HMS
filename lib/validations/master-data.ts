@@ -365,6 +365,20 @@ export const visitDateEntrySchema = z
     startTime: z.string().regex(timeFormatRegex, "Start time must be HH:mm (24h)").optional(),
     endTime: z.string().regex(timeFormatRegex, "End time must be HH:mm (24h)").optional(),
     slotDurationMins: z.coerce.number().int().min(5).max(120).optional(),
+    shifts: z
+      .array(
+        z
+          .object({
+            startTime: z.string().regex(timeFormatRegex, "Start time must be HH:mm (24h)"),
+            endTime: z.string().regex(timeFormatRegex, "End time must be HH:mm (24h)"),
+            slotDurationMins: z.coerce.number().int().min(5).max(120).optional(),
+          })
+          .refine((s) => s.startTime < s.endTime, {
+            message: "Shift startTime must be before endTime",
+            path: ["endTime"],
+          })
+      )
+      .optional(),
     status: z.enum(["ACTIVE", "CANCELLED"]).default("ACTIVE"),
     cancellationReason: z.string().trim().nullable().optional(),
     cancelledAt: z.string().nullable().optional(),

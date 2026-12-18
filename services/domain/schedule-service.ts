@@ -395,11 +395,22 @@ export class ScheduleService {
         }
 
         if (mode === "DURATION_ONLY" && slotDurationMins) {
-          if (entry.slotDurationMins !== slotDurationMins) {
+          const hasShiftsChanged =
+            Array.isArray(entry.shifts) &&
+            entry.shifts.some((sh) => sh.slotDurationMins !== slotDurationMins);
+          if (entry.slotDurationMins !== slotDurationMins || hasShiftsChanged) {
             changed = true;
             return {
               ...entry,
               slotDurationMins,
+              ...(Array.isArray(entry.shifts)
+                ? {
+                    shifts: entry.shifts.map((sh) => ({
+                      ...sh,
+                      slotDurationMins,
+                    })),
+                  }
+                : {}),
             };
           }
           return entry;
@@ -410,10 +421,21 @@ export class ScheduleService {
           const dayShifts = shiftsByDay.get(dow);
           if (dayShifts && dayShifts.length > 0) {
             const target = dayShifts[0];
+            const nextShifts =
+              dayShifts.length > 1
+                ? dayShifts.map((s) => ({
+                    startTime: s.startTime,
+                    endTime: s.endTime,
+                    slotDurationMins: s.slotDurationMins,
+                  }))
+                : undefined;
+            const prevShiftsJson = JSON.stringify(entry.shifts || null);
+            const nextShiftsJson = JSON.stringify(nextShifts || null);
             if (
               entry.startTime !== target.startTime ||
               entry.endTime !== target.endTime ||
-              entry.slotDurationMins !== target.slotDurationMins
+              entry.slotDurationMins !== target.slotDurationMins ||
+              prevShiftsJson !== nextShiftsJson
             ) {
               changed = true;
               return {
@@ -421,6 +443,7 @@ export class ScheduleService {
                 startTime: target.startTime,
                 endTime: target.endTime,
                 slotDurationMins: target.slotDurationMins,
+                shifts: nextShifts,
               };
             }
           }
@@ -915,7 +938,12 @@ export class ScheduleService {
       conditions.push(eq(doctorSlotBlocks.doctorId, options.doctorId));
     }
     if (options.branchId) {
-      conditions.push(eq(doctorSlotBlocks.branchId, options.branchId));
+      conditions.push(
+        or(
+          eq(doctorSlotBlocks.branchId, options.branchId),
+          isNull(doctorSlotBlocks.branchId)
+        )!
+      );
     }
     if (options.fromDate) {
       conditions.push(gte(doctorSlotBlocks.endAt, options.fromDate));
@@ -1050,14 +1078,41 @@ export class ScheduleService {
     const appBaseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
     const bookingLink = `${appBaseUrl}/appointments`;
 
-    // dryRun === false: execute insert and notification inside transaction
+    // dryRun === false: execute insert and notification inside transaction (idempotent against duplicate identical block)
     return await db.transaction(async (tx) => {
+      const normalizedBranchId = input.branchId || null;
+      const [existingDuplicate] = await tx
+        .select()
+        .from(doctorSlotBlocks)
+        .where(
+          and(
+            eq(doctorSlotBlocks.organizationId, organizationId),
+            eq(doctorSlotBlocks.doctorId, input.doctorId),
+            normalizedBranchId
+              ? eq(doctorSlotBlocks.branchId, normalizedBranchId)
+              : isNull(doctorSlotBlocks.branchId),
+            eq(doctorSlotBlocks.startAt, parsedStart),
+            eq(doctorSlotBlocks.endAt, parsedEnd)
+          )
+        )
+        .limit(1);
+
+      if (existingDuplicate) {
+        return {
+          dryRun: false,
+          requiresConfirmation: false,
+          conflictCount: conflicts.length,
+          conflicts,
+          block: existingDuplicate,
+        };
+      }
+
       const [block] = await tx
         .insert(doctorSlotBlocks)
         .values({
           organizationId,
           doctorId: input.doctorId,
-          branchId: input.branchId || null,
+          branchId: normalizedBranchId,
           startAt: parsedStart,
           endAt: parsedEnd,
           reason: input.reason?.trim() || null,

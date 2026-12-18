@@ -135,12 +135,26 @@ async function resolveDoctorDateContext(
       (d) => d.date === dateStr && d.status === "ACTIVE"
     );
     if (activeEntry && branchMap.has(cal.branchId)) {
-      calendarMatches.push({
-        branchId: cal.branchId,
-        startTime: activeEntry.startTime || "09:30",
-        endTime: activeEntry.endTime || "19:00",
-        slotDurationMins: activeEntry.slotDurationMins || 15,
-      });
+      const branchSchedDur =
+        allSchedules.find((s) => s.branchId === cal.branchId && s.slotDurationMins > 0)
+          ?.slotDurationMins || 15;
+      if (Array.isArray(activeEntry.shifts) && activeEntry.shifts.length > 0) {
+        for (const sh of activeEntry.shifts) {
+          calendarMatches.push({
+            branchId: cal.branchId,
+            startTime: sh.startTime,
+            endTime: sh.endTime,
+            slotDurationMins: sh.slotDurationMins || activeEntry.slotDurationMins || branchSchedDur,
+          });
+        }
+      } else {
+        calendarMatches.push({
+          branchId: cal.branchId,
+          startTime: activeEntry.startTime || "09:30",
+          endTime: activeEntry.endTime || "19:00",
+          slotDurationMins: activeEntry.slotDurationMins || branchSchedDur,
+        });
+      }
     }
   }
 

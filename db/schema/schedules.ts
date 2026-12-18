@@ -22,6 +22,11 @@ export type MonthlyVisitDateEntry = {
   startTime?: string; // HH:mm (24h)
   endTime?: string; // HH:mm (24h)
   slotDurationMins?: number;
+  shifts?: Array<{
+    startTime: string;
+    endTime: string;
+    slotDurationMins?: number;
+  }>;
   status: "ACTIVE" | "CANCELLED";
   cancellationReason?: string | null;
   cancelledAt?: string | null;

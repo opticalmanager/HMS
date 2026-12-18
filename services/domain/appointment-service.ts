@@ -836,21 +836,29 @@ export class AppointmentDomainService {
           allDoctorSchedules.find((s) => s.branchId === branchId && (s.slotDurationMins ?? 0) > 0)
             ?.slotDurationMins ||
           15;
-        scheduleList = [
-          {
-            id: `mvc-${monthCal.id}-${dateStr}`,
-            organizationId,
-            doctorId: docRow.id,
-            branchId,
-            dayOfWeek,
-            startTime: activeEntry.startTime || "09:30",
-            endTime: activeEntry.endTime || "19:00",
-            slotDurationMins: activeEntry.slotDurationMins || fallbackBranchSlotDur,
-            isActive: true,
-            createdAt: now,
-            updatedAt: now,
-          },
-        ];
+        const entryShifts =
+          Array.isArray(activeEntry.shifts) && activeEntry.shifts.length > 0
+            ? activeEntry.shifts
+            : [
+                {
+                  startTime: activeEntry.startTime || "09:30",
+                  endTime: activeEntry.endTime || "19:00",
+                  slotDurationMins: activeEntry.slotDurationMins || fallbackBranchSlotDur,
+                },
+              ];
+        scheduleList = entryShifts.map((sh, idx) => ({
+          id: `mvc-${monthCal.id}-${dateStr}-${idx}`,
+          organizationId,
+          doctorId: docRow.id,
+          branchId,
+          dayOfWeek,
+          startTime: sh.startTime,
+          endTime: sh.endTime,
+          slotDurationMins: sh.slotDurationMins || activeEntry.slotDurationMins || fallbackBranchSlotDur,
+          isActive: true,
+          createdAt: now,
+          updatedAt: now,
+        }));
       } else if (branchAssignmentMode === "SCHEDULED_VISITS") {
         if (monthCal) {
           if (monthCal.status !== "PUBLISHED") {
@@ -888,23 +896,34 @@ export class AppointmentDomainService {
               (s) => s.branchId === branchId && (s.slotDurationMins ?? 0) > 0
             )?.slotDurationMins ||
             15;
+          const entryShifts =
+            Array.isArray(activeEntry.shifts) && activeEntry.shifts.length > 0
+              ? activeEntry.shifts
+              : activeEntry.startTime && activeEntry.endTime
+                ? [
+                    {
+                      startTime: activeEntry.startTime,
+                      endTime: activeEntry.endTime,
+                      slotDurationMins: activeEntry.slotDurationMins || fallbackBranchSlotDur,
+                    },
+                  ]
+                : [];
           scheduleList =
-            activeEntry.startTime && activeEntry.endTime
-              ? [
-                  {
-                    id: `mvc-${monthCal.id}-${dateStr}`,
-                    organizationId,
-                    doctorId: docRow.id,
-                    branchId,
-                    dayOfWeek,
-                    startTime: activeEntry.startTime,
-                    endTime: activeEntry.endTime,
-                    slotDurationMins: activeEntry.slotDurationMins || fallbackBranchSlotDur,
-                    isActive: true,
-                    createdAt: now,
-                    updatedAt: now,
-                  },
-                ]
+            entryShifts.length > 0
+              ? entryShifts.map((sh, idx) => ({
+                  id: `mvc-${monthCal.id}-${dateStr}-${idx}`,
+                  organizationId,
+                  doctorId: docRow.id,
+                  branchId,
+                  dayOfWeek,
+                  startTime: sh.startTime,
+                  endTime: sh.endTime,
+                  slotDurationMins:
+                    sh.slotDurationMins || activeEntry.slotDurationMins || fallbackBranchSlotDur,
+                  isActive: true,
+                  createdAt: now,
+                  updatedAt: now,
+                }))
               : branchDaySchedules;
         } else if (branchCalendars.length > 0) {
           return {
@@ -933,21 +952,30 @@ export class AppointmentDomainService {
                 (s) => s.branchId === branchId && (s.slotDurationMins ?? 0) > 0
               )?.slotDurationMins ||
               15;
-            scheduleList = [
-              {
-                id: `mvc-${monthCal.id}-${dateStr}`,
-                organizationId,
-                doctorId: docRow.id,
-                branchId,
-                dayOfWeek,
-                startTime: activeEntry.startTime || "09:30",
-                endTime: activeEntry.endTime || "19:00",
-                slotDurationMins: activeEntry.slotDurationMins || fallbackBranchSlotDur,
-                isActive: true,
-                createdAt: now,
-                updatedAt: now,
-              },
-            ];
+            const entryShifts =
+              Array.isArray(activeEntry.shifts) && activeEntry.shifts.length > 0
+                ? activeEntry.shifts
+                : [
+                    {
+                      startTime: activeEntry.startTime || "09:30",
+                      endTime: activeEntry.endTime || "19:00",
+                      slotDurationMins: activeEntry.slotDurationMins || fallbackBranchSlotDur,
+                    },
+                  ];
+            scheduleList = entryShifts.map((sh, idx) => ({
+              id: `mvc-${monthCal.id}-${dateStr}-${idx}`,
+              organizationId,
+              doctorId: docRow.id,
+              branchId,
+              dayOfWeek,
+              startTime: sh.startTime,
+              endTime: sh.endTime,
+              slotDurationMins:
+                sh.slotDurationMins || activeEntry.slotDurationMins || fallbackBranchSlotDur,
+              isActive: true,
+              createdAt: now,
+              updatedAt: now,
+            }));
           } else {
             scheduleList = [];
           }

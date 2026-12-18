@@ -47,11 +47,18 @@ export async function GET(request: NextRequest) {
       toDate,
     });
 
-    return NextResponse.json({
-      success: true,
-      count: blocks.length,
-      blocks,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        count: blocks.length,
+        blocks,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     return handleAuthError(error);
   }
