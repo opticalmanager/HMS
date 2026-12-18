@@ -162,36 +162,183 @@ export default function PatientDetailPage() {
     setDocModalOpen(true);
   };
 
+  const buildClinicalPrintPayload = (
+    targetWorkup?: PatientWorkupRecord,
+    targetRx?: PatientPrescriptionRecord,
+    targetAppt?: PatientAppointmentRecord
+  ): Partial<MockPrintData> => {
+    if (!patient) return {};
+    const workupJson = (targetWorkup?.workupDataJson || {}) as Record<string, unknown>;
+    const excludedWorkupKeys = new Set([
+      "internalDictationTranscript",
+      "clinicalSummary",
+      "source",
+      "capturedAt",
+      "therapies",
+    ]);
+
+    const clinicalFindings = Object.entries(workupJson)
+      .filter(
+        ([k, v]) =>
+          !excludedWorkupKeys.has(k) &&
+          v !== null &&
+          v !== undefined &&
+          String(v).trim() !== ""
+      )
+      .map(([k, v]) => ({
+        label: formatWorkupKey(k),
+        value: formatWorkupValue(v),
+      }))
+      .filter((f) => f.value && f.value !== "—");
+
+    const rawTherapies = Array.isArray(workupJson.therapies)
+      ? (workupJson.therapies as Array<{
+          therapyName?: string;
+          frequency?: string;
+          duration?: string;
+          instructions?: string;
+        }>)
+      : [];
+
+    const therapies = rawTherapies
+      .filter((t) => Boolean(t?.therapyName?.trim()))
+      .map((t) => ({
+        therapyName: String(t.therapyName),
+        frequency: t.frequency || undefined,
+        duration: t.duration || undefined,
+        instructions: t.instructions || undefined,
+      }));
+
+    const diagFromWorkup = (targetWorkup?.diagnoses || [])
+      .map((d) => (d.icdCode ? `[${d.icdCode}] ${d.description}` : d.description))
+      .filter(Boolean)
+      .join(", ");
+
+    const rawSummary =
+      targetWorkup?.historyOfPresentIllness?.trim() ||
+      (typeof workupJson.clinicalSummary === "string" ? workupJson.clinicalSummary.trim() : "") ||
+      targetWorkup?.physicalExamination?.trim() ||
+      "";
+
+    const bp =
+      targetWorkup?.systolicBp && targetWorkup?.diastolicBp
+        ? `${targetWorkup.systolicBp}/${targetWorkup.diastolicBp}`
+        : targetWorkup?.systolicBp
+        ? `${targetWorkup.systolicBp}`
+        : undefined;
+
+    const hasAnyVital = Boolean(
+      bp ||
+        targetWorkup?.pulseRate ||
+        targetWorkup?.temperature ||
+        targetWorkup?.respiratoryRate ||
+        targetWorkup?.spo2 ||
+        targetWorkup?.weightKg
+    );
+
+    const complaints =
+      targetWorkup?.chiefComplaints && targetWorkup.chiefComplaints.length > 0
+        ? targetWorkup.chiefComplaints
+        : targetRx?.chiefComplaint
+        ? [targetRx.chiefComplaint]
+        : targetAppt?.chiefComplaints
+        ? [targetAppt.chiefComplaints]
+        : [];
+
+    const adviceLines: string[] = [];
+    if (targetWorkup?.advice?.trim()) {
+      adviceLines.push(targetWorkup.advice.trim());
+    }
+    if (
+      targetWorkup?.physicalExamination?.trim() &&
+      targetWorkup.physicalExamination.trim() !== rawSummary
+    ) {
+      adviceLines.push(`Examination: ${targetWorkup.physicalExamination.trim()}`);
+    }
+    if (adviceLines.length === 0 && targetAppt?.treatmentPlan?.trim()) {
+      adviceLines.push(targetAppt.treatmentPlan.trim());
+    }
+
+    const causeLabel = targetWorkup?.workupReason
+      ? OPD_WORKUP_META[targetWorkup.workupReason]?.label || targetWorkup.workupReason
+      : targetAppt?.department || undefined;
+
+    return {
+      patientName: patient.fullName,
+      uhid: patient.uhid || "N/A",
+      age: patient.age ?? "",
+      gender: patient.gender || "",
+      dob: patient.dateOfBirth || undefined,
+      phone: patient.phoneE164 || patient.phone || "",
+      address: patient.address || "",
+      bloodGroup: patient.bloodGroup || undefined,
+      allergies: (patient.allergies || []).filter(Boolean),
+      doctorName:
+        targetWorkup?.doctorName ||
+        targetRx?.doctorName ||
+        targetAppt?.doctorName ||
+        "Consulting Doctor",
+      date: targetWorkup?.consultationDate
+        ? new Date(targetWorkup.consultationDate).toLocaleDateString("en-IN")
+        : targetRx?.createdAt
+        ? new Date(targetRx.createdAt).toLocaleDateString("en-IN")
+        : targetAppt?.appointmentDate || new Date().toLocaleDateString("en-IN"),
+      time: targetRx?.createdAt
+        ? new Date(targetRx.createdAt).toLocaleTimeString("en-IN", { timeStyle: "short" })
+        : targetAppt?.timeSlot || undefined,
+      tokenNo: targetAppt?.tokenNumber ? `TKN-${targetAppt.tokenNumber}` : undefined,
+      vitals: hasAnyVital
+        ? {
+            bp,
+            pulse: targetWorkup?.pulseRate ? `${targetWorkup.pulseRate} bpm` : undefined,
+            temp: targetWorkup?.temperature ? `${targetWorkup.temperature} °F` : undefined,
+            respRate: targetWorkup?.respiratoryRate
+              ? `${targetWorkup.respiratoryRate}/min`
+              : undefined,
+            spo2: targetWorkup?.spo2 ? `${targetWorkup.spo2}%` : undefined,
+            weight: targetWorkup?.weightKg ? `${targetWorkup.weightKg} kg` : undefined,
+          }
+        : undefined,
+      complaints,
+      diagnosis: diagFromWorkup || targetRx?.diagnosis || targetAppt?.diagnosisSummary || "",
+      workupSummary: rawSummary || undefined,
+      clinicalFindings,
+      causeLabel,
+      investigations: (targetWorkup?.labInvestigations || []).filter(Boolean),
+      therapies,
+      medicines: (targetRx?.itemsJson || []).map((item) => ({
+        name: item.brandName || item.genericName || "Medicine",
+        dosage: item.dosage || "",
+        frequency: item.frequency || "",
+        duration: item.durationDays && item.durationDays > 0 ? `${item.durationDays} Days` : "",
+        instructions: item.instructions || "",
+      })),
+      advice: adviceLines,
+      followUp:
+        targetWorkup?.followUpDate ||
+        (targetRx?.followUpDate
+          ? new Date(targetRx.followUpDate).toLocaleDateString("en-IN")
+          : ""),
+    };
+  };
+
   const openPrintPrescription = (rx: PatientPrescriptionRecord) => {
     if (!patient) return;
-    const latestAppt = appointments[0];
+    const matchedWorkup =
+      workups.find((w) => rx.appointmentId && w.appointmentId === rx.appointmentId) ||
+      workups[0];
+    const matchedAppt =
+      appointments.find((a) => rx.appointmentId && a.id === rx.appointmentId) ||
+      appointments[0];
     setPrintTemplate("opd_treatment");
     setPrintTitle(`Prescription — ${patient.fullName}`);
     setPrintTemplatesList([
       { id: "opd_treatment", label: "OPD Treatment (Rx)" },
       { id: "opd_case_paper", label: "OPD Case Paper" },
+      { id: "opd_consent_form", label: "Consent Form" },
+      { id: "lab_order", label: "Lab / Order" },
     ]);
-    setPrintData({
-      patientName: patient.fullName,
-      uhid: patient.uhid || "N/A",
-      age: patient.age ?? "",
-      gender: patient.gender || "",
-      phone: patient.phoneE164 || patient.phone || "",
-      address: patient.address || "",
-      doctorName: rx.doctorName || latestAppt?.doctorName || "Consulting Doctor",
-      date: new Date(rx.createdAt).toLocaleDateString("en-IN"),
-      time: new Date(rx.createdAt).toLocaleTimeString("en-IN", { timeStyle: "short" }),
-      complaints: rx.chiefComplaint ? [rx.chiefComplaint] : [],
-      diagnosis: rx.diagnosis || "",
-      followUp: rx.followUpDate ? new Date(rx.followUpDate).toLocaleDateString("en-IN") : "",
-      medicines: (rx.itemsJson || []).map((item) => ({
-        name: item.brandName || item.genericName || "Medicine",
-        dosage: item.dosage || "",
-        frequency: item.frequency || "",
-        duration: item.durationDays ? `${item.durationDays} Days` : "",
-        instructions: item.instructions || "",
-      })),
-    });
+    setPrintData(buildClinicalPrintPayload(matchedWorkup, rx, matchedAppt));
     setPrintOpen(true);
   };
 
@@ -249,37 +396,24 @@ export default function PatientDetailPage() {
 
   const openPrintCasePaper = (specificWorkup?: PatientWorkupRecord) => {
     if (!patient) return;
-    const latestAppt = appointments[0];
     const targetWorkup = specificWorkup || workups[0];
-    const diagText =
-      (targetWorkup?.diagnoses || [])
-        .map((d) => d.description)
-        .filter(Boolean)
-        .join(", ") || "";
+    const matchedRx =
+      prescriptions.find(
+        (r) => targetWorkup?.appointmentId && r.appointmentId === targetWorkup.appointmentId
+      ) || prescriptions[0];
+    const matchedAppt =
+      appointments.find(
+        (a) => targetWorkup?.appointmentId && a.id === targetWorkup.appointmentId
+      ) || appointments[0];
     setPrintTemplate("opd_case_paper");
     setPrintTitle(`OPD Case Paper — ${patient.fullName}`);
     setPrintTemplatesList([
       { id: "opd_case_paper", label: "OPD Case Paper" },
       { id: "opd_treatment", label: "OPD Treatment (Rx)" },
+      { id: "opd_consent_form", label: "Consent Form" },
+      { id: "lab_order", label: "Lab / Order" },
     ]);
-    setPrintData({
-      patientName: patient.fullName,
-      uhid: patient.uhid || "N/A",
-      age: patient.age ?? "",
-      gender: patient.gender || "",
-      phone: patient.phoneE164 || patient.phone || "",
-      address: patient.address || "",
-      doctorName: targetWorkup?.doctorName || latestAppt?.doctorName || "Consulting Doctor",
-      date: targetWorkup?.consultationDate || new Date().toLocaleDateString("en-IN"),
-      complaints: targetWorkup?.chiefComplaints || [],
-      diagnosis: diagText,
-      advice: targetWorkup?.advice
-        ? [targetWorkup.advice]
-        : targetWorkup?.physicalExamination
-        ? [targetWorkup.physicalExamination]
-        : [],
-      followUp: targetWorkup?.followUpDate || "",
-    });
+    setPrintData(buildClinicalPrintPayload(targetWorkup, matchedRx, matchedAppt));
     setPrintOpen(true);
   };
 

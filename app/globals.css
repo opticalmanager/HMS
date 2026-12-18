@@ -213,9 +213,8 @@
     print-color-adjust: exact !important;
   }
 
-  /* Hide navigation shell, buttons, overlays, and non-print controls */
+  /* Hide navigation shell, buttons, overlays, and non-print controls (NEVER hide clinical printout <header>) */
   aside,
-  header,
   nav,
   .no-print,
   button:not(.allow-print),
@@ -227,7 +226,13 @@
     visibility: hidden !important;
   }
 
-  /* When printing from an open dialog modal, hide background page shell */
+  /* When printing a UniversalPrintModal / PrintoutEngine dialog, hide everything else under body (shell + background modals) */
+  body:has([data-print-viewport]) > *:not(:has([data-print-viewport])) {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  /* Fallback when printing from a non-PrintoutEngine dialog modal */
   body:has([role="dialog"]) main,
   body:has([role="dialog"]) [data-sidebar],
   body:has([role="dialog"]) [data-topbar] {
@@ -245,6 +250,8 @@
     bottom: auto !important;
     translate: none !important;
     transform: none !important;
+    animation: none !important;
+    display: block !important;
     width: 100% !important;
     max-width: 100% !important;
     height: auto !important;
@@ -261,8 +268,9 @@
   [data-print-viewport],
   main {
     display: block !important;
+    width: 100% !important;
     height: auto !important;
-    min-height: auto !important;
+    min-height: 0 !important;
     max-height: none !important;
     overflow: visible !important;
     position: static !important;
@@ -275,11 +283,22 @@
 
   /* Force 1:1 scale on PrintoutEngine regardless of screen zoom level */
   [data-print-zoom-wrapper] {
+    display: block !important;
     transform: none !important;
+    translate: none !important;
     zoom: 1 !important;
     width: 100% !important;
     margin: 0 !important;
-    display: block !important;
+    padding: 0 !important;
+  }
+
+  /* Override inline min-height on #printout-paper so A4/A5 never spills onto an extra blank sheet */
+  #printout-paper {
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    border: none !important;
   }
 
   /* Page break utilities */

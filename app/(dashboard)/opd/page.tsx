@@ -28,6 +28,12 @@ import { ComprehensivePatientReportModal } from "@/components/opd/ComprehensiveP
 import { UploadAttachmentModal } from "@/components/opd/UploadAttachmentModal";
 import { PrescriptionPrintModal } from "@/components/clinical/PrescriptionPrintModal";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
+import {
+  formatWorkupKey,
+  formatWorkupValue,
+  type PatientWorkupRecord,
+} from "@/components/patients/PatientDocumentModal";
+import { OPD_WORKUP_META } from "@/lib/validations/opd-workup";
 import type { PrintTemplateType } from "@/db/schema/print-settings";
 
 import { useClinicalStore } from "@/services/clinical-store";
@@ -209,6 +215,7 @@ export default function OpdPage() {
   const [patientRxCount, setPatientRxCount] = React.useState(0);
   const [patientDiagnoses, setPatientDiagnoses] = React.useState<DiagnosisEntry[]>([]);
   const [dbInvoices, setDbInvoices] = React.useState<Array<Record<string, unknown>>>([]);
+  const [dbConsultations, setDbConsultations] = React.useState<PatientWorkupRecord[]>([]);
   const [allergyModalOpen, setAllergyModalOpen] = React.useState(false);
   const [reportModalOpen, setReportModalOpen] = React.useState(false);
   const [uploadModalOpen, setUploadModalOpen] = React.useState(false);
@@ -290,6 +297,7 @@ export default function OpdPage() {
         setPatientRxItems([]);
         setPatientDiagnoses([]);
         setDbInvoices([]);
+        setDbConsultations([]);
       });
       return;
     }
@@ -357,6 +365,16 @@ export default function OpdPage() {
         if (data.success && Array.isArray(data.invoices)) {
           writeSwrCache(invCacheKey, data.invoices);
           setDbInvoices(data.invoices);
+        }
+      })
+      .catch(() => {});
+
+    fetch(`/api/crm/opd/consultations?patientId=${encodeURIComponent(patId)}&limit=5`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        if (data.success && Array.isArray(data.consultations)) {
+          setDbConsultations(data.consultations);
         }
       })
       .catch(() => {});
@@ -748,7 +766,14 @@ export default function OpdPage() {
         title={`OPD Document - ${selectedAppointment.patientName}`}
         data={(() => {
           const latestDbInv = dbInvoices[0] as
-            | { invoiceNumber?: string; itemsJson?: Array<Record<string, unknown>> }
+            | {
+                invoiceNumber?: string;
+                itemsJson?: Array<Record<string, unknown>>;
+                amountPaid?: string | number;
+                balanceDue?: string | number;
+                paymentStatus?: string;
+                status?: string;
+              }
             | undefined;
           const dbBillingItems = Array.isArray(latestDbInv?.itemsJson)
             ? latestDbInv.itemsJson.map((item, idx) => {
@@ -768,28 +793,148 @@ export default function OpdPage() {
                 };
               })
             : undefined;
-          return {
-            patientName: selectedAppointment.patientName,
-            uhid: selectedAppointment.patientUhid || selectedAppointment.patientId,
-            phone: selectedAppointment.patientPhone,
-            doctorName: selectedAppointment.doctorName,
-            date: selectedAppointment.appointmentDate,
-            time: selectedAppointment.timeSlot,
-            complaints: selectedAppointment.chiefComplaints
+
+          const activeConsult =
+            dbConsultations.find((c) => c.appointmentId === selectedAppointment.id) ||
+            dbConsultations[0];
+          const workupJson = (activeConsult?.workupDataJson || {}) as Record<string, unknown>;
+          const excludedKeys = new Set([
+            "internalDictationTranscript",
+            "clinicalSummary",
+            "source",
+            "capturedAt",
+            "therapies",
+          ]);
+          const clinicalFindings = Object.entries(workupJson)
+            .filter(
+              ([k, v]) =>
+                !excludedKeys.has(k) &&
+                v !== null &&
+                v !== undefined &&
+                String(v).trim() !== ""
+            )
+            .map(([k, v]) => ({
+              label: formatWorkupKey(k),
+              value: formatWorkupValue(v),
+            }))
+            .filter((f) => f.value && f.value !== "—");
+
+          const therapies = Array.isArray(workupJson.therapies)
+            ? (workupJson.therapies as Array<{
+                therapyName?: string;
+                frequency?: string;
+                duration?: string;
+                instructions?: string;
+              }>)
+                .filter((t) => Boolean(t?.therapyName?.trim()))
+                .map((t) => ({
+                  therapyName: String(t.therapyName),
+                  frequency: t.frequency || undefined,
+                  duration: t.duration || undefined,
+                  instructions: t.instructions || undefined,
+                }))
+            : [];
+
+          const bp =
+            activeConsult?.systolicBp && activeConsult?.diastolicBp
+              ? `${activeConsult.systolicBp}/${activeConsult.diastolicBp}`
+              : activeConsult?.systolicBp
+              ? `${activeConsult.systolicBp}`
+              : undefined;
+          const hasAnyVital = Boolean(
+            bp ||
+              activeConsult?.pulseRate ||
+              activeConsult?.temperature ||
+              activeConsult?.respiratoryRate ||
+              activeConsult?.spo2 ||
+              activeConsult?.weightKg
+          );
+
+          const diagFromConsult = (activeConsult?.diagnoses || [])
+            .map((d) => (d.icdCode ? `[${d.icdCode}] ${d.description}` : d.description))
+            .filter(Boolean)
+            .join(", ");
+
+          const summaryText =
+            activeConsult?.historyOfPresentIllness?.trim() ||
+            (typeof workupJson.clinicalSummary === "string"
+              ? workupJson.clinicalSummary.trim()
+              : "") ||
+            activeConsult?.physicalExamination?.trim() ||
+            selectedAppointment.notes ||
+            "";
+
+          const complaints =
+            activeConsult?.chiefComplaints && activeConsult.chiefComplaints.length > 0
+              ? activeConsult.chiefComplaints
+              : selectedAppointment.chiefComplaints
               ? [selectedAppointment.chiefComplaints]
+              : [];
+
+          const adviceLines: string[] = [];
+          if (activeConsult?.advice?.trim()) adviceLines.push(activeConsult.advice.trim());
+
+          const allergyList = Array.from(
+            new Set([
+              ...(currentPatient?.allergies || []),
+              ...patientAllergies.map((a) => a.allergen).filter(Boolean),
+            ])
+          );
+
+          return {
+            patientName: currentPatient?.fullName || selectedAppointment.patientName,
+            uhid: currentPatient?.uhid || selectedAppointment.patientUhid || selectedAppointment.patientId,
+            age: currentPatient?.age && currentPatient.age > 0 ? currentPatient.age : "",
+            gender: currentPatient?.gender && currentPatient.gender !== "other" ? currentPatient.gender : "",
+            phone: currentPatient?.phone || selectedAppointment.patientPhone || "",
+            address: currentPatient?.address || "",
+            bloodGroup: currentPatient?.bloodGroup || undefined,
+            allergies: allergyList,
+            doctorName: activeConsult?.doctorName || selectedAppointment.doctorName,
+            date: activeConsult?.consultationDate
+              ? new Date(activeConsult.consultationDate).toLocaleDateString("en-IN")
+              : selectedAppointment.appointmentDate,
+            time: selectedAppointment.timeSlot,
+            tokenNo: selectedAppointment.tokenNumber
+              ? `TKN-${selectedAppointment.tokenNumber}`
               : undefined,
-            workupSummary: selectedAppointment.notes || undefined,
-            causeLabel: selectedAppointment.department || undefined,
-            diagnosis: patientDiagnoses.map((d) => d.description).join(", "),
+            vitals: hasAnyVital
+              ? {
+                  bp,
+                  pulse: activeConsult?.pulseRate ? `${activeConsult.pulseRate} bpm` : undefined,
+                  temp: activeConsult?.temperature ? `${activeConsult.temperature} °F` : undefined,
+                  respRate: activeConsult?.respiratoryRate
+                    ? `${activeConsult.respiratoryRate}/min`
+                    : undefined,
+                  spo2: activeConsult?.spo2 ? `${activeConsult.spo2}%` : undefined,
+                  weight: activeConsult?.weightKg ? `${activeConsult.weightKg} kg` : undefined,
+                }
+              : undefined,
+            complaints,
+            workupSummary: summaryText || undefined,
+            clinicalFindings,
+            therapies,
+            advice: adviceLines,
+            investigations: (activeConsult?.labInvestigations || []).filter(Boolean),
+            followUp: activeConsult?.followUpDate || "",
+            causeLabel: activeConsult?.workupReason
+              ? OPD_WORKUP_META[activeConsult.workupReason]?.label || activeConsult.workupReason
+              : selectedAppointment.department || undefined,
+            diagnosis:
+              diagFromConsult ||
+              patientDiagnoses.map((d) => d.description).join(", "),
             medicines: patientRxItems.map((m) => ({
               name: m.medicineName,
-              dosage: m.dosage,
-              frequency: m.frequency,
-              duration: `${m.durationDays} Days`,
-              instructions: m.instructions,
+              dosage: m.dosage || "",
+              frequency: m.frequency || "",
+              duration: m.durationDays && m.durationDays > 0 ? `${m.durationDays} Days` : "",
+              instructions: m.instructions || "",
             })),
             billNo: latestDbInv?.invoiceNumber,
             invoiceNo: latestDbInv?.invoiceNumber,
+            paidAmount: latestDbInv?.amountPaid !== undefined ? Number(latestDbInv.amountPaid) : undefined,
+            balanceDue: latestDbInv?.balanceDue !== undefined ? Number(latestDbInv.balanceDue) : undefined,
+            paymentStatus: latestDbInv?.paymentStatus || latestDbInv?.status,
             billingItems: dbBillingItems,
           };
         })()}

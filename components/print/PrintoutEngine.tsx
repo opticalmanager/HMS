@@ -21,8 +21,17 @@ export interface MockPrintData {
   patientName?: string;
   age?: number | string;
   gender?: string;
+  dob?: string;
   phone?: string;
   address?: string;
+  bloodGroup?: string;
+  guardianName?: string;
+  kinRelation?: string;
+  kinPhone?: string;
+  referredBy?: string;
+  payerName?: string;
+  payerType?: string;
+  tokenNo?: string;
   date?: string;
   time?: string;
   billNo?: string;
@@ -287,8 +296,20 @@ export function PrintoutEngine({
     (resolvedBalanceDue <= 0 ? "paid" : resolvedPaidAmount > 0 ? "partially_paid" : "pending");
   const paymentTransactions = mergedData.paymentTransactions || [];
 
-  const labOrders =
-    mergedData.labOrders || (hasCustomData ? [] : DEFAULT_MOCK_PRINT_DATA.labOrders!);
+  const rawLabOrders =
+    mergedData.labOrders ||
+    (hasCustomData
+      ? (mergedData.investigations || [])
+          .filter(Boolean)
+          .map((inv, idx) => ({
+            srNo: idx + 1,
+            reportType: "Investigation",
+            report: inv,
+            note: "—",
+            price: 0,
+          }))
+      : DEFAULT_MOCK_PRINT_DATA.labOrders!);
+  const labOrders = rawLabOrders;
   const labTotalPrice = labOrders.reduce((acc, it) => acc + it.price, 0);
 
   const pageDimensionStyle: React.CSSProperties = isThermal
@@ -727,7 +748,10 @@ export function PrintoutEngine({
           <div className="text-right mb-3 font-bold text-[9pt] text-slate-900">
             <EditableText
               textKey="signatoryName"
-              value={t("signatoryName", "Dr. Varun Raman")}
+              value={t(
+                "signatoryName",
+                hasCustomData ? mergedData.doctorName || "Consulting Doctor" : "Dr. Varun Raman"
+              )}
               editable={editable}
               onChange={onEditableTextChange}
               onFocusField={onFieldFocus}
@@ -761,12 +785,15 @@ export function PrintoutEngine({
       mergedData.vaccines || (hasCustomData ? [] : DEFAULT_MOCK_PRINT_DATA.vaccines!);
     const medicineList =
       mergedData.medicines || (hasCustomData ? [] : DEFAULT_MOCK_PRINT_DATA.medicines!);
-    const complaintsText = s("complaints", (mergedData.complaints || []).join(" | "));
-    const diagnosisText = s("diagnosis", mergedData.diagnosis || "");
-    const investigationText = s(
-      "investigationLine",
-      (mergedData.investigations || []).join(" | ")
-    );
+    const complaintsText = hasCustomData
+      ? (mergedData.complaints || []).filter(Boolean).join(" | ")
+      : s("complaints", (mergedData.complaints || []).join(" | "));
+    const diagnosisText = hasCustomData
+      ? mergedData.diagnosis || ""
+      : s("diagnosis", mergedData.diagnosis || "");
+    const investigationText = hasCustomData
+      ? (mergedData.investigations || []).filter(Boolean).join(" | ")
+      : s("investigationLine", (mergedData.investigations || []).join(" | "));
     const systematicExamText = s(
       "systematicExam",
       hasCustomData ? "" : "Chest auscultation - AEBE | Abdomen Inspection shape - Obese"
@@ -1102,7 +1129,10 @@ export function PrintoutEngine({
       <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
         <div>
           {renderStandardHeader()}
-          {renderPatientSummaryHeader("CA-12", "21:10:37")}
+          {renderPatientSummaryHeader(
+            hasCustomData ? mergedData.tokenNo || "" : "CA-12",
+            hasCustomData ? mergedData.time || "" : "21:10:37"
+          )}
           {isDouble ? (
             <div className="flex gap-4 items-start">
               <div style={{ width: `${columnWidth}%` }} className="space-y-3 pr-3 border-r border-slate-300 shrink-0">
@@ -1164,7 +1194,11 @@ export function PrintoutEngine({
                     <div className="text-[20pt] font-serif italic font-bold text-[#1e3a5f] leading-none">
                       <EditableText
                         textKey="bannerLeftTitle"
-                        value={t("bannerLeftTitle", "Rajeev Prasad")}
+                        value={
+                          hasCustomData && mergedData.doctorName && texts.bannerLeftTitle === undefined
+                            ? mergedData.doctorName
+                            : t("bannerLeftTitle", "Rajeev Prasad")
+                        }
                         editable={editable}
                         onChange={onEditableTextChange}
                         onFocusField={onFieldFocus}
@@ -1208,7 +1242,11 @@ export function PrintoutEngine({
                     <div className="text-[16pt] font-semibold tracking-wider text-slate-900 leading-none">
                       <EditableText
                         textKey="bannerRightTitle"
-                        value={t("bannerRightTitle", "VISUAL EYEZ")}
+                        value={
+                          hasCustomData && mergedData.clinicName && texts.bannerRightTitle === undefined
+                            ? mergedData.clinicName
+                            : t("bannerRightTitle", "VISUAL EYEZ")
+                        }
                         editable={editable}
                         onChange={onEditableTextChange}
                         onFocusField={onFieldFocus}
@@ -1298,19 +1336,22 @@ export function PrintoutEngine({
               </div>
               <div className={cn("text-[8.5pt] leading-relaxed", custom.displayVitalMultiLine ? "space-y-1" : "flex flex-wrap gap-x-4 gap-y-1")}>
                 {(!hasCustomData || mergedData.vitals?.weight) && (
-                  <span><strong>Weight:</strong> <EditableSampleVar sampleKey="weight" variableToken="{{weight}}" value={s("weight", "50 kg")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                  <span><strong>Weight:</strong> <EditableSampleVar sampleKey="weight" variableToken="{{weight}}" value={hasCustomData ? (mergedData.vitals?.weight || "") : s("weight", "50 kg")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
                 )}
                 {(!hasCustomData || mergedData.vitals?.temp) && (
-                  <span><strong>Temperature(F):</strong> <EditableSampleVar sampleKey="temperature" variableToken="{{temperature}}" value={s("temperature", "96 Axillary (Armpit)")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                  <span><strong>Temperature(F):</strong> <EditableSampleVar sampleKey="temperature" variableToken="{{temperature}}" value={hasCustomData ? (mergedData.vitals?.temp || "") : s("temperature", "96 Axillary (Armpit)")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
                 )}
                 {(!hasCustomData || mergedData.vitals?.bp) && (
-                  <span><strong>Blood Pressure(mmHg):</strong> <EditableSampleVar sampleKey="bp" variableToken="{{bp}}" value={s("bp", "120 / 80 Sitting")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                  <span><strong>Blood Pressure(mmHg):</strong> <EditableSampleVar sampleKey="bp" variableToken="{{bp}}" value={hasCustomData ? (mergedData.vitals?.bp || "") : s("bp", "120 / 80 Sitting")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
                 )}
                 {(!hasCustomData || mergedData.vitals?.pulse) && (
-                  <span><strong>Pulse(Beats/min):</strong> <EditableSampleVar sampleKey="pulse" variableToken="{{pulse}}" value={s("pulse", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                  <span><strong>Pulse(Beats/min):</strong> <EditableSampleVar sampleKey="pulse" variableToken="{{pulse}}" value={hasCustomData ? (mergedData.vitals?.pulse || "") : s("pulse", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
                 )}
                 {(!hasCustomData || mergedData.vitals?.respRate) && (
-                  <span><strong>Resp. Rate(Breaths/min):</strong> <EditableSampleVar sampleKey="respRate" variableToken="{{respRate}}" value={s("respRate", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                  <span><strong>Resp. Rate(Breaths/min):</strong> <EditableSampleVar sampleKey="respRate" variableToken="{{respRate}}" value={hasCustomData ? (mergedData.vitals?.respRate || "") : s("respRate", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                )}
+                {hasCustomData && mergedData.vitals?.spo2 && (
+                  <span><strong>SpO2:</strong> {mergedData.vitals.spo2}</span>
                 )}
               </div>
             </div>
@@ -1530,18 +1571,41 @@ export function PrintoutEngine({
           <div className="space-y-1 text-[8.5pt] text-slate-800 pb-3 border-b border-slate-500">
             <div>
               (UHID: <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "PAA1")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />) | Mobile:{" "}
-              <EditableSampleVar sampleKey="phone" variableToken="{{mobileNumber}}" value={s("phone", "9856478521")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /> | DOB:{" "}
-              <EditableSampleVar sampleKey="dob" variableToken="{{dob}}" value={s("dob", "02/12/2026")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              <EditableSampleVar sampleKey="phone" variableToken="{{mobileNumber}}" value={s("phone", "9856478521")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              {(!hasCustomData || Boolean(mergedData.dob)) && (
+                <>
+                  {" "}| DOB:{" "}
+                  <EditableSampleVar sampleKey="dob" variableToken="{{dob}}" value={s("dob", "02/12/2026")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                </>
+              )}
             </div>
-            <div>Doctor Name: <EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "Dr. John Show")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
-            <div>Payer Name : <EditableSampleVar sampleKey="payerName" variableToken="{{payerName}}" value={s("payerName", "Healthray")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
-            <div>Address: <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", "Lal Darawaja- surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
-            <div>Referred By: <EditableSampleVar sampleKey="referredBy" variableToken="{{referredBy}}" value={s("referredBy", "Dr. Dhiren Patel")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
-            <div>Blood Group: <EditableSampleVar sampleKey="bloodGroup" variableToken="{{bloodGroup}}" value={s("bloodGroup", "A+")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
-            <div>Kin Name: <EditableSampleVar sampleKey="guardianName" variableToken="{{guardianName}}" value={s("guardianName", "Kamlesh Bhai")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
-            <div>Kin Relation: <EditableSampleVar sampleKey="kinRelation" variableToken="{{kinRelation}}" value={s("kinRelation", "Father")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
-            <div>Kin No: <EditableSampleVar sampleKey="kinPhone" variableToken="{{kinPhone}}" value={s("kinPhone", "8888888888")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
-            <div>Payer Type: <EditableSampleVar sampleKey="payerType" variableToken="{{payerType}}" value={s("payerType", "CASHLESS")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            {(!hasCustomData || Boolean(mergedData.doctorName)) && (
+              <div>Doctor Name: <EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "Dr. John Show")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            )}
+            {(!hasCustomData || Boolean(mergedData.payerName)) && (
+              <div>Payer Name : <EditableSampleVar sampleKey="payerName" variableToken="{{payerName}}" value={s("payerName", "Healthray")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            )}
+            {(!hasCustomData || Boolean(mergedData.address)) && (
+              <div>Address: <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", "Lal Darawaja- surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            )}
+            {(!hasCustomData || Boolean(mergedData.referredBy)) && (
+              <div>Referred By: <EditableSampleVar sampleKey="referredBy" variableToken="{{referredBy}}" value={s("referredBy", "Dr. Dhiren Patel")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            )}
+            {(!hasCustomData || Boolean(mergedData.bloodGroup)) && (
+              <div>Blood Group: <EditableSampleVar sampleKey="bloodGroup" variableToken="{{bloodGroup}}" value={s("bloodGroup", "A+")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            )}
+            {(!hasCustomData || Boolean(mergedData.guardianName)) && (
+              <div>Kin Name: <EditableSampleVar sampleKey="guardianName" variableToken="{{guardianName}}" value={s("guardianName", "Kamlesh Bhai")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            )}
+            {(!hasCustomData || Boolean(mergedData.kinRelation)) && (
+              <div>Kin Relation: <EditableSampleVar sampleKey="kinRelation" variableToken="{{kinRelation}}" value={s("kinRelation", "Father")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            )}
+            {(!hasCustomData || Boolean(mergedData.kinPhone)) && (
+              <div>Kin No: <EditableSampleVar sampleKey="kinPhone" variableToken="{{kinPhone}}" value={s("kinPhone", "8888888888")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            )}
+            {(!hasCustomData || Boolean(mergedData.payerType)) && (
+              <div>Payer Type: <EditableSampleVar sampleKey="payerType" variableToken="{{payerType}}" value={s("payerType", "CASHLESS")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+            )}
           </div>
 
           <div className="py-3 space-y-3">
@@ -1950,9 +2014,13 @@ export function PrintoutEngine({
       <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
         <div>
           {renderStandardHeader({ forceDoctorRight: true })}
-          {renderPatientSummaryHeader("CA-12", "21:08:50")}
+          {renderPatientSummaryHeader(
+            hasCustomData ? mergedData.tokenNo || "" : "CA-12",
+            hasCustomData ? mergedData.time || "" : "21:08:50"
+          )}
 
-          <div className="grid grid-cols-2 gap-6 text-[8.5pt] pb-3 border-b border-slate-400 mb-3">
+          {(!hasCustomData || Boolean(mergedData.ipdNo || mergedData.bedNo || mergedData.ward)) && (
+            <div className="grid grid-cols-2 gap-6 text-[8.5pt] pb-3 border-b border-slate-400 mb-3">
             <div className="space-y-1">
               <div className="grid grid-cols-[120px_1fr]">
                 <span className="font-bold">
@@ -1973,6 +2041,7 @@ export function PrintoutEngine({
               <div><EditableSampleVar sampleKey="ward" variableToken="{{ward}}" value={s("ward", "General Ward")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
             </div>
           </div>
+          )}
 
           <h2 className="text-center font-bold text-[12pt] text-slate-950 my-3">
             <EditableText textKey="documentBannerTitle" value={t("documentBannerTitle", "LAB/PHARMACY ORDER")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
