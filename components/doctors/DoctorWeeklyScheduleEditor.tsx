@@ -11,6 +11,9 @@ import {
   Building2,
   Power,
   X,
+  Pencil,
+  Check,
+  ShieldAlert,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { invalidateSwrCache } from "@/lib/client-swr";
@@ -42,7 +45,16 @@ const DAYS = [
   { value: 0, short: "Sun", full: "Sunday" },
 ];
 
-const SLOT_DURATIONS = [10, 15, 20, 30, 45, 60];
+const SLOT_DURATIONS = [5, 10, 15, 20, 30, 45, 60];
+
+interface ScheduleConflictItem {
+  appointmentId: string;
+  patientName: string;
+  appointmentDate: string;
+  timeSlot: string;
+  reasonCode: string;
+  reason: string;
+}
 
 function previewTimeSlots(startTime: string, endTime: string, durationMins: number): string[] {
   if (!startTime || !endTime || durationMins <= 0 || startTime >= endTime) return [];
@@ -62,6 +74,8 @@ function previewTimeSlots(startTime: string, endTime: string, durationMins: numb
 function invalidateScheduleCaches() {
   invalidateSwrCache("appts:");
   invalidateSwrCache("doctors:");
+  invalidateSwrCache("doctor:");
+  invalidateSwrCache("slots:");
   invalidateSwrCache("staff:");
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("hms-doctor-schedule-updated"));
@@ -85,16 +99,51 @@ export function DoctorWeeklyScheduleEditor({
   canManage = true,
   onSchedulesChanged,
 }: DoctorWeeklyScheduleEditorProps) {
+  const initialDuration =
+    schedules.find((s) => s.isActive)?.slotDurationMins ||
+    schedules[0]?.slotDurationMins ||
+    15;
+  const initialStart =
+    schedules.find((s) => s.isActive)?.startTime.slice(0, 5) || "09:30";
+  const initialEnd =
+    schedules.find((s) => s.isActive)?.endTime.slice(0, 5) || "13:30";
+
   const [selectedDays, setSelectedDays] = useState<number[]>([1, 2, 3, 4, 5, 6]);
   const [branchId, setBranchId] = useState<string>(defaultBranchId || branches[0]?.id || "");
-  const [startTime, setStartTime] = useState("09:30");
-  const [endTime, setEndTime] = useState("13:30");
-  const [slotDurationMins, setSlotDurationMins] = useState<number>(15);
+  const [startTime, setStartTime] = useState(initialStart);
+  const [endTime, setEndTime] = useState(initialEnd);
+  const [slotDurationMinsState, setSlotDurationMins] = useState<number>(initialDuration);
+  const [replaceExisting, setReplaceExisting] = useState<boolean>(true);
+  const [durationTouched, setDurationTouched] = useState<boolean>(false);
 
   const [saving, setSaving] = useState(false);
+  const [updatingAllDuration, setUpdatingAllDuration] = useState(false);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
+  const [editingShiftId, setEditingShiftId] = useState<string | null>(null);
+  const [editShiftStart, setEditShiftStart] = useState("09:30");
+  const [editShiftEnd, setEditShiftEnd] = useState("13:30");
+  const [editShiftDuration, setEditShiftDuration] = useState<number>(15);
+
+  const [pendingAction, setPendingAction] = useState<"BULK_UPSERT" | "UPDATE_DURATION" | null>(null);
+  const [conflicts, setConflicts] = useState<ScheduleConflictItem[]>([]);
+
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  const syncedScheduleDuration = useMemo(
+    () =>
+      schedules.find(
+        (s) => s.isActive && (!branchId || s.branchId === branchId || s.branchId === null)
+      )?.slotDurationMins ||
+      schedules.find((s) => s.isActive)?.slotDurationMins ||
+      schedules[0]?.slotDurationMins ||
+      null,
+    [schedules, branchId]
+  );
+
+  const slotDurationMins = durationTouched
+    ? slotDurationMinsState
+    : syncedScheduleDuration ?? slotDurationMinsState;
 
   const branchMap = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
 
@@ -109,8 +158,7 @@ export function DoctorWeeklyScheduleEditor({
     );
   };
 
-  const handleAddShifts = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeBulkUpsert = async (confirmBookingConflicts = false) => {
     if (!canManage) return;
     setError(null);
     setFeedback(null);
@@ -126,46 +174,128 @@ export function DoctorWeeklyScheduleEditor({
 
     setSaving(true);
     try {
-      let createdCount = 0;
-      const errors: string[] = [];
-
-      for (const dayOfWeek of selectedDays) {
-        const res = await fetch("/api/crm/schedules", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            doctorId,
-            branchId: branchId || null,
-            dayOfWeek,
-            startTime,
-            endTime,
-            slotDurationMins,
-            isActive: true,
-          }),
-        });
-        const data = await res.json();
-        if (res.ok) {
-          createdCount++;
-        } else {
-          const dayLabel = DAYS.find((d) => d.value === dayOfWeek)?.short ?? `D${dayOfWeek}`;
-          errors.push(`${dayLabel}: ${data.error || "Failed"}`);
-        }
+      const res = await fetch("/api/crm/schedules/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BULK_UPSERT",
+          doctorId,
+          branchId: branchId || null,
+          daysOfWeek: selectedDays,
+          startTime,
+          endTime,
+          slotDurationMins,
+          isActive: true,
+          replaceExisting,
+          confirmBookingConflicts,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to save weekly schedule");
       }
 
-      if (createdCount > 0) {
-        invalidateScheduleCaches();
-        await onSchedulesChanged();
-        setFeedback(
-          `Added ${createdCount} weekly shift(s) (${startTime}–${endTime}, ${slotDurationMins}m slots). Now live across Appointment Booking & Hermes Agent.`
-        );
+      if (data.requiresConfirmation) {
+        setPendingAction("BULK_UPSERT");
+        setConflicts(data.conflicts || []);
+        return;
       }
-      if (errors.length > 0) {
-        setError(errors.join(" · "));
-      }
+
+      setPendingAction(null);
+      setConflicts([]);
+      setDurationTouched(false);
+      invalidateScheduleCaches();
+      await onSchedulesChanged();
+      setFeedback(
+        `Saved ${data.schedules?.length || selectedDays.length} weekly shift(s) (${startTime}–${endTime}, ${slotDurationMins}m slots). Now live across Available Slots & Appointment Booking.`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save weekly schedule");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAddShifts = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeBulkUpsert(false);
+  };
+
+  const handleApplyDurationToAll = async (confirmBookingConflicts = false) => {
+    if (!canManage || schedules.length === 0) return;
+    setError(null);
+    setFeedback(null);
+    setUpdatingAllDuration(true);
+    try {
+      const res = await fetch("/api/crm/schedules/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_DURATION",
+          doctorId,
+          branchId: branchId || null,
+          slotDurationMins,
+          confirmBookingConflicts,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to update slot duration");
+      }
+
+      if (data.requiresConfirmation) {
+        setPendingAction("UPDATE_DURATION");
+        setConflicts(data.conflicts || []);
+        return;
+      }
+
+      setPendingAction(null);
+      setConflicts([]);
+      setDurationTouched(false);
+      invalidateScheduleCaches();
+      await onSchedulesChanged();
+      setFeedback(
+        `Updated slot duration to ${slotDurationMins} min across ${data.schedules?.length || 0} shift(s). Available Slots & Booking updated.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update slot duration");
+    } finally {
+      setUpdatingAllDuration(false);
+    }
+  };
+
+  const handleSaveInlineShift = async (sch: DoctorScheduleItem) => {
+    if (!canManage) return;
+    if (editShiftStart >= editShiftEnd) {
+      setError("Shift start time must be earlier than end time.");
+      return;
+    }
+    setMutatingId(sch.id);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/crm/schedules", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: sch.id,
+          startTime: editShiftStart,
+          endTime: editShiftEnd,
+          slotDurationMins: editShiftDuration,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Could not update shift");
+      }
+      setEditingShiftId(null);
+      invalidateScheduleCaches();
+      await onSchedulesChanged();
+      setFeedback(`Updated shift to ${editShiftStart}–${editShiftEnd} (${editShiftDuration}m slots).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update shift");
+    } finally {
+      setMutatingId(null);
     }
   };
 
@@ -255,6 +385,68 @@ export function DoctorWeeklyScheduleEditor({
           <button type="button" onClick={() => setError(null)}>
             <X className="h-3.5 w-3.5" />
           </button>
+        </div>
+      )}
+
+      {pendingAction && conflicts.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2">
+              <ShieldAlert className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">
+                  {conflicts.length} Upcoming Booked Appointment(s) Affected
+                </div>
+                <p className="text-[11px] text-amber-800 mt-0.5">
+                  Existing bookings are never deleted and remain protected against double-booking.
+                  Review them below before applying:
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingAction(null);
+                setConflicts([]);
+              }}
+              className="text-amber-700 hover:text-amber-900"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <ul className="max-h-28 overflow-y-auto space-y-1 rounded-lg border border-amber-200 bg-white/80 p-2 text-[11px]">
+            {conflicts.map((c) => (
+              <li key={c.appointmentId} className="text-slate-700">
+                • {c.reason}
+              </li>
+            ))}
+          </ul>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPendingAction(null);
+                setConflicts([]);
+              }}
+              className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100/60"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving || updatingAllDuration}
+              onClick={() => {
+                if (pendingAction === "UPDATE_DURATION") {
+                  void handleApplyDurationToAll(true);
+                } else {
+                  void executeBulkUpsert(true);
+                }
+              }}
+              className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+            >
+              Apply Anyway (Keep Bookings Protected)
+            </button>
+          </div>
         </div>
       )}
 
@@ -379,7 +571,10 @@ export function DoctorWeeklyScheduleEditor({
                 </label>
                 <select
                   value={slotDurationMins}
-                  onChange={(e) => setSlotDurationMins(Number(e.target.value))}
+                  onChange={(e) => {
+                    setDurationTouched(true);
+                    setSlotDurationMins(Number(e.target.value));
+                  }}
                   className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
                 >
                   {SLOT_DURATIONS.map((mins) => (
@@ -441,16 +636,44 @@ export function DoctorWeeklyScheduleEditor({
               )}
             </div>
 
-            <button
-              type="submit"
-              disabled={saving || selectedDays.length === 0}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {saving
-                ? "Saving Shifts..."
-                : `Save Shifts for ${selectedDays.length} Day(s)`}
-            </button>
+            <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={replaceExisting}
+                onChange={(e) => setReplaceExisting(e.target.checked)}
+                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>Replace existing shifts on selected days (prevents duplicate 15m/30m slots)</span>
+            </label>
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="submit"
+                disabled={saving || updatingAllDuration || selectedDays.length === 0}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {saving
+                  ? "Saving Shifts..."
+                  : replaceExisting
+                    ? `Save & Replace Shifts for ${selectedDays.length} Day(s)`
+                    : `Add Shifts for ${selectedDays.length} Day(s)`}
+              </button>
+
+              {schedules.length > 0 && (
+                <button
+                  type="button"
+                  disabled={saving || updatingAllDuration}
+                  onClick={() => void handleApplyDurationToAll(false)}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-100/80 disabled:opacity-50 cursor-pointer"
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  {updatingAllDuration
+                    ? "Updating Slot Length..."
+                    : `Update All Existing Shifts to ${slotDurationMins} min`}
+                </button>
+              )}
+            </div>
           </form>
         )}
 
@@ -501,6 +724,7 @@ export function DoctorWeeklyScheduleEditor({
                           sch.slotDurationMins || 15
                         ).length;
                         const busy = mutatingId === sch.id;
+                        const isEditingThis = editingShiftId === sch.id;
 
                         return (
                           <div
@@ -512,50 +736,117 @@ export function DoctorWeeklyScheduleEditor({
                                 : "border-slate-200/70 bg-slate-100/70 opacity-65"
                             )}
                           >
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-bold text-slate-900 tabular-nums">
-                                {sch.startTime.slice(0, 5)} – {sch.endTime.slice(0, 5)}
-                              </span>
-                              <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 tabular-nums">
-                                {sch.slotDurationMins || 15}m ({generatedCount} slots)
-                              </span>
-                              <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                                <Building2 className="h-2.5 w-2.5" />
-                                {br ? br.code : "All Branches"}
-                              </span>
-                              {!sch.isActive && (
-                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                                  Paused
-                                </span>
-                              )}
-                            </div>
-
-                            {canManage && (
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => handleToggleActive(sch)}
-                                  className={cn(
-                                    "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition disabled:opacity-50",
-                                    sch.isActive
-                                      ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                                      : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                  )}
-                                >
-                                  <Power className="h-3 w-3" />
-                                  {sch.isActive ? "Pause" : "Activate"}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => handleDeleteShift(sch)}
-                                  className="inline-flex items-center rounded-md border border-rose-200 bg-white p-1 text-rose-600 hover:bg-rose-50 disabled:opacity-50"
-                                  title="Delete shift"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                            {isEditingThis ? (
+                              <div className="flex flex-wrap items-center gap-2 w-full justify-between">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    type="time"
+                                    value={editShiftStart}
+                                    onChange={(e) => setEditShiftStart(e.target.value)}
+                                    className="rounded border border-slate-200 px-2 py-1 text-xs"
+                                  />
+                                  <span className="text-slate-400">–</span>
+                                  <input
+                                    type="time"
+                                    value={editShiftEnd}
+                                    onChange={(e) => setEditShiftEnd(e.target.value)}
+                                    className="rounded border border-slate-200 px-2 py-1 text-xs"
+                                  />
+                                  <select
+                                    value={editShiftDuration}
+                                    onChange={(e) => setEditShiftDuration(Number(e.target.value))}
+                                    className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
+                                  >
+                                    {SLOT_DURATIONS.map((m) => (
+                                      <option key={m} value={m}>
+                                        {m} min
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleSaveInlineShift(sch)}
+                                    className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                                  >
+                                    <Check className="h-3 w-3" />
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => setEditingShiftId(null)}
+                                    className="inline-flex items-center rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600 hover:bg-slate-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
                               </div>
+                            ) : (
+                              <>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-slate-900 tabular-nums">
+                                    {sch.startTime.slice(0, 5)} – {sch.endTime.slice(0, 5)}
+                                  </span>
+                                  <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 tabular-nums">
+                                    {sch.slotDurationMins || 15}m ({generatedCount} slots)
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                    <Building2 className="h-2.5 w-2.5" />
+                                    {br ? br.code : "All Branches"}
+                                  </span>
+                                  {!sch.isActive && (
+                                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                      Paused
+                                    </span>
+                                  )}
+                                </div>
+
+                                {canManage && (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setEditingShiftId(sch.id);
+                                        setEditShiftStart(sch.startTime.slice(0, 5));
+                                        setEditShiftEnd(sch.endTime.slice(0, 5));
+                                        setEditShiftDuration(sch.slotDurationMins || 15);
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                      title="Edit shift hours or slot length"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleToggleActive(sch)}
+                                      className={cn(
+                                        "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition disabled:opacity-50",
+                                        sch.isActive
+                                          ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                          : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                      )}
+                                    >
+                                      <Power className="h-3 w-3" />
+                                      {sch.isActive ? "Pause" : "Activate"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleDeleteShift(sch)}
+                                      className="inline-flex items-center rounded-md border border-rose-200 bg-white p-1 text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                                      title="Delete shift"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                )}
+                              </>
                             )}
                           </div>
                         );

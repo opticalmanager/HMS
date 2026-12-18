@@ -1005,6 +1005,13 @@ export class AppointmentDomainService {
       }
     }
 
+    const scheduleSlotDuration =
+      scheduleList.find((s) => (s.slotDurationMins ?? 0) > 0)?.slotDurationMins ?? 15;
+    const resolvedEffectiveDurationMinutes =
+      durationOverrideMinutes ??
+      appointmentTypeRow?.durationMinutes ??
+      scheduleSlotDuration;
+
     const dayStartUtc = localToUtc(dateStr, "00:00", timeZone);
     const dayEndUtc = new Date(dayStartUtc.getTime() + 24 * 60 * 60 * 1000);
 
@@ -1013,7 +1020,7 @@ export class AppointmentDomainService {
         docFullName: docRow.fullName,
         timeZone,
         scheduleList,
-        effectiveDurationMinutes,
+        effectiveDurationMinutes: resolvedEffectiveDurationMinutes,
         bufferMinutes,
         effectiveMinNoticeHours,
         advanceBookingWindowDays,

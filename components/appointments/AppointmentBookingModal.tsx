@@ -612,8 +612,13 @@ export function AppointmentBookingModal({
     };
 
     void run();
+    const handleScheduleUpdated = () => {
+      slotsCacheRef.current.clear();
+    };
+    window.addEventListener("hms-doctor-schedule-updated", handleScheduleUpdated);
     return () => {
       active = false;
+      window.removeEventListener("hms-doctor-schedule-updated", handleScheduleUpdated);
       controller.abort();
     };
   }, [open, initialPatient, initialDate, initialEnquiryTicket, isQuickWalkIn]);
@@ -826,6 +831,7 @@ export function AppointmentBookingModal({
       setUnavailableReason(null);
       try {
         const res = await fetch(`/api/crm/appointments/slots?${params.toString()}`, {
+          cache: "no-store",
           signal: controller.signal,
         });
         const data = await res.json();
@@ -854,8 +860,13 @@ export function AppointmentBookingModal({
     };
 
     void run();
+    const handleScheduleUpdated = () => {
+      slotsCacheRef.current.clear();
+    };
+    window.addEventListener("hms-doctor-schedule-updated", handleScheduleUpdated);
     return () => {
       active = false;
+      window.removeEventListener("hms-doctor-schedule-updated", handleScheduleUpdated);
       controller.abort();
     };
   }, [

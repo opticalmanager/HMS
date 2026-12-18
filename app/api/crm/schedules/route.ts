@@ -41,11 +41,18 @@ export async function GET(request: NextRequest) {
       ? rawSchedules.filter((s) => !s.branchId || scope.allowedBranchIds.includes(s.branchId))
       : rawSchedules;
 
-    return NextResponse.json({
-      success: true,
-      count: schedules.length,
-      schedules,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        count: schedules.length,
+        schedules,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     return handleAuthError(error);
   }

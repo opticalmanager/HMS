@@ -14,8 +14,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { clinicalStore } from "@/services/clinical-store";
 import type { DoctorWeeklySchedule } from "@/types/hms";
-import { CalendarCheck, Save, Loader2, AlertCircle, ExternalLink } from "lucide-react";
+import { CalendarCheck, Save, Loader2, AlertCircle, ExternalLink, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
+import { invalidateSwrCache } from "@/lib/client-swr";
+import { useActiveBranch } from "@/hooks/useActiveBranch";
 
 export interface DoctorOption {
   id: string;
@@ -128,10 +130,19 @@ function buildScheduleFromDb(
     doctorId: doc.id,
     doctorName: doc.name,
     department: doc.dept,
-    slotDurationMinutes: rows[0]?.slotDurationMins || 15,
+    slotDurationMinutes:
+      rows.find((r) => r.isActive)?.slotDurationMins || rows[0]?.slotDurationMins || 15,
     maxOverbookingSlots: 5,
     days,
   };
+}
+
+interface ScheduleBookingConflictItem {
+  appointmentId: string;
+  patientName: string;
+  appointmentDate: string;
+  timeSlot: string;
+  reason: string;
 }
 
 export function DoctorAvailabilityModal({
@@ -139,6 +150,10 @@ export function DoctorAvailabilityModal({
   onOpenChange,
   doctors: initialDoctors = [],
 }: DoctorAvailabilityModalProps) {
+  const { activeBranchId } = useActiveBranch();
+  const [branches, setBranches] = React.useState<Array<{ id: string; name: string; code: string }>>([]);
+  const [branchOverrideId, setBranchOverrideId] = React.useState<string | null>(null);
+  const selectedBranchId = branchOverrideId !== null ? branchOverrideId : activeBranchId || "";
   const [fetchedDoctors, setFetchedDoctors] = React.useState<DoctorOption[] | null>(null);
   const doctors = React.useMemo(
     () => (fetchedDoctors && fetchedDoctors.length > 0 ? fetchedDoctors : initialDoctors),
@@ -153,20 +168,34 @@ export function DoctorAvailabilityModal({
   );
 
   const [schedule, setSchedule] = React.useState<DoctorWeeklySchedule | null>(null);
-  const [loadedDoctorId, setLoadedDoctorId] = React.useState<string>("");
-  const loadingSchedule = open && !!activeDoctorId && loadedDoctorId !== activeDoctorId;
+  const [loadedKey, setLoadedKey] = React.useState<string>("");
+  const targetLoadKey = `${activeDoctorId}:${selectedBranchId || "all"}`;
+  const loadingSchedule = open && !!activeDoctorId && loadedKey !== targetLoadKey;
   const [hasSavedDbRows, setHasSavedDbRows] = React.useState(true);
   const [isSaving, setIsSaving] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
-  const dbSchedulesRef = React.useRef<DbScheduleRow[]>([]);
+  const [conflicts, setConflicts] = React.useState<ScheduleBookingConflictItem[]>([]);
 
   React.useEffect(() => {
     if (!open) return;
     let active = true;
-    fetch("/api/crm/doctors")
-      .then((res) => res.json())
-      .then((data) => {
+    Promise.all([
+      fetch("/api/crm/doctors", { cache: "no-store" }).then((res) => res.json()),
+      fetch("/api/crm/branches", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+    ])
+      .then(([data, branchData]) => {
         if (!active) return;
+        if (branchData?.success && Array.isArray(branchData.branches)) {
+          setBranches(
+            branchData.branches.map((b: { id: string; name: string; code: string }) => ({
+              id: b.id,
+              name: b.name,
+              code: b.code,
+            }))
+          );
+        }
         if (data?.success && Array.isArray(data.doctors)) {
           setFetchedDoctors(
             data.doctors.map((d: { id: string; fullName: string; specialty?: string }) => ({
@@ -192,38 +221,44 @@ export function DoctorAvailabilityModal({
     };
   }, [open, initialDoctors.length]);
 
-  // Load real recurring schedules from PostgreSQL whenever doctor changes or modal opens
+  // Load real recurring schedules from PostgreSQL whenever doctor, branch, or modal open state changes
   React.useEffect(() => {
     if (!open || !activeDoctorId) return;
     const doc = doctors.find((d) => d.id === activeDoctorId);
     if (!doc) return;
 
     let active = true;
-    fetch(`/api/crm/schedules?doctorId=${encodeURIComponent(activeDoctorId)}`)
+    const branchQs = selectedBranchId ? `&branchId=${encodeURIComponent(selectedBranchId)}` : "";
+    fetch(`/api/crm/schedules?doctorId=${encodeURIComponent(activeDoctorId)}${branchQs}`, {
+      cache: "no-store",
+    })
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;
-        const rows: DbScheduleRow[] =
+        const allRows: DbScheduleRow[] =
           data?.success && Array.isArray(data.schedules) ? data.schedules : [];
-        dbSchedulesRef.current = rows;
-        setHasSavedDbRows(rows.length > 0);
-        setSchedule(buildScheduleFromDb(doc, rows));
+        const rows = selectedBranchId
+          ? allRows.filter((r) => r.branchId === selectedBranchId)
+          : allRows.filter((r) => r.branchId === null);
+        const effectiveRows = rows.length > 0 ? rows : allRows;
+        setHasSavedDbRows(effectiveRows.length > 0);
+        setSchedule(buildScheduleFromDb(doc, effectiveRows));
         setErrorMsg(null);
-        setLoadedDoctorId(activeDoctorId);
+        setConflicts([]);
+        setLoadedKey(targetLoadKey);
       })
       .catch(() => {
         if (!active) return;
-        dbSchedulesRef.current = [];
         setHasSavedDbRows(false);
         setSchedule(buildScheduleFromDb(doc, []));
         setErrorMsg("Could not load saved schedule from server; showing default template.");
-        setLoadedDoctorId(activeDoctorId);
+        setLoadedKey(targetLoadKey);
       });
 
     return () => {
       active = false;
     };
-  }, [open, activeDoctorId, doctors]);
+  }, [open, activeDoctorId, selectedBranchId, targetLoadKey, doctors]);
 
   const handleToggleDay = (dayIndex: number) => {
     setSchedule((prev) => {
@@ -264,12 +299,16 @@ export function DoctorAvailabilityModal({
     });
   };
 
-  const handleSave = async () => {
+  const handleSave = async (confirmBookingConflicts = false) => {
     if (!schedule || !activeDoctorId) return;
     setErrorMsg(null);
 
-    // Validate shifts before issuing writes
-    const desiredByDay = new Map<number, Array<{ startTime: string; endTime: string }>>();
+    // Validate shifts before issuing a single atomic write
+    const daysPayload: Array<{
+      dayOfWeek: number;
+      shifts: Array<{ startTime: string; endTime: string }>;
+    }> = [];
+
     for (const day of DAYS) {
       const cfg = schedule.days[day.index];
       const shifts: Array<{ startTime: string; endTime: string }> = [];
@@ -297,78 +336,46 @@ export function DoctorAvailabilityModal({
           return;
         }
       }
-      desiredByDay.set(day.index, shifts);
+      daysPayload.push({ dayOfWeek: day.index, shifts });
     }
 
     setIsSaving(true);
     try {
-      const existingRows = dbSchedulesRef.current;
-
-      for (const day of DAYS) {
-        const desired = desiredByDay.get(day.index) || [];
-        const existing = existingRows
-          .filter((r) => r.dayOfWeek === day.index)
-          .sort((a, b) => a.startTime.localeCompare(b.startTime));
-
-        const maxLen = Math.max(desired.length, existing.length);
-        for (let i = 0; i < maxLen; i++) {
-          const want = desired[i];
-          const curr = existing[i];
-
-          if (want && curr) {
-            const changed =
-              curr.startTime.slice(0, 5) !== want.startTime ||
-              curr.endTime.slice(0, 5) !== want.endTime ||
-              curr.slotDurationMins !== schedule.slotDurationMinutes ||
-              !curr.isActive;
-            if (changed) {
-              const res = await fetch("/api/crm/schedules", {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  id: curr.id,
-                  startTime: want.startTime,
-                  endTime: want.endTime,
-                  slotDurationMins: schedule.slotDurationMinutes,
-                  isActive: true,
-                }),
-              });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok || !data.success) {
-                throw new Error(data.error || `Failed to update ${day.name} schedule`);
-              }
-            }
-          } else if (want && !curr) {
-            const res = await fetch("/api/crm/schedules", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                doctorId: activeDoctorId,
-                dayOfWeek: day.index,
-                startTime: want.startTime,
-                endTime: want.endTime,
-                slotDurationMins: schedule.slotDurationMinutes,
-                isActive: true,
-              }),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok || !data.success) {
-              throw new Error(data.error || `Failed to save ${day.name} schedule`);
-            }
-          } else if (!want && curr) {
-            const res = await fetch(`/api/crm/schedules?id=${encodeURIComponent(curr.id)}`, {
-              method: "DELETE",
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok || !data.success) {
-              throw new Error(data.error || `Failed to remove ${day.name} schedule`);
-            }
-          }
-        }
+      const res = await fetch("/api/crm/schedules/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BULK_SYNC_GRID",
+          doctorId: activeDoctorId,
+          branchId: selectedBranchId || null,
+          slotDurationMins: schedule.slotDurationMinutes,
+          confirmBookingConflicts,
+          days: daysPayload,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to save doctor availability");
       }
 
+      if (data.requiresConfirmation) {
+        setConflicts(data.conflicts || []);
+        return;
+      }
+
+      setConflicts([]);
       clinicalStore.updateDoctorAvailability(schedule);
-      toast.success(`Weekly availability saved for ${schedule.doctorName}`);
+      invalidateSwrCache("slots:");
+      invalidateSwrCache("appts:");
+      invalidateSwrCache("doctor:");
+      invalidateSwrCache("doctors:");
+      invalidateSwrCache("staff:");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("hms-doctor-schedule-updated"));
+      }
+      toast.success(
+        `Weekly availability saved (${schedule.slotDurationMinutes}m slots) for ${schedule.doctorName}`
+      );
       onOpenChange(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to save doctor availability";
@@ -430,7 +437,7 @@ export function DoctorAvailabilityModal({
         ) : (
           <div className="space-y-4 py-2">
             {/* Top Settings Row */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 bg-slate-50 rounded-lg border border-slate-200">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 p-3 bg-slate-50 rounded-lg border border-slate-200">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Select Doctor</label>
                 <select
@@ -441,6 +448,22 @@ export function DoctorAvailabilityModal({
                   {doctors.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name} ({d.dept})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Branch Scope</label>
+                <select
+                  value={selectedBranchId}
+                  onChange={(e) => setBranchOverrideId(e.target.value)}
+                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-800"
+                >
+                  <option value="">All Branches (Clinic-wide)</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code} — {b.name}
                     </option>
                   ))}
                 </select>
@@ -585,6 +608,41 @@ export function DoctorAvailabilityModal({
           </div>
         )}
 
+        {conflicts.length > 0 && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+            <div className="flex items-start gap-2">
+              <ShieldAlert className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">
+                  {conflicts.length} Upcoming Booked Appointment(s) Affected
+                </div>
+                <p className="text-[11px] text-amber-800">
+                  Existing bookings stay protected from double-booking. Confirm to apply the updated slot schedule anyway.
+                </p>
+              </div>
+            </div>
+            <ul className="max-h-24 overflow-y-auto space-y-0.5 rounded border border-amber-200 bg-white/80 p-2 text-[11px]">
+              {conflicts.map((c) => (
+                <li key={c.appointmentId}>• {c.reason}</li>
+              ))}
+            </ul>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" size="xs" onClick={() => setConflicts([])}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                disabled={isSaving}
+                onClick={() => void handleSave(true)}
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                Apply Anyway (Keep Bookings Protected)
+              </Button>
+            </div>
+          </div>
+        )}
+
         <DialogFooter className="pt-4 border-t border-slate-200 mt-4">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={isSaving}>
             Cancel
@@ -592,7 +650,7 @@ export function DoctorAvailabilityModal({
           <Button
             type="button"
             size="sm"
-            onClick={handleSave}
+            onClick={() => void handleSave(false)}
             disabled={isSaving || loadingSchedule || !schedule || doctors.length === 0}
             className="bg-[#2563EB] hover:bg-blue-700 text-xs gap-1.5"
           >

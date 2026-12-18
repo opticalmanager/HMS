@@ -85,13 +85,20 @@ export async function GET(request: NextRequest) {
         includeMatrix,
       });
 
-      return NextResponse.json({
-        success: true,
-        doctorId,
-        branchId: branchId ?? null,
-        appointmentTypeId: appointmentTypeId ?? null,
-        byDate,
-      });
+      return NextResponse.json(
+        {
+          success: true,
+          doctorId,
+          branchId: branchId ?? null,
+          appointmentTypeId: appointmentTypeId ?? null,
+          byDate,
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store, max-age=0",
+          },
+        }
+      );
     }
 
     const batchResult = await AppointmentDomainService.getSlotsAndMatrixBatch({
@@ -127,22 +134,29 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    return NextResponse.json({
-      success: true,
-      doctorId,
-      branchId: branchId ?? null,
-      appointmentTypeId: appointmentTypeId ?? null,
-      date,
-      slots: contextResult.slots,
-      ...(matrixSlots ? { matrixSlots } : {}),
-      unavailableCode: contextResult.unavailableCode ?? null,
-      unavailableReason: contextResult.unavailableReason ?? null,
-      effectiveDurationMinutes: contextResult.effectiveDurationMinutes,
-      bufferMinutes: contextResult.bufferMinutes,
-      minAdvanceNoticeHours: contextResult.minAdvanceNoticeHours,
-      advanceBookingWindowDays: contextResult.advanceBookingWindowDays ?? null,
-      recommendations: recommendations ?? null,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        doctorId,
+        branchId: branchId ?? null,
+        appointmentTypeId: appointmentTypeId ?? null,
+        date,
+        slots: contextResult.slots,
+        ...(matrixSlots ? { matrixSlots } : {}),
+        unavailableCode: contextResult.unavailableCode ?? null,
+        unavailableReason: contextResult.unavailableReason ?? null,
+        effectiveDurationMinutes: contextResult.effectiveDurationMinutes,
+        bufferMinutes: contextResult.bufferMinutes,
+        minAdvanceNoticeHours: contextResult.minAdvanceNoticeHours,
+        advanceBookingWindowDays: contextResult.advanceBookingWindowDays ?? null,
+        recommendations: recommendations ?? null,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     return handleAuthError(error);
   }

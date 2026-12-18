@@ -27,7 +27,26 @@ import type {
   upsertMonthlyVisitCalendarSchema,
   cancelMonthlyVisitSchema,
   createClinicHolidaySchema,
+  bulkUpsertWeeklySchedulesSchema,
+  bulkSyncWeeklyGridSchema,
+  bulkUpdateSlotDurationSchema,
 } from "@/lib/validations/master-data";
+
+export interface ScheduleBookingConflict {
+  appointmentId: string;
+  patientName: string;
+  appointmentDate: string;
+  timeSlot: string;
+  reasonCode: "OFF_DAY" | "OUTSIDE_SHIFT_HOURS" | "SLOT_GRID_SHIFTED";
+  reason: string;
+}
+
+export interface BulkScheduleMutationResult {
+  requiresConfirmation: boolean;
+  conflictCount: number;
+  conflicts: ScheduleBookingConflict[];
+  schedules: DoctorScheduleEntity[];
+}
 
 export interface ConflictingAppointment {
   appointmentId: string;
@@ -308,6 +327,408 @@ export class ScheduleService {
       .returning();
 
     return result.length > 0;
+  }
+
+  /**
+   * Detects upcoming active bookings that would be outside new shift hours or misaligned
+   * with a changed slot duration. Existing bookings are NEVER deleted; this gives clinicians
+   * a clear heads-up while interval-overlap checks continue protecting booked slots.
+   */
+  static async findUpcomingScheduleConflicts(params: {
+    organizationId: string;
+    doctorId: string;
+    branchId?: string | null;
+    targetShiftsByDay: Map<
+      number,
+      Array<{ startTime: string; endTime: string; slotDurationMins: number }>
+    >;
+  }): Promise<ScheduleBookingConflict[]> {
+    const { organizationId, doctorId, branchId, targetShiftsByDay } = params;
+    if (targetShiftsByDay.size === 0) return [];
+
+    const [profile] = await db
+      .select({ timezone: clinicProfiles.timezone })
+      .from(clinicProfiles)
+      .where(eq(clinicProfiles.organizationId, organizationId))
+      .limit(1);
+    const timeZone = profile?.timezone || "Asia/Kolkata";
+    const todayLocalStr = getLocalDateString(timeZone);
+
+    const activeStatuses = [
+      "pending_approval",
+      "scheduled",
+      "arrived",
+      "in_consultation",
+    ] as const;
+
+    const conditions = [
+      eq(appointments.organizationId, organizationId),
+      eq(appointments.doctorId, doctorId),
+      gte(appointments.appointmentDate, todayLocalStr),
+      inArray(appointments.status, [...activeStatuses]),
+    ];
+    if (branchId) {
+      conditions.push(eq(appointments.branchId, branchId));
+    }
+
+    const upcoming = await db
+      .select({
+        id: appointments.id,
+        appointmentDate: appointments.appointmentDate,
+        timeSlot: appointments.timeSlot,
+        durationMinutes: appointments.durationMinutes,
+        patientName: patients.fullName,
+      })
+      .from(appointments)
+      .leftJoin(
+        patients,
+        and(
+          eq(appointments.patientId, patients.id),
+          eq(patients.organizationId, organizationId)
+        )
+      )
+      .where(and(...conditions))
+      .orderBy(asc(appointments.appointmentDate), asc(appointments.timeSlot));
+
+    const toMins = (hhmm: string) => {
+      const [h, m] = hhmm.slice(0, 5).split(":").map(Number);
+      return (h || 0) * 60 + (m || 0);
+    };
+
+    const conflicts: ScheduleBookingConflict[] = [];
+    for (const apt of upcoming) {
+      if (!apt.appointmentDate || !apt.timeSlot) continue;
+      const dow = getDayOfWeekFromDateString(apt.appointmentDate);
+      if (!targetShiftsByDay.has(dow)) continue;
+
+      const shifts = targetShiftsByDay.get(dow) || [];
+      const aptStartMins = toMins(apt.timeSlot);
+      const aptDur = apt.durationMinutes ?? 15;
+      const aptEndMins = aptStartMins + aptDur;
+      const patientName = apt.patientName || "Patient";
+
+      if (shifts.length === 0) {
+        conflicts.push({
+          appointmentId: apt.id,
+          patientName,
+          appointmentDate: apt.appointmentDate,
+          timeSlot: apt.timeSlot,
+          reasonCode: "OFF_DAY",
+          reason: `${patientName} is booked at ${apt.timeSlot} on ${apt.appointmentDate}, which is being marked off-duty.`,
+        });
+        continue;
+      }
+
+      const matchingShift = shifts.find((s) => {
+        const sStart = toMins(s.startTime);
+        const sEnd = toMins(s.endTime);
+        return aptStartMins >= sStart && aptEndMins <= sEnd;
+      });
+
+      if (!matchingShift) {
+        conflicts.push({
+          appointmentId: apt.id,
+          patientName,
+          appointmentDate: apt.appointmentDate,
+          timeSlot: apt.timeSlot,
+          reasonCode: "OUTSIDE_SHIFT_HOURS",
+          reason: `${patientName} is booked at ${apt.timeSlot} on ${apt.appointmentDate}, outside the new shift hours.`,
+        });
+        continue;
+      }
+
+      const sStart = toMins(matchingShift.startTime);
+      const step = matchingShift.slotDurationMins || 15;
+      if ((aptStartMins - sStart) % step !== 0) {
+        conflicts.push({
+          appointmentId: apt.id,
+          patientName,
+          appointmentDate: apt.appointmentDate,
+          timeSlot: apt.timeSlot,
+          reasonCode: "SLOT_GRID_SHIFTED",
+          reason: `${patientName} is booked at ${apt.timeSlot} on ${apt.appointmentDate} (offset from ${step}m grid; existing booking stays protected).`,
+        });
+      }
+    }
+
+    return conflicts;
+  }
+
+  /**
+   * Atomically replaces/adds recurring weekly schedules for multiple days in 1 transaction.
+   * Eliminates slow sequential HTTP round-trips and duplicate 15m/30m schedule rows.
+   */
+  static async bulkUpsertWeeklySchedules(
+    organizationId: string,
+    input: z.input<typeof bulkUpsertWeeklySchedulesSchema>
+  ): Promise<BulkScheduleMutationResult> {
+    if (input.startTime >= input.endTime) {
+      throw new ScheduleValidationError("Start time must be earlier than end time.");
+    }
+
+    const [doc] = await db
+      .select({ id: doctors.id })
+      .from(doctors)
+      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, input.doctorId)))
+      .limit(1);
+    if (!doc) {
+      throw new ScheduleValidationError("Doctor does not belong to this clinic.");
+    }
+
+    const normalizedBranchId = input.branchId || null;
+    if (normalizedBranchId) {
+      const [br] = await db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(
+          and(eq(branches.organizationId, organizationId), eq(branches.id, normalizedBranchId))
+        )
+        .limit(1);
+      if (!br) {
+        throw new ScheduleValidationError("Branch does not belong to this clinic.");
+      }
+    }
+
+    const uniqueDays = Array.from(new Set(input.daysOfWeek));
+    const slotDur = input.slotDurationMins ?? 15;
+    const targetShiftsByDay = new Map<
+      number,
+      Array<{ startTime: string; endTime: string; slotDurationMins: number }>
+    >();
+    for (const d of uniqueDays) {
+      targetShiftsByDay.set(
+        d,
+        input.isActive === false
+          ? []
+          : [{ startTime: input.startTime, endTime: input.endTime, slotDurationMins: slotDur }]
+      );
+    }
+
+    const conflicts = await this.findUpcomingScheduleConflicts({
+      organizationId,
+      doctorId: input.doctorId,
+      branchId: normalizedBranchId,
+      targetShiftsByDay,
+    });
+
+    if (conflicts.length > 0 && !input.confirmBookingConflicts) {
+      return {
+        requiresConfirmation: true,
+        conflictCount: conflicts.length,
+        conflicts,
+        schedules: [],
+      };
+    }
+
+    const inserted = await db.transaction(async (tx) => {
+      if (input.replaceExisting !== false) {
+        const deleteConds = [
+          eq(doctorSchedules.organizationId, organizationId),
+          eq(doctorSchedules.doctorId, input.doctorId),
+          inArray(doctorSchedules.dayOfWeek, uniqueDays),
+          normalizedBranchId
+            ? eq(doctorSchedules.branchId, normalizedBranchId)
+            : isNull(doctorSchedules.branchId),
+        ];
+        await tx.delete(doctorSchedules).where(and(...deleteConds));
+      }
+
+      return tx
+        .insert(doctorSchedules)
+        .values(
+          uniqueDays.map((dayOfWeek) => ({
+            organizationId,
+            doctorId: input.doctorId,
+            branchId: normalizedBranchId,
+            dayOfWeek,
+            startTime: input.startTime,
+            endTime: input.endTime,
+            slotDurationMins: slotDur,
+            isActive: input.isActive ?? true,
+          }))
+        )
+        .returning();
+    });
+
+    return {
+      requiresConfirmation: false,
+      conflictCount: conflicts.length,
+      conflicts,
+      schedules: inserted,
+    };
+  }
+
+  /**
+   * Atomically synchronizes an entire 7-day weekly grid (used by DoctorAvailabilityModal)
+   * in a single transaction instead of 14 sequential HTTP requests.
+   */
+  static async bulkSyncWeeklyGrid(
+    organizationId: string,
+    input: z.input<typeof bulkSyncWeeklyGridSchema>
+  ): Promise<BulkScheduleMutationResult> {
+    const [doc] = await db
+      .select({ id: doctors.id })
+      .from(doctors)
+      .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, input.doctorId)))
+      .limit(1);
+    if (!doc) {
+      throw new ScheduleValidationError("Doctor does not belong to this clinic.");
+    }
+
+    const normalizedBranchId = input.branchId || null;
+    if (normalizedBranchId) {
+      const [br] = await db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(
+          and(eq(branches.organizationId, organizationId), eq(branches.id, normalizedBranchId))
+        )
+        .limit(1);
+      if (!br) {
+        throw new ScheduleValidationError("Branch does not belong to this clinic.");
+      }
+    }
+
+    const slotDur = input.slotDurationMins ?? 15;
+    const targetShiftsByDay = new Map<
+      number,
+      Array<{ startTime: string; endTime: string; slotDurationMins: number }>
+    >();
+    const rowsToInsert: Array<typeof doctorSchedules.$inferInsert> = [];
+
+    for (const dayCfg of input.days) {
+      const dayShifts = dayCfg.shifts.map((s) => ({
+        startTime: s.startTime,
+        endTime: s.endTime,
+        slotDurationMins: slotDur,
+      }));
+      targetShiftsByDay.set(dayCfg.dayOfWeek, dayShifts);
+      for (const s of dayCfg.shifts) {
+        rowsToInsert.push({
+          organizationId,
+          doctorId: input.doctorId,
+          branchId: normalizedBranchId,
+          dayOfWeek: dayCfg.dayOfWeek,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          slotDurationMins: slotDur,
+          isActive: true,
+        });
+      }
+    }
+
+    const conflicts = await this.findUpcomingScheduleConflicts({
+      organizationId,
+      doctorId: input.doctorId,
+      branchId: normalizedBranchId,
+      targetShiftsByDay,
+    });
+
+    if (conflicts.length > 0 && !input.confirmBookingConflicts) {
+      return {
+        requiresConfirmation: true,
+        conflictCount: conflicts.length,
+        conflicts,
+        schedules: [],
+      };
+    }
+
+    const inserted = await db.transaction(async (tx) => {
+      const deleteConds = [
+        eq(doctorSchedules.organizationId, organizationId),
+        eq(doctorSchedules.doctorId, input.doctorId),
+        normalizedBranchId
+          ? eq(doctorSchedules.branchId, normalizedBranchId)
+          : isNull(doctorSchedules.branchId),
+      ];
+      await tx.delete(doctorSchedules).where(and(...deleteConds));
+
+      if (rowsToInsert.length === 0) return [];
+      return tx.insert(doctorSchedules).values(rowsToInsert).returning();
+    });
+
+    return {
+      requiresConfirmation: false,
+      conflictCount: conflicts.length,
+      conflicts,
+      schedules: inserted,
+    };
+  }
+
+  /**
+   * Updates slotDurationMins across all existing weekly shifts for a doctor (optionally scoped by branch)
+   * in a single atomic query.
+   */
+  static async bulkUpdateSlotDuration(
+    organizationId: string,
+    input: z.input<typeof bulkUpdateSlotDurationSchema>
+  ): Promise<BulkScheduleMutationResult> {
+    const normalizedBranchId = input.branchId || null;
+    const existing = await this.listSchedules(
+      organizationId,
+      input.doctorId,
+      normalizedBranchId ?? undefined
+    );
+    if (existing.length === 0) {
+      throw new ScheduleValidationError(
+        "No configured weekly shifts found to update. Add shifts first."
+      );
+    }
+
+    const targetShiftsByDay = new Map<
+      number,
+      Array<{ startTime: string; endTime: string; slotDurationMins: number }>
+    >();
+    for (const s of existing) {
+      if (!s.isActive) continue;
+      const list = targetShiftsByDay.get(s.dayOfWeek) || [];
+      list.push({
+        startTime: s.startTime.slice(0, 5),
+        endTime: s.endTime.slice(0, 5),
+        slotDurationMins: input.slotDurationMins,
+      });
+      targetShiftsByDay.set(s.dayOfWeek, list);
+    }
+
+    const conflicts = await this.findUpcomingScheduleConflicts({
+      organizationId,
+      doctorId: input.doctorId,
+      branchId: normalizedBranchId,
+      targetShiftsByDay,
+    });
+
+    if (conflicts.length > 0 && !input.confirmBookingConflicts) {
+      return {
+        requiresConfirmation: true,
+        conflictCount: conflicts.length,
+        conflicts,
+        schedules: existing,
+      };
+    }
+
+    const updateConds = [
+      eq(doctorSchedules.organizationId, organizationId),
+      eq(doctorSchedules.doctorId, input.doctorId),
+    ];
+    if (normalizedBranchId) {
+      updateConds.push(eq(doctorSchedules.branchId, normalizedBranchId));
+    }
+
+    const updated = await db
+      .update(doctorSchedules)
+      .set({
+        slotDurationMins: input.slotDurationMins,
+        updatedAt: new Date(),
+      })
+      .where(and(...updateConds))
+      .returning();
+
+    return {
+      requiresConfirmation: false,
+      conflictCount: conflicts.length,
+      conflicts,
+      schedules: updated,
+    };
   }
 
   /**

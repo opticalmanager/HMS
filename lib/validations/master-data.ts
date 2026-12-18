@@ -412,3 +412,65 @@ export const createClinicHolidaySchema = z.object({
   reason: z.string().trim().nullable().optional(),
   dryRun: z.boolean().default(false),
 });
+
+export const bulkUpsertWeeklySchedulesSchema = z
+  .object({
+    action: z.literal("BULK_UPSERT"),
+    doctorId: z.string().uuid("Invalid doctor UUID"),
+    branchId: z.string().uuid("Invalid branch UUID").nullable().optional(),
+    daysOfWeek: z
+      .array(z.coerce.number().int().min(0).max(6))
+      .min(1, "Select at least one day of the week")
+      .max(7),
+    startTime: z.string().regex(timeFormatRegex, "Start time must be HH:mm (24h)"),
+    endTime: z.string().regex(timeFormatRegex, "End time must be HH:mm (24h)"),
+    slotDurationMins: z.coerce.number().int().min(5).max(120).default(15),
+    isActive: z.boolean().default(true),
+    replaceExisting: z.boolean().default(true),
+    confirmBookingConflicts: z.boolean().default(false),
+  })
+  .refine((data) => data.startTime < data.endTime, {
+    message: "Start time must be earlier than end time",
+    path: ["endTime"],
+  });
+
+export const bulkSyncWeeklyGridSchema = z.object({
+  action: z.literal("BULK_SYNC_GRID"),
+  doctorId: z.string().uuid("Invalid doctor UUID"),
+  branchId: z.string().uuid("Invalid branch UUID").nullable().optional(),
+  slotDurationMins: z.coerce.number().int().min(5).max(120).default(15),
+  confirmBookingConflicts: z.boolean().default(false),
+  days: z
+    .array(
+      z.object({
+        dayOfWeek: z.coerce.number().int().min(0).max(6),
+        shifts: z.array(
+          z
+            .object({
+              startTime: z.string().regex(timeFormatRegex, "Start time must be HH:mm (24h)"),
+              endTime: z.string().regex(timeFormatRegex, "End time must be HH:mm (24h)"),
+            })
+            .refine((s) => s.startTime < s.endTime, {
+              message: "Start time must be earlier than end time",
+              path: ["endTime"],
+            })
+        ),
+      })
+    )
+    .min(1)
+    .max(7),
+});
+
+export const bulkUpdateSlotDurationSchema = z.object({
+  action: z.literal("UPDATE_DURATION"),
+  doctorId: z.string().uuid("Invalid doctor UUID"),
+  branchId: z.string().uuid("Invalid branch UUID").nullable().optional(),
+  slotDurationMins: z.coerce.number().int().min(5).max(120),
+  confirmBookingConflicts: z.boolean().default(false),
+});
+
+export const bulkScheduleActionSchema = z.union([
+  bulkUpsertWeeklySchedulesSchema,
+  bulkSyncWeeklyGridSchema,
+  bulkUpdateSlotDurationSchema,
+]);

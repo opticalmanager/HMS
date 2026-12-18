@@ -467,10 +467,16 @@ export function DoctorAvailabilityWorkspace({
 
   useEffect(() => {
     void loadMatrix();
+    const handleScheduleUpdated = () => {
+      invalidateDoctorMatrixCache(doctorId);
+      void loadMatrix({ forceNetwork: true });
+    };
+    window.addEventListener("hms-doctor-schedule-updated", handleScheduleUpdated);
     return () => {
+      window.removeEventListener("hms-doctor-schedule-updated", handleScheduleUpdated);
       abortControllerRef.current?.abort();
     };
-  }, [loadMatrix]);
+  }, [loadMatrix, doctorId]);
 
   // Only fetch upcoming blocks when the Upcoming tab is opened (or after a mutation)
   const upcomingLoadedRef = useRef(false);

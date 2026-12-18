@@ -529,6 +529,12 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Query Params**: `id=<scheduleUuid>`
 - **Response**: `{ success: true, message: "Schedule removed successfully" }`
 
+### 6a. `POST /api/crm/schedules/bulk`
+- **Purpose**: Atomically replace/sync a doctor's weekly shifts or bulk-update `slotDurationMins` in a single PostgreSQL transaction, with upcoming-booking conflict detection (`OFF_DAY`, `OUTSIDE_SHIFT_HOURS`, `SLOT_GRID_SHIFTED`).
+- **RBAC Requirement**: `{ schedule: ["manage_own"] }`. Doctors may only manage their own schedules.
+- **Payload**: Discriminated union on `action`: `"BULK_UPSERT"` (`doctorId, branchId?, daysOfWeek, startTime, endTime, slotDurationMins, replaceExisting?, confirmBookingConflicts?`), `"BULK_SYNC_GRID"` (`doctorId, branchId?, slotDurationMins, days, confirmBookingConflicts?`), or `"UPDATE_DURATION"` (`doctorId, branchId?, slotDurationMins, confirmBookingConflicts?`).
+- **Response**: `{ success: true, requiresConfirmation, conflictCount, conflicts, schedules }` with `Cache-Control: no-store, max-age=0`.
+
 ### 6. `GET /api/crm/schedules/blocks`
 - **Purpose**: List doctor calendar leaves and temporary slot blocks.
 - **RBAC Requirement**: `{ schedule: ["read"] }`
