@@ -1076,31 +1076,6 @@ export function PrintoutEngine({
             </table>
           </div>
         ),
-      workupSummary:
-        (Boolean(workupText) || findingsList.length > 0) && (
-          <div key="workupSummary" className="space-y-1 text-[8.5pt] pt-0.5">
-            <div className="font-bold text-[9.5pt] text-slate-950">
-              {mergedData.causeLabel
-                ? `Clinical Workup (${mergedData.causeLabel})`
-                : "Clinical Workup & Assessment Summary"}
-            </div>
-            {workupText && (
-              <p className="text-slate-800 whitespace-pre-line leading-relaxed">
-                {workupText}
-              </p>
-            )}
-            {findingsList.length > 0 && (
-              <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 pt-0.5">
-                {findingsList.map((f, idx) => (
-                  <div key={idx} className="text-[8pt]">
-                    <span className="font-bold text-slate-900">{f.label}: </span>
-                    <span className="text-slate-800">{f.value}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ),
       advice:
         adviceList.length > 0 && (
           <div key="advice" className="space-y-0.5 text-[8.5pt] pt-0.5">
@@ -1117,7 +1092,7 @@ export function PrintoutEngine({
     };
 
     const baseOrder = config.printOrder || DEFAULT_PRINT_CONFIGS.opd_treatment.printOrder;
-    const extraKeys = ["allergies", "therapies", "workupSummary", "advice"].filter(
+    const extraKeys = ["allergies", "therapies", "advice"].filter(
       (k) => !baseOrder.includes(k)
     );
     const order = ["allergies", ...baseOrder.filter((k) => k !== "allergies"), ...extraKeys.filter((k) => k !== "allergies")];
@@ -1126,7 +1101,7 @@ export function PrintoutEngine({
       .map((key) => sectionsMap[key]);
 
     return (
-      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+      <div id={id} data-printout-paper style={pageDimensionStyle} className={paperFrameClass}>
         <div>
           {renderStandardHeader()}
           {renderPatientSummaryHeader(
@@ -1181,7 +1156,7 @@ export function PrintoutEngine({
     );
 
     return (
-      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+      <div id={id} data-printout-paper style={pageDimensionStyle} className={paperFrameClass}>
         <div>
           {/* Top Wide Banner Header */}
           {custom.reserveHeaderSpace ? (
@@ -1523,9 +1498,23 @@ export function PrintoutEngine({
             </div>
             {config.displaySignature !== false && (
               <div className="text-right space-y-2 uppercase">
-                <div className="font-medium text-slate-900">
-                  <EditableText textKey="signatoryDoctor" value={t("signatoryDoctor", hasCustomData && mergedData.doctorName ? mergedData.doctorName : "DR. AKASH SALIYA")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
-                </div>
+                {(hasCustomData ? mergedData.doctorName : t("signatoryDoctor", "Consulting Doctor")) && (
+                  <div className="font-medium text-slate-900">
+                    <EditableText
+                      textKey="signatoryDoctor"
+                      value={
+                        hasCustomData
+                          ? mergedData.doctorName || ""
+                          : /akash\s+saliya/i.test(t("signatoryDoctor", ""))
+                          ? "Consulting Doctor"
+                          : t("signatoryDoctor", "Consulting Doctor")
+                      }
+                      editable={editable}
+                      onChange={onEditableTextChange}
+                      onFocusField={onFieldFocus}
+                    />
+                  </div>
+                )}
                 <div className="font-medium text-slate-900">
                   <EditableText textKey="signatoryLabel" value={t("signatoryLabel", "AUTHORIZED SIGNATORY")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
                 </div>
@@ -1542,7 +1531,7 @@ export function PrintoutEngine({
   // ============================================================================
   const renderOpdConsentForm = () => {
     return (
-      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+      <div id={id} data-printout-paper style={pageDimensionStyle} className={paperFrameClass}>
         <div>
           {renderStandardHeader()}
 
@@ -1682,7 +1671,7 @@ export function PrintoutEngine({
     return (
       <div className="space-y-6 print:space-y-0">
         {showPage1 && (
-          <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+          <div id={id} data-printout-paper style={pageDimensionStyle} className={paperFrameClass}>
             <div className="space-y-2.5 text-[8.5pt]">
               {config.displayHeader && renderStandardHeader()}
 
@@ -1700,7 +1689,7 @@ export function PrintoutEngine({
                   <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">IPD No:</span><EditableSampleVar sampleKey="ipdNo" variableToken="{{ipdNo}}" value={s("ipdNo", "IPD-123456")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
                   <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">AGE/GENDER:</span><span><EditableSampleVar sampleKey="age" variableToken="{{age}}" value={s("age", "10Y")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /> / <EditableSampleVar sampleKey="gender" variableToken="{{gender}}" value={s("gender", "MALE")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span></div>
                   <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">WARD / BED NO:</span><EditableSampleVar sampleKey="wardBed" variableToken="{{wardBed}}" value={s("wardBed", "WARD / 123")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
-                  <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">DOCTOR NAME:</span><EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "AKASH")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">DOCTOR NAME:</span><EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "Consulting Doctor")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
                   <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">PAYER:</span><EditableSampleVar sampleKey="payerName" variableToken="{{payerName}}" value={s("payerName", "Ramesh Patel")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
                   <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">INSURANCE:</span><EditableSampleVar sampleKey="insurance" variableToken="{{insurance}}" value={s("insurance", "Reliance Health Insurance")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
                   <div className="grid grid-cols-[96px_1fr]"><span className="font-bold">MOBILE NO:</span><EditableSampleVar sampleKey="phone" variableToken="{{mobileNumber}}" value={s("phone", "+91 7069151580")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
@@ -1850,7 +1839,7 @@ export function PrintoutEngine({
   const renderIpdTwoColumnClinical = (isInitialAssessment: boolean) => {
     const leftPct = columnType === "double" ? columnWidth : 32;
     return (
-      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+      <div id={id} data-printout-paper style={pageDimensionStyle} className={paperFrameClass}>
         <div>
           {renderStandardHeader({ forceDoctorRight: true })}
 
@@ -2011,7 +2000,7 @@ export function PrintoutEngine({
   // ============================================================================
   const renderLabOrder = () => {
     return (
-      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+      <div id={id} data-printout-paper style={pageDimensionStyle} className={paperFrameClass}>
         <div>
           {renderStandardHeader({ forceDoctorRight: true })}
           {renderPatientSummaryHeader(
@@ -2098,7 +2087,7 @@ export function PrintoutEngine({
       kind === "bill" ? "OPD BILL" : kind === "deposit" ? "OPD DEPOSIT PAYMENT" : "OPD RECEIPT";
 
     return (
-      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+      <div id={id} data-printout-paper style={pageDimensionStyle} className={paperFrameClass}>
         <div className="space-y-3 text-[8.5pt]">
           {renderStandardHeader({ showPinLine: true, forceDoctorRight: kind === "deposit" })}
 
@@ -2134,7 +2123,7 @@ export function PrintoutEngine({
               <div className="grid grid-cols-[95px_1fr]">
                 <span className="font-bold">{t("inAccOfLabel", "In Acc. Of :")}</span>
                 <span className="font-bold">
-                  <EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "Dr. Akash Saliya")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                  <EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "Consulting Doctor")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
                 </span>
               </div>
               <div className="grid grid-cols-[95px_1fr]">
@@ -2482,7 +2471,7 @@ export function PrintoutEngine({
   // ============================================================================
   const renderThermalBill = () => {
     return (
-      <div id={id} style={pageDimensionStyle} className={paperFrameClass}>
+      <div id={id} data-printout-paper style={pageDimensionStyle} className={paperFrameClass}>
         <div className="space-y-1.5 text-[8.5pt] font-sans">
           <div className="text-center font-bold text-[12pt] border-b border-slate-800 pb-1">
             <EditableText
@@ -2509,7 +2498,7 @@ export function PrintoutEngine({
             </div>
             <div className="grid grid-cols-[100px_1fr]">
               <span className="font-bold">IN ACC. OF:</span>
-              <EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "Dr. Akash Saliya")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              <EditableSampleVar sampleKey="doctorName" variableToken="{{doctorName}}" value={s("doctorName", "Consulting Doctor")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
             </div>
             <div className="grid grid-cols-[100px_1fr]">
               <span className="font-bold">BILL DATE:</span>

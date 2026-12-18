@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Printer, Copy, Check, SlidersHorizontal, ReceiptText } from "lucide-react";
 import Link from "next/link";
 import { PrintoutEngine, type MockPrintData } from "@/components/print/PrintoutEngine";
+import { PrintPortal } from "@/components/print/PrintPortal";
 import {
   DEFAULT_PRINT_CONFIGS,
   normalizePrintConfig,
@@ -105,7 +106,8 @@ export function ThermalReceiptModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={`p-0 overflow-hidden print:max-w-none print:w-full print:border-none print:shadow-none print:p-0 ${
           templateType === "thermal_print" ? "max-w-md" : "max-w-4xl"
@@ -193,5 +195,15 @@ export function ThermalReceiptModal({
         </div>
       </DialogContent>
     </Dialog>
+    <PrintPortal open={open}>
+      <PrintoutEngine
+        id="printout-paper-print"
+        templateType={templateType}
+        config={config}
+        data={invoiceData}
+        zoom={1}
+      />
+    </PrintPortal>
+  </>
   );
 }

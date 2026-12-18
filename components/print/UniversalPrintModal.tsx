@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Printer, Download, X, SlidersHorizontal, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { PrintoutEngine, type MockPrintData } from "./PrintoutEngine";
+import { PrintPortal } from "./PrintPortal";
 import {
   DEFAULT_PRINT_CONFIGS,
   normalizePrintConfig,
@@ -67,7 +68,8 @@ export function UniversalPrintModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-4xl max-h-[94vh] overflow-hidden p-0 print:p-0 print:border-none print:shadow-none print:max-w-none">
         {/* Header Controls (Hidden during print) */}
         <DialogHeader className="px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-row items-center justify-between print:hidden">
@@ -133,5 +135,15 @@ export function UniversalPrintModal({
         </div>
       </DialogContent>
     </Dialog>
+    <PrintPortal open={open}>
+      <PrintoutEngine
+        id="printout-paper-print"
+        templateType={activeTemplate}
+        config={config}
+        data={data}
+        zoom={1}
+      />
+    </PrintPortal>
+  </>
   );
 }

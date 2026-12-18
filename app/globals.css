@@ -226,6 +226,24 @@
     visibility: hidden !important;
   }
 
+  /* Dedicated PrintPortal isolation: hides Next.js shell + all Radix Dialogs cleanly */
+  body:has(> #crm-print-portal) > *:not(#crm-print-portal) {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  body > #crm-print-portal {
+    display: block !important;
+    visibility: visible !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
   /* When printing a UniversalPrintModal / PrintoutEngine dialog, hide everything else under body (shell + background modals) */
   body:has([data-print-viewport]) > *:not(:has([data-print-viewport])) {
     display: none !important;
@@ -292,8 +310,9 @@
     padding: 0 !important;
   }
 
-  /* Override inline min-height on #printout-paper so A4/A5 never spills onto an extra blank sheet */
-  #printout-paper {
+  /* Override inline min-height on printout paper so A4/A5 never spills onto an extra blank sheet */
+  #printout-paper,
+  [data-printout-paper] {
     min-height: 0 !important;
     height: auto !important;
     margin: 0 auto !important;
