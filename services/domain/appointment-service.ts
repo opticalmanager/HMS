@@ -831,6 +831,11 @@ export class AppointmentDomainService {
             },
           };
         }
+        const fallbackBranchSlotDur =
+          branchDaySchedules[0]?.slotDurationMins ||
+          allDoctorSchedules.find((s) => s.branchId === branchId && (s.slotDurationMins ?? 0) > 0)
+            ?.slotDurationMins ||
+          15;
         scheduleList = [
           {
             id: `mvc-${monthCal.id}-${dateStr}`,
@@ -840,7 +845,7 @@ export class AppointmentDomainService {
             dayOfWeek,
             startTime: activeEntry.startTime || "09:30",
             endTime: activeEntry.endTime || "19:00",
-            slotDurationMins: activeEntry.slotDurationMins || 15,
+            slotDurationMins: activeEntry.slotDurationMins || fallbackBranchSlotDur,
             isActive: true,
             createdAt: now,
             updatedAt: now,
@@ -877,6 +882,12 @@ export class AppointmentDomainService {
               },
             };
           }
+          const fallbackBranchSlotDur =
+            branchDaySchedules[0]?.slotDurationMins ||
+            allDoctorSchedules.find(
+              (s) => s.branchId === branchId && (s.slotDurationMins ?? 0) > 0
+            )?.slotDurationMins ||
+            15;
           scheduleList =
             activeEntry.startTime && activeEntry.endTime
               ? [
@@ -888,7 +899,7 @@ export class AppointmentDomainService {
                     dayOfWeek,
                     startTime: activeEntry.startTime,
                     endTime: activeEntry.endTime,
-                    slotDurationMins: activeEntry.slotDurationMins || 15,
+                    slotDurationMins: activeEntry.slotDurationMins || fallbackBranchSlotDur,
                     isActive: true,
                     createdAt: now,
                     updatedAt: now,
@@ -916,6 +927,12 @@ export class AppointmentDomainService {
             (d) => d.date === dateStr && d.status === "ACTIVE"
           );
           if (activeEntry) {
+            const fallbackBranchSlotDur =
+              branchDaySchedules[0]?.slotDurationMins ||
+              allDoctorSchedules.find(
+                (s) => s.branchId === branchId && (s.slotDurationMins ?? 0) > 0
+              )?.slotDurationMins ||
+              15;
             scheduleList = [
               {
                 id: `mvc-${monthCal.id}-${dateStr}`,
@@ -925,7 +942,7 @@ export class AppointmentDomainService {
                 dayOfWeek,
                 startTime: activeEntry.startTime || "09:30",
                 endTime: activeEntry.endTime || "19:00",
-                slotDurationMins: activeEntry.slotDurationMins || 15,
+                slotDurationMins: activeEntry.slotDurationMins || fallbackBranchSlotDur,
                 isActive: true,
                 createdAt: now,
                 updatedAt: now,

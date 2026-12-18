@@ -207,7 +207,7 @@ export function DoctorWeeklyScheduleEditor({
       invalidateScheduleCaches();
       await onSchedulesChanged();
       setFeedback(
-        `Saved ${data.schedules?.length || selectedDays.length} weekly shift(s) (${startTime}–${endTime}, ${slotDurationMins}m slots). Now live across Available Slots & Appointment Booking.`
+        `Saved ${data.schedules?.length || selectedDays.length} weekly shift(s) (${startTime}–${endTime}, ${slotDurationMins}m slots). Synced across all future dates, Available Slots & Appointment Booking.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save weekly schedule");
@@ -255,7 +255,7 @@ export function DoctorWeeklyScheduleEditor({
       invalidateScheduleCaches();
       await onSchedulesChanged();
       setFeedback(
-        `Updated slot duration to ${slotDurationMins} min across ${data.schedules?.length || 0} shift(s). Available Slots & Booking updated.`
+        `Updated slot duration to ${slotDurationMins} min across ${data.schedules?.length || 0} shift(s) and all future calendar dates. Available Slots & Booking updated.`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update slot duration");

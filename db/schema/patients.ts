@@ -82,9 +82,10 @@ export const patients = pgTable(
       table.mergedIntoPatientId,
       table.createdAt
     ),
-    uniqueIndex("patients_org_phone_e164_unique_idx")
-      .on(table.organizationId, table.phoneE164)
-      .where(sql`phone_e164 IS NOT NULL`),
+    index("patients_org_phone_e164_idx").on(table.organizationId, table.phoneE164),
+    uniqueIndex("patients_org_phone_name_uidx")
+      .on(table.organizationId, table.phoneE164, sql`lower(trim(${table.fullName}))`)
+      .where(sql`phone_e164 IS NOT NULL AND merged_into_patient_id IS NULL`),
   ]
 );
 

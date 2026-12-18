@@ -1000,9 +1000,17 @@ export function DoctorAvailabilityWorkspace({
               </div>
 
               {matrix.effectiveDurationMinutes > 0 && (
-                <span className="text-xs text-slate-500 tabular-nums">
-                  {matrix.effectiveDurationMinutes} min / slot
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-slate-600 tabular-nums">
+                    {matrix.effectiveDurationMinutes} min / slot
+                  </span>
+                  <Link
+                    href={`/staff/doctors/${doctorId}?tab=schedule`}
+                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 hover:underline"
+                  >
+                    Edit Slot Setup
+                  </Link>
+                </div>
               )}
             </div>
           )}

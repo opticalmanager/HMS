@@ -44,6 +44,7 @@ export interface PatientLookupResult {
     triggered: boolean;
     reason: string | null;
     matchCount: number;
+    exactNameMatch?: boolean;
   };
 }
 
@@ -279,7 +280,11 @@ export class PatientDomainService {
     }
 
     const allPotential = [...phoneMatches, ...nameDobMatches];
-    const primary = phoneMatches[0] || nameDobMatches[0] || null;
+    const normalizedInputName = input.fullName?.trim().toLowerCase() || "";
+    const exactNameMatchRow = normalizedInputName
+      ? phoneMatches.find((p) => p.fullName.trim().toLowerCase() === normalizedInputName) || null
+      : null;
+    const primary = exactNameMatchRow || phoneMatches[0] || nameDobMatches[0] || null;
 
     if (!primary) {
       return {
@@ -292,6 +297,7 @@ export class PatientDomainService {
           triggered: false,
           reason: null,
           matchCount: 0,
+          exactNameMatch: false,
         },
       };
     }
@@ -305,8 +311,8 @@ export class PatientDomainService {
 
     const hasMultiple = allPotential.length > 1;
     const nameDiffers =
-      Boolean(input.fullName?.trim()) &&
-      primary.fullName.trim().toLowerCase() !== input.fullName!.trim().toLowerCase();
+      Boolean(normalizedInputName) &&
+      primary.fullName.trim().toLowerCase() !== normalizedInputName;
 
     return {
       isReturning: true,
@@ -317,11 +323,12 @@ export class PatientDomainService {
       duplicateAlert: {
         triggered: hasMultiple || nameDiffers,
         reason: hasMultiple
-          ? `Found ${allPotential.length} patient records matching phone/identity. Review and merge duplicates before proceeding.`
+          ? `Mobile number ${phoneE164 || digits} is shared across ${allPotential.length} registered patients.`
           : nameDiffers
-          ? `Mobile number ${phoneE164 || digits} is already registered to "${primary.fullName}". Confirm returning patient identity or merge.`
+          ? `Mobile number ${phoneE164 || digits} is already registered to "${primary.fullName}".`
           : null,
         matchCount: allPotential.length,
+        exactNameMatch: Boolean(exactNameMatchRow),
       },
     };
   }
@@ -370,7 +377,7 @@ export class PatientDomainService {
       communicationConsent?: boolean;
       requireConsent?: boolean;
       source?: string;
-      onDuplicate?: "RETURN_EXISTING" | "REJECT_WITH_MERGE_ALERT";
+      onDuplicate?: "RETURN_EXISTING" | "REJECT_WITH_MERGE_ALERT" | "CREATE_NEW_WITH_SHARED_PHONE";
       now?: Date;
     },
     actor?: { userId: string; role: ClinicRole; userEmail?: string }
@@ -420,7 +427,25 @@ export class PatientDomainService {
     });
 
     if (lookup.isReturning && lookup.patient) {
-      if (input.onDuplicate === "REJECT_WITH_MERGE_ALERT") {
+      if (input.onDuplicate === "CREATE_NEW_WITH_SHARED_PHONE") {
+        const normalizedTargetName = input.fullName.trim().toLowerCase();
+        const sameNameExisting = lookup.potentialDuplicates.find(
+          (p) => p.fullName.trim().toLowerCase() === normalizedTargetName
+        );
+        if (sameNameExisting) {
+          throw new PatientDomainError(
+            `A patient named "${sameNameExisting.fullName}" (${sameNameExisting.uhid}) is already registered with ${phoneE164}. Please select the existing record or enter a different full name.`,
+            409,
+            "DUPLICATE_SAME_NAME_PHONE",
+            {
+              existingPatient: sameNameExisting,
+              previousVisitSummary: lookup.previousVisitSummary,
+              mergeAlert: true,
+            }
+          );
+        }
+        // Allowed: different family member / person sharing the same mobile number -> proceed to insert new patient
+      } else if (input.onDuplicate === "REJECT_WITH_MERGE_ALERT") {
         throw new PatientDomainError(
           `Duplicate patient detected: ${lookup.patient.fullName} (${lookup.patient.uhid}) already uses ${phoneE164}. Confirm returning patient or merge records.`,
           409,
@@ -431,46 +456,46 @@ export class PatientDomainService {
             mergeAlert: true,
           }
         );
-      }
+      } else {
+        // RETURN_EXISTING: Update consent / referral / special requirements if explicitly provided
+        const patchValues: Partial<typeof patients.$inferInsert> = {};
+        if (input.communicationConsent === true && lookup.patient.communicationConsent !== true) {
+          patchValues.communicationConsent = true;
+          patchValues.communicationConsentAt = now;
+        }
+        if (input.specialRequirements !== undefined && input.specialRequirements !== null) {
+          patchValues.specialRequirements = input.specialRequirements.trim() || null;
+        }
+        if (input.referralSource && !lookup.patient.referralSource) {
+          patchValues.referralSource = input.referralSource;
+          patchValues.referringDoctorName = input.referringDoctorName?.trim() || null;
+        }
 
-      // Update consent / referral / special requirements if explicitly provided
-      const patchValues: Partial<typeof patients.$inferInsert> = {};
-      if (input.communicationConsent === true && lookup.patient.communicationConsent !== true) {
-        patchValues.communicationConsent = true;
-        patchValues.communicationConsentAt = now;
-      }
-      if (input.specialRequirements !== undefined && input.specialRequirements !== null) {
-        patchValues.specialRequirements = input.specialRequirements.trim() || null;
-      }
-      if (input.referralSource && !lookup.patient.referralSource) {
-        patchValues.referralSource = input.referralSource;
-        patchValues.referringDoctorName = input.referringDoctorName?.trim() || null;
-      }
+        let returnedPatient = lookup.patient;
+        if (Object.keys(patchValues).length > 0) {
+          const [updated] = await db
+            .update(patients)
+            .set({ ...patchValues, updatedAt: now })
+            .where(and(eq(patients.organizationId, clinicId), eq(patients.id, lookup.patient.id)))
+            .returning();
+          if (updated) returnedPatient = updated;
+        }
 
-      let returnedPatient = lookup.patient;
-      if (Object.keys(patchValues).length > 0) {
-        const [updated] = await db
-          .update(patients)
-          .set({ ...patchValues, updatedAt: now })
-          .where(and(eq(patients.organizationId, clinicId), eq(patients.id, lookup.patient.id)))
-          .returning();
-        if (updated) returnedPatient = updated;
+        return {
+          patient: returnedPatient,
+          isExisting: true,
+          isReturning: true,
+          ageGroup: lookup.ageGroup,
+          previousVisitSummary: lookup.previousVisitSummary,
+          duplicateAlert: {
+            triggered: true,
+            reason:
+              lookup.duplicateAlert.reason ||
+              `Returning patient identified (${returnedPatient.uhid}). Verbally confirm Name, DOB, Gender, and Previous Visit Summary.`,
+            matchCount: lookup.potentialDuplicates.length,
+          },
+        };
       }
-
-      return {
-        patient: returnedPatient,
-        isExisting: true,
-        isReturning: true,
-        ageGroup: lookup.ageGroup,
-        previousVisitSummary: lookup.previousVisitSummary,
-        duplicateAlert: {
-          triggered: true,
-          reason:
-            lookup.duplicateAlert.reason ||
-            `Returning patient identified (${returnedPatient.uhid}). Verbally confirm Name, DOB, Gender, and Previous Visit Summary.`,
-          matchCount: lookup.potentialDuplicates.length,
-        },
-      };
     }
 
     // 2. Compute age & ageGroup classification
@@ -484,40 +509,55 @@ export class PatientDomainService {
     const randomPart = Math.floor(100000 + Math.random() * 900000);
     const uhid = input.uhid?.trim() || `UHID-${year}-${randomPart}`;
 
-    const [created] = await db
-      .insert(patients)
-      .values({
-        organizationId: clinicId,
-        branchId: input.branchId || null,
-        uhid,
-        fullName: input.fullName.trim(),
-        gender: input.gender,
-        dateOfBirth: input.dateOfBirth || null,
-        age: resolvedAge,
-        ageGroup,
-        phone: cleanPhone,
-        phoneE164,
-        email: input.email?.trim() || null,
-        address: input.address?.trim() || null,
-        city: input.city?.trim() || null,
-        pincode: input.pincode?.trim() || null,
-        bloodGroup: input.bloodGroup || null,
-        emergencyContactName: input.emergencyContactName?.trim() || null,
-        emergencyContactPhone: input.emergencyContactPhone?.trim() || null,
-        emergencyContactRelation: input.emergencyContactRelation?.trim() || null,
-        referralSource: input.referralSource || null,
-        referringDoctorName: input.referringDoctorName?.trim() || null,
-        referringClinicName: input.referringClinicName?.trim() || null,
-        specialRequirements: input.specialRequirements?.trim() || null,
-        communicationConsent:
-          input.communicationConsent !== undefined ? input.communicationConsent : null,
-        communicationConsentAt: input.communicationConsent === true ? now : null,
-        source: input.source?.trim() || "web",
-        abhaId: input.abhaId?.trim() || null,
-        allergies: input.allergies || [],
-        chronicConditions: input.chronicConditions || [],
-      })
-      .returning();
+    let created: PatientEntity;
+    try {
+      const [inserted] = await db
+        .insert(patients)
+        .values({
+          organizationId: clinicId,
+          branchId: input.branchId || null,
+          uhid,
+          fullName: input.fullName.trim(),
+          gender: input.gender,
+          dateOfBirth: input.dateOfBirth || null,
+          age: resolvedAge,
+          ageGroup,
+          phone: cleanPhone,
+          phoneE164,
+          email: input.email?.trim() || null,
+          address: input.address?.trim() || null,
+          city: input.city?.trim() || null,
+          pincode: input.pincode?.trim() || null,
+          bloodGroup: input.bloodGroup || null,
+          emergencyContactName: input.emergencyContactName?.trim() || null,
+          emergencyContactPhone: input.emergencyContactPhone?.trim() || null,
+          emergencyContactRelation: input.emergencyContactRelation?.trim() || null,
+          referralSource: input.referralSource || null,
+          referringDoctorName: input.referringDoctorName?.trim() || null,
+          referringClinicName: input.referringClinicName?.trim() || null,
+          specialRequirements: input.specialRequirements?.trim() || null,
+          communicationConsent:
+            input.communicationConsent !== undefined ? input.communicationConsent : null,
+          communicationConsentAt: input.communicationConsent === true ? now : null,
+          source: input.source?.trim() || "web",
+          abhaId: input.abhaId?.trim() || null,
+          allergies: input.allergies || [],
+          chronicConditions: input.chronicConditions || [],
+        })
+        .returning();
+      created = inserted;
+    } catch (err: unknown) {
+      const pgErr = err as { code?: string; constraint?: string };
+      if (pgErr?.code === "23505" && pgErr?.constraint?.includes("phone_name")) {
+        throw new PatientDomainError(
+          `A patient named "${input.fullName.trim()}" is already registered with ${phoneE164}. Please select the existing record or enter a different full name.`,
+          409,
+          "DUPLICATE_SAME_NAME_PHONE",
+          { mergeAlert: true }
+        );
+      }
+      throw err;
+    }
 
     if (actor) {
       await db.insert(auditLogs).values({

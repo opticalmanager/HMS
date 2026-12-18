@@ -18,6 +18,10 @@ import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { AppointmentService } from "@/services/appointment.service";
 import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
 import {
+  SharedPhonePromptDialog,
+  type SharedPhonePatientCandidate,
+} from "@/components/appointments/SharedPhonePromptDialog";
+import {
   RecurringSessionScheduler,
   type VisitBookingMode,
   type RecurringSessionDraft,
@@ -300,6 +304,14 @@ export function AppointmentBookingModal({
     previousVisitSummary: any | null;
     duplicateAlert: { triggered: boolean; reason: string | null; matchCount: number } | null;
   } | null>(null);
+  const [sharedPhoneCandidates, setSharedPhoneCandidates] = React.useState<
+    SharedPhonePatientCandidate[]
+  >([]);
+  const [sharedPhoneDialogOpen, setSharedPhoneDialogOpen] = React.useState(false);
+  const [sharedPhoneMode, setSharedPhoneMode] = React.useState<
+    "UNDECIDED" | "USE_EXISTING" | "REGISTER_NEW"
+  >("UNDECIDED");
+  const promptedPhoneRef = React.useRef<string>("");
   const [suggestingType, setSuggestingType] = React.useState(false);
   const [typeSuggestionNote, setTypeSuggestionNote] = React.useState<string | null>(null);
   const [waitlistOpen, setWaitlistOpen] = React.useState(false);
@@ -437,6 +449,10 @@ export function AppointmentBookingModal({
       if (initialPatient) {
         setSelectedPatient(initialPatient);
         setPatientLookupInfo(null);
+        setSharedPhoneCandidates([]);
+        setSharedPhoneDialogOpen(false);
+        setSharedPhoneMode("UNDECIDED");
+        promptedPhoneRef.current = "";
         setPatientGender(initialPatient.gender || "male");
         setPatientDob(initialPatient.dateOfBirth || "");
         setPatientAge(initialPatient.age !== undefined ? String(initialPatient.age) : "");
@@ -459,6 +475,10 @@ export function AppointmentBookingModal({
       } else if (initialEnquiryTicket) {
         setSelectedPatient(null);
         setPatientLookupInfo(null);
+        setSharedPhoneCandidates([]);
+        setSharedPhoneDialogOpen(false);
+        setSharedPhoneMode("UNDECIDED");
+        promptedPhoneRef.current = "";
         setPatientGender("male");
         setPatientDob("");
         setPatientAge("");
@@ -481,6 +501,10 @@ export function AppointmentBookingModal({
       } else {
         setSelectedPatient(null);
         setPatientLookupInfo(null);
+        setSharedPhoneCandidates([]);
+        setSharedPhoneDialogOpen(false);
+        setSharedPhoneMode("UNDECIDED");
+        promptedPhoneRef.current = "";
         setPatientGender("male");
         setPatientDob("");
         setPatientAge("");
@@ -946,29 +970,27 @@ export function AppointmentBookingModal({
       .then((data) => {
         if (!active) return;
         if (data.success && data.isReturning && data.patient) {
+          const candidates: SharedPhonePatientCandidate[] =
+            Array.isArray(data.potentialDuplicates) && data.potentialDuplicates.length > 0
+              ? data.potentialDuplicates
+              : [data.patient];
+          setSharedPhoneCandidates(candidates);
           setPatientLookupInfo({
             isReturning: true,
             ageGroup: data.ageGroup || null,
             previousVisitSummary: data.previousVisitSummary || null,
             duplicateAlert: data.duplicateAlert || null,
           });
-          if (!selectedPatient) {
-            setSelectedPatient(data.patient);
-            setPatientGender(data.patient.gender || "male");
-            setPatientDob(data.patient.dateOfBirth || "");
-            setPatientAge(
-              data.patient.age !== undefined && data.patient.age !== null
-                ? String(data.patient.age)
-                : ""
-            );
-            setFormData((prev) => ({
-              ...prev,
-              fullName: prev.fullName || data.patient.fullName,
-              uhid: data.patient.uhid,
-            }));
+          if (!selectedPatient && promptedPhoneRef.current !== clean) {
+            promptedPhoneRef.current = clean;
+            setSharedPhoneDialogOpen(true);
           }
         } else {
           setPatientLookupInfo(null);
+          setSharedPhoneCandidates([]);
+          setSharedPhoneDialogOpen(false);
+          setSharedPhoneMode("UNDECIDED");
+          promptedPhoneRef.current = "";
         }
       })
       .catch(() => {});
@@ -1030,6 +1052,22 @@ export function AppointmentBookingModal({
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patientId);
 
       if (!isUUID) {
+        const sameNameMatch =
+          sharedPhoneMode === "REGISTER_NEW"
+            ? sharedPhoneCandidates.find(
+                (c) =>
+                  c.fullName.trim().toLowerCase() ===
+                  formData.fullName.trim().toLowerCase()
+              )
+            : null;
+        if (sameNameMatch) {
+          showValidationError(
+            `A patient named "${sameNameMatch.fullName}" (${sameNameMatch.uhid}) is already registered with this mobile number. Select them or enter a different full name.`
+          );
+          setIsSubmitting(false);
+          return;
+        }
+
         const patRes = await fetch("/api/crm/patients", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1046,6 +1084,10 @@ export function AppointmentBookingModal({
             specialRequirements: specialRequirements.trim() || undefined,
             communicationConsent,
             requireConsent: true,
+            onDuplicate:
+              sharedPhoneMode === "REGISTER_NEW"
+                ? "CREATE_NEW_WITH_SHARED_PHONE"
+                : "RETURN_EXISTING",
           }),
         });
         const patData = await patRes.json();
@@ -1213,6 +1255,22 @@ export function AppointmentBookingModal({
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patientId);
 
       if (!isUUID) {
+        const sameNameMatch =
+          sharedPhoneMode === "REGISTER_NEW"
+            ? sharedPhoneCandidates.find(
+                (c) =>
+                  c.fullName.trim().toLowerCase() ===
+                  formData.fullName.trim().toLowerCase()
+              )
+            : null;
+        if (sameNameMatch) {
+          showValidationError(
+            `A patient named "${sameNameMatch.fullName}" (${sameNameMatch.uhid}) is already registered with this mobile number. Select them or enter a different full name.`
+          );
+          setIsSubmitting(false);
+          return;
+        }
+
         const patRes = await fetch("/api/crm/patients", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1229,6 +1287,10 @@ export function AppointmentBookingModal({
             specialRequirements: specialRequirements.trim() || undefined,
             communicationConsent,
             requireConsent: true,
+            onDuplicate:
+              sharedPhoneMode === "REGISTER_NEW"
+                ? "CREATE_NEW_WITH_SHARED_PHONE"
+                : "RETURN_EXISTING",
           }),
         });
         const patData = await patRes.json().catch(() => ({}));
@@ -1768,16 +1830,16 @@ export function AppointmentBookingModal({
               )}
             </div>
 
-            {(selectedPatient || patientLookupInfo?.isReturning) && (
+            {selectedPatient && (
               <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 flex-wrap">
                     <UserCheck className="h-4 w-4 text-[#2563EB] shrink-0" />
                     <span className="font-semibold text-blue-900">
                       {patientLookupInfo?.isReturning ? "Returning Patient: " : "Linked Patient: "}
-                      {selectedPatient?.fullName || formData.fullName}{" "}
+                      {selectedPatient.fullName || formData.fullName}{" "}
                       <span className="font-mono text-blue-700">
-                        ({selectedPatient?.uhid || formData.uhid})
+                        ({selectedPatient.uhid || formData.uhid})
                       </span>
                     </span>
                     {patientLookupInfo?.ageGroup && (
@@ -1791,29 +1853,46 @@ export function AppointmentBookingModal({
                       </Badge>
                     )}
                   </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setSelectedPatient(null);
-                      setPatientLookupInfo(null);
-                      setFormData((prev) => ({ ...prev, fullName: "", phone: "", uhid: "" }));
-                    }}
-                    className="h-6 text-[10px] text-blue-700 hover:text-blue-900 hover:bg-blue-100 cursor-pointer"
-                  >
-                    Change
-                  </Button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {sharedPhoneCandidates.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSharedPhoneDialogOpen(true)}
+                        className="h-6 text-[10px] text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        Register Another on #
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setSelectedPatient(null);
+                        setPatientLookupInfo(null);
+                        setSharedPhoneCandidates([]);
+                        setSharedPhoneDialogOpen(false);
+                        setSharedPhoneMode("UNDECIDED");
+                        promptedPhoneRef.current = "";
+                        setFormData((prev) => ({ ...prev, fullName: "", phone: "", uhid: "" }));
+                      }}
+                      className="h-6 text-[10px] text-blue-700 hover:text-blue-900 hover:bg-blue-100 cursor-pointer"
+                    >
+                      Change
+                    </Button>
+                  </div>
                 </div>
 
                 {patientLookupInfo?.previousVisitSummary && (
                   <div className="text-[11px] text-blue-900/90 bg-white/80 rounded-lg px-2.5 py-1.5 border border-blue-200/70 space-y-0.5">
                     <div className="text-[10px] text-slate-600">
-                      <b>Verbally Confirm:</b> {selectedPatient?.fullName || formData.fullName} •{" "}
-                      <span className="capitalize">{selectedPatient?.gender || patientGender}</span>
-                      {selectedPatient?.dateOfBirth
+                      <b>Verbally Confirm:</b> {selectedPatient.fullName || formData.fullName} •{" "}
+                      <span className="capitalize">{selectedPatient.gender || patientGender}</span>
+                      {selectedPatient.dateOfBirth
                         ? ` • DOB: ${selectedPatient.dateOfBirth}`
-                        : selectedPatient?.age
+                        : selectedPatient.age
                         ? ` • Age: ${selectedPatient.age}y`
                         : ""}
                     </div>
@@ -1834,12 +1913,28 @@ export function AppointmentBookingModal({
                     </div>
                   </div>
                 )}
+              </div>
+            )}
 
-                {patientLookupInfo?.duplicateAlert?.triggered && (
-                  <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
-                    <b>Duplicate Check:</b> {patientLookupInfo.duplicateAlert.reason}
-                  </div>
-                )}
+            {!selectedPatient && sharedPhoneCandidates.length > 0 && (
+              <div className="p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200 flex items-center justify-between gap-2 text-xs">
+                <div className="text-[11px] text-emerald-900 min-w-0">
+                  <b>{sharedPhoneMode === "REGISTER_NEW" ? "New Patient on Shared Mobile:" : "Existing Patient Found:"}</b>{" "}
+                  Number already linked to{" "}
+                  <span className="font-semibold">
+                    {sharedPhoneCandidates.map((c) => c.fullName).join(", ")}
+                  </span>
+                  {sharedPhoneMode === "REGISTER_NEW" && " — enter a different full name below."}
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSharedPhoneDialogOpen(true)}
+                  className="h-7 text-[11px] border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100 shrink-0 cursor-pointer"
+                >
+                  Select Existing
+                </Button>
               </div>
             )}
 
@@ -1876,7 +1971,12 @@ export function AppointmentBookingModal({
                       ) {
                         setSelectedPatient(null);
                       }
-                      if (val.length < 10) setPatientLookupInfo(null);
+                      if (val.length < 10) {
+                        setPatientLookupInfo(null);
+                        setSharedPhoneCandidates([]);
+                        setSharedPhoneMode("UNDECIDED");
+                        promptedPhoneRef.current = "";
+                      }
                     }}
                     placeholder="Enter 10-digit mobile"
                     inputMode="numeric"
@@ -2512,6 +2612,32 @@ export function AppointmentBookingModal({
         if (!v) setTokenPrintAppointment(null);
       }}
       appointment={tokenPrintAppointment}
+    />
+    <SharedPhonePromptDialog
+      open={sharedPhoneDialogOpen}
+      onOpenChange={setSharedPhoneDialogOpen}
+      phone={formData.phone}
+      patients={sharedPhoneCandidates}
+      mode="booking"
+      onSelectExisting={(candidate) => {
+        setSharedPhoneMode("USE_EXISTING");
+        setSharedPhoneDialogOpen(false);
+        selectSuggestedPatient(candidate as Patient);
+      }}
+      onRegisterNewWithSamePhone={() => {
+        setSharedPhoneMode("REGISTER_NEW");
+        setSelectedPatient(null);
+        setSharedPhoneDialogOpen(false);
+        const typedLower = formData.fullName.trim().toLowerCase();
+        const matchesExistingName = sharedPhoneCandidates.some(
+          (c) => c.fullName.trim().toLowerCase() === typedLower
+        );
+        setFormData((prev) => ({
+          ...prev,
+          uhid: "",
+          fullName: matchesExistingName ? "" : prev.fullName,
+        }));
+      }}
     />
     </>
   );

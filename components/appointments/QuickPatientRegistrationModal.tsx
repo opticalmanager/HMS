@@ -15,6 +15,10 @@ import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { formatSequenceNumber } from "@/utils/document-series";
 import type { Patient, PatientGender, BloodGroup } from "@/types/hms";
 import { UserPlus, Save, ShieldCheck, AlertCircle } from "lucide-react";
+import {
+  SharedPhonePromptDialog,
+  type SharedPhonePatientCandidate,
+} from "@/components/appointments/SharedPhonePromptDialog";
 
 interface QuickPatientRegistrationModalProps {
   open: boolean;
@@ -60,6 +64,12 @@ export function QuickPatientRegistrationModal({
     existingPatient: any | null;
     previousVisitSummary: any | null;
   } | null>(null);
+  const [sharedPhoneCandidates, setSharedPhoneCandidates] = React.useState<
+    SharedPhonePatientCandidate[]
+  >([]);
+  const [sharedPhoneDialogOpen, setSharedPhoneDialogOpen] = React.useState(false);
+  const [registerNewWithSharedPhone, setRegisterNewWithSharedPhone] = React.useState(false);
+  const promptedPhoneRef = React.useRef<string>("");
 
   const computedAgeGroup = React.useMemo(() => {
     let resolvedAge: number | null = form.age ? Number(form.age) : null;
@@ -82,6 +92,10 @@ export function QuickPatientRegistrationModal({
     const id = window.setTimeout(() => {
       setErrorMessage(null);
       setDuplicateAlert(null);
+      setSharedPhoneCandidates([]);
+      setSharedPhoneDialogOpen(false);
+      setRegisterNewWithSharedPhone(false);
+      promptedPhoneRef.current = "";
       setForm({
         title: "Mr.",
         fullName: "",
@@ -126,6 +140,11 @@ export function QuickPatientRegistrationModal({
       .then((d) => {
         if (!active) return;
         if (d.success && d.isReturning && d.patient) {
+          const candidates: SharedPhonePatientCandidate[] =
+            Array.isArray(d.potentialDuplicates) && d.potentialDuplicates.length > 0
+              ? d.potentialDuplicates
+              : [d.patient];
+          setSharedPhoneCandidates(candidates);
           setDuplicateAlert({
             triggered: true,
             reason:
@@ -134,8 +153,15 @@ export function QuickPatientRegistrationModal({
             existingPatient: d.patient,
             previousVisitSummary: d.previousVisitSummary,
           });
+          if (promptedPhoneRef.current !== digits) {
+            promptedPhoneRef.current = digits;
+            setSharedPhoneDialogOpen(true);
+          }
         } else {
+          setSharedPhoneCandidates([]);
           setDuplicateAlert(null);
+          setRegisterNewWithSharedPhone(false);
+          promptedPhoneRef.current = "";
         }
       })
       .catch(() => {});
@@ -148,6 +174,9 @@ export function QuickPatientRegistrationModal({
     setForm((prev) => ({ ...prev, [field]: value }));
     if (field === "phone" && value.replace(/\D/g, "").length < 10) {
       setDuplicateAlert(null);
+      setSharedPhoneCandidates([]);
+      setRegisterNewWithSharedPhone(false);
+      promptedPhoneRef.current = "";
     }
   };
 
@@ -186,8 +215,27 @@ export function QuickPatientRegistrationModal({
         return;
       }
 
+      const fullCandidateName = `${form.title} ${form.fullName}`.trim();
+      const rawTypedName = form.fullName.trim().toLowerCase();
+      if (sharedPhoneCandidates.length > 0) {
+        const sameNameMatch = sharedPhoneCandidates.find((c) => {
+          const existingLower = c.fullName.trim().toLowerCase();
+          return (
+            existingLower === fullCandidateName.toLowerCase() ||
+            existingLower === rawTypedName
+          );
+        });
+        if (sameNameMatch) {
+          setErrorMessage(
+            `A patient named "${sameNameMatch.fullName}" (${sameNameMatch.uhid}) is already registered with this mobile number. Use the existing record or enter a different full name.`
+          );
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       const payload = {
-        fullName: `${form.title} ${form.fullName}`.trim(),
+        fullName: fullCandidateName,
         gender: form.gender,
         phone: cleanPhone,
         age: form.age ? Number(form.age) : undefined,
@@ -212,6 +260,10 @@ export function QuickPatientRegistrationModal({
         branchId: activeBranchId || undefined,
         communicationConsent: form.communicationConsent,
         requireConsent: true,
+        onDuplicate:
+          registerNewWithSharedPhone || sharedPhoneCandidates.length > 0
+            ? "CREATE_NEW_WITH_SHARED_PHONE"
+            : "RETURN_EXISTING",
       };
 
       const res = await fetch("/api/crm/patients", {
@@ -315,33 +367,27 @@ export function QuickPatientRegistrationModal({
             </div>
           )}
 
-          {duplicateAlert?.triggered && duplicateAlert.existingPatient && (
-            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-bold">
-                  Returning / Duplicate Phone Alert ({duplicateAlert.existingPatient.uhid})
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    if (onPatientCreated) onPatientCreated(duplicateAlert.existingPatient);
-                    onOpenChange(false);
-                  }}
-                  className="h-6 text-[11px] bg-white border-amber-300 text-amber-900"
-                >
-                  Use Existing Record
-                </Button>
-              </div>
-              <p className="text-[11px]">{duplicateAlert.reason}</p>
-              {duplicateAlert.previousVisitSummary?.lastVisitDate && (
-                <p className="text-[11px] text-amber-800">
-                  Last visit: {duplicateAlert.previousVisitSummary.lastVisitDate} •{" "}
-                  {duplicateAlert.previousVisitSummary.lastDoctorName || "Practitioner"} (
-                  {duplicateAlert.previousVisitSummary.lastBranchCode || "Clinic"})
+          {sharedPhoneCandidates.length > 0 && (
+            <div className="p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-semibold">
+                  {registerNewWithSharedPhone
+                    ? "Registering Another Person on Shared Number"
+                    : "Mobile Number Already Registered"}
+                </div>
+                <p className="text-[11px] text-emerald-800 truncate">
+                  Linked to: {sharedPhoneCandidates.map((c) => `${c.fullName} (${c.uhid})`).join(", ")}. Enter a different name to register another person.
                 </p>
-              )}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSharedPhoneDialogOpen(true)}
+                className="h-7 text-[11px] bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-100 shrink-0 cursor-pointer"
+              >
+                Choose Existing
+              </Button>
             </div>
           )}
           {activeTab === "basic" ? (
@@ -618,6 +664,24 @@ export function QuickPatientRegistrationModal({
           </DialogFooter>
         </form>
       </DialogContent>
+      <SharedPhonePromptDialog
+        open={sharedPhoneDialogOpen}
+        onOpenChange={setSharedPhoneDialogOpen}
+        phone={form.phone}
+        patients={sharedPhoneCandidates}
+        mode="registration"
+        onSelectExisting={(candidate) => {
+          setSharedPhoneDialogOpen(false);
+          if (onPatientCreated) {
+            onPatientCreated(candidate as unknown as Patient);
+          }
+          onOpenChange(false);
+        }}
+        onRegisterNewWithSamePhone={() => {
+          setRegisterNewWithSharedPhone(true);
+          setSharedPhoneDialogOpen(false);
+        }}
+      />
     </Dialog>
   );
 }

@@ -94,7 +94,9 @@ export const patientIntakeSchema = z
     specialRequirements: z.string().trim().nullable().optional(),
     communicationConsent: z.boolean().optional(),
     requireConsent: z.boolean().default(false),
-    onDuplicate: z.enum(["RETURN_EXISTING", "REJECT_WITH_MERGE_ALERT"]).default("RETURN_EXISTING"),
+    onDuplicate: z
+      .enum(["RETURN_EXISTING", "REJECT_WITH_MERGE_ALERT", "CREATE_NEW_WITH_SHARED_PHONE"])
+      .default("RETURN_EXISTING"),
   })
   .superRefine((data, ctx) => {
     if (data.referralSource === "DOCTOR_REFERRAL" && !data.referringDoctorName?.trim()) {

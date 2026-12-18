@@ -288,7 +288,8 @@ Rate-limiting & immutable write audit log for doctor-facing `/api/agent/*` opera
 - `allergies` (JSONB)
 - `chronicConditions` (JSONB)
 - `createdAt`, `updatedAt` (TIMESTAMPTZ)
-- **Partial Unique Index**: `patients_org_phone_e164_unique_idx` on (`organization_id`, `phone_e164`) WHERE `phone_e164 IS NOT NULL`
+- **Phone Lookup Index**: `patients_org_phone_e164_idx` on (`organization_id`, `phone_e164`)
+- **Partial Composite Unique Index**: `patients_org_phone_name_uidx` on (`organization_id`, `phone_e164`, `lower(trim(full_name))`) WHERE `phone_e164 IS NOT NULL AND merged_into_patient_id IS NULL` (allows multiple family members/patients with different names to share a mobile number while strictly preventing duplicate same-name + same-phone records).
 
 ### 9. `appointments` & `appointment_reschedules` (`db/schema/appointments.ts`)
 Outpatient appointments with contiguous duration+buffer occupancy locking, practitioner approval workflow, duration override audit columns, referral governance, 14-step lifecycle timestamps, Therapy/Rehab continuity reschedule approvals, and write idempotency.

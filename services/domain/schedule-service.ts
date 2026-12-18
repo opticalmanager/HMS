@@ -1,5 +1,5 @@
 import "server-only";
-import { eq, and, asc, desc, gte, lte, inArray, lt, gt, isNull, or, sql } from "drizzle-orm";
+import { eq, and, asc, desc, gte, lte, inArray, lt, gt, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import {
   doctorSchedules,
@@ -305,13 +305,148 @@ export class ScheduleService {
     if (input.slotDurationMins !== undefined) updateValues.slotDurationMins = input.slotDurationMins;
     if (input.isActive !== undefined) updateValues.isActive = input.isActive;
 
-    const [updated] = await db
-      .update(doctorSchedules)
-      .set(updateValues)
-      .where(and(eq(doctorSchedules.organizationId, organizationId), eq(doctorSchedules.id, scheduleId)))
-      .returning();
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(doctorSchedules)
+        .set(updateValues)
+        .where(and(eq(doctorSchedules.organizationId, organizationId), eq(doctorSchedules.id, scheduleId)))
+        .returning();
 
-    return updated || null;
+      if (row && row.isActive) {
+        const shiftsByDay = new Map<
+          number,
+          Array<{ startTime: string; endTime: string; slotDurationMins: number }>
+        >();
+        shiftsByDay.set(row.dayOfWeek, [
+          {
+            startTime: row.startTime.slice(0, 5),
+            endTime: row.endTime.slice(0, 5),
+            slotDurationMins: row.slotDurationMins,
+          },
+        ]);
+        await this.syncFutureVisitCalendarsInTx(tx, {
+          organizationId,
+          doctorId: row.doctorId,
+          branchId: row.branchId,
+          mode: "SHIFT_AND_DURATION",
+          shiftsByDay,
+        });
+      }
+
+      return row || null;
+    });
+
+    return updated;
+  }
+
+  /**
+   * Atomically propagates weekly shift/slot-duration changes to all future ACTIVE entries
+   * in published/draft `monthly_visit_calendars` so future weeks/months never stay stuck
+   * on stale 15-minute slots. Past dates and CANCELLED dates are preserved untouched.
+   */
+  private static async syncFutureVisitCalendarsInTx(
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    params: {
+      organizationId: string;
+      doctorId: string;
+      branchId?: string | null;
+      mode: "DURATION_ONLY" | "SHIFT_AND_DURATION";
+      slotDurationMins?: number;
+      shiftsByDay?: Map<
+        number,
+        Array<{ startTime: string; endTime: string; slotDurationMins: number }>
+      >;
+    }
+  ): Promise<number> {
+    const { organizationId, doctorId, branchId, mode, slotDurationMins, shiftsByDay } = params;
+
+    const [profile] = await tx
+      .select({ timezone: clinicProfiles.timezone })
+      .from(clinicProfiles)
+      .where(eq(clinicProfiles.organizationId, organizationId))
+      .limit(1);
+    const timeZone = profile?.timezone || "Asia/Kolkata";
+    const todayLocalStr = getLocalDateString(timeZone);
+    const currentMonth = todayLocalStr.slice(0, 7);
+
+    const calConds = [
+      eq(monthlyVisitCalendars.organizationId, organizationId),
+      eq(monthlyVisitCalendars.doctorId, doctorId),
+      gte(monthlyVisitCalendars.calendarMonth, currentMonth),
+      ne(monthlyVisitCalendars.status, "CANCELLED"),
+    ];
+    if (branchId) {
+      calConds.push(eq(monthlyVisitCalendars.branchId, branchId));
+    }
+
+    const calendars = await tx
+      .select()
+      .from(monthlyVisitCalendars)
+      .where(and(...calConds));
+
+    let updatedCalendarCount = 0;
+    for (const cal of calendars) {
+      const entries = cal.visitDatesJson || [];
+      let changed = false;
+
+      const nextEntries = entries.map((entry) => {
+        if (entry.status !== "ACTIVE" || !entry.date || entry.date < todayLocalStr) {
+          return entry;
+        }
+
+        if (mode === "DURATION_ONLY" && slotDurationMins) {
+          if (entry.slotDurationMins !== slotDurationMins) {
+            changed = true;
+            return {
+              ...entry,
+              slotDurationMins,
+            };
+          }
+          return entry;
+        }
+
+        if (mode === "SHIFT_AND_DURATION" && shiftsByDay) {
+          const dow = getDayOfWeekFromDateString(entry.date);
+          const dayShifts = shiftsByDay.get(dow);
+          if (dayShifts && dayShifts.length > 0) {
+            const target = dayShifts[0];
+            if (
+              entry.startTime !== target.startTime ||
+              entry.endTime !== target.endTime ||
+              entry.slotDurationMins !== target.slotDurationMins
+            ) {
+              changed = true;
+              return {
+                ...entry,
+                startTime: target.startTime,
+                endTime: target.endTime,
+                slotDurationMins: target.slotDurationMins,
+              };
+            }
+          }
+        }
+
+        return entry;
+      });
+
+      if (changed) {
+        await tx
+          .update(monthlyVisitCalendars)
+          .set({
+            visitDatesJson: nextEntries,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(monthlyVisitCalendars.organizationId, organizationId),
+              eq(monthlyVisitCalendars.id, cal.id)
+            )
+          );
+        updatedCalendarCount++;
+      }
+    }
+
+    return updatedCalendarCount;
   }
 
   /**
@@ -533,7 +668,7 @@ export class ScheduleService {
         await tx.delete(doctorSchedules).where(and(...deleteConds));
       }
 
-      return tx
+      const rows = await tx
         .insert(doctorSchedules)
         .values(
           uniqueDays.map((dayOfWeek) => ({
@@ -548,6 +683,18 @@ export class ScheduleService {
           }))
         )
         .returning();
+
+      if (input.isActive !== false) {
+        await this.syncFutureVisitCalendarsInTx(tx, {
+          organizationId,
+          doctorId: input.doctorId,
+          branchId: normalizedBranchId,
+          mode: "SHIFT_AND_DURATION",
+          shiftsByDay: targetShiftsByDay,
+        });
+      }
+
+      return rows;
     });
 
     return {
@@ -643,8 +790,20 @@ export class ScheduleService {
       ];
       await tx.delete(doctorSchedules).where(and(...deleteConds));
 
-      if (rowsToInsert.length === 0) return [];
-      return tx.insert(doctorSchedules).values(rowsToInsert).returning();
+      const rows =
+        rowsToInsert.length === 0
+          ? []
+          : await tx.insert(doctorSchedules).values(rowsToInsert).returning();
+
+      await this.syncFutureVisitCalendarsInTx(tx, {
+        organizationId,
+        doctorId: input.doctorId,
+        branchId: normalizedBranchId,
+        mode: "SHIFT_AND_DURATION",
+        shiftsByDay: targetShiftsByDay,
+      });
+
+      return rows;
     });
 
     return {
@@ -714,14 +873,26 @@ export class ScheduleService {
       updateConds.push(eq(doctorSchedules.branchId, normalizedBranchId));
     }
 
-    const updated = await db
-      .update(doctorSchedules)
-      .set({
+    const updated = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(doctorSchedules)
+        .set({
+          slotDurationMins: input.slotDurationMins,
+          updatedAt: new Date(),
+        })
+        .where(and(...updateConds))
+        .returning();
+
+      await this.syncFutureVisitCalendarsInTx(tx, {
+        organizationId,
+        doctorId: input.doctorId,
+        branchId: normalizedBranchId,
+        mode: "DURATION_ONLY",
         slotDurationMins: input.slotDurationMins,
-        updatedAt: new Date(),
-      })
-      .where(and(...updateConds))
-      .returning();
+      });
+
+      return rows;
+    });
 
     return {
       requiresConfirmation: false,
