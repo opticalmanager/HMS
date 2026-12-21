@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import { cn } from "@/lib/utils";
+import { readSwrCache } from "@/lib/client-swr";
 
 interface RxLineItem {
   id: string;
@@ -952,6 +953,9 @@ function OpdPrescriptionContent() {
         templateType="opd_treatment"
         title="Print Treatment Prescription"
         data={{
+          clinicName:
+            readSwrCache<{ clinicName?: string }>("clinic:branding", 60 * 60 * 1000)
+              ?.clinicName || undefined,
           patientName: patient?.fullName || "Patient",
           uhid: patient?.uhid || "",
           phone: patient?.phone || "",

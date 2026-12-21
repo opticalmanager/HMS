@@ -118,8 +118,11 @@ export interface MockPrintData {
   clinicalFindings?: Array<{ label: string; value: string }>;
 }
 
+const SAMPLE_CLINIC_NAME = "Visual Eyez India: RE-Vision Optometry";
+const SAMPLE_CLINIC_PHONE = "9205240505";
+
 export const DEFAULT_MOCK_PRINT_DATA: MockPrintData = {
-  clinicName: "Visual Eyez India: RE-Vision Optometry",
+  clinicName: SAMPLE_CLINIC_NAME,
   clinicTagline: "Complete Vision & Eye Care Solutions",
   clinicAddress: "Complete Vision & Eye Care Solutions, Noida, Uttar Pradesh, India",
   clinicPhone: "9205240505",
@@ -255,6 +258,20 @@ export function PrintoutEngine({
     }
     return samples[key] !== undefined ? samples[key] : fallback;
   };
+
+  // Clinic identity: when printing real records, prefer runtime clinic data and never
+  // fall back to sample/dummy clinic branding.
+  const clinicNameValue = hasCustomData
+    ? mergedData.clinicName ||
+      (texts.clinicName && texts.clinicName !== SAMPLE_CLINIC_NAME ? texts.clinicName : "")
+    : t("clinicName", mergedData.clinicName || SAMPLE_CLINIC_NAME);
+  const clinicAddressValue = hasCustomData
+    ? mergedData.clinicAddress || ""
+    : t("clinicAddress", mergedData.clinicAddress || "");
+  const clinicPhoneValue = hasCustomData
+    ? mergedData.clinicPhone ||
+      (texts.clinicPhone && texts.clinicPhone !== SAMPLE_CLINIC_PHONE ? texts.clinicPhone : "")
+    : t("clinicPhone", mergedData.clinicPhone || SAMPLE_CLINIC_PHONE);
 
   const marginTop = config.marginTop ? `${config.marginTop}in` : "0.25in";
   const marginBottom = config.marginBottom ? `${config.marginBottom}in` : "0.25in";
@@ -397,9 +414,9 @@ export function PrintoutEngine({
     followUpTime: s("followUpTime", ""),
     followUpDoctor: hasCustomData ? (mergedData.doctorName || "") : s("followUpDoctor", "Dr. John Snow"),
     operatorName: hasCustomData ? (mergedData.operatorName || "") : s("operatorName", mergedData.operatorName || "Dr. John Snow"),
-    clinicName: t("clinicName", mergedData.clinicName || "Visual Eyez India: RE-Vision Optometry"),
-    clinicAddress: t("clinicAddress", mergedData.clinicAddress || ""),
-    clinicPhone: t("clinicPhone", mergedData.clinicPhone || "9205240505"),
+    clinicName: clinicNameValue,
+    clinicAddress: clinicAddressValue,
+    clinicPhone: clinicPhoneValue,
   };
 
   // Shared Standard Header (used by most A4/A5 clinical & billing templates)
@@ -434,7 +451,7 @@ export function PrintoutEngine({
               <div className="font-bold text-[13.5pt] leading-tight text-slate-950">
                 <EditableText
                   textKey="clinicName"
-                  value={t("clinicName", mergedData.clinicName || "Visual Eyez India: RE-Vision Optometry")}
+                  value={clinicNameValue}
                   editable={editable}
                   onChange={onEditableTextChange}
                   onFocusField={onFieldFocus}
@@ -443,13 +460,13 @@ export function PrintoutEngine({
               <div className="text-[8.5pt] font-semibold text-slate-700 leading-snug max-w-md">
                 <EditableText
                   textKey="clinicAddress"
-                  value={t("clinicAddress", mergedData.clinicAddress || "")}
+                  value={clinicAddressValue}
                   editable={editable}
                   onChange={onEditableTextChange}
                   onFocusField={onFieldFocus}
                 />
               </div>
-              {opts?.showPinLine ? (
+              {opts?.showPinLine && !hasCustomData ? (
                 <div className="text-[8.5pt] font-bold text-slate-800">
                   <EditableText
                     textKey="clinicContactLine"
@@ -460,11 +477,11 @@ export function PrintoutEngine({
                   />
                 </div>
               ) : (
-                t("clinicPhone", mergedData.clinicPhone || "") && (
+                clinicPhoneValue && (
                   <div className="text-[8.5pt] font-bold text-slate-800">
                     <EditableText
                       textKey="clinicPhone"
-                      value={t("clinicPhone", mergedData.clinicPhone || "9205240505")}
+                      value={clinicPhoneValue}
                       editable={editable}
                       onChange={onEditableTextChange}
                       onFocusField={onFieldFocus}
@@ -1196,8 +1213,11 @@ export function PrintoutEngine({
                       <EditableText
                         textKey="bannerLeftTitle"
                         value={
-                          hasCustomData && mergedData.doctorName && texts.bannerLeftTitle === undefined
-                            ? mergedData.doctorName
+                          hasCustomData
+                            ? mergedData.doctorName ||
+                              (texts.bannerLeftTitle && texts.bannerLeftTitle !== "Rajeev Prasad"
+                                ? texts.bannerLeftTitle
+                                : "")
                             : t("bannerLeftTitle", "Rajeev Prasad")
                         }
                         editable={editable}
@@ -1244,8 +1264,11 @@ export function PrintoutEngine({
                       <EditableText
                         textKey="bannerRightTitle"
                         value={
-                          hasCustomData && mergedData.clinicName && texts.bannerRightTitle === undefined
-                            ? mergedData.clinicName
+                          hasCustomData
+                            ? mergedData.clinicName ||
+                              (texts.bannerRightTitle && texts.bannerRightTitle !== "VISUAL EYEZ"
+                                ? texts.bannerRightTitle
+                                : "")
                             : t("bannerRightTitle", "VISUAL EYEZ")
                         }
                         editable={editable}
@@ -1519,7 +1542,7 @@ export function PrintoutEngine({
               <span className="font-bold">
                 <EditableText textKey="printedByPrefix" value={t("printedByPrefix", "Printed By:")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />{" "}
               </span>
-              <EditableText textKey="printedByEntity" value={t("printedByEntity", hasCustomData && mergedData.clinicName ? mergedData.clinicName : "Visual Eyez")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />{" "}
+              <EditableText textKey="printedByEntity" value={hasCustomData ? (mergedData.clinicName || "") : t("printedByEntity", "Visual Eyez")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />{" "}
               <span>{s("date", "02/12/2026")}{!hasCustomData ? ` ${s("time", "21:04:56")}` : ""}</span>
             </div>
             {config.displaySignature !== false && (
@@ -1756,6 +1779,8 @@ export function PrintoutEngine({
                 ))}
               </div>
 
+              {!hasCustomData && (
+                <>
               {/* Operation Details Table */}
               <div className="pt-2 space-y-1">
                 <h4 className="font-bold text-[11pt] text-slate-950 border-t border-slate-500 pt-1.5">
@@ -1811,6 +1836,8 @@ export function PrintoutEngine({
                   </tbody>
                 </table>
               </div>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -2013,7 +2040,7 @@ export function PrintoutEngine({
 
           {config.displayFooter !== false && (
             <div className="pt-8 text-right font-bold text-[9pt] text-slate-950">
-              <EditableText textKey="signatoryName" value={t("signatoryName", "Visual Eyez")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+              <EditableText textKey="signatoryName" value={hasCustomData ? (mergedData.doctorName || "") : t("signatoryName", "Visual Eyez")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
             </div>
           )}
         </div>
@@ -2097,7 +2124,7 @@ export function PrintoutEngine({
           {config.displayFooter !== false && (
             <div className="pt-4 space-y-1 text-[8.5pt] font-bold text-slate-950">
               <div><EditableText textKey="preparedByTitle" value={t("preparedByTitle", "Prepared By")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} /></div>
-              <div><EditableText textKey="preparedByEntity" value={t("preparedByEntity", "Visual Eyez")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} /></div>
+              <div><EditableText textKey="preparedByEntity" value={hasCustomData ? (mergedData.clinicName || "") : t("preparedByEntity", "Visual Eyez")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} /></div>
             </div>
           )}
         </div>

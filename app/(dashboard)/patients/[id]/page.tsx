@@ -41,6 +41,7 @@ import type { MockPrintData } from "@/components/print/PrintoutEngine";
 import type { PrintTemplateType } from "@/lib/print-defaults";
 import { OPD_WORKUP_META } from "@/lib/validations/opd-workup";
 import { WORKUP_INTERNAL_KEYS } from "@/lib/opd-workup-format";
+import { readSwrCache } from "@/lib/client-swr";
 import {
   PatientDocumentModal,
   formatWorkupKey,
@@ -262,8 +263,14 @@ export default function PatientDetailPage() {
       ? OPD_WORKUP_META[targetWorkup.workupReason]?.label || targetWorkup.workupReason
       : targetAppt?.department || undefined;
 
+    const clinicBranding = readSwrCache<{ clinicName?: string }>(
+      "clinic:branding",
+      60 * 60 * 1000
+    );
+
     return {
       patientName: patient.fullName,
+      clinicName: clinicBranding?.clinicName || undefined,
       uhid: patient.uhid || "N/A",
       age: patient.age ?? "",
       gender: patient.gender || "",

@@ -234,6 +234,12 @@ export default function OpdPage() {
     React.useState<PrintTemplateType>("opd_treatment");
   const [printWorkupReason, setPrintWorkupReason] =
     React.useState<OpdWorkupReason | null>(null);
+  const [activeWorkupReason, setActiveWorkupReason] =
+    React.useState<OpdWorkupReason>("GENERAL_OPD");
+  const handleActiveWorkupReasonChange = React.useCallback(
+    (reason: OpdWorkupReason) => setActiveWorkupReason(reason),
+    []
+  );
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [infoPopoverOpen, setInfoPopoverOpen] = React.useState(false);
 
@@ -300,6 +306,7 @@ export default function OpdPage() {
   React.useEffect(() => {
     const patId = selectedAppointment?.patientId;
     setPrintWorkupReason(null);
+    setActiveWorkupReason("GENERAL_OPD");
     if (
       !patId ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patId)
@@ -584,6 +591,7 @@ export default function OpdPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setPrintWorkupReason(activeWorkupReason);
                     setPrintOpdTemplate("opd_treatment");
                     setPrintUniversalModalOpen(true);
                   }}
@@ -595,6 +603,7 @@ export default function OpdPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setPrintWorkupReason(activeWorkupReason);
                     setPrintOpdTemplate("opd_case_paper");
                     setPrintUniversalModalOpen(true);
                   }}
@@ -687,6 +696,7 @@ export default function OpdPage() {
               setPrintOpdTemplate("opd_billing");
               setPrintUniversalModalOpen(true);
             }}
+            onActiveReasonChange={handleActiveWorkupReasonChange}
             onAppointmentUpdated={() => void loadOpdAppointments()}
             rxCount={patientRxCount}
             billCount={patientBillCount}
@@ -910,8 +920,14 @@ export default function OpdPage() {
             ])
           );
 
+          const clinicBranding = readSwrCache<{ clinicName?: string }>(
+            "clinic:branding",
+            60 * 60 * 1000
+          );
+
           return {
             patientName: currentPatient?.fullName || selectedAppointment.patientName,
+            clinicName: clinicBranding?.clinicName || undefined,
             uhid: currentPatient?.uhid || selectedAppointment.patientUhid || selectedAppointment.patientId,
             age: currentPatient?.age && currentPatient.age > 0 ? currentPatient.age : "",
             gender: currentPatient?.gender && currentPatient.gender !== "other" ? currentPatient.gender : "",

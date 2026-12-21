@@ -64,6 +64,7 @@ interface OpdConsultationWorkspaceProps {
   onOpenPrintModal: (reason?: OpdWorkupReason) => void;
   onOpenPrintRx?: (reason?: OpdWorkupReason) => void;
   onOpenPrintBill?: () => void;
+  onActiveReasonChange?: (reason: OpdWorkupReason) => void;
   onAppointmentUpdated?: () => void;
   rxCount?: number;
   billCount?: number;
@@ -77,6 +78,7 @@ export function OpdConsultationWorkspace({
   onOpenPrintModal,
   onOpenPrintRx,
   onOpenPrintBill,
+  onActiveReasonChange,
   onAppointmentUpdated,
   rxCount = 0,
   billCount = 0,
@@ -118,6 +120,10 @@ export function OpdConsultationWorkspace({
       ),
     [appointment.id]
   );
+
+  React.useEffect(() => {
+    onActiveReasonChange?.(selectedReason);
+  }, [selectedReason, onActiveReasonChange]);
 
   // Load saved consultations + per-patient local drafts whenever selected patient/appointment changes
   React.useEffect(() => {
@@ -765,45 +771,56 @@ export function OpdConsultationWorkspace({
               </div>
             </div>
 
-            {(rxCount > 0 || billCount > 0) && (
-              <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <p className="text-[11px] font-semibold text-slate-700">
-                  Finalized Printouts (using Clinic Print Settings):
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {rxCount > 0 && onOpenPrintRx && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setCompletionModalOpen(false);
-                        onOpenPrintRx(selectedReason);
-                      }}
-                      className="h-8 text-xs gap-1.5 border-blue-200 bg-white text-blue-700 hover:bg-blue-50"
-                    >
-                      <Printer className="h-3.5 w-3.5" />
-                      Print Finalized Rx
-                    </Button>
-                  )}
-                  {billCount > 0 && onOpenPrintBill && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setCompletionModalOpen(false);
-                        onOpenPrintBill();
-                      }}
-                      className="h-8 text-xs gap-1.5 border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50"
-                    >
-                      <Receipt className="h-3.5 w-3.5" />
-                      Print Finalized Bill
-                    </Button>
-                  )}
-                </div>
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <p className="text-[11px] font-semibold text-slate-700">
+                Finalized Printouts (using Clinic Print Settings):
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setCompletionModalOpen(false);
+                    onOpenPrintModal(selectedReason);
+                  }}
+                  className="h-8 text-xs gap-1.5 border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Print Finalized Case Paper
+                </Button>
+                {rxCount > 0 && onOpenPrintRx && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setCompletionModalOpen(false);
+                      onOpenPrintRx(selectedReason);
+                    }}
+                    className="h-8 text-xs gap-1.5 border-blue-200 bg-white text-blue-700 hover:bg-blue-50"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    Print Finalized Rx
+                  </Button>
+                )}
+                {billCount > 0 && onOpenPrintBill && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setCompletionModalOpen(false);
+                      onOpenPrintBill();
+                    }}
+                    className="h-8 text-xs gap-1.5 border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50"
+                  >
+                    <Receipt className="h-3.5 w-3.5" />
+                    Print Finalized Bill
+                  </Button>
+                )}
               </div>
-            )}
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
