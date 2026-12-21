@@ -6042,12 +6042,52 @@ export class AppointmentDomainService {
               branchName: existing.branchName ?? null,
               appointmentDate: updated.appointmentDate,
               timeSlot: updated.timeSlot,
+              tokenNumber: updated.tokenNumber,
               slotStart: updated.slotStart ? updated.slotStart.toISOString() : null,
               slotEnd: updated.slotEnd ? updated.slotEnd.toISOString() : null,
+              reason: input.cancellationReason ?? null,
               channels: ["WHATSAPP", "SMS", "EMAIL"],
               smsFallbackOnWhatsAppFailure: true,
             },
           });
+
+          const [reschedDoc] = await tx
+            .select({
+              fullName: doctors.fullName,
+              whatsappPhone: doctors.whatsappPhone,
+              phoneE164: doctors.phoneE164,
+            })
+            .from(doctors)
+            .where(and(eq(doctors.organizationId, clinicId), eq(doctors.id, updated.doctorId)))
+            .limit(1);
+          const reschedDocPhone = reschedDoc?.whatsappPhone || reschedDoc?.phoneE164 || null;
+          if (reschedDocPhone) {
+            await enqueueWebhookEvent(tx, {
+              organizationId: clinicId,
+              eventType: "appointment.doctor_rescheduled",
+              payload: {
+                appointmentId: updated.id,
+                recipientRole: "DOCTOR",
+                recipientName: reschedDoc?.fullName || existing.doctorName || null,
+                recipientPhone: reschedDocPhone,
+                doctorId: updated.doctorId,
+                doctorName: reschedDoc?.fullName || existing.doctorName || null,
+                patientId: updated.patientId,
+                patientName: existing.patientName ?? null,
+                patientPhone: existing.patientPhoneE164 ?? null,
+                branchId: updated.branchId,
+                branchCode: existing.branchCode ?? null,
+                branchName: existing.branchName ?? null,
+                appointmentDate: updated.appointmentDate,
+                timeSlot: updated.timeSlot,
+                oldDate: existing.appointmentDate,
+                oldTimeSlot: existing.timeSlot,
+                tokenNumber: updated.tokenNumber,
+                reason: input.cancellationReason ?? null,
+                channels: ["WHATSAPP"],
+              },
+            });
+          }
 
           // Release the old vacated slot to waitlist immediately
           if (existing.branchId && existing.slotStart && existing.slotEnd) {
@@ -6071,11 +6111,18 @@ export class AppointmentDomainService {
             payload: {
               appointmentId: updated.id,
               branchId: updated.branchId,
+              branchCode: existing.branchCode ?? null,
+              branchName: existing.branchName ?? null,
               doctorId: updated.doctorId,
+              doctorName: existing.doctorName ?? null,
               patientId: updated.patientId,
               patientName: existing.patientName ?? null,
+              recipientPhone: existing.patientPhoneE164 ?? null,
+              appointmentDate: updated.appointmentDate,
+              timeSlot: updated.timeSlot,
               tokenNumber: updated.tokenNumber,
               checkInWaitMinutes: updated.checkInWaitMinutes ?? 0,
+              channels: ["WHATSAPP"],
             },
           });
         }
@@ -6139,6 +6186,7 @@ export class AppointmentDomainService {
             payload: {
               appointmentId: updated.id,
               doctorId: updated.doctorId,
+              doctorName: existing.doctorName ?? null,
               patientId: updated.patientId,
               patientName: existing.patientName ?? null,
               recipientPhone: existing.patientPhoneE164 ?? null,
@@ -6148,8 +6196,44 @@ export class AppointmentDomainService {
               appointmentDate: updated.appointmentDate,
               timeSlot: updated.timeSlot,
               reason: updated.cancellationReason,
+              channels: ["WHATSAPP"],
             },
           });
+
+          const [cancelDoc] = await tx
+            .select({
+              fullName: doctors.fullName,
+              whatsappPhone: doctors.whatsappPhone,
+              phoneE164: doctors.phoneE164,
+            })
+            .from(doctors)
+            .where(and(eq(doctors.organizationId, clinicId), eq(doctors.id, updated.doctorId)))
+            .limit(1);
+          const cancelDocPhone = cancelDoc?.whatsappPhone || cancelDoc?.phoneE164 || null;
+          if (cancelDocPhone) {
+            await enqueueWebhookEvent(tx, {
+              organizationId: clinicId,
+              eventType: "appointment.doctor_cancelled",
+              payload: {
+                appointmentId: updated.id,
+                recipientRole: "DOCTOR",
+                recipientName: cancelDoc?.fullName || existing.doctorName || null,
+                recipientPhone: cancelDocPhone,
+                doctorId: updated.doctorId,
+                doctorName: cancelDoc?.fullName || existing.doctorName || null,
+                patientId: updated.patientId,
+                patientName: existing.patientName ?? null,
+                patientPhone: existing.patientPhoneE164 ?? null,
+                branchId: updated.branchId,
+                branchCode: existing.branchCode ?? null,
+                branchName: existing.branchName ?? null,
+                appointmentDate: updated.appointmentDate,
+                timeSlot: updated.timeSlot,
+                reason: updated.cancellationReason,
+                channels: ["WHATSAPP"],
+              },
+            });
+          }
 
           if (existing.branchId && existing.slotStart && existing.slotEnd) {
             await WaitlistService.triggerCascadeForFreedSlot(tx, clinicId, {
@@ -6288,6 +6372,15 @@ export class AppointmentDomainService {
           .from(patients)
           .where(and(eq(patients.organizationId, clinicId), eq(patients.id, cancelled.patientId)))
           .limit(1);
+        const [doc] = await tx
+          .select({
+            fullName: doctors.fullName,
+            whatsappPhone: doctors.whatsappPhone,
+            phoneE164: doctors.phoneE164,
+          })
+          .from(doctors)
+          .where(and(eq(doctors.organizationId, clinicId), eq(doctors.id, cancelled.doctorId)))
+          .limit(1);
 
         await enqueueWebhookEvent(tx, {
           organizationId: clinicId,
@@ -6295,6 +6388,7 @@ export class AppointmentDomainService {
           payload: {
             appointmentId: cancelled.id,
             doctorId: cancelled.doctorId,
+            doctorName: doc?.fullName ?? null,
             patientId: cancelled.patientId,
             patientName: pat?.fullName ?? null,
             recipientPhone: pat?.phoneE164 ?? null,
@@ -6302,8 +6396,33 @@ export class AppointmentDomainService {
             appointmentDate: cancelled.appointmentDate,
             timeSlot: cancelled.timeSlot,
             reason: cancelled.cancellationReason,
+            channels: ["WHATSAPP"],
           },
         });
+
+        const docPhone = doc?.whatsappPhone || doc?.phoneE164 || null;
+        if (docPhone) {
+          await enqueueWebhookEvent(tx, {
+            organizationId: clinicId,
+            eventType: "appointment.doctor_cancelled",
+            payload: {
+              appointmentId: cancelled.id,
+              recipientRole: "DOCTOR",
+              recipientName: doc?.fullName ?? null,
+              recipientPhone: docPhone,
+              doctorId: cancelled.doctorId,
+              doctorName: doc?.fullName ?? null,
+              patientId: cancelled.patientId,
+              patientName: pat?.fullName ?? null,
+              patientPhone: pat?.phoneE164 ?? null,
+              branchId: cancelled.branchId,
+              appointmentDate: cancelled.appointmentDate,
+              timeSlot: cancelled.timeSlot,
+              reason: cancelled.cancellationReason,
+              channels: ["WHATSAPP"],
+            },
+          });
+        }
 
         if (
           existing.branchId &&

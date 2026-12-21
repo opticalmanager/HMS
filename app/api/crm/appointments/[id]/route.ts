@@ -7,6 +7,7 @@ import {
   SlotBlockedError,
   SchedulingRuleError,
 } from "@/services/domain/appointment-service";
+import { NotificationDomainService } from "@/services/domain/notification-service";
 
 const updateAppointmentSchema = z.object({
   appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD").optional(),
@@ -155,6 +156,14 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         );
       }
 
+      // Trigger non-blocking Hermes WhatsApp outbox dispatch immediately after update/reschedule/cancel/arrival
+      void NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: clinicId,
+        batchSize: 10,
+      }).catch((err) => {
+        console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
+      });
+
       return NextResponse.json({
         success: true,
         appointment: updatedAppointment,
@@ -219,6 +228,14 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
         { status: 404 }
       );
     }
+
+    // Trigger non-blocking Hermes WhatsApp outbox dispatch immediately after cancellation
+    void NotificationDomainService.dispatchPendingOutboxEvents({
+      organizationId: clinicId,
+      batchSize: 10,
+    }).catch((err) => {
+      console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
+    });
 
     return NextResponse.json({
       success: true,

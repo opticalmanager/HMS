@@ -8,6 +8,7 @@ import {
   SlotConflictError,
   SlotBlockedError,
 } from "@/services/domain/appointment-service";
+import { NotificationDomainService } from "@/services/domain/notification-service";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -62,6 +63,14 @@ export async function POST(request: NextRequest, context: RouteContext) {
           { status: 404 }
         );
       }
+
+      // Trigger non-blocking Hermes WhatsApp outbox dispatch after reschedule approval/rejection
+      void NotificationDomainService.dispatchPendingOutboxEvents({
+        organizationId: clinicId,
+        batchSize: 10,
+      }).catch((err) => {
+        console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
+      });
 
       return NextResponse.json({ success: true, appointment: updated });
     } catch (err) {

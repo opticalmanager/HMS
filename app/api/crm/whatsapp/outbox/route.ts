@@ -314,10 +314,18 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const eventType =
-        (apt.rescheduleCount ?? 0) > 0
-          ? "appointment.rescheduled"
-          : "appointment.confirmed";
+      const isRescheduled = (apt.rescheduleCount ?? 0) > 0;
+      const isCancelled = apt.status === "cancelled";
+      const eventType = isCancelled
+        ? "appointment.cancelled"
+        : isRescheduled
+        ? "appointment.rescheduled"
+        : "appointment.confirmed";
+      const doctorEventType = isCancelled
+        ? "appointment.doctor_cancelled"
+        : isRescheduled
+        ? "appointment.doctor_rescheduled"
+        : "appointment.doctor_notified";
 
       const queued = await NotificationDomainService.enqueueEvent({
         organizationId: clinicId,
@@ -337,30 +345,94 @@ export async function POST(request: NextRequest) {
           appointmentDate: apt.appointmentDate,
           timeSlot: apt.timeSlot,
           tokenNumber: apt.tokenNumber,
+          reason: apt.cancellationReason ?? null,
           channels: ["WHATSAPP"],
         },
       });
 
+      const skippedByTrigger = Boolean(
+        (queued.payloadJson as Record<string, unknown> | null)?.skippedByTrigger
+      );
+
+      // Also notify the assigned doctor if they have a WhatsApp or mobile number
+      let doctorQueuedId: string | null = null;
+      if (apt.doctorId) {
+        const [docRow] = await db
+          .select({
+            fullName: doctors.fullName,
+            whatsappPhone: doctors.whatsappPhone,
+            phoneE164: doctors.phoneE164,
+          })
+          .from(doctors)
+          .where(and(eq(doctors.organizationId, clinicId), eq(doctors.id, apt.doctorId)))
+          .limit(1);
+        const docPhone = docRow?.whatsappPhone || docRow?.phoneE164 || null;
+        if (docPhone) {
+          const docQueued = await NotificationDomainService.enqueueEvent({
+            organizationId: clinicId,
+            eventType: doctorEventType,
+            payload: {
+              appointmentId: apt.id,
+              recipientRole: "DOCTOR",
+              recipientName: docRow?.fullName || apt.doctorName || "Consulting Physician",
+              recipientPhone: docPhone,
+              branchId: apt.branchId,
+              branchCode: apt.branchCode ?? null,
+              branchName: apt.branchName ?? null,
+              patientId: apt.patientId,
+              patientName: apt.patientName ?? "Patient",
+              patientPhone: normalizedPhone,
+              doctorId: apt.doctorId,
+              doctorName: docRow?.fullName || apt.doctorName || "Consulting Physician",
+              department: apt.department,
+              appointmentDate: apt.appointmentDate,
+              timeSlot: apt.timeSlot,
+              tokenNumber: apt.tokenNumber,
+              reason: apt.cancellationReason ?? null,
+              channels: ["WHATSAPP"],
+            },
+          });
+          if (!docQueued.id.startsWith("skipped-")) {
+            doctorQueuedId = docQueued.id;
+          }
+        }
+      }
+
+      if (skippedByTrigger && !doctorQueuedId) {
+        return NextResponse.json(
+          {
+            success: false,
+            delivered: false,
+            event: queued,
+            error:
+              queued.lastError ||
+              "This WhatsApp trigger is disabled in Settings → WhatsApp Notifications.",
+          },
+          { status: 409 }
+        );
+      }
+
       const dispatch = await NotificationDomainService.dispatchPendingOutboxEvents({
         organizationId: clinicId,
-        outboxId: queued.id,
-        batchSize: 1,
+        batchSize: 5,
       });
 
-      const finalEvent =
-        (await NotificationDomainService.getOutboxEventById(clinicId, queued.id)) || queued;
-      const delivered = dispatch.sent > 0 || finalEvent.status === "SENT";
+      const finalEvent = skippedByTrigger
+        ? queued
+        : (await NotificationDomainService.getOutboxEventById(clinicId, queued.id)) || queued;
+      const delivered = !skippedByTrigger && (finalEvent.status === "SENT" || dispatch.sent > 0);
 
       return NextResponse.json(
         {
           success: delivered,
           delivered,
+          doctorNotified: Boolean(doctorQueuedId),
           event: finalEvent,
           dispatch,
           error: delivered
             ? undefined
             : finalEvent.lastError ||
-              "Notification queued in outbox. Configure Hermes Webhook URL in WhatsApp Alerts if needed.",
+              "Notification queued in outbox. Configure Hermes Webhook URL in Settings → Clinic Profile if needed.",
         },
         { status: delivered ? 200 : 202 }
       );

@@ -459,24 +459,46 @@ export async function PATCH(
         );
       }
 
-      // A branch-restricted manager can only grant branches inside their own scope.
+      // A branch-restricted manager can only GRANT branches inside their own scope.
+      // Branches the target already holds (e.g. assigned earlier by a clinic owner)
+      // are preserved verbatim: the access matrix is round-tripped in full by the
+      // staff detail page, and the branch picker only renders the viewer's own
+      // branches, so re-submitting an existing out-of-scope assignment is not an
+      // escalation and must not fail the whole save.
       const viewerScope = await getEffectiveBranchScope(
         clinicId,
         viewerUser.id,
         viewerRole
       );
-      if (
-        viewerScope.isRestricted &&
-        validatedBranchIds.some((id) => !viewerScope.allowedBranchIds.includes(id))
-      ) {
-        return NextResponse.json(
-          {
-            success: false,
-            error:
-              "You cannot grant access to a branch outside your own assigned branch scope.",
-          },
-          { status: 403 }
+      if (viewerScope.isRestricted) {
+        const outOfScopeBranchIds = validatedBranchIds.filter(
+          (id) => !viewerScope.allowedBranchIds.includes(id)
         );
+        if (outOfScopeBranchIds.length > 0) {
+          const [existingAccess] = await db
+            .select({ allowedBranchIds: staffAccessControls.allowedBranchIds })
+            .from(staffAccessControls)
+            .where(
+              and(
+                eq(staffAccessControls.organizationId, clinicId),
+                eq(staffAccessControls.memberId, memberId)
+              )
+            )
+            .limit(1);
+          const preAssignedBranchIds = new Set(
+            existingAccess?.allowedBranchIds ?? []
+          );
+          if (outOfScopeBranchIds.some((id) => !preAssignedBranchIds.has(id))) {
+            return NextResponse.json(
+              {
+                success: false,
+                error:
+                  "You cannot grant access to a branch outside your own assigned branch scope.",
+              },
+              { status: 403 }
+            );
+          }
+        }
       }
     }
 

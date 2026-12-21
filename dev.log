@@ -1,0 +1,39 @@
+
+> hms-monolith@1.0.5 dev
+> next dev
+
+▲ Next.js 16.2.4 (Turbopack)
+- Local:         http://localhost:3000
+- Network:       http://192.168.56.1:3000
+- Environments: .env.local, .env
+✓ Ready in 4.9s
+○ Compiling middleware ...
+⚠ The "middleware" file convention is deprecated. Please use "proxy" instead. Learn more: https://nextjs.org/docs/messages/middleware-to-proxy
+- Experiments (use with caution):
+  · optimizePackageImports
+  · serverActions
+
+○ Compiling /api/crm/staff/[memberId] ...
+ GET /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 20.7s (next.js: 17.7s, proxy.ts: 17ms, application-code: 3.0s)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 1876ms (next.js: 304ms, proxy.ts: 28ms, application-code: 1544ms)
+ GET /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 1041ms (next.js: 307ms, proxy.ts: 8ms, application-code: 725ms)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 1349ms (next.js: 11ms, proxy.ts: 6ms, application-code: 1332ms)
+ GET /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 3.6s (next.js: 36ms, proxy.ts: 13ms, application-code: 3.6s)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 2.1s (next.js: 32ms, proxy.ts: 9ms, application-code: 2.0s)
+ GET /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 1346ms (next.js: 13ms, proxy.ts: 6ms, application-code: 1326ms)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 2.1s (next.js: 22ms, proxy.ts: 7ms, application-code: 2.0s)
+ GET /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 3.6s (next.js: 42ms, proxy.ts: 9ms, application-code: 3.6s)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 2.0s (next.js: 17ms, proxy.ts: 9ms, application-code: 2.0s)
+ GET /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 2.0s (next.js: 27ms, proxy.ts: 5ms, application-code: 1979ms)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 403 in 670ms (next.js: 11ms, proxy.ts: 6ms, application-code: 653ms)
+ GET /api/crm/staff/9421f6f1-1995-4a5e-86b1-9f2188c14cd2 200 in 1428ms (next.js: 25ms, proxy.ts: 4ms, application-code: 1399ms)
+ PATCH /api/crm/staff/9421f6f1-1995-4a5e-86b1-9f2188c14cd2 403 in 727ms (next.js: 20ms, proxy.ts: 10ms, application-code: 697ms)
+ GET /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 3.9s (next.js: 31ms, proxy.ts: 8ms, application-code: 3.8s)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 403 in 1363ms (next.js: 26ms, proxy.ts: 7ms, application-code: 1330ms)
+ GET /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 7.9s (next.js: 3.2s, proxy.ts: 717ms, application-code: 4.0s)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 2.4s (next.js: 22ms, proxy.ts: 10ms, application-code: 2.4s)
+ GET /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 4.5s (next.js: 25ms, proxy.ts: 7ms, application-code: 4.5s)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 2.4s (next.js: 30ms, proxy.ts: 7ms, application-code: 2.3s)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 403 in 2.5s (next.js: 15ms, proxy.ts: 16ms, application-code: 2.5s)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 403 in 1734ms (next.js: 42ms, proxy.ts: 6ms, application-code: 1686ms)
+ PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 2.5s (next.js: 37ms, proxy.ts: 6ms, application-code: 2.4s)

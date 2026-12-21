@@ -103,7 +103,7 @@ In addition to role-level RBAC (`lib/auth-permissions.ts`), each staff member ha
 3. **Branch Data Scope (`dataScopeMode` & `allowedBranchIds`):**
    - `ALL_BRANCHES`: Staff can switch across all active clinic centres (`BranchSwitcher.tsx` shows `"All Centres"`).
    - `ASSIGNED_BRANCHES`: Server guards (`getEffectiveBranchScope` / `getStaffAccessContext` in `lib/auth-guard.ts`) restrict Appointments, Patients, Invoices, Doctors, and Branches to `allowedBranchIds`, and `BranchSwitcher.tsx` hides `"All Centres"`. `assertBranchInScope()` rejects single-record operations targeting a branch outside the scope, and rejects a missing branch (fail-closed).
-   - `allowedBranchIds` is validated to belong to the caller's clinic on `POST`/`PATCH /api/crm/staff*`; a branch-restricted manager can only grant branches inside their own scope.
+   - `allowedBranchIds` is validated to belong to the caller's clinic on `POST`/`PATCH /api/crm/staff*`; a branch-restricted manager can only grant **new** branches inside their own scope. Branch IDs the target already holds (e.g. assigned earlier by a clinic owner) are preserved verbatim on `PATCH`, so round-tripping the existing access matrix from `/staff/[memberId]` never fails; the branch picker only renders the viewer's own branches and shows a notice for the hidden pre-assigned ones.
 4. **Login Kill-Switch (`loginEnabled`):**
    - `requireClinicSession()` and `/api/crm/me/access` return `403` when `loginEnabled === false` for non-owners, immediately signing out blocked staff on login.
 5. **Staff Directory & PII Exposure:**

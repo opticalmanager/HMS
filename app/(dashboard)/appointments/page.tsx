@@ -7,7 +7,6 @@ import {
   Zap,
   Coffee,
   Clock,
-  Users,
   UserPlus,
   MoreVertical,
   ChevronLeft,
@@ -19,6 +18,7 @@ import {
   CalendarDays,
   CalendarRange,
   Sparkles,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -68,7 +68,6 @@ const VIEW_MODES: Array<{
   mode: CalendarViewType;
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
-  iconClass?: string;
 }> = [
   { mode: "day", label: "Day view (hourly slot grid)", Icon: CalendarDays },
   { mode: "week", label: "Week view (7-day timeline)", Icon: CalendarRange },
@@ -336,21 +335,16 @@ export default function AppointmentsPage() {
     [activeAppointments]
   );
 
-  // Day-scoped KPI counts for the selected date + doctor filter
-  const dayStats = React.useMemo(() => {
-    const scoped = activeAppointments.filter(
-      (a) =>
-        a.appointmentDate === selectedDate &&
-        (selectedDoctorId === "all" || a.doctorId === selectedDoctorId)
-    );
-    return {
-      total: scoped.length,
-      pending: scoped.filter((a) => a.status === "pending_approval").length,
-      waiting: scoped.filter((a) => a.status === "arrived").length,
-      inConsult: scoped.filter((a) => a.status === "in_consultation").length,
-      completed: scoped.filter((a) => a.status === "completed").length,
-    };
-  }, [activeAppointments, selectedDate, selectedDoctorId]);
+  // Rows for the optional classic table view (day-scoped + doctor filter)
+  const tableRows = React.useMemo(
+    () =>
+      activeAppointments.filter(
+        (a) =>
+          a.appointmentDate === selectedDate &&
+          (selectedDoctorId === "all" || a.doctorId === selectedDoctorId)
+      ),
+    [activeAppointments, selectedDate, selectedDoctorId]
+  );
 
   // Modals state
   const [breakBlockModalOpen, setBreakBlockModalOpen] = React.useState(false);
@@ -620,17 +614,6 @@ export default function AppointmentsPage() {
             <span className="hidden sm:inline">Doctor Availability</span>
           </button>
 
-          {/* Patient Queue */}
-          <button
-            type="button"
-            onClick={() => setDrawerCollapsed((c) => !c)}
-            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            title={drawerCollapsed ? "Show waiting queue drawer" : "Hide waiting queue drawer"}
-          >
-            <Users className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-            <span className="hidden sm:inline">Patient Queue</span>
-          </button>
-
           {/* AI Copilot Deep-Link */}
           <button
             type="button"
@@ -730,100 +713,6 @@ export default function AppointmentsPage() {
         </div>
       </header>
 
-      {/* =========================================================================
-          CALENDAR TOOLBAR: Date indicator, Month Navigator, Doctor Filter, View Switcher
-         ========================================================================= */}
-      <div className="rounded-xl border border-slate-200 bg-white shadow-xs px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Drawer toggle + Selected Date */}
-        <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={() => setDrawerCollapsed((c) => !c)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
-            title={drawerCollapsed ? "Expand queue drawer" : "Collapse queue drawer"}
-            aria-label={drawerCollapsed ? "Expand queue drawer" : "Collapse queue drawer"}
-          >
-            {drawerCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-          </button>
-          <span className="text-sm font-semibold text-slate-800 truncate">{formattedSelectedDate}</span>
-        </div>
-
-        {/* Center: Month Navigator & Today */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handlePrevMonth}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
-            title="Previous month"
-            aria-label="Previous month"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <span className="text-sm font-bold text-slate-800 min-w-[130px] text-center select-none tabular-nums">
-            {formattedMonthYear}
-          </span>
-          <button
-            type="button"
-            onClick={handleNextMonth}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
-            title="Next month"
-            aria-label="Next month"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={handleGoToday}
-            className="text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer ml-1"
-          >
-            Today
-          </button>
-        </div>
-
-        {/* Right: Doctor Filter + View Switcher */}
-        <div className="flex items-center gap-2">
-          <select
-            value={selectedDoctorId}
-            onChange={(e) => setSelectedDoctorId(e.target.value)}
-            aria-label="Filter by doctor"
-            className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
-          >
-            {doctorList.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-
-          <div
-            className="flex items-center border border-slate-200 rounded-lg p-0.5 bg-slate-50/70"
-            role="group"
-            aria-label="Calendar view"
-          >
-            {VIEW_MODES.map(({ mode, label, Icon, iconClass }) => {
-              const active = viewMode === mode;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setViewMode(mode)}
-                  aria-label={label}
-                  aria-pressed={active}
-                  title={label}
-                  className={`p-1.5 rounded-md transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
-                    active
-                      ? "bg-white text-[#2563EB] shadow-xs"
-                      : "text-slate-500 hover:text-slate-800"
-                  }`}
-                >
-                  <Icon className={`h-4 w-4 ${iconClass ?? ""}`} />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
       {/* Workspace Tab Strip: Calendar | Enquiries & Intake | Waitlist | Therapy */}
       <div
         role="tablist"
@@ -851,6 +740,103 @@ export default function AppointmentsPage() {
         })}
       </div>
 
+      {/* =========================================================================
+          CALENDAR TOOLBAR (Calendar tab only): Date indicator, Month Navigator,
+          Doctor Filter, View Switcher
+         ========================================================================= */}
+      {workspaceTab === "calendar" && (
+      <div className="rounded-xl border border-slate-200 bg-white shadow-xs px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        {/* Left: Drawer toggle + Selected Date */}
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => setDrawerCollapsed((c) => !c)}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0 focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
+            title={drawerCollapsed ? "Expand queue drawer" : "Collapse queue drawer"}
+            aria-label={drawerCollapsed ? "Expand queue drawer" : "Collapse queue drawer"}
+          >
+            {drawerCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </button>
+          <span className="text-sm font-semibold text-slate-800 truncate">{formattedSelectedDate}</span>
+        </div>
+
+        {/* Center: Month Navigator & Today */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handlePrevMonth}
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
+            title="Previous month"
+            aria-label="Previous month"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <span className="text-sm font-bold text-slate-800 min-w-[130px] text-center select-none tabular-nums">
+            {formattedMonthYear}
+          </span>
+          <button
+            type="button"
+            onClick={handleNextMonth}
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
+            title="Next month"
+            aria-label="Next month"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleGoToday}
+            className="text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer ml-1 focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
+          >
+            Today
+          </button>
+        </div>
+
+        {/* Right: Doctor Filter + View Switcher */}
+        <div className="flex items-center gap-2">
+          <select
+            value={selectedDoctorId}
+            onChange={(e) => setSelectedDoctorId(e.target.value)}
+            aria-label="Filter by doctor"
+            className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+          >
+            {doctorList.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+
+          <div
+            className="flex items-center border border-slate-200 rounded-lg p-0.5 bg-slate-50/70"
+            role="group"
+            aria-label="Calendar view"
+          >
+            {VIEW_MODES.map(({ mode, label, Icon }) => {
+              const active = viewMode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setViewMode(mode)}
+                  aria-label={label}
+                  aria-pressed={active}
+                  title={label}
+                  className={`p-1.5 rounded-md transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                    active
+                      ? "bg-white text-[#2563EB] shadow-xs"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+      )}
+
       {/* Pending Doctor Approval Queue Banner (real non-walk-in bookings e.g. WhatsApp/Online) */}
       {pendingApprovalAppointments.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -872,50 +858,6 @@ export default function AppointmentsPage() {
               </button>
             ))}
           </div>
-        </div>
-      )}
-
-      {/* Day-scoped KPI strip (calendar workspace only) */}
-      {workspaceTab === "calendar" && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          {[
-            { label: "Total Bookings", value: dayStats.total, dot: "bg-slate-400" },
-            {
-              label: "Pending Approval",
-              value: dayStats.pending,
-              dot: APPOINTMENT_STATUS_META.pending_approval.dot,
-            },
-            {
-              label: "Waiting",
-              value: dayStats.waiting,
-              dot: APPOINTMENT_STATUS_META.arrived.dot,
-            },
-            {
-              label: "In Consultation",
-              value: dayStats.inConsult,
-              dot: APPOINTMENT_STATUS_META.in_consultation.dot,
-            },
-            {
-              label: "Completed",
-              value: dayStats.completed,
-              dot: APPOINTMENT_STATUS_META.completed.dot,
-            },
-          ].map((stat) => (
-            <div
-              key={stat.label}
-              className="rounded-xl border border-slate-200 bg-white shadow-xs p-3.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 truncate">
-                  {stat.label}
-                </span>
-                <span className={`h-2 w-2 rounded-full shrink-0 ${stat.dot}`} />
-              </div>
-              <div className="mt-1.5 text-2xl font-bold tabular-nums text-slate-900">
-                {stat.value}
-              </div>
-            </div>
-          ))}
         </div>
       )}
 
@@ -1024,22 +966,24 @@ export default function AppointmentsPage() {
           OPTIONAL CLASSIC TABLE VIEW (Toggled from ⋮ More Menu)
          ========================================================================= */}
       {showTableView && (
-        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-xs mt-3 p-4">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
-            <div>
-              <h2 className="text-sm font-bold text-slate-800">Classic Schedule Ledger View</h2>
-              <p className="text-[11px] text-slate-500">
-                Detailed table for {formattedSelectedDate}
-              </p>
+        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-xs p-4">
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100 mb-3">
+            <div className="flex items-baseline gap-2 min-w-0">
+              <h2 className="text-sm font-bold text-slate-800 shrink-0">Classic Schedule Ledger</h2>
+              <span className="text-[11px] text-slate-500 truncate">
+                {formattedSelectedDate}
+                {tableRows.length > 0 ? ` • ${tableRows.length} booking(s)` : ""}
+              </span>
             </div>
-            <Button
-              size="sm"
-              variant="outline"
+            <button
+              type="button"
               onClick={() => setShowTableView(false)}
-              className="text-xs h-7"
+              aria-label="Close classic table view"
+              title="Close classic table view"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
             >
-              Close Table View
-            </Button>
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
           <Table>
@@ -1048,7 +992,7 @@ export default function AppointmentsPage() {
                 <TableHead className="w-16 text-center">Token</TableHead>
                 <TableHead>Patient Details</TableHead>
                 <TableHead>Doctor & Dept</TableHead>
-                <TableHead>Date & Slot</TableHead>
+                <TableHead>Slot</TableHead>
                 <TableHead>Priority</TableHead>
                 <TableHead>Status Transition</TableHead>
                 <TableHead className="text-right">Consultation Fee</TableHead>
@@ -1056,13 +1000,14 @@ export default function AppointmentsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {activeAppointments
-                .filter(
-                  (a) =>
-                    a.appointmentDate === selectedDate &&
-                    (selectedDoctorId === "all" || a.doctorId === selectedDoctorId)
-                )
-                .map((item) => (
+              {tableRows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={8} className="py-6 text-center text-xs text-slate-500">
+                    No appointments for {formattedSelectedDate}.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                tableRows.map((item) => (
                   <TableRow key={item.id}>
                     <TableCell className="text-center font-mono font-bold text-base text-[#1976D2]">
                       #{item.tokenNumber}
@@ -1083,9 +1028,9 @@ export default function AppointmentsPage() {
                       <div className="text-[11px] text-slate-500">{item.department}</div>
                     </TableCell>
                     <TableCell>
-                      <div className="text-xs font-semibold text-slate-900">{item.appointmentDate}</div>
-                      <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                        <Clock className="h-3 w-3 text-slate-400" /> {formatSlot12h(item.timeSlot)}
+                      <div className="text-xs font-semibold text-slate-900 flex items-center gap-1 tabular-nums">
+                        <Clock className="h-3 w-3 text-slate-400 shrink-0" />
+                        {formatSlot12h(item.timeSlot)}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -1139,7 +1084,8 @@ export default function AppointmentsPage() {
                       </Button>
                     </TableCell>
                   </TableRow>
-                ))}
+                ))
+              )}
             </TableBody>
           </Table>
         </div>

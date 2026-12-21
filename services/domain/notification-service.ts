@@ -232,11 +232,11 @@ export async function enqueueWebhookEvent(
         ...input.payload,
         skippedByTrigger: true,
       },
-      status: "SENT",
+      status: "FAILED_PERMANENT",
       attempts: 0,
       maxAttempts: 0,
       nextRetryAt: null,
-      lastError: "Skipped: trigger disabled in clinic Notification Settings",
+      lastError: "Skipped: trigger disabled in clinic WhatsApp Notification Settings",
       externalMessageId: null,
       sentAt: null,
       createdAt: now,
@@ -689,17 +689,45 @@ export class NotificationDomainService {
   }
 
   /**
+   * Returns true when the clinic has a Hermes broadcast webhook URL configured.
+   * Used to enforce Hermes-primary / Meta-WABA-fallback without duplicate sends.
+   */
+  static async hasHermesWebhookConfigured(organizationId: string): Promise<boolean> {
+    const [profile] = await db
+      .select({ broadcastWebhookUrl: clinicProfiles.broadcastWebhookUrl })
+      .from(clinicProfiles)
+      .where(eq(clinicProfiles.organizationId, organizationId))
+      .limit(1);
+
+    return Boolean(profile?.broadcastWebhookUrl && profile.broadcastWebhookUrl.trim().length > 0);
+  }
+
+  /**
    * Sends WhatsApp approval/confirmation notifications to BOTH the patient and the assigned doctor
    * with full appointment details, and logs each dispatch into whatsapp_messages.
+   * Skips automatically when Hermes webhook is configured unless `forceMetaFallback` is true.
    */
   static async sendAppointmentApprovalWhatsAppNotifications(options: {
     organizationId: string;
     appointmentId: string;
+    forceMetaFallback?: boolean;
   }): Promise<{
     patientSent: boolean;
     doctorSent: boolean;
+    skippedReason?: string;
   }> {
-    const { organizationId, appointmentId } = options;
+    const { organizationId, appointmentId, forceMetaFallback } = options;
+
+    if (!forceMetaFallback) {
+      const hasHermes = await this.hasHermesWebhookConfigured(organizationId).catch(() => false);
+      if (hasHermes) {
+        return {
+          patientSent: false,
+          doctorSent: false,
+          skippedReason: "HERMES_PRIMARY_CONFIGURED",
+        };
+      }
+    }
 
     const [row] = await db
       .select({
@@ -809,7 +837,7 @@ export class NotificationDomainService {
         patientId: row.patientId,
         recipientPhone: normalizedPatientPhone,
         wabaMessageId: res.data?.messages?.[0]?.id ?? null,
-        templateName: "appointment_confirmed",
+        templateName: patientMetaTpl,
         messageType: "template",
         payloadSent: {
           recipientRole: "PATIENT",
@@ -866,7 +894,7 @@ export class NotificationDomainService {
         patientId: row.patientId,
         recipientPhone: normalizedDoctorPhone,
         wabaMessageId: res.data?.messages?.[0]?.id ?? null,
-        templateName: "doctor_appointment_approved",
+        templateName: doctorMetaTpl,
         messageType: "template",
         payloadSent: {
           recipientRole: "DOCTOR",

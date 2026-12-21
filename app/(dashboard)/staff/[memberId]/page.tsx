@@ -204,6 +204,15 @@ export default function StaffDetailPage() {
     return Array.from(groups.entries());
   }, []);
 
+  // Branches already assigned to this staff member that sit outside the viewer's own
+  // branch scope. They are not rendered in the picker (the API only returns the
+  // viewer's branches) and are preserved as-is by the PATCH handler.
+  const outOfScopeBranchCount = useMemo(() => {
+    if (!access) return 0;
+    const visibleBranchIds = new Set(branches.map((b) => b.id));
+    return access.allowedBranchIds.filter((id) => !visibleBranchIds.has(id)).length;
+  }, [access, branches]);
+
   const handleSavePersonal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!personal || profileLocked) return;
@@ -1206,6 +1215,14 @@ export default function StaffDetailPage() {
                       );
                     })}
                   </div>
+                )}
+                {outOfScopeBranchCount > 0 && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">
+                    {outOfScopeBranchCount} more branch
+                    {outOfScopeBranchCount === 1 ? " is" : "es are"} already assigned
+                    to this staff member outside your own branch scope. Those
+                    assignments are kept as-is when you save.
+                  </p>
                 )}
               </div>
             )}
