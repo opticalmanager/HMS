@@ -18,7 +18,6 @@ import {
   LayoutGrid,
   CalendarDays,
   CalendarRange,
-  Columns,
   Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -59,6 +58,12 @@ import { PatientMergeModal } from "@/components/appointments/PatientMergeModal";
 import { TherapySeriesPanel } from "@/components/appointments/TherapySeriesPanel";
 import type { VisitBookingMode } from "@/components/appointments/RecurringSessionScheduler";
 
+/**
+ * Switcher entries. `month` is intentionally absent: `AppointmentMonthView` is a
+ * thin alias of `AppointmentMatrixGrid`, so exposing both would show two buttons
+ * that render the exact same grid. The `viewMode === "month"` branch below is
+ * kept so the `CalendarViewType` union stays fully renderable.
+ */
 const VIEW_MODES: Array<{
   mode: CalendarViewType;
   label: string;
@@ -67,7 +72,6 @@ const VIEW_MODES: Array<{
 }> = [
   { mode: "day", label: "Day view (hourly slot grid)", Icon: CalendarDays },
   { mode: "week", label: "Week view (7-day timeline)", Icon: CalendarRange },
-  { mode: "month", label: "Month cards view", Icon: Columns, iconClass: "rotate-90" },
   { mode: "matrix", label: "Matrix view (month grid)", Icon: LayoutGrid },
 ];
 
