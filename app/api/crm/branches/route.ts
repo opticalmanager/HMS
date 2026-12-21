@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import {
-  requireClinicSession,
+  requireApiAccess,
   handleAuthError,
   getEffectiveBranchScope,
 } from "@/lib/auth-guard";
@@ -17,9 +17,9 @@ import {
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { branch: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { searchParams } = new URL(request.url);
@@ -65,9 +65,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { branch: ["manage"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     let body: unknown;
@@ -117,9 +117,9 @@ const updateWithIdSchema = updateBranchSchema.extend({
 
 async function handleUpdate(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { branch: ["manage"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     let body: unknown;
@@ -180,9 +180,9 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { branch: ["manage"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { searchParams } = new URL(request.url);

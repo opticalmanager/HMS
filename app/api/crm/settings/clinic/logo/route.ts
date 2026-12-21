@@ -4,7 +4,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { organizations } from "@/db/schema/organizations";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 
 const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB
 const ALLOWED_MIME_TYPES: Record<string, string> = {
@@ -17,9 +17,9 @@ const ALLOWED_MIME_TYPES: Record<string, string> = {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { clinic: ["update"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const formData = await request.formData().catch(() => null);
@@ -86,9 +86,9 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { clinic: ["update"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     await db

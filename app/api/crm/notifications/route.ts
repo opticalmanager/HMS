@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "@/lib/drizzle";
 import { member } from "@/db/schema/auth";
 import { staffNotifications } from "@/db/schema/notifications";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { publishStaffNotification } from "@/lib/realtime/notification-bus";
 
 const createNotificationSchema = z.object({
@@ -35,9 +35,9 @@ const createNotificationSchema = z.object({
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, user } = await requireClinicSession({
+    const { clinicId, user } = await requireApiAccess({
       headers: request.headers,
-      redirectIfUnauthorized: false,
+      redirectIfUnauthorized: false, pathname: request.nextUrl.pathname,
     });
 
     const { searchParams } = new URL(request.url);
@@ -83,9 +83,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, user, role } = await requireClinicSession({
+    const { clinicId, user, role } = await requireApiAccess({
       headers: request.headers,
-      redirectIfUnauthorized: false,
+      redirectIfUnauthorized: false, pathname: request.nextUrl.pathname,
     });
 
     let body: unknown;
@@ -174,9 +174,9 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
-    const { clinicId, user } = await requireClinicSession({
+    const { clinicId, user } = await requireApiAccess({
       headers: request.headers,
-      redirectIfUnauthorized: false,
+      redirectIfUnauthorized: false, pathname: request.nextUrl.pathname,
     });
 
     const now = new Date();

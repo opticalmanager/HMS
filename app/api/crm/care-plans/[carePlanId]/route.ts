@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import {
-  requireClinicSession,
+  requireApiAccess,
   handleAuthError,
   getEffectiveBranchScope,
 } from "@/lib/auth-guard";
@@ -41,9 +41,9 @@ interface RouteContext {
 export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const { carePlanId } = await context.params;
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { appointment: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     if (!z.string().uuid().safeParse(carePlanId).success) {
@@ -94,9 +94,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
 export async function PATCH(request: NextRequest, context: RouteContext) {
   try {
     const { carePlanId } = await context.params;
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { appointment: ["update"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     if (!z.string().uuid().safeParse(carePlanId).success) {

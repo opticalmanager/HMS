@@ -8,7 +8,7 @@ import { branches } from "@/db/schema/branches";
 import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
 import { doctors } from "@/db/schema/doctors";
 import {
-  requireClinicSession,
+  requireApiAccess,
   handleAuthError,
   invalidateStaffAuthCache,
   roleHasPermission,
@@ -82,9 +82,9 @@ const createStaffSchema = z
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role, user: currentUser } = await requireClinicSession(
+    const { clinicId, role, user: currentUser } = await requireApiAccess(
       { team: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const canManageTeam = roleHasPermission(role, { team: ["update_role"] });
@@ -236,9 +236,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, role: creatorRole, user: currentUser } = await requireClinicSession(
+    const { clinicId, role: creatorRole, user: currentUser } = await requireApiAccess(
       { team: ["invite"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canManageStaff" }
     );
 
     const body = await request.json().catch(() => null);

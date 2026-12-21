@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { approveRescheduleSchema } from "@/lib/validations/intake-waitlist";
 import {
   AppointmentDomainService,
@@ -16,9 +16,9 @@ interface RouteContext {
 export async function POST(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { appointment: ["approve"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canManageAppointments" }
     );
 
     if (!z.string().uuid().safeParse(id).success) {

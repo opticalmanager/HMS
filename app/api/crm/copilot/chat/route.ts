@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { validateAiInput } from "@/modules/ai/guardrails";
 import { defaultChatOrchestrator, type CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
 
@@ -64,9 +64,9 @@ const chatSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, user, role } = await requireClinicSession(
+    const { clinicId, user, role } = await requireApiAccess(
       { appointment: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canUseAiCopilot" }
     );
     const branchScope = await getEffectiveBranchScope(clinicId, user.id, role);
 

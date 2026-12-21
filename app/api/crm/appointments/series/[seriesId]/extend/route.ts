@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import {
-  requireClinicSession,
+  requireApiAccess,
   handleAuthError,
   getEffectiveBranchScope,
 } from "@/lib/auth-guard";
@@ -44,9 +44,9 @@ interface RouteContext {
 export async function POST(request: NextRequest, context: RouteContext) {
   try {
     const { seriesId } = await context.params;
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { appointment: ["create"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     if (!z.string().uuid().safeParse(seriesId).success) {

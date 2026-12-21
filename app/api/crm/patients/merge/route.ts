@@ -1,13 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { patientMergeSchema } from "@/lib/validations/intake-waitlist";
 import { PatientDomainService, PatientDomainError } from "@/services/domain/patient-service";
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { patient: ["merge"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canDeletePatients" }
     );
 
     let body: unknown;

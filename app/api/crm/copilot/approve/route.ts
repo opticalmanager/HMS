@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { clinicRoles } from "@/lib/auth-permissions";
 import { PrescriptionDomainService } from "@/services/domain/prescription-service";
 import { BillingDomainService } from "@/services/domain/billing-service";
@@ -14,9 +14,9 @@ const approveSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, user, role } = await requireClinicSession(
+    const { clinicId, user, role } = await requireApiAccess(
       { prescription: ["approve"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: ["canUseAiCopilot", "canApprovePrescriptions"] }
     );
 
     let body: unknown;

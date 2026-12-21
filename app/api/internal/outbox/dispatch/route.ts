@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { NotificationDomainService } from "@/services/domain/notification-service";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { env } from "@/lib/env";
 
 export const maxDuration = 60;
@@ -24,9 +24,9 @@ export async function POST(request: NextRequest) {
     // Fallback: Check owner/admin session (strictly scoped to caller's active clinic)
     if (!isAuthorized) {
       try {
-        const session = await requireClinicSession(
+        const session = await requireApiAccess(
           { organization: ["update"] },
-          { headers: request.headers, redirectIfUnauthorized: false }
+          { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
         );
         scopedClinicId = session.clinicId;
         isAuthorized = true;
@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Safe Vercel batch cap (40 rows * ~150ms ≈ 6s) combined with maxDuration = 60
+    // Safe Vercel batch cap (40 rows * ~150ms â‰ˆ 6s) combined with maxDuration = 60
     const safeBatchSize =
       requestedBatchSize && Number.isFinite(requestedBatchSize)
         ? Math.max(1, Math.min(40, Math.floor(requestedBatchSize)))

@@ -7,7 +7,7 @@ import { branches } from "@/db/schema/branches";
 import { appointments } from "@/db/schema/appointments";
 import { doctors } from "@/db/schema/doctors";
 import { invoices } from "@/db/schema/billing";
-import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope, assertControl } from "@/lib/auth-guard";
 import { BillingDomainService } from "@/services/domain/billing-service";
 
 const patchInvoiceSchema = z.object({
@@ -33,9 +33,9 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { billing: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
@@ -123,9 +123,9 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, user, role } = await requireApiAccess(
       { billing: ["draft"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { id } = await context.params;
@@ -146,6 +146,14 @@ export async function PATCH(
         },
         { status: 400 }
       );
+    }
+
+    // Discounts are a privileged concession — enforce the per-staff operational control.
+    const requestsDiscount = (parsed.data.items ?? []).some(
+      (item) => typeof item.discountPercent === "number" && item.discountPercent > 0
+    );
+    if (requestsDiscount) {
+      await assertControl(clinicId, user.id, role, "canGiveDiscounts");
     }
 
     const existing = await BillingDomainService.getInvoiceById(clinicId, id);

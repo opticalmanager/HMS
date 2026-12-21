@@ -8,7 +8,7 @@ import { prescriptions } from "@/db/schema/prescriptions";
 import { invoices } from "@/db/schema/billing";
 import { opdConsultations } from "@/db/schema/clinical";
 import { appointments } from "@/db/schema/appointments";
-import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { ClinicService } from "@/services/domain/clinic-service";
 import { BranchService } from "@/services/domain/branch-service";
 import { NotificationDomainService } from "@/services/domain/notification-service";
@@ -164,9 +164,9 @@ function mapTemplateToHermesEvent(
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { clinic: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
     const branchIdParam = request.nextUrl.searchParams.get("branchId") || undefined;
@@ -221,9 +221,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { appointment: ["create"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canSendWhatsapp" }
     );
 
     let body: unknown;
@@ -523,7 +523,7 @@ export async function POST(request: NextRequest) {
           amountPaid: paidAmount.toFixed(2),
           balanceDue: balanceDue.toFixed(2),
           paymentMode: inv.paymentMode || "upi",
-          documentSummary: `Invoice ${inv.invoiceNumber} — Total ₹${grandTotal.toFixed(2)} (${inv.status})`,
+          documentSummary: `Invoice ${inv.invoiceNumber} ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Total ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹${grandTotal.toFixed(2)} (${inv.status})`,
         };
       } else if (docInput.documentType === "medical_record") {
         const workupConditions = [

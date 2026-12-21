@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { PrintSettingsDomainService } from "@/services/domain/print-service";
 import {
   savePrintSettingsSchema,
@@ -9,9 +9,9 @@ import type { PrintTemplateType } from "@/db/schema/print-settings";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role } = await requireApiAccess(
       undefined,
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { searchParams } = new URL(request.url);
@@ -54,9 +54,9 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role } = await requireApiAccess(
       undefined,
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     let body: unknown;
@@ -98,9 +98,9 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role } = await requireApiAccess(
       undefined,
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { searchParams } = new URL(request.url);

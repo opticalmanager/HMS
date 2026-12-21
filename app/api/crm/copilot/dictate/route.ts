@@ -3,7 +3,7 @@ import { z } from "zod";
 import { eq, and } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { doctors } from "@/db/schema/doctors";
-import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
 import { defaultDictationOrchestrator } from "@/modules/ai/copilot/dictation-orchestrator";
 
 export const maxDuration = 60;
@@ -20,9 +20,9 @@ const jsonDictateSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, user, role } = await requireClinicSession(
+    const { clinicId, user, role } = await requireApiAccess(
       { prescription: ["draft"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canUseAiCopilot" }
     );
 
     const contentType = request.headers.get("content-type") || "";

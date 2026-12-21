@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/drizzle";
 import { staffNotifications } from "@/db/schema/notifications";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 
 const patchSchema = z.object({
   isRead: z.boolean().optional(),
@@ -15,9 +15,9 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId, user } = await requireClinicSession({
+    const { clinicId, user } = await requireApiAccess({
       headers: request.headers,
-      redirectIfUnauthorized: false,
+      redirectIfUnauthorized: false, pathname: request.nextUrl.pathname,
     });
 
     const { id } = await context.params;

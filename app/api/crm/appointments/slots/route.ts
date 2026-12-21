@@ -1,14 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
 import { getLocalDateString } from "@/services/domain/schedule-service";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { appointment: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { searchParams } = new URL(request.url);

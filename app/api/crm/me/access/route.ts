@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import {
-  requireClinicSession,
+  requireApiAccess,
   handleAuthError,
   getStaffAccessContext,
   roleHasPermission,
@@ -11,9 +11,9 @@ import { branches } from "@/db/schema/branches";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role, user, memberId } = await requireClinicSession({
+    const { clinicId, role, user, memberId } = await requireApiAccess({
       headers: request.headers,
-      redirectIfUnauthorized: false,
+      redirectIfUnauthorized: false, pathname: request.nextUrl.pathname,
     });
 
     const access = await getStaffAccessContext(clinicId, user.id, role);

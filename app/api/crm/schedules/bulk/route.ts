@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
-  requireClinicSession,
+  requireApiAccess,
   handleAuthError,
   ForbiddenError,
 } from "@/lib/auth-guard";
@@ -13,9 +13,9 @@ import { bulkScheduleActionSchema } from "@/lib/validations/master-data";
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { schedule: ["manage_own"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     let body: unknown;

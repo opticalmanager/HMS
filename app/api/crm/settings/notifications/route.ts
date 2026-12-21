@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { NotificationConfigService } from "@/services/domain/notification-config-service";
 import { db } from "@/lib/drizzle";
 import { auditLogs } from "@/db/schema/audit";
@@ -45,9 +45,9 @@ const putSchema = z.discriminatedUnion("action", [
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { clinic: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const config = await NotificationConfigService.getClinicNotificationConfig(clinicId);
@@ -75,9 +75,9 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const { clinicId, user, role } = await requireClinicSession(
+    const { clinicId, user, role } = await requireApiAccess(
       { clinic: ["update"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const body = await request.json().catch(() => null);

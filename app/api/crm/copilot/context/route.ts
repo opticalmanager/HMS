@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { eq, and, sql, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
-import { requireClinicSession, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { appointments } from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
 import { doctors } from "@/db/schema/doctors";
@@ -9,9 +9,9 @@ import { clinicProfiles } from "@/db/schema/clinic-profiles";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, user, role } = await requireClinicSession(
+    const { clinicId, user, role } = await requireApiAccess(
       { appointment: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canUseAiCopilot" }
     );
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 

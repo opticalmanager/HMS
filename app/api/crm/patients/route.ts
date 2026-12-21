@@ -7,7 +7,7 @@ import { opdConsultations } from "@/db/schema/clinical";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { invoices } from "@/db/schema/billing";
 import { branches } from "@/db/schema/branches";
-import { requireClinicSession, handleAuthError, getStaffAccessContext } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getStaffAccessContext } from "@/lib/auth-guard";
 import { patientIntakeSchema } from "@/lib/validations/intake-waitlist";
 import { PatientDomainService, PatientDomainError } from "@/services/domain/patient-service";
 
@@ -106,9 +106,9 @@ function buildBranchMatchCondition(
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { patient: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
     const staffAccess = await getStaffAccessContext(clinicId, user.id, role);
 
@@ -413,9 +413,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { patient: ["create"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canCreatePatients" }
     );
 
     let body: unknown;

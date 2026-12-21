@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { clinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR } from "@/utils/formatting";
 import { formatSessionLabel } from "@/utils/appointment-time";
+import { getAppointmentStatusMeta } from "@/utils/appointment-status";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
 import {
   Clock,
@@ -121,6 +122,8 @@ export function AppointmentDetailsPopover({
   }, [rescheduleMode, appointment, newDate]);
 
   if (!appointment) return null;
+
+  const statusMeta = getAppointmentStatusMeta(appointment.status);
 
   const handleReviewApproval = async (action: "APPROVE" | "REJECT") => {
     try {
@@ -351,20 +354,12 @@ export function AppointmentDetailsPopover({
                   {formatSessionLabel(appointment)}
                 </Badge>
               )}
-              <Badge
-                variant={
-                  appointment.status === "in_consultation"
-                    ? "info"
-                    : appointment.status === "arrived" || appointment.status === "pending_approval"
-                    ? "warning"
-                    : appointment.status === "completed"
-                    ? "success"
-                    : "outline"
-                }
-                className="capitalize text-xs"
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusMeta.chip}`}
               >
-                {appointment.status.replace(/_/g, " ")}
-              </Badge>
+                <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dot}`} aria-hidden="true" />
+                {statusMeta.label}
+              </span>
             </div>
             <span className="text-xs font-semibold text-slate-500">{appointment.appointmentDate}</span>
           </div>
@@ -605,7 +600,7 @@ export function AppointmentDetailsPopover({
                 variant="ghost"
                 size="sm"
                 onClick={() => setCompleteMode(false)}
-                className="h-7 text-xs"
+                className="h-7 text-xs focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 Cancel
               </Button>
@@ -614,7 +609,7 @@ export function AppointmentDetailsPopover({
                 size="sm"
                 disabled={completingVisit}
                 onClick={handleCompleteConsultation}
-                className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700 text-white focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 {completingVisit ? "Closing..." : "Save Notes & Close Visit"}
               </Button>
@@ -649,7 +644,7 @@ export function AppointmentDetailsPopover({
                 variant="ghost"
                 size="sm"
                 onClick={() => setPreVisitMode(false)}
-                className="h-7 text-xs"
+                className="h-7 text-xs focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 Cancel
               </Button>
@@ -658,7 +653,7 @@ export function AppointmentDetailsPopover({
                 size="sm"
                 disabled={submittingPreVisit}
                 onClick={handleSubmitPreVisitForm}
-                className="h-7 text-xs bg-indigo-600 hover:bg-indigo-700 text-white"
+                className="h-7 text-xs bg-indigo-600 hover:bg-indigo-700 text-white focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 {submittingPreVisit ? "Saving..." : "Submit Pre-Visit History"}
               </Button>
@@ -682,7 +677,8 @@ export function AppointmentDetailsPopover({
                 <select
                   value={newSlot}
                   onChange={(e) => setNewSlot(e.target.value)}
-                  className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
+                  aria-label="New verified slot"
+                  className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                 >
                   {rescheduleSlots.length === 0 ? (
                     <option value={newSlot}>{newSlot} (Check date)</option>
@@ -717,7 +713,7 @@ export function AppointmentDetailsPopover({
                 variant="ghost"
                 size="sm"
                 onClick={() => setRescheduleMode(false)}
-                className="h-7 text-xs"
+                className="h-7 text-xs focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 Cancel
               </Button>
@@ -725,7 +721,7 @@ export function AppointmentDetailsPopover({
                 type="button"
                 size="sm"
                 onClick={handleConfirmReschedule}
-                className="h-7 text-xs bg-[#2563EB] hover:bg-blue-700"
+                className="h-7 text-xs bg-[#2563EB] hover:bg-blue-700 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 Confirm Reschedule
               </Button>
@@ -733,138 +729,144 @@ export function AppointmentDetailsPopover({
           </div>
         ) : (
           /* Operational Action Buttons */
-          <div className="grid grid-cols-2 gap-2 pt-2">
-            {appointment.status === "pending_approval" && (
-              <>
+          <div className="space-y-2 pt-2">
+            {/* Primary lifecycle action */}
+            <div className="grid grid-cols-2 gap-2">
+              {appointment.status === "pending_approval" && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={reviewingApproval}
+                    onClick={() => handleReviewApproval("APPROVE")}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" /> Approve &amp; Confirm
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={reviewingApproval}
+                    onClick={() => handleReviewApproval("REJECT")}
+                    className="border-rose-200 text-rose-700 hover:bg-rose-50 text-xs gap-1 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                  >
+                    <XCircle className="h-3.5 w-3.5" /> Reject Request
+                  </Button>
+                </>
+              )}
+
+              {appointment.status === "scheduled" && (
                 <Button
                   type="button"
                   size="sm"
-                  disabled={reviewingApproval}
-                  onClick={() => handleReviewApproval("APPROVE")}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1"
+                  onClick={() => handleStatusChange("arrived")}
+                  className="col-span-2 bg-amber-600 hover:bg-amber-700 text-white text-xs focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5" /> Approve &amp; Confirm
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={reviewingApproval}
-                  onClick={() => handleReviewApproval("REJECT")}
-                  className="border-rose-200 text-rose-700 hover:bg-rose-50 text-xs gap-1"
-                >
-                  <XCircle className="h-3.5 w-3.5" /> Reject Request
-                </Button>
-              </>
-            )}
-
-            {appointment.status === "scheduled" && (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => handleStatusChange("arrived")}
-                className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
-              >
-                Check In (Patient Arrived)
-              </Button>
-            )}
-
-            {appointment.status === "arrived" && (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => handleStatusChange("in_consultation")}
-                className="bg-blue-600 hover:bg-blue-700 text-white text-xs"
-              >
-                Call to Doctor Cabin
-              </Button>
-            )}
-
-            {(appointment.status === "in_consultation" || appointment.status === "arrived") && (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setConsultationNotes(appointment.consultationNotes || "");
-                  setDiagnosisSummary(appointment.diagnosisSummary || "");
-                  setTreatmentPlan(appointment.treatmentPlan || "");
-                  setRecommendedFollowUpDate(appointment.recommendedFollowUpDate || "");
-                  setCompleteMode(true);
-                }}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" /> Complete Visit (Notes)
-              </Button>
-            )}
-
-            {appointment.preVisitFormStatus &&
-              appointment.preVisitFormStatus !== "NOT_REQUIRED" &&
-              appointment.preVisitFormStatus !== "SUBMITTED" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPreVisitMode(true)}
-                  className="text-xs border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                >
-                  Fill Pre-Visit Form
+                  Check In (Patient Arrived)
                 </Button>
               )}
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setNewDate(appointment.appointmentDate);
-                setNewSlot(appointment.timeSlot);
-                setRescheduleMode(true);
-              }}
-              className="text-xs gap-1"
-            >
-              <Calendar className="h-3.5 w-3.5 text-slate-500" /> Reschedule
-            </Button>
+              {appointment.status === "arrived" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => handleStatusChange("in_consultation")}
+                  className="col-span-2 bg-blue-600 hover:bg-blue-700 text-white text-xs focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                >
+                  Call to Doctor Cabin
+                </Button>
+              )}
 
-            {onViewSeries && appointment.seriesId && (
+              {(appointment.status === "in_consultation" || appointment.status === "arrived") && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setConsultationNotes(appointment.consultationNotes || "");
+                    setDiagnosisSummary(appointment.diagnosisSummary || "");
+                    setTreatmentPlan(appointment.treatmentPlan || "");
+                    setRecommendedFollowUpDate(appointment.recommendedFollowUpDate || "");
+                    setCompleteMode(true);
+                  }}
+                  className="col-span-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Complete Visit (Notes)
+                </Button>
+              )}
+            </div>
+
+            {/* Secondary actions */}
+            <div className="grid grid-cols-2 gap-2">
+              {appointment.preVisitFormStatus &&
+                appointment.preVisitFormStatus !== "NOT_REQUIRED" &&
+                appointment.preVisitFormStatus !== "SUBMITTED" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPreVisitMode(true)}
+                    className="text-xs border-indigo-200 text-indigo-700 hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                  >
+                    Fill Pre-Visit Form
+                  </Button>
+                )}
+
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => onViewSeries(appointment.seriesId!)}
-                className="text-xs gap-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                onClick={() => {
+                  setNewDate(appointment.appointmentDate);
+                  setNewSlot(appointment.timeSlot);
+                  setRescheduleMode(true);
+                }}
+                className="text-xs gap-1 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
-                <Calendar className="h-3.5 w-3.5" /> View Therapy Plan
+                <Calendar className="h-3.5 w-3.5 text-slate-500" /> Reschedule
               </Button>
-            )}
 
-            {onReferToOpd &&
-              appointment.status !== "pending_approval" &&
-              appointment.status !== "cancelled" &&
-              appointment.status !== "no_show" && (
+              {onViewSeries && appointment.seriesId && (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => onReferToOpd(appointment)}
-                  className="text-xs gap-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                  onClick={() => onViewSeries(appointment.seriesId!)}
+                  className="text-xs gap-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                 >
-                  <Stethoscope className="h-3.5 w-3.5" /> Refer to OPD
+                  <Calendar className="h-3.5 w-3.5" /> View Therapy Plan
                 </Button>
               )}
 
-            <a
-              href={`/billing?patientId=${appointment.patientId}`}
-              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 h-8 gap-1.5"
-            >
-              <Receipt className="h-3.5 w-3.5 text-slate-500" /> Create Bill
-            </a>
+              {onReferToOpd &&
+                appointment.status !== "pending_approval" &&
+                appointment.status !== "cancelled" &&
+                appointment.status !== "no_show" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onReferToOpd(appointment)}
+                    className="text-xs gap-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+                  >
+                    <Stethoscope className="h-3.5 w-3.5" /> Refer to OPD
+                  </Button>
+                )}
 
-            <a
-              href={`/whatsapp?phone=${appointment.patientPhone}`}
-              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 h-8 gap-1.5"
-            >
-              <Send className="h-3.5 w-3.5 text-emerald-600" /> WhatsApp Slip
-            </a>
+              <a
+                href={`/billing?patientId=${appointment.patientId}`}
+                className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 h-8 gap-1.5 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+              >
+                <Receipt className="h-3.5 w-3.5 text-slate-500" /> Create Bill
+              </a>
+
+              <a
+                href={`/whatsapp?phone=${appointment.patientPhone}`}
+                className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 h-8 gap-1.5 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+              >
+                <Send className="h-3.5 w-3.5 text-emerald-600" /> WhatsApp Slip
+              </a>
+            </div>
 
             {appointment.status !== "cancelled" && (
               <Button
@@ -872,7 +874,7 @@ export function AppointmentDetailsPopover({
                 variant="ghost"
                 size="sm"
                 onClick={handleCancelAppointment}
-                className="col-span-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 text-xs gap-1"
+                className="w-full text-rose-600 hover:text-rose-700 hover:bg-rose-50 text-xs gap-1 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 <XCircle className="h-3.5 w-3.5" /> Cancel Appointment
               </Button>

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { LifecycleService } from "@/services/domain/lifecycle-service";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { env } from "@/lib/env";
 
 export const maxDuration = 60;
@@ -22,9 +22,9 @@ export async function POST(request: NextRequest) {
 
     if (!isAuthorized) {
       try {
-        const session = await requireClinicSession(
+        const session = await requireApiAccess(
           { organization: ["update"] },
-          { headers: request.headers, redirectIfUnauthorized: false }
+          { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
         );
         isAuthorized = true;
         scopedClinicId = session.clinicId;

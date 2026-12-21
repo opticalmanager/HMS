@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import {
   BillingDomainService,
   InvoiceNotFoundError,
@@ -12,9 +12,9 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId, user } = await requireClinicSession(
+    const { clinicId, user } = await requireApiAccess(
       { billing: ["issue"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canIssueInvoices" }
     );
 
     const { id } = await context.params;

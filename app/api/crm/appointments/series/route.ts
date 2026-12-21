@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import {
-  requireClinicSession,
+  requireApiAccess,
   handleAuthError,
   getEffectiveBranchScope,
 } from "@/lib/auth-guard";
@@ -9,9 +9,9 @@ import { AppointmentDomainService } from "@/services/domain/appointment-service"
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { appointment: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { searchParams } = new URL(request.url);

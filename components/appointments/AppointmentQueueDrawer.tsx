@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { clinicalStore } from "@/services/clinical-store";
 import { formatSessionLabel, formatSlot12h } from "@/utils/appointment-time";
+import { getAppointmentStatusMeta } from "@/utils/appointment-status";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
 import { toast } from "sonner";
 
@@ -162,17 +163,20 @@ export function AppointmentQueueDrawer({
           variant="ghost"
           size="sm"
           onClick={onToggleCollapse}
-          className="h-8 w-8 p-0 text-slate-500 hover:text-slate-900 mb-4"
+          className="h-8 w-8 p-0 text-slate-500 hover:text-slate-900 mb-4 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
           title="Expand Queue Drawer"
+          aria-label="Expand appointment queue drawer"
         >
           <ChevronRight className="h-4 w-4" />
         </Button>
-        <div
-          className="text-[11px] font-bold text-slate-500 tracking-wider uppercase rotate-90 whitespace-nowrap mt-12 cursor-pointer"
+        <button
+          type="button"
           onClick={onToggleCollapse}
+          className="text-[11px] font-bold text-slate-500 tracking-wider uppercase rotate-90 whitespace-nowrap mt-12 cursor-pointer hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded"
+          aria-label={`Expand appointment queue, ${counts.total} appointments`}
         >
           Appointment Queue ({counts.total})
-        </div>
+        </button>
       </div>
     );
   }
@@ -183,11 +187,13 @@ export function AppointmentQueueDrawer({
       <div className="p-3 border-b border-slate-200">
         <div className="flex items-center justify-between">
           {/* Appointment vs Follow Up Tabs */}
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1" role="tablist" aria-label="Queue roster filter">
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === "appointments"}
               onClick={() => setActiveTab("appointments")}
-              className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+              className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                 activeTab === "appointments"
                   ? "bg-blue-50 text-[#2563EB]"
                   : "text-slate-600 hover:bg-slate-50"
@@ -197,8 +203,10 @@ export function AppointmentQueueDrawer({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === "followups"}
               onClick={() => setActiveTab("followups")}
-              className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+              className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                 activeTab === "followups"
                   ? "bg-blue-50 text-[#2563EB]"
                   : "text-slate-600 hover:bg-slate-50"
@@ -215,8 +223,9 @@ export function AppointmentQueueDrawer({
               variant="ghost"
               size="sm"
               onClick={() => setSearch("")}
-              className="h-7 w-7 p-0 text-slate-500 hover:text-slate-900"
+              className="h-7 w-7 p-0 text-slate-500 hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               title="Refresh Roster"
+              aria-label="Clear queue search"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </Button>
@@ -227,7 +236,10 @@ export function AppointmentQueueDrawer({
                 variant="ghost"
                 size="sm"
                 onClick={() => setFilterMenuOpen((v) => !v)}
-                className={`h-7 w-7 p-0 ${
+                aria-haspopup="menu"
+                aria-expanded={filterMenuOpen}
+                aria-label="Filter queue by priority"
+                className={`h-7 w-7 p-0 focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                   priorityFilter !== "all" ? "text-[#2563EB] bg-blue-50" : "text-slate-500 hover:text-slate-900"
                 }`}
                 title="Filter Priority"
@@ -236,50 +248,36 @@ export function AppointmentQueueDrawer({
               </Button>
 
               {filterMenuOpen && (
-                <div className="absolute right-0 top-8 z-30 w-44 bg-white rounded-lg shadow-lg border border-slate-200 p-2 text-xs">
-                  <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                <div
+                  role="menu"
+                  aria-label="Priority filter"
+                  className="absolute right-0 top-8 z-30 w-44 bg-white rounded-xl shadow-lg border border-slate-200 p-1.5 text-xs"
+                >
+                  <span className="block px-2 pt-1 pb-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     Priority Filter
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPriorityFilter("all");
-                      setFilterMenuOpen(false);
-                    }}
-                    className="w-full text-left px-2 py-1 rounded hover:bg-slate-50 font-medium"
-                  >
-                    All Priorities
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPriorityFilter("normal");
-                      setFilterMenuOpen(false);
-                    }}
-                    className="w-full text-left px-2 py-1 rounded hover:bg-slate-50 text-slate-700"
-                  >
-                    Normal Routine
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPriorityFilter("urgent");
-                      setFilterMenuOpen(false);
-                    }}
-                    className="w-full text-left px-2 py-1 rounded hover:bg-slate-50 text-amber-700"
-                  >
-                    Urgent Priority
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPriorityFilter("emergency");
-                      setFilterMenuOpen(false);
-                    }}
-                    className="w-full text-left px-2 py-1 rounded hover:bg-slate-50 text-rose-700"
-                  >
-                    Emergency Priority
-                  </button>
+                  {[
+                    { value: "all", label: "All Priorities", tone: "text-slate-700 font-semibold" },
+                    { value: "normal", label: "Normal Routine", tone: "text-slate-600" },
+                    { value: "urgent", label: "Urgent Priority", tone: "text-amber-700" },
+                    { value: "emergency", label: "Emergency Priority", tone: "text-rose-700" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={priorityFilter === opt.value}
+                      onClick={() => {
+                        setPriorityFilter(opt.value);
+                        setFilterMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-2 py-1.5 rounded-lg transition-colors hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-[#2563EB] ${opt.tone} ${
+                        priorityFilter === opt.value ? "bg-slate-50" : ""
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
@@ -289,8 +287,9 @@ export function AppointmentQueueDrawer({
               variant="ghost"
               size="sm"
               onClick={onToggleCollapse}
-              className="h-7 w-7 p-0 text-slate-400 hover:text-slate-900"
+              className="h-7 w-7 p-0 text-slate-400 hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               title="Collapse Drawer"
+              aria-label="Collapse appointment queue drawer"
             >
               <ChevronLeft className="h-4 w-4" />
             </Button>
@@ -299,61 +298,51 @@ export function AppointmentQueueDrawer({
 
         {/* Status Counter Pills Row */}
         <div className="grid grid-cols-4 gap-1.5 mt-2.5">
-          {/* Today / All */}
-          <button
-            type="button"
-            onClick={() => setActiveStatusFilter("all")}
-            className={`p-1.5 rounded-lg border text-center transition-all ${
-              activeStatusFilter === "all"
-                ? "bg-slate-800 text-white border-slate-800 shadow-xs"
-                : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-            }`}
-          >
-            <span className="block text-[10px] uppercase font-semibold">Today</span>
-            <span className="block text-sm font-extrabold leading-tight">{counts.total}</span>
-          </button>
-
-          {/* Waiting */}
-          <button
-            type="button"
-            onClick={() => setActiveStatusFilter("arrived")}
-            className={`p-1.5 rounded-lg border text-center transition-all ${
-              activeStatusFilter === "arrived"
-                ? "bg-amber-500 text-white border-amber-500 shadow-xs"
-                : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
-            }`}
-          >
-            <span className="block text-[10px] uppercase font-semibold">Waiting</span>
-            <span className="block text-sm font-extrabold leading-tight">{counts.waiting}</span>
-          </button>
-
-          {/* Engaged */}
-          <button
-            type="button"
-            onClick={() => setActiveStatusFilter("in_consultation")}
-            className={`p-1.5 rounded-lg border text-center transition-all ${
-              activeStatusFilter === "in_consultation"
-                ? "bg-blue-600 text-white border-blue-600 shadow-xs"
-                : "bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100"
-            }`}
-          >
-            <span className="block text-[10px] uppercase font-semibold">Engaged</span>
-            <span className="block text-sm font-extrabold leading-tight">{counts.engaged}</span>
-          </button>
-
-          {/* Done */}
-          <button
-            type="button"
-            onClick={() => setActiveStatusFilter("completed")}
-            className={`p-1.5 rounded-lg border text-center transition-all ${
-              activeStatusFilter === "completed"
-                ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
-            }`}
-          >
-            <span className="block text-[10px] uppercase font-semibold">Done</span>
-            <span className="block text-sm font-extrabold leading-tight">{counts.done}</span>
-          </button>
+          {[
+            {
+              key: "all",
+              label: "Today",
+              count: counts.total,
+              active: "bg-slate-800 text-white border-slate-800 shadow-xs",
+              idle: "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100",
+            },
+            {
+              key: "arrived",
+              label: "Waiting",
+              count: counts.waiting,
+              active: "bg-amber-500 text-white border-amber-500 shadow-xs",
+              idle: "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100",
+            },
+            {
+              key: "in_consultation",
+              label: "Engaged",
+              count: counts.engaged,
+              active: "bg-blue-600 text-white border-blue-600 shadow-xs",
+              idle: "bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100",
+            },
+            {
+              key: "completed",
+              label: "Done",
+              count: counts.done,
+              active: "bg-emerald-600 text-white border-emerald-600 shadow-xs",
+              idle: "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100",
+            },
+          ].map((pill) => (
+            <button
+              key={pill.key}
+              type="button"
+              aria-pressed={activeStatusFilter === pill.key}
+              onClick={() => setActiveStatusFilter(pill.key)}
+              className={`p-1.5 rounded-lg border text-center transition-all focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                activeStatusFilter === pill.key ? pill.active : pill.idle
+              }`}
+            >
+              <span className="block text-[10px] uppercase font-semibold">{pill.label}</span>
+              <span className="block text-sm font-extrabold leading-tight tabular-nums">
+                {pill.count}
+              </span>
+            </button>
+          ))}
         </div>
 
         {/* Live Search Input */}
@@ -363,13 +352,15 @@ export function AppointmentQueueDrawer({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search Appointment..."
+            aria-label="Search appointments in queue"
             className="pl-8 pr-7 h-8 text-xs bg-slate-50 border-slate-200"
           />
           {search && (
             <button
               type="button"
               onClick={() => setSearch("")}
-              className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600"
+              aria-label="Clear search"
+              className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -397,18 +388,12 @@ export function AppointmentQueueDrawer({
             </Button>
           </div>
         ) : (
-          filteredList.map((apt) => (
+          filteredList.map((apt) => {
+            const meta = getAppointmentStatusMeta(apt.status);
+            return (
             <div
               key={apt.id}
-              className={`p-3 rounded-xl border text-xs transition-all relative ${
-                apt.status === "in_consultation"
-                  ? "bg-blue-50/50 border-blue-200 shadow-xs"
-                  : apt.status === "arrived"
-                  ? "bg-amber-50/50 border-amber-200 shadow-xs"
-                  : apt.status === "completed"
-                  ? "bg-emerald-50/40 border-emerald-200"
-                  : "bg-white border-slate-200 shadow-2xs hover:border-slate-300"
-              }`}
+              className={`p-3 rounded-xl border text-xs transition-all relative ${meta.block}`}
             >
               {/* Card Top: Token # & Time */}
               <div className="flex items-center justify-between mb-1">
@@ -416,20 +401,12 @@ export function AppointmentQueueDrawer({
                   <span className="font-mono font-bold text-xs text-[#2563EB] bg-blue-100/70 px-1.5 py-0.5 rounded">
                     #{apt.tokenNumber}
                   </span>
-                  <Badge
-                    variant={
-                      apt.status === "in_consultation"
-                        ? "info"
-                        : apt.status === "arrived" || apt.status === "pending_approval"
-                        ? "warning"
-                        : apt.status === "completed"
-                        ? "success"
-                        : "outline"
-                    }
-                    className="text-[10px] capitalize py-0"
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[10px] font-semibold ${meta.chip}`}
                   >
-                    {apt.status.replace(/_/g, " ")}
-                  </Badge>
+                    <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} aria-hidden="true" />
+                    {meta.label}
+                  </span>
                   {formatSessionLabel(apt) && (
                     <Badge
                       variant="outline"
@@ -440,7 +417,7 @@ export function AppointmentQueueDrawer({
                   )}
                 </div>
 
-                <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
+                <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1 tabular-nums">
                   <Clock className="h-3 w-3 text-slate-400" />
                   {formatSlot12h(apt.timeSlot)}
                 </div>
@@ -481,7 +458,7 @@ export function AppointmentQueueDrawer({
                     type="button"
                     size="sm"
                     onClick={() => handleStatusChange(apt.id, "arrived")}
-                    className="h-6 text-[10px] bg-amber-600 hover:bg-amber-700 text-white px-2 rounded"
+                    className="h-6 text-[10px] bg-amber-600 hover:bg-amber-700 text-white px-2 rounded focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                   >
                     Check In (Arrived)
                   </Button>
@@ -492,7 +469,7 @@ export function AppointmentQueueDrawer({
                     type="button"
                     size="sm"
                     onClick={() => handleStatusChange(apt.id, "in_consultation")}
-                    className="h-6 text-[10px] bg-blue-600 hover:bg-blue-700 text-white px-2 rounded"
+                    className="h-6 text-[10px] bg-blue-600 hover:bg-blue-700 text-white px-2 rounded focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                   >
                     Call to Cabin
                   </Button>
@@ -509,7 +486,7 @@ export function AppointmentQueueDrawer({
                         void handleStatusChange(apt.id, "completed");
                       }
                     }}
-                    className="h-6 text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white px-2 rounded"
+                    className="h-6 text-[10px] bg-emerald-600 hover:bg-emerald-700 text-white px-2 rounded focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                   >
                     <CheckCircle2 className="h-3 w-3 mr-1" /> Complete
                   </Button>
@@ -530,8 +507,9 @@ export function AppointmentQueueDrawer({
                       <button
                         type="button"
                         onClick={() => onReferToOpd(apt)}
-                        className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded cursor-pointer"
+                        className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded cursor-pointer focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                         title="Refer to OPD"
+                        aria-label={`Refer ${apt.patientName} to OPD`}
                       >
                         <Stethoscope className="h-3.5 w-3.5" />
                       </button>
@@ -545,15 +523,17 @@ export function AppointmentQueueDrawer({
                         onSelectAppointment(apt);
                       }
                     }}
-                    className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
+                    className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded cursor-pointer focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                     title="Edit Appointment & Patient Details"
+                    aria-label={`Edit appointment for ${apt.patientName}`}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
                   <a
                     href={`/billing?patientId=${apt.patientId}`}
-                    className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded"
+                    className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                     title="Generate Bill"
+                    aria-label={`Generate bill for ${apt.patientName}`}
                   >
                     <Receipt className="h-3.5 w-3.5" />
                   </a>
@@ -561,8 +541,9 @@ export function AppointmentQueueDrawer({
                     type="button"
                     onClick={() => void handleSendWhatsApp(apt)}
                     disabled={sendingWhatsAppId === apt.id}
-                    className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded cursor-pointer disabled:opacity-50"
+                    className="p-1 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                     title="Send WhatsApp Appointment Update"
+                    aria-label={`Send WhatsApp update to ${apt.patientName}`}
                   >
                     {sendingWhatsAppId === apt.id ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />
@@ -573,7 +554,8 @@ export function AppointmentQueueDrawer({
                 </div>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
 import { DoctorService, DoctorReferenceError } from "@/services/domain/doctor-service";
 import { BranchService } from "@/services/domain/branch-service";
 import { ScheduleService } from "@/services/domain/schedule-service";
@@ -13,9 +13,9 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role } = await requireApiAccess(
       { clinic: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { id } = await context.params;
@@ -117,9 +117,9 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { schedule: ["manage_own"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { id } = await context.params;

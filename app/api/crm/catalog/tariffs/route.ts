@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { CatalogService } from "@/services/domain/catalog-service";
 import {
   createTariffSchema,
@@ -9,9 +9,9 @@ import { z } from "zod";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { billing: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { searchParams } = new URL(request.url);
@@ -35,9 +35,9 @@ export async function POST(request: NextRequest) {
   try {
     // RBAC: Managing tariff master pricing requires void/admin authority.
     // Receptionist has billing: ['read', 'draft', 'issue'] (lacks 'void'), so gets 403.
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { billing: ["void"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     let body: unknown;
@@ -76,9 +76,9 @@ const updateWithIdSchema = updateTariffSchema.extend({
 export async function PATCH(request: NextRequest) {
   try {
     // RBAC: Receptionist lacks billing: ['void'] -> 403 Forbidden
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { billing: ["void"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     let body: unknown;

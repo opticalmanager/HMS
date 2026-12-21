@@ -10,7 +10,7 @@ import { staffProfiles } from "@/db/schema/staff";
 import { staffNotifications } from "@/db/schema/notifications";
 import { publishStaffNotification } from "@/lib/realtime/notification-bus";
 import { normalizePhoneE164 } from "@/lib/phone";
-import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
 import { ScheduleService } from "@/services/domain/schedule-service";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
 import { PatientDomainService } from "@/services/domain/patient-service";
@@ -119,8 +119,8 @@ const confirmActionSchema = z.discriminatedUnion("action", [
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, user, role } = await requireClinicSession(
-      { headers: request.headers, redirectIfUnauthorized: false }
+    const { clinicId, user, role } = await requireApiAccess(
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canUseAiCopilot" }
     );
 
     let body: unknown;

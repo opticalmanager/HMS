@@ -494,6 +494,8 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 
 ## 2. HTTP Route Handlers & CRM REST API
 
+> **Auth guard convention.** Every tenant route handler below is guarded by `requireApiAccess()` (`lib/auth-guard.ts`), which composes four checks in one call: RBAC permission (`requireClinicSession`), the per-staff `allowedPages` module whitelist, any required operational `controls`, and branch scope. Where an entry below still reads "via `requireClinicSession`", read it as "via `requireApiAccess`" — the RBAC requirement is unchanged, the page/control/branch layers are additive. See `docs/rbac_matrix.md` §4 for the page-prefix map (`STAFF_API_PAGE_KEYS`) and the full control → endpoint table.
+
 ### 1. `GET /api/crm/settings/clinic`
 - **Purpose**: Retrieve clinic timezone, slot duration, working hours, and WABA status.
 - **RBAC Requirement**: `{ clinic: ["read"] }`

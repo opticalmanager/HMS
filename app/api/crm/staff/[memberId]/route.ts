@@ -8,7 +8,7 @@ import { branches } from "@/db/schema/branches";
 import { doctors } from "@/db/schema/doctors";
 import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
 import {
-  requireClinicSession,
+  requireApiAccess,
   handleAuthError,
   invalidateStaffAuthCache,
   roleHasPermission,
@@ -113,9 +113,9 @@ export async function GET(
 ) {
   try {
     const { clinicId, role: viewerRole, user: viewerUser } =
-      await requireClinicSession(
+      await requireApiAccess(
         { clinic: ["read"] },
-        { headers: request.headers, redirectIfUnauthorized: false }
+        { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
       );
 
     const { memberId } = await context.params;
@@ -310,9 +310,9 @@ export async function PATCH(
 ) {
   try {
     const { clinicId, role: viewerRole, user: viewerUser } =
-      await requireClinicSession(
+      await requireApiAccess(
         { team: ["update_role"] },
-        { headers: request.headers, redirectIfUnauthorized: false }
+        { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canManageStaff" }
       );
 
     const { memberId } = await context.params;
@@ -719,9 +719,9 @@ export async function DELETE(
   context: { params: Promise<{ memberId: string }> }
 ) {
   try {
-    const { clinicId, role: viewerRole, user: viewerUser } = await requireClinicSession(
+    const { clinicId, role: viewerRole, user: viewerUser } = await requireApiAccess(
       { team: ["remove"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canManageStaff" }
     );
 
     const { memberId } = await context.params;

@@ -1,13 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { ClinicService } from "@/services/domain/clinic-service";
 import { updateClinicProfileSchema } from "@/lib/validations/master-data";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role } = await requireApiAccess(
       { clinic: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const [profile, orgAndBranches] = await Promise.all([
@@ -30,9 +30,9 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const { clinicId, role } = await requireClinicSession(
+    const { clinicId, role } = await requireApiAccess(
       { clinic: ["update"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     let body: unknown;

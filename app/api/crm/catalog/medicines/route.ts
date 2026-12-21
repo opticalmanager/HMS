@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { CatalogService } from "@/services/domain/catalog-service";
 import {
   createMedicineSchema,
@@ -9,9 +9,9 @@ import { z } from "zod";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { knowledge: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
 
     const { searchParams } = new URL(request.url);
@@ -34,9 +34,9 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     // Only owner & admin have knowledge: ['manage']; receptionist & doctor get 403
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { knowledge: ["manage"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canManageInventory" }
     );
 
     let body: unknown;
@@ -74,9 +74,9 @@ const updateWithIdSchema = updateMedicineSchema.extend({
 
 export async function PATCH(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { knowledge: ["manage"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canManageInventory" }
     );
 
     let body: unknown;

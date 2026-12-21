@@ -3,7 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { member, user } from "@/db/schema/auth";
 import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { getOrSetCache } from "@/lib/server-cache";
 
 export interface StaffMentionOption {
@@ -17,9 +17,9 @@ export interface StaffMentionOption {
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, user: currentUser } = await requireClinicSession({
+    const { clinicId, user: currentUser } = await requireApiAccess({
       headers: request.headers,
-      redirectIfUnauthorized: false,
+      redirectIfUnauthorized: false, pathname: request.nextUrl.pathname,
     });
 
     const staffList = await getOrSetCache<StaffMentionOption[]>(

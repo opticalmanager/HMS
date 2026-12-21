@@ -2,14 +2,16 @@
 
 import * as React from "react";
 import type { Appointment, DoctorBlock } from "@/types/hms";
-import { Badge } from "@/components/ui/badge";
-import { Clock, Plus, Coffee, AlertCircle } from "lucide-react";
+import { Plus, Coffee } from "lucide-react";
 import {
+  DAY_VIEW_SLOT_BUCKETS,
   formatSessionLabel,
   formatSlot12h,
+  getLocalDateStr,
   parseSlotMinutes,
   slotMatches30MinBucket,
 } from "@/utils/appointment-time";
+import { getAppointmentStatusMeta } from "@/utils/appointment-status";
 
 interface AppointmentDayViewProps {
   selectedDate: string;
@@ -21,32 +23,7 @@ interface AppointmentDayViewProps {
   onSelectAppointment: (apt: Appointment) => void;
 }
 
-const HOURS = [
-  "08:00 AM",
-  "08:30 AM",
-  "09:00 AM",
-  "09:30 AM",
-  "10:00 AM",
-  "10:30 AM",
-  "11:00 AM",
-  "11:30 AM",
-  "12:00 PM",
-  "12:30 PM",
-  "01:00 PM",
-  "01:30 PM",
-  "02:00 PM",
-  "02:30 PM",
-  "03:00 PM",
-  "03:30 PM",
-  "04:00 PM",
-  "04:30 PM",
-  "05:00 PM",
-  "05:30 PM",
-  "06:00 PM",
-  "06:30 PM",
-  "07:00 PM",
-  "07:30 PM",
-];
+const HOURS = DAY_VIEW_SLOT_BUCKETS;
 
 export function AppointmentDayView({
   selectedDate,
@@ -86,20 +63,32 @@ export function AppointmentDayView({
     return doctorsList.filter((d) => d.id === selectedDoctorId);
   }, [selectedDoctorId, doctorsList]);
 
+  const todayStr = getLocalDateStr();
+  const nowMins = React.useMemo(() => {
+    const n = new Date();
+    return n.getHours() * 60 + n.getMinutes();
+  }, []);
+
   return (
-    <div className="flex-1 flex flex-col bg-white overflow-hidden border-t border-slate-200 select-none">
+    <div className="flex-1 flex flex-col bg-white border border-slate-200 rounded-xl overflow-hidden select-none h-full">
       {/* Doctor Columns Header */}
-      <div className="flex border-b border-slate-200 bg-slate-50">
-        <div className="w-24 border-r border-slate-200 p-2 text-center text-xs font-semibold text-slate-500">
-          Time Slot
+      <div className="flex border-b border-slate-200 bg-slate-50/80">
+        <div className="w-20 shrink-0 border-r border-slate-200 p-2 text-center text-[10px] font-semibold uppercase tracking-wider text-slate-500 flex items-center justify-center">
+          Time
         </div>
-        <div className="flex-1 grid" style={{ gridTemplateColumns: `repeat(${visibleDoctors.length}, minmax(0, 1fr))` }}>
+        <div
+          className="flex-1 grid"
+          style={{ gridTemplateColumns: `repeat(${Math.max(visibleDoctors.length, 1)}, minmax(0, 1fr))` }}
+        >
           {visibleDoctors.map((doc) => (
             <div key={doc.id} className="p-2.5 text-center border-r border-slate-200 last:border-r-0">
-              <div className="font-bold text-xs text-slate-900">{doc.name}</div>
-              <div className="text-[10px] text-slate-500 font-medium">{doc.dept}</div>
+              <div className="font-bold text-xs text-slate-900 truncate">{doc.name}</div>
+              <div className="text-[10px] text-slate-500 font-medium truncate">{doc.dept}</div>
             </div>
           ))}
+          {visibleDoctors.length === 0 && (
+            <div className="p-2.5 text-center text-xs text-slate-400">No doctors configured</div>
+          )}
         </div>
       </div>
 
@@ -107,18 +96,32 @@ export function AppointmentDayView({
       <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
         {HOURS.map((slotTime, slotIdx) => {
           const slotMins = parseSlotMinutes(slotTime);
+          const isNowBucket =
+            selectedDate === todayStr &&
+            slotMins !== null &&
+            nowMins >= slotMins &&
+            nowMins < slotMins + 30;
           return (
-          <div key={slotTime} className="flex min-h-[50px] group">
-            {/* Time Axis Column */}
-            <div className="w-24 border-r border-slate-200 p-2 text-[11px] font-mono text-slate-400 bg-slate-50/50 flex items-center justify-center">
-              {slotTime}
-            </div>
+            <div key={slotTime} className="flex min-h-[52px]">
+              {/* Time Axis Column */}
+              <div
+                className={`w-20 shrink-0 border-r border-slate-200 px-2 py-2 text-[11px] font-mono tabular-nums flex items-center justify-center gap-1 ${
+                  isNowBucket
+                    ? "bg-blue-50 text-[#2563EB] font-bold"
+                    : "bg-slate-50/40 text-slate-400"
+                }`}
+              >
+                {isNowBucket && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB] animate-pulse" />
+                )}
+                {slotTime}
+              </div>
 
-            {/* Doctor Columns Grid */}
-            <div
-              className="flex-1 grid divide-x divide-slate-200"
-              style={{ gridTemplateColumns: `repeat(${visibleDoctors.length}, minmax(0, 1fr))` }}
-            >
+              {/* Doctor Columns Grid */}
+              <div
+                className="flex-1 grid divide-x divide-slate-200"
+                style={{ gridTemplateColumns: `repeat(${Math.max(visibleDoctors.length, 1)}, minmax(0, 1fr))` }}
+              >
               {visibleDoctors.map((doc) => {
                 // Match all DB & local appointments in this 30-minute bucket (handles 24h & 12h + :15/:45 slots)
                 const apts = appointments.filter(
@@ -154,17 +157,17 @@ export function AppointmentDayView({
                   return (
                     <div
                       key={doc.id}
-                      className="p-1.5 bg-amber-50/70 border-l-2 border-amber-500 flex items-center justify-between text-xs text-amber-800"
+                      className="p-1.5 bg-amber-50/70 border-l-2 border-amber-500 flex items-center justify-between gap-1 text-xs text-amber-800"
                     >
-                      <div className="flex items-center gap-1.5">
-                        <Coffee className="h-3.5 w-3.5 text-amber-600" />
-                        <span className="font-semibold capitalize text-[11px]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Coffee className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        <span className="font-semibold capitalize text-[11px] truncate">
                           {block.reason.replace("_", " ")} Block
                         </span>
                       </div>
-                      <Badge variant="outline" className="text-[9px] border-amber-300 text-amber-700 bg-white">
+                      <span className="shrink-0 rounded-full border border-amber-300 bg-white px-1.5 py-0.5 text-[9px] font-semibold text-amber-700">
                         Unavailable
-                      </Badge>
+                      </span>
                     </div>
                   );
                 }
@@ -172,52 +175,55 @@ export function AppointmentDayView({
                 if (apts.length > 0) {
                   return (
                     <div key={doc.id} className="p-1 space-y-1">
-                      {apts.map((apt) => (
-                        <div
-                          key={apt.id}
-                          onClick={() => onSelectAppointment(apt)}
-                          className={`p-1.5 rounded-lg border text-xs cursor-pointer transition-all ${
-                            apt.status === "in_consultation"
-                              ? "bg-blue-50 border-blue-300 text-blue-900 shadow-xs"
-                              : apt.status === "arrived"
-                              ? "bg-amber-50 border-amber-300 text-amber-900 shadow-xs"
-                              : apt.status === "completed"
-                              ? "bg-emerald-50 border-emerald-300 text-emerald-900"
-                              : "bg-white border-slate-200 hover:border-blue-400 shadow-2xs"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-bold text-xs truncate">
-                              #{apt.tokenNumber} {apt.patientName}
-                            </span>
-                            <Badge variant="outline" className="text-[9px] py-0 capitalize shrink-0">
-                              {apt.status.replace(/_/g, " ")}
-                            </Badge>
-                          </div>
-                          {formatSessionLabel(apt) && (
-                            <div className="text-[9px] font-semibold text-indigo-700 mt-0.5">
-                              {formatSessionLabel(apt)}
+                      {apts.map((apt) => {
+                        const meta = getAppointmentStatusMeta(apt.status);
+                        return (
+                          <button
+                            key={apt.id}
+                            type="button"
+                            onClick={() => onSelectAppointment(apt)}
+                            className={`w-full text-left p-1.5 rounded-lg border text-xs cursor-pointer transition-all ${meta.block}`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-bold text-[11px] truncate">
+                                #{apt.tokenNumber} {apt.patientName}
+                              </span>
                             </div>
-                          )}
-                          <div className="text-[10px] text-slate-500 font-mono mt-0.5 truncate">
-                            {formatSlot12h(apt.timeSlot)} • {apt.patientUhid}
-                          </div>
-                        </div>
-                      ))}
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold leading-none ${meta.chip}`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
+                                {meta.label}
+                              </span>
+                              {formatSessionLabel(apt) && (
+                                <span className="text-[9px] font-semibold text-indigo-700">
+                                  {formatSessionLabel(apt)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-500 font-mono mt-1 truncate">
+                              {formatSlot12h(apt.timeSlot)} • {apt.patientUhid}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   );
                 }
 
                 return (
-                  <div
+                  <button
                     key={doc.id}
+                    type="button"
                     onClick={() => onSlotClick(doc.id, doc.name, slotTime)}
-                    className="p-1 h-full hover:bg-blue-50/40 cursor-pointer flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity"
+                    aria-label={`Book ${doc.name} at ${slotTime}`}
+                    className="group/cell p-1 h-full w-full hover:bg-blue-50/50 cursor-pointer flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563EB]"
                   >
-                    <span className="text-[10px] text-[#2563EB] font-semibold flex items-center gap-1">
-                      <Plus className="h-3 w-3" /> Book Slot
+                    <span className="flex items-center gap-1 text-[10px] font-semibold text-[#2563EB] opacity-100 lg:opacity-0 lg:group-hover/cell:opacity-100 transition-opacity">
+                      <Plus className="h-3 w-3" /> Book
                     </span>
-                  </div>
+                  </button>
                 );
               })}
             </div>

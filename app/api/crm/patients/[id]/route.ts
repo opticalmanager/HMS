@@ -9,7 +9,7 @@ import { branches } from "@/db/schema/branches";
 import { opdConsultations } from "@/db/schema/clinical";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { invoices } from "@/db/schema/billing";
-import { requireClinicSession, handleAuthError, getStaffAccessContext } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getStaffAccessContext } from "@/lib/auth-guard";
 import { normalizePhoneE164 } from "@/lib/phone";
 
 const updatePatientSchema = z.object({
@@ -35,9 +35,9 @@ interface RouteContext {
 export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const { clinicId, role, user } = await requireClinicSession(
+    const { clinicId, role, user } = await requireApiAccess(
       { patient: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
     const staffAccess = await getStaffAccessContext(clinicId, user.id, role);
 
@@ -253,9 +253,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
 export async function PATCH(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { patient: ["update"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canEditPatients" }
     );
 
     let body: unknown;
@@ -317,9 +317,9 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 export async function DELETE(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const { clinicId } = await requireClinicSession(
+    const { clinicId } = await requireApiAccess(
       { patient: ["delete"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canDeletePatients" }
     );
 
     // IDOR Protection: Delete strictly scoped by clinicId and id

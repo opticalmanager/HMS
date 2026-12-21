@@ -4,7 +4,6 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
   Calendar as CalendarIcon,
-  Plus,
   Zap,
   Coffee,
   Clock,
@@ -20,7 +19,6 @@ import {
   CalendarDays,
   CalendarRange,
   Columns,
-  Search,
   Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -29,6 +27,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useClinicalStore, clinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR } from "@/utils/formatting";
 import { formatSlot12h, getLocalDateStr, mapDbAppointmentToUi } from "@/utils/appointment-time";
+import {
+  APPOINTMENT_STATUS_META,
+  getAppointmentStatusMeta,
+} from "@/utils/appointment-status";
 import { readSwrCache, fetchWithSwr, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
 import type { Appointment, CalendarViewType, Patient, AppointmentStatus } from "@/types/hms";
 import { toast } from "sonner";
@@ -56,6 +58,28 @@ import {
 import { PatientMergeModal } from "@/components/appointments/PatientMergeModal";
 import { TherapySeriesPanel } from "@/components/appointments/TherapySeriesPanel";
 import type { VisitBookingMode } from "@/components/appointments/RecurringSessionScheduler";
+
+const VIEW_MODES: Array<{
+  mode: CalendarViewType;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+  iconClass?: string;
+}> = [
+  { mode: "day", label: "Day view (hourly slot grid)", Icon: CalendarDays },
+  { mode: "week", label: "Week view (7-day timeline)", Icon: CalendarRange },
+  { mode: "month", label: "Month cards view", Icon: Columns, iconClass: "rotate-90" },
+  { mode: "matrix", label: "Matrix view (month grid)", Icon: LayoutGrid },
+];
+
+const WORKSPACE_TABS: Array<{
+  key: "calendar" | "enquiries" | "waitlist" | "therapy";
+  label: string;
+}> = [
+  { key: "calendar", label: "Calendar & Slot Matrix" },
+  { key: "enquiries", label: "Enquiries & Intake SLAs" },
+  { key: "waitlist", label: "Waitlist Auto-Cascade & Lifecycle" },
+  { key: "therapy", label: "Therapy Plans" },
+];
 
 export default function AppointmentsPage() {
   const router = useRouter();
@@ -308,6 +332,22 @@ export default function AppointmentsPage() {
     [activeAppointments]
   );
 
+  // Day-scoped KPI counts for the selected date + doctor filter
+  const dayStats = React.useMemo(() => {
+    const scoped = activeAppointments.filter(
+      (a) =>
+        a.appointmentDate === selectedDate &&
+        (selectedDoctorId === "all" || a.doctorId === selectedDoctorId)
+    );
+    return {
+      total: scoped.length,
+      pending: scoped.filter((a) => a.status === "pending_approval").length,
+      waiting: scoped.filter((a) => a.status === "arrived").length,
+      inConsult: scoped.filter((a) => a.status === "in_consultation").length,
+      completed: scoped.filter((a) => a.status === "completed").length,
+    };
+  }, [activeAppointments, selectedDate, selectedDoctorId]);
+
   // Modals state
   const [breakBlockModalOpen, setBreakBlockModalOpen] = React.useState(false);
   const [availabilityModalOpen, setAvailabilityModalOpen] = React.useState(false);
@@ -510,7 +550,7 @@ export default function AppointmentsPage() {
       (a) => a.appointmentDate === selectedDate && (selectedDoctorId === "all" || a.doctorId === selectedDoctorId)
     );
     if (list.length === 0) {
-      alert("No appointments found for the selected date and doctor.");
+      toast.info("No appointments found for the selected date and doctor.");
       return;
     }
     const headers = "Token,UHID,Patient Name,Phone,Doctor,Department,Date,Time,Priority,Status,Fee,Source\n";
@@ -526,58 +566,70 @@ export default function AppointmentsPage() {
     link.href = url;
     link.download = `Schedule_${selectedDate}.csv`;
     link.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${list.length} appointment(s) to CSV.`);
     setMoreMenuOpen(false);
   };
 
   return (
     <div className="flex flex-col min-h-screen bg-slate-50/50 pb-8 space-y-3">
       {/* =========================================================================
-          TOP HEALTHRAY BLUE HEADER BAR
-          Exact styling matching the screenshot with rounded pill buttons
+          PAGE HEADER: Title + secondary actions + single primary CTA
          ========================================================================= */}
-      <header className="bg-linear-to-r from-[#1976D2] to-[#1565C0] text-white px-4 py-2.5 shadow-sm rounded-lg flex flex-wrap items-center justify-between gap-2.5">
-        {/* Left Branding / Title */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="h-8 w-8 rounded-md bg-white/15 flex items-center justify-center border border-white/25 shadow-xs">
-            <CalendarIcon className="h-4 w-4 text-white" />
+      <header className="rounded-xl border border-slate-200 bg-white shadow-xs px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        {/* Left: Title */}
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-9 w-9 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
+            <CalendarIcon className="h-5 w-5 text-[#2563EB]" />
           </div>
-          <h1 className="text-lg font-bold tracking-tight text-white select-none">Calendar</h1>
+          <div className="min-w-0">
+            <h1 className="text-base font-bold tracking-tight text-slate-900 truncate">
+              Appointments &amp; Queue
+            </h1>
+            <p className="text-[11px] text-slate-500 truncate">
+              Manage bookings, patient queue, and doctor schedules
+            </p>
+          </div>
         </div>
 
-        {/* Right Action Button Pills */}
+        {/* Right: Actions (single primary CTA) */}
         <div className="flex items-center flex-wrap gap-1.5 text-xs">
           {/* Break & Block */}
           <button
+            type="button"
             onClick={() => setBreakBlockModalOpen(true)}
-            className="h-8 px-3 rounded-full border border-white/45 bg-white/5 text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title="Block doctor hours for lunch, OT surgeries, or leave"
           >
-            <Coffee className="h-3.5 w-3.5 shrink-0" />
-            <span>Break &amp; Block</span>
+            <Coffee className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <span className="hidden sm:inline">Break &amp; Block</span>
           </button>
 
           {/* Doctor Availability */}
           <button
+            type="button"
             onClick={() => setAvailabilityModalOpen(true)}
-            className="h-8 px-3 rounded-full border border-white/45 bg-white/5 text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title="Configure weekly doctor shifts and slot durations"
           >
-            <Clock className="h-3.5 w-3.5 shrink-0" />
-            <span>Doctor Availability</span>
+            <Clock className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <span className="hidden sm:inline">Doctor Availability</span>
           </button>
 
           {/* Patient Queue */}
           <button
+            type="button"
             onClick={() => setDrawerCollapsed((c) => !c)}
-            className="h-8 px-3 rounded-full border border-white/45 bg-white/5 text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title={drawerCollapsed ? "Show waiting queue drawer" : "Hide waiting queue drawer"}
           >
-            <Users className="h-3.5 w-3.5 shrink-0" />
-            <span>Patient Queue</span>
+            <Users className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <span className="hidden sm:inline">Patient Queue</span>
           </button>
 
           {/* AI Copilot Deep-Link */}
           <button
+            type="button"
             onClick={() =>
               router.push(
                 selectedDoctorId && selectedDoctorId !== "all"
@@ -585,51 +637,57 @@ export default function AppointmentsPage() {
                   : "/dashboard/copilot"
               )
             }
-            className="h-8 px-3 rounded-full border border-white/60 bg-white/15 text-white font-semibold hover:bg-white/25 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-2xs"
+            className="h-8 px-2.5 rounded-lg border border-violet-200 bg-violet-50 text-violet-700 font-semibold hover:bg-violet-100 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title="Open Doctor AI Copilot workspace"
           >
-            <Sparkles className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-            <span>AI Copilot</span>
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500" />
+            <span className="hidden sm:inline">AI Copilot</span>
           </button>
 
-          <div className="hidden xl:block h-5 w-px bg-white/25 mx-0.5 shrink-0" />
+          <div className="hidden xl:block h-5 w-px bg-slate-200 mx-0.5 shrink-0" />
 
           {/* Add Patient */}
           <button
+            type="button"
             onClick={() => setAddPatientModalOpen(true)}
-            className="h-8 px-3 rounded-full border border-white/45 bg-white/5 text-white font-medium hover:bg-white/15 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title="Fast 30-second patient registration"
           >
-            <UserPlus className="h-3.5 w-3.5 shrink-0" />
-            <span>Add Patient</span>
+            <UserPlus className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <span className="hidden sm:inline">Add Patient</span>
           </button>
 
-          {/* Add Walk-In Appointment */}
+          {/* Add Walk-In Appointment (single primary CTA) */}
           <button
+            type="button"
             onClick={handleOpenWalkIn}
-            className="h-8 px-3.5 rounded-full bg-white text-[#1565C0] font-semibold hover:bg-blue-50 shadow-xs transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="h-8 px-3 rounded-lg bg-[#2563EB] text-white font-semibold hover:bg-blue-700 shadow-xs transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
             title="Book immediate walk-in consultation token"
           >
-            <Zap className="h-3.5 w-3.5 fill-[#1565C0] shrink-0" />
+            <Zap className="h-3.5 w-3.5 fill-white shrink-0" />
             <span>Add Walk-In</span>
           </button>
 
           {/* More Menu (Three Dots) */}
           <div className="relative shrink-0">
             <button
+              type="button"
               onClick={() => setMoreMenuOpen((v) => !v)}
-              className="h-8 w-8 rounded-full border border-white/45 bg-white/5 text-white hover:bg-white/15 transition-colors cursor-pointer flex items-center justify-center"
+              className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer flex items-center justify-center"
               title="More actions"
+              aria-label="More actions"
+              aria-expanded={moreMenuOpen}
             >
               <MoreVertical className="h-4 w-4" />
             </button>
 
             {moreMenuOpen && (
               <div
-                className="absolute right-0 mt-2 w-52 bg-white rounded-lg shadow-xl border border-slate-200 py-1.5 z-50 text-slate-800"
+                className="absolute right-0 mt-2 w-52 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-slate-800"
                 onClick={() => setMoreMenuOpen(false)}
               >
                 <button
+                  type="button"
                   onClick={() => setPrintModalOpen(true)}
                   className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                 >
@@ -637,6 +695,7 @@ export default function AppointmentsPage() {
                   <span>Print Cabin Day Roster</span>
                 </button>
                 <button
+                  type="button"
                   onClick={handleExportCsv}
                   className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                 >
@@ -645,6 +704,7 @@ export default function AppointmentsPage() {
                 </button>
                 <div className="h-px bg-slate-100 my-1" />
                 <button
+                  type="button"
                   onClick={() => setShowTableView((v) => !v)}
                   className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                 >
@@ -653,6 +713,7 @@ export default function AppointmentsPage() {
                 </button>
                 <div className="h-px bg-slate-100 my-1" />
                 <button
+                  type="button"
                   onClick={() => router.push("/settings/schedules")}
                   className="w-full text-left px-3.5 py-2 text-xs hover:bg-slate-50 flex items-center gap-2 cursor-pointer text-slate-700"
                 >
@@ -666,54 +727,62 @@ export default function AppointmentsPage() {
       </header>
 
       {/* =========================================================================
-          SUBHEADER ROW: Date indicator, Month Navigator, Doctor Filter, View Switchers
+          CALENDAR TOOLBAR: Date indicator, Month Navigator, Doctor Filter, View Switcher
          ========================================================================= */}
-      <div className="bg-white border border-slate-200 rounded-lg px-4 py-2.5 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Selected Date Indicator */}
-        <div className="flex items-center gap-2">
+      <div className="rounded-xl border border-slate-200 bg-white shadow-xs px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        {/* Left: Drawer toggle + Selected Date */}
+        <div className="flex items-center gap-2 min-w-0">
           <button
+            type="button"
             onClick={() => setDrawerCollapsed((c) => !c)}
-            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
             title={drawerCollapsed ? "Expand queue drawer" : "Collapse queue drawer"}
+            aria-label={drawerCollapsed ? "Expand queue drawer" : "Collapse queue drawer"}
           >
             {drawerCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
-          <span className="text-sm font-semibold text-slate-800">{formattedSelectedDate}</span>
+          <span className="text-sm font-semibold text-slate-800 truncate">{formattedSelectedDate}</span>
         </div>
 
-        {/* Center: Month Navigator (< November 2026 >) & Today */}
-        <div className="flex items-center gap-2">
+        {/* Center: Month Navigator & Today */}
+        <div className="flex items-center gap-1.5">
           <button
+            type="button"
             onClick={handlePrevMonth}
-            className="p-1 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
             title="Previous month"
+            aria-label="Previous month"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
-          <span className="text-sm font-bold text-slate-800 min-w-[130px] text-center select-none">
+          <span className="text-sm font-bold text-slate-800 min-w-[130px] text-center select-none tabular-nums">
             {formattedMonthYear}
           </span>
           <button
+            type="button"
             onClick={handleNextMonth}
-            className="p-1 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
             title="Next month"
+            aria-label="Next month"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
           <button
+            type="button"
             onClick={handleGoToday}
-            className="text-[11px] font-medium px-2 py-0.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer ml-1"
+            className="text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer ml-1"
           >
             Today
           </button>
         </div>
 
-        {/* Right: Doctor Filter Dropdown + 4 View Mode Switchers */}
-        <div className="flex items-center gap-3">
+        {/* Right: Doctor Filter + View Switcher */}
+        <div className="flex items-center gap-2">
           <select
             value={selectedDoctorId}
             onChange={(e) => setSelectedDoctorId(e.target.value)}
-            className="h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-700 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+            aria-label="Filter by doctor"
+            className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
           >
             {doctorList.map((d) => (
               <option key={d.id} value={d.id}>
@@ -722,114 +791,65 @@ export default function AppointmentsPage() {
             ))}
           </select>
 
-          {/* 4 View Switcher Icons: Day, Week, Month, Matrix */}
-          <div className="flex items-center border border-slate-200 rounded-md p-0.5 bg-slate-50/70">
-            {/* Day */}
-            <button
-              onClick={() => setViewMode("day")}
-              className={`p-1.5 rounded transition-all cursor-pointer ${
-                viewMode === "day"
-                  ? "bg-white text-blue-600 shadow-2xs font-semibold"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
-              title="Day view (Hourly slot grid)"
-            >
-              <CalendarDays className="h-4 w-4" />
-            </button>
-
-            {/* Week */}
-            <button
-              onClick={() => setViewMode("week")}
-              className={`p-1.5 rounded transition-all cursor-pointer ${
-                viewMode === "week"
-                  ? "bg-white text-blue-600 shadow-2xs font-semibold"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
-              title="Week view (7-day timeline)"
-            >
-              <CalendarRange className="h-4 w-4" />
-            </button>
-
-            {/* Month */}
-            <button
-              onClick={() => setViewMode("month")}
-              className={`p-1.5 rounded transition-all cursor-pointer ${
-                viewMode === "month"
-                  ? "bg-white text-blue-600 shadow-2xs font-semibold"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
-              title="Month cards view"
-            >
-              <Columns className="h-4 w-4 rotate-90" />
-            </button>
-
-            {/* Matrix (Active in Screenshot) */}
-            <button
-              onClick={() => setViewMode("matrix")}
-              className={`p-1.5 rounded transition-all cursor-pointer ${
-                viewMode === "matrix"
-                  ? "bg-white text-blue-600 shadow-2xs font-semibold"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
-              title="Matrix view (Healthray grid matrix)"
-            >
-              <LayoutGrid className="h-4 w-4" />
-            </button>
+          <div
+            className="flex items-center border border-slate-200 rounded-lg p-0.5 bg-slate-50/70"
+            role="group"
+            aria-label="Calendar view"
+          >
+            {VIEW_MODES.map(({ mode, label, Icon, iconClass }) => {
+              const active = viewMode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setViewMode(mode)}
+                  aria-label={label}
+                  aria-pressed={active}
+                  title={label}
+                  className={`p-1.5 rounded-md transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                    active
+                      ? "bg-white text-[#2563EB] shadow-xs"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  <Icon className={`h-4 w-4 ${iconClass ?? ""}`} />
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
 
-      {/* Phase 3 Workspace Tab Strip: Calendar | Enquiries & Intake | Waitlist Auto-Cascade */}
-      <div className="flex items-center gap-1.5 overflow-x-auto bg-white border border-slate-200 rounded-lg p-1.5 shadow-2xs">
-        <button
-          type="button"
-          onClick={() => setWorkspaceTab("calendar")}
-          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
-            workspaceTab === "calendar"
-              ? "bg-[#2563EB] text-white"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          Calendar &amp; Slot Matrix
-        </button>
-        <button
-          type="button"
-          onClick={() => setWorkspaceTab("enquiries")}
-          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
-            workspaceTab === "enquiries"
-              ? "bg-[#2563EB] text-white"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          Enquiries &amp; Intake SLAs
-        </button>
-        <button
-          type="button"
-          onClick={() => setWorkspaceTab("waitlist")}
-          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
-            workspaceTab === "waitlist"
-              ? "bg-[#2563EB] text-white"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          Waitlist Auto-Cascade &amp; Lifecycle
-        </button>
-        <button
-          type="button"
-          onClick={() => setWorkspaceTab("therapy")}
-          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
-            workspaceTab === "therapy"
-              ? "bg-[#2563EB] text-white"
-              : "text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          Therapy Plans
-        </button>
+      {/* Workspace Tab Strip: Calendar | Enquiries & Intake | Waitlist | Therapy */}
+      <div
+        role="tablist"
+        aria-label="Appointments workspace sections"
+        className="flex items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xs"
+      >
+        {WORKSPACE_TABS.map((tab) => {
+          const active = workspaceTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setWorkspaceTab(tab.key)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
+                active
+                  ? "bg-[#2563EB] text-white shadow-xs"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Pending Doctor Approval Queue Banner (real non-walk-in bookings e.g. WhatsApp/Online) */}
       {pendingApprovalAppointments.length > 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-amber-900">
             <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
             <span className="font-bold">
@@ -848,6 +868,50 @@ export default function AppointmentsPage() {
               </button>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Day-scoped KPI strip (calendar workspace only) */}
+      {workspaceTab === "calendar" && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          {[
+            { label: "Total Bookings", value: dayStats.total, dot: "bg-slate-400" },
+            {
+              label: "Pending Approval",
+              value: dayStats.pending,
+              dot: APPOINTMENT_STATUS_META.pending_approval.dot,
+            },
+            {
+              label: "Waiting",
+              value: dayStats.waiting,
+              dot: APPOINTMENT_STATUS_META.arrived.dot,
+            },
+            {
+              label: "In Consultation",
+              value: dayStats.inConsult,
+              dot: APPOINTMENT_STATUS_META.in_consultation.dot,
+            },
+            {
+              label: "Completed",
+              value: dayStats.completed,
+              dot: APPOINTMENT_STATUS_META.completed.dot,
+            },
+          ].map((stat) => (
+            <div
+              key={stat.label}
+              className="rounded-xl border border-slate-200 bg-white shadow-xs p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 truncate">
+                  {stat.label}
+                </span>
+                <span className={`h-2 w-2 rounded-full shrink-0 ${stat.dot}`} />
+              </div>
+              <div className="mt-1.5 text-2xl font-bold tabular-nums text-slate-900">
+                {stat.value}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -956,7 +1020,7 @@ export default function AppointmentsPage() {
           OPTIONAL CLASSIC TABLE VIEW (Toggled from ⋮ More Menu)
          ========================================================================= */}
       {showTableView && (
-        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-xs mt-6 p-4">
+        <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-xs mt-3 p-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
             <div>
               <h2 className="text-sm font-bold text-slate-800">Classic Schedule Ledger View</h2>
@@ -1039,23 +1103,16 @@ export default function AppointmentsPage() {
                         onChange={(e) =>
                           handleStatusTransition(item.id, e.target.value as AppointmentStatus)
                         }
-                        className={`h-7 px-2 rounded-md text-xs font-semibold border ${
-                          item.status === "in_consultation"
-                            ? "bg-purple-50 text-purple-700 border-purple-200"
-                            : item.status === "arrived"
-                            ? "bg-blue-50 text-[#1976D2] border-blue-200"
-                            : item.status === "completed"
-                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                            : "bg-slate-50 text-slate-700 border-slate-200"
-                        }`}
+                        aria-label={`Status for ${item.patientName}`}
+                        className={`h-7 px-2 rounded-md text-xs font-semibold border focus-visible:ring-2 focus-visible:ring-[#2563EB] ${getAppointmentStatusMeta(item.status).chip}`}
                       >
-                        <option value="pending_approval">Pending Approval</option>
-                        <option value="scheduled">Scheduled</option>
-                        <option value="arrived">Arrived (Check-In)</option>
-                        <option value="in_consultation">In Consultation</option>
-                        <option value="completed">Completed</option>
-                        <option value="cancelled">Cancelled</option>
-                        <option value="no_show">No Show</option>
+                        {(Object.keys(APPOINTMENT_STATUS_META) as AppointmentStatus[]).map(
+                          (status) => (
+                            <option key={status} value={status}>
+                              {APPOINTMENT_STATUS_META[status].label}
+                            </option>
+                          )
+                        )}
                       </select>
                     </TableCell>
                     <TableCell className="text-right font-mono font-bold text-slate-900 text-xs">

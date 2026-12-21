@@ -380,51 +380,99 @@ export function getDefaultHrefForAccess(
 }
 
 /**
- * Maps each navigable module (`allowedPages` key) to the REST API path prefixes it owns.
- * Used by server guards to translate an incoming API request into the page permission
- * that must be present in `staff_access_controls.allowed_pages`.
+ * Maps a REST API path prefix to the set of `allowedPages` module keys that legitimately
+ * consume it. Used by server guards to translate an incoming API request into the page
+ * permissions that must be present in `staff_access_controls.allowed_pages`.
  *
- * NOTE: `/api/crm/branches` and `/api/crm/doctors` are intentionally NOT mapped here —
- * they are shared lookup endpoints consumed by the topbar BranchSwitcher and the
- * appointment booking dropdown on every module, so they stay RBAC-only.
+ * IMPORTANT — "any of" semantics: an endpoint is reachable when the caller holds AT LEAST
+ * ONE of the listed pages. Clinic APIs are frequently shared across modules (the patient
+ * directory feeds Appointments, Billing, OPD and Copilot; print templates feed Billing and
+ * OPD; the drug formulary feeds OPD prescribing), so a strict single-page mapping would
+ * break legitimate cross-module workflows. The lists below are derived from the actual
+ * client consumers of each endpoint.
+ *
+ * Entries with an empty `pages` array — and prefixes absent from this table entirely —
+ * are RBAC-only. That covers shared lookups (`/api/crm/branches`, `/api/crm/doctors`,
+ * `/api/crm/me/*`), the always-on notification inbox (`/api/crm/notifications`), the
+ * shell branding lookup (`/api/crm/settings/clinic`), and the @mention picker
+ * (`/api/crm/staff/mentions`).
+ *
+ * Matching is longest-prefix-first so a narrow override (e.g. `/api/crm/staff/mentions`)
+ * wins over its broader parent (`/api/crm/staff`).
  */
-export const STAFF_PAGE_API_PREFIXES: Record<string, string[]> = {
-  dashboard: ["/api/crm/dashboard"],
-  copilot: ["/api/crm/copilot"],
-  notifications: ["/api/crm/notifications"],
-  appointments: [
-    "/api/crm/appointments",
-    "/api/crm/care-plans",
-    "/api/crm/enquiries",
-    "/api/crm/waitlist",
-  ],
-  patients: ["/api/crm/patients"],
-  opd: ["/api/crm/opd", "/api/crm/prescriptions"],
-  billing: ["/api/crm/invoices", "/api/crm/billing"],
-  inventory: ["/api/crm/inventory", "/api/crm/catalog"],
-  reports: ["/api/crm/reports"],
-  whatsapp: ["/api/crm/whatsapp"],
-  staff: ["/api/crm/staff"],
-  audit_logs: ["/api/crm/audit-logs"],
-  settings: [
-    "/api/crm/settings",
-    "/api/crm/print-settings",
-    "/api/crm/schedules",
-    "/api/crm/appointment-types",
-  ],
-};
+export interface StaffApiPageMapping {
+  prefix: string;
+  /** Page keys that may call this endpoint. Empty array = RBAC-only (no page gate). */
+  pages: string[];
+}
+
+export const STAFF_API_PAGE_KEYS: StaffApiPageMapping[] = [
+  // --- Module-exclusive endpoints -------------------------------------------------
+  { prefix: "/api/crm/copilot", pages: ["copilot"] },
+  { prefix: "/api/crm/enquiries", pages: ["appointments"] },
+  { prefix: "/api/crm/waitlist", pages: ["appointments"] },
+  { prefix: "/api/crm/care-plans", pages: ["appointments"] },
+  { prefix: "/api/crm/appointment-types", pages: ["settings"] },
+
+  // --- Staff module (the @mention picker is shared by every page) ------------------
+  { prefix: "/api/crm/staff/mentions", pages: [] },
+  { prefix: "/api/crm/staff", pages: ["staff"] },
+
+  // --- Cross-module clinical & financial endpoints ---------------------------------
+  {
+    prefix: "/api/crm/appointments",
+    pages: ["appointments", "opd", "dashboard", "staff"],
+  },
+  {
+    prefix: "/api/crm/patients",
+    pages: ["patients", "appointments", "billing", "opd", "copilot"],
+  },
+  {
+    prefix: "/api/crm/invoices",
+    pages: ["billing", "opd", "dashboard", "patients"],
+  },
+  { prefix: "/api/crm/prescriptions", pages: ["opd", "patients"] },
+  { prefix: "/api/crm/opd", pages: ["opd", "patients"] },
+  {
+    prefix: "/api/crm/whatsapp",
+    pages: ["whatsapp", "billing", "appointments", "patients"],
+  },
+
+  // --- Configuration endpoints consumed outside the Settings module ----------------
+  {
+    prefix: "/api/crm/print-settings",
+    pages: ["settings", "billing", "opd", "copilot"],
+  },
+  {
+    prefix: "/api/crm/catalog",
+    pages: ["inventory", "settings", "opd", "copilot"],
+  },
+  {
+    prefix: "/api/crm/schedules",
+    pages: ["settings", "appointments", "staff"],
+  },
+  {
+    prefix: "/api/crm/settings/notifications",
+    pages: ["settings", "patients"],
+  },
+  // Clinic branding is read by AppSidebar on every page — never page-gated.
+  { prefix: "/api/crm/settings/clinic", pages: [] },
+  { prefix: "/api/crm/settings", pages: ["settings"] },
+];
 
 /**
- * Resolves the `allowedPages` key that governs an API request path.
- * Returns `null` when the path is not page-gated (shared lookups, `/api/crm/me/*`).
+ * Resolves the `allowedPages` keys that govern an API request path.
+ * Returns `null` when the path is not page-gated (shared lookups, `/api/crm/me/*`,
+ * `/api/crm/notifications`, `/api/crm/branches`, `/api/crm/doctors`).
  */
-export function resolvePageKeyForApiPath(pathname: string | null | undefined): string | null {
+export function resolvePageKeysForApiPath(
+  pathname: string | null | undefined
+): string[] | null {
   if (!pathname) return null;
-  for (const [pageKey, prefixes] of Object.entries(STAFF_PAGE_API_PREFIXES)) {
-    for (const prefix of prefixes) {
-      if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
-        return pageKey;
-      }
+  const ordered = [...STAFF_API_PAGE_KEYS].sort((a, b) => b.prefix.length - a.prefix.length);
+  for (const mapping of ordered) {
+    if (pathname === mapping.prefix || pathname.startsWith(`${mapping.prefix}/`)) {
+      return mapping.pages.length > 0 ? mapping.pages : null;
     }
   }
   return null;

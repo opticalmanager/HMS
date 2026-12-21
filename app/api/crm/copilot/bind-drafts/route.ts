@@ -5,7 +5,7 @@ import { db } from "@/lib/drizzle";
 import { doctors } from "@/db/schema/doctors";
 import { patients, type PatientEntity } from "@/db/schema/patients";
 import { prescriptions, type PrescriptionItem } from "@/db/schema/prescriptions";
-import { requireClinicSession, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
 import { normalizePhoneE164 } from "@/lib/phone";
 import { PatientDomainService, PatientDomainError } from "@/services/domain/patient-service";
 import {
@@ -97,9 +97,9 @@ const bindDraftsSchema = z
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, user, role } = await requireClinicSession(
+    const { clinicId, user, role } = await requireApiAccess(
       { prescription: ["draft"], patient: ["create"] },
-      { headers: request.headers, redirectIfUnauthorized: false }
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canUseAiCopilot" }
     );
 
     let body: unknown;

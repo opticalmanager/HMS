@@ -75,13 +75,31 @@ In addition to role-level RBAC (`lib/auth-permissions.ts`), each staff member ha
 
 1. **Page-Level Access (`allowedPages`) — enforced client AND server:**
    - Controls visible sidebar navigation items (`AppSidebar.tsx`) and route access (`DashboardShell.tsx`).
-   - **Server-side enforcement:** `assertPageAccess()` / `requireApiAccess()` in `lib/auth-guard.ts` map an API request path to its module key via `resolvePageKeyForApiPath()` (`STAFF_PAGE_API_PREFIXES` in `lib/staff-access.ts`) and return `403` when the key is missing from `allowedPages`. Owners are never page-restricted.
+   - **Server-side enforcement:** every tenant API route calls `requireApiAccess()` (`lib/auth-guard.ts`), which resolves the request path to its governing module keys via `resolvePageKeysForApiPath()` (`STAFF_API_PAGE_KEYS` in `lib/staff-access.ts`) and returns `403` when the caller holds none of them. Owners are never page-restricted.
+   - **"Any of" semantics:** clinic APIs are shared across modules (the patient directory feeds Appointments, Billing, OPD and Copilot; print templates feed Billing and OPD; the drug formulary feeds OPD prescribing), so each prefix maps to the set of pages that legitimately consume it and the caller needs **at least one**. Matching is longest-prefix-first, so narrow overrides win over their broader parent.
+   - **RBAC-only endpoints (no page gate):** `/api/crm/branches`, `/api/crm/doctors*`, `/api/crm/me/*`, `/api/crm/notifications*` (always-on inbox — mirrors `AppSidebar`/`DashboardShell`), `/api/crm/settings/clinic*` (shell branding read by `AppSidebar` on every page), `/api/crm/staff/mentions` (@mention picker used from any page), and `/api/internal/*` cron routes.
    - **Fail-closed resolution:** `resolveEffectiveAllowedPages()` treats an explicitly stored `allowedPages` array as authoritative **even when empty** — revoking every page locks the account out instead of silently restoring role defaults. `POST`/`PATCH /api/crm/staff*` reject an empty page list with `400`.
    - On login (`/login` and `/`), non-owners without `"dashboard"` in `allowedPages` are automatically routed to their first permitted module in `STAFF_PAGE_CATALOG`.
 2. **Operational Controls (`controls`) — enforced server-side:**
-   - The 14 toggles (`canCreatePatients`, `canApprovePrescriptions`, `canIssueInvoices`, `canGiveDiscounts`, `canVoidOrRefundBills`, `canManageInventory`, `canUseAiCopilot`, `canSendWhatsapp`, `canExportData`, `canDeletePatients`, `canManageStaff`, …) are checked with `assertControl()` / `requireApiAccess({ control })`.
-   - Fail-closed: a control that is missing or not explicitly `true` is denied. `STAFF_CONTROL_PERMISSION_MAP` documents the RBAC statement each control can only narrow, never widen.
+   - The 14 toggles are checked with `assertControl()` / `requireApiAccess({ control })`. Fail-closed: a control that is missing or not explicitly `true` is denied. `STAFF_CONTROL_PERMISSION_MAP` documents the RBAC statement each control can only narrow, never widen.
+   - Enforced call sites:
+
+     | Control | Endpoints |
+     |---|---|
+     | `canCreatePatients` | `POST /api/crm/patients` |
+     | `canEditPatients` | `PATCH /api/crm/patients/:id` |
+     | `canDeletePatients` | `DELETE /api/crm/patients/:id`, `POST /api/crm/patients/merge` |
+     | `canManageAppointments` | `POST /api/crm/appointments`, `PATCH`/`DELETE /api/crm/appointments/:id`, `POST /api/crm/appointments/:id/approve`, `/approve-reschedule`, `/complete` |
+     | `canApprovePrescriptions` | `POST /api/crm/prescriptions/:id/approve`, `POST /api/crm/opd/consultations/:id/finalize`, `POST /api/crm/copilot/approve` |
+     | `canIssueInvoices` | `POST /api/crm/invoices/:id/issue`, `POST /api/crm/invoices/:id/payments`, `POST /api/crm/care-plans/:carePlanId/invoice` |
+     | `canGiveDiscounts` | `POST /api/crm/invoices` and `PATCH /api/crm/invoices/:id` when any line item carries a discount |
+     | `canManageInventory` | `POST`/`PATCH /api/crm/catalog/medicines` |
+     | `canUseAiCopilot` | every `/api/crm/copilot/*` route |
+     | `canSendWhatsapp` | `POST /api/crm/whatsapp/outbox` |
+     | `canManageStaff` | `POST /api/crm/staff`, `PATCH`/`DELETE /api/crm/staff/:memberId` |
+
    - `canManageStaff` is owner-grantable only.
+   - `canVoidOrRefundBills`, `canViewFinancials` and `canExportData` have no dedicated endpoint yet (no invoice-void, reports or export routes exist); they remain stored preferences until those routes ship.
 3. **Branch Data Scope (`dataScopeMode` & `allowedBranchIds`):**
    - `ALL_BRANCHES`: Staff can switch across all active clinic centres (`BranchSwitcher.tsx` shows `"All Centres"`).
    - `ASSIGNED_BRANCHES`: Server guards (`getEffectiveBranchScope` / `getStaffAccessContext` in `lib/auth-guard.ts`) restrict Appointments, Patients, Invoices, Doctors, and Branches to `allowedBranchIds`, and `BranchSwitcher.tsx` hides `"All Centres"`. `assertBranchInScope()` rejects single-record operations targeting a branch outside the scope, and rejects a missing branch (fail-closed).

@@ -1,5 +1,5 @@
 import { type NextRequest } from "next/server";
-import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { subscribeStaffNotifications } from "@/lib/realtime/notification-bus";
 
 export const dynamic = "force-dynamic";
@@ -7,9 +7,9 @@ export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, user } = await requireClinicSession({
+    const { clinicId, user } = await requireApiAccess({
       headers: request.headers,
-      redirectIfUnauthorized: false,
+      redirectIfUnauthorized: false, pathname: request.nextUrl.pathname,
     });
 
     const encoder = new TextEncoder();

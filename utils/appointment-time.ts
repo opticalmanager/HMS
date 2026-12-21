@@ -53,6 +53,34 @@ export function formatSlot12h(timeSlot?: string | null): string {
 }
 
 /**
+ * Builds a contiguous list of 12h row-bucket labels ("08:00 AM", "08:30 AM", ...).
+ * Single source of truth for the calendar Day/Week view time grids so the two
+ * views can never drift apart.
+ */
+export function buildSlotBuckets(
+  startHour24: number,
+  endHour24: number,
+  stepMinutes: number
+): string[] {
+  const buckets: string[] = [];
+  const endMins = endHour24 * 60;
+  for (let mins = startHour24 * 60; mins < endMins; mins += stepMinutes) {
+    const h24 = Math.floor(mins / 60);
+    const m = mins % 60;
+    const period = h24 >= 12 ? "PM" : "AM";
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    buckets.push(`${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`);
+  }
+  return buckets;
+}
+
+/** Day View rows: 08:00 AM → 07:30 PM in 30-minute buckets. */
+export const DAY_VIEW_SLOT_BUCKETS = buildSlotBuckets(8, 20, 30);
+
+/** Week View rows: 09:00 AM → 07:00 PM in 1-hour buckets. */
+export const WEEK_VIEW_HOUR_BUCKETS = buildSlotBuckets(9, 20, 60);
+
+/**
  * Matches a 24h/12h appointment slot into a 30-minute Day View row bucket (e.g. 09:15 fits in 09:00 AM).
  */
 export function slotMatches30MinBucket(

@@ -1,10 +1,12 @@
 "use client";
 
 import * as React from "react";
-import type { Appointment } from "@/types/hms";
-import { Badge } from "@/components/ui/badge";
-import { Clock, User, Stethoscope } from "lucide-react";
-import { formatSessionLabel, getLocalDateStr } from "@/utils/appointment-time";
+import type { Appointment, AppointmentStatus } from "@/types/hms";
+import { formatSlot12h, getLocalDateStr } from "@/utils/appointment-time";
+import {
+  APPOINTMENT_STATUS_META,
+  getAppointmentStatusMeta,
+} from "@/utils/appointment-status";
 
 interface AppointmentMatrixGridProps {
   year: number;
@@ -16,7 +18,28 @@ interface AppointmentMatrixGridProps {
   onSelectAppointment?: (apt: Appointment) => void;
 }
 
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAYS = [
+  { short: "Sun", full: "Sunday" },
+  { short: "Mon", full: "Monday" },
+  { short: "Tue", full: "Tuesday" },
+  { short: "Wed", full: "Wednesday" },
+  { short: "Thu", full: "Thursday" },
+  { short: "Fri", full: "Friday" },
+  { short: "Sat", full: "Saturday" },
+];
+
+const LEGEND_STATUSES: AppointmentStatus[] = [
+  "scheduled",
+  "arrived",
+  "in_consultation",
+  "completed",
+  "cancelled",
+];
+
+const LEGEND = LEGEND_STATUSES.map((status) => ({
+  label: APPOINTMENT_STATUS_META[status].label,
+  color: APPOINTMENT_STATUS_META[status].dot,
+}));
 
 export function AppointmentMatrixGrid({
   year,
@@ -27,11 +50,10 @@ export function AppointmentMatrixGrid({
   onSelectDate,
   onSelectAppointment,
 }: AppointmentMatrixGridProps) {
-  // Compute days in month and starting day of week
+  const todayStr = getLocalDateStr();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const firstDayIndex = new Date(year, month, 1).getDay(); // 0 = Sunday
 
-  // Group appointments by date string
   const appointmentsByDate = React.useMemo(() => {
     const map: Record<string, Appointment[]> = {};
     for (const a of appointments) {
@@ -45,7 +67,6 @@ export function AppointmentMatrixGrid({
     return map;
   }, [appointments, selectedDoctorId]);
 
-  // Create grid cells (leading empty days + month days)
   const totalCells = Math.ceil((firstDayIndex + daysInMonth) / 7) * 7;
   const cells = Array.from({ length: totalCells }, (_, i) => {
     const dayNumber = i - firstDayIndex + 1;
@@ -57,13 +78,28 @@ export function AppointmentMatrixGrid({
   });
 
   return (
-    <div className="flex-1 flex flex-col bg-white border-t border-slate-200 overflow-hidden select-none">
-      {/* Weekday Header Columns */}
-      <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/70 text-center text-xs font-semibold text-slate-700 py-2">
+    <div className="flex-1 flex flex-col bg-white border border-slate-200 rounded-xl overflow-hidden select-none h-full">
+      {/* Weekday Header */}
+      <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/80">
         {WEEKDAYS.map((w) => (
-          <div key={w} className="tracking-wide">
-            {w}
+          <div
+            key={w.full}
+            title={w.full}
+            className="py-2 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+          >
+            <span className="sm:hidden">{w.short.slice(0, 1)}</span>
+            <span className="hidden sm:inline">{w.short}</span>
           </div>
+        ))}
+      </div>
+
+      {/* Status Legend */}
+      <div className="flex items-center gap-3 overflow-x-auto border-b border-slate-100 bg-white px-3 py-1.5 text-[10px] font-medium text-slate-500">
+        {LEGEND.map((l) => (
+          <span key={l.label} className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className={`h-2 w-2 rounded-full ${l.color}`} />
+            {l.label}
+          </span>
         ))}
       </div>
 
@@ -71,157 +107,119 @@ export function AppointmentMatrixGrid({
       <div className="flex-1 grid grid-cols-7 auto-rows-fr divide-x divide-y divide-slate-200 overflow-y-auto">
         {cells.map((cell, idx) => {
           if (!cell.isCurrentMonth) {
-            return (
-              <div key={idx} className="bg-slate-50/30 p-2 min-h-[110px] text-slate-300">
-                <span className="text-xs font-medium"></span>
-              </div>
-            );
+            return <div key={idx} className="bg-slate-50/40 min-h-[118px]" />;
           }
 
           const dayApts = appointmentsByDate[cell.dateStr] || [];
           const isSelected = cell.dateStr === selectedDate;
-          const isToday = cell.dateStr === getLocalDateStr();
-
-          // Compute count breakdown by status
+          const isToday = cell.dateStr === todayStr;
           const totalCount = dayApts.length;
+
           const scheduledCount = dayApts.filter(
             (a) => a.status === "scheduled" || a.status === "pending_approval"
           ).length;
           const waitingCount = dayApts.filter((a) => a.status === "arrived").length;
           const engagedCount = dayApts.filter((a) => a.status === "in_consultation").length;
           const completedCount = dayApts.filter((a) => a.status === "completed").length;
+          const cancelledCount = dayApts.filter(
+            (a) => a.status === "cancelled" || a.status === "no_show"
+          ).length;
+
+          const segments = [
+            { count: scheduledCount, color: APPOINTMENT_STATUS_META.scheduled.dot },
+            { count: waitingCount, color: APPOINTMENT_STATUS_META.arrived.dot },
+            { count: engagedCount, color: APPOINTMENT_STATUS_META.in_consultation.dot },
+            { count: completedCount, color: APPOINTMENT_STATUS_META.completed.dot },
+            { count: cancelledCount, color: APPOINTMENT_STATUS_META.cancelled.dot },
+          ].filter((s) => s.count > 0);
 
           return (
             <div
               key={cell.dateStr}
               onClick={() => onSelectDate(cell.dateStr)}
-              className={`p-2 min-h-[115px] flex flex-col justify-between cursor-pointer transition-colors relative group ${
+              className={`group relative flex min-h-[118px] flex-col gap-1 p-1.5 text-left transition-colors ${
                 isSelected
-                  ? "bg-blue-50/40 ring-2 ring-inset ring-[#2563EB]"
+                  ? "bg-blue-50/50 ring-2 ring-inset ring-[#2563EB]"
                   : "bg-white hover:bg-slate-50/80"
               }`}
             >
-              {/* Top Cell Header: Date Number + Circular Status Breakdown Badges */}
-              <div className="flex items-start justify-between">
-                {/* Circular Badges Breakdown (matching screenshot layout) */}
-                <div className="flex flex-wrap items-center gap-1">
-                  {/* Total / Brown Pill */}
-                  {totalCount > 0 && (
-                    <span
-                      className="w-5 h-5 rounded-full bg-amber-800 text-white text-[10px] font-bold flex items-center justify-center shadow-2xs"
-                      title={`${totalCount} Total Bookings`}
-                    >
-                      {totalCount}
-                    </span>
-                  )}
-
-                  {/* Scheduled / Red Pill */}
-                  {scheduledCount > 0 && (
-                    <span
-                      className="w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-2xs"
-                      title={`${scheduledCount} Scheduled / Pending`}
-                    >
-                      {scheduledCount}
-                    </span>
-                  )}
-
-                  {/* Waiting / Amber Pill */}
-                  {waitingCount > 0 && (
-                    <span
-                      className="w-5 h-5 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center shadow-2xs"
-                      title={`${waitingCount} Arrived in Waiting`}
-                    >
-                      {waitingCount}
-                    </span>
-                  )}
-
-                  {/* Engaged / Blue Pill */}
-                  {engagedCount > 0 && (
-                    <span
-                      className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shadow-2xs"
-                      title={`${engagedCount} In Consultation`}
-                    >
-                      {engagedCount}
-                    </span>
-                  )}
-
-                  {/* Completed / Green Pill */}
-                  {completedCount > 0 && (
-                    <span
-                      className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center shadow-2xs"
-                      title={`${completedCount} Completed`}
-                    >
-                      {completedCount}
-                    </span>
-                  )}
-                </div>
-
-                {/* Day Number */}
-                <span
-                  className={`text-sm font-semibold px-1 rounded ${
+              {/* Cell Header */}
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectDate(cell.dateStr);
+                  }}
+                  aria-label={`Select ${cell.dateStr}, ${totalCount} appointment${totalCount === 1 ? "" : "s"}`}
+                  aria-pressed={isSelected}
+                  className={`flex h-6 min-w-6 cursor-pointer items-center justify-center rounded-full px-1 text-xs font-semibold tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                     isToday
-                      ? "text-blue-600 font-extrabold"
+                      ? "bg-[#2563EB] text-white shadow-xs"
                       : isSelected
-                      ? "text-[#2563EB] font-bold"
-                      : "text-slate-500"
+                      ? "text-[#2563EB]"
+                      : "text-slate-600 hover:bg-slate-100"
                   }`}
                 >
                   {cell.dayNumber}
-                </span>
+                </button>
+                {totalCount > 0 && (
+                  <span
+                    className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-600"
+                    title={`${totalCount} total bookings`}
+                  >
+                    {totalCount}
+                  </span>
+                )}
               </div>
 
-              {/* Appointment Strips Container (matching screenshot strip layout) */}
-              <div className="space-y-1 my-1 flex-1 overflow-hidden">
+              {/* Appointment Strips */}
+              <div className="flex-1 space-y-1 overflow-hidden">
                 {dayApts.slice(0, 3).map((apt) => {
-                  const tokenLabel = apt.tokenNumber ? `V${apt.tokenNumber}` : `APT`;
-                  const sourceTag = apt.source ? apt.source.toUpperCase() : "SYS";
-
+                  const meta = getAppointmentStatusMeta(apt.status);
                   return (
-                    <div
+                    <button
                       key={apt.id}
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (onSelectAppointment) onSelectAppointment(apt);
+                        onSelectAppointment?.(apt);
                       }}
-                      className="group/strip flex items-center justify-between px-1.5 py-1 bg-slate-50 hover:bg-slate-100 rounded border-l-4 border-amber-800 text-[11px] font-medium text-slate-800 shadow-2xs transition-all truncate"
+                      aria-label={`${apt.patientName}, token ${apt.tokenNumber}, ${meta.label}`}
+                      className="flex w-full cursor-pointer items-center gap-1.5 rounded-md border border-slate-200/80 bg-white px-1.5 py-1 text-left text-[11px] shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                     >
-                      <div className="truncate flex items-center gap-1">
-                        <span className="font-bold text-slate-900">({tokenLabel})</span>
-                        <span className="truncate">{apt.patientName}</span>
-                        {formatSessionLabel(apt) && (
-                          <span className="text-[9px] font-semibold text-indigo-700 shrink-0">
-                            {formatSessionLabel(apt)}
-                          </span>
-                        )}
-                        {apt.chiefComplaints && (
-                          <span className="text-slate-500 text-[10px] truncate hidden xl:inline">
-                            [{apt.chiefComplaints}]
-                          </span>
-                        )}
-                      </div>
-
-                      <span className="font-mono text-[9px] font-bold bg-white px-1 rounded border border-slate-200 text-blue-600 ml-1">
-                        {sourceTag}
+                      <span className={`h-3.5 w-1 shrink-0 rounded-full ${meta.dot}`} />
+                      <span className="font-bold tabular-nums text-slate-900">
+                        #{apt.tokenNumber}
                       </span>
-                    </div>
+                      <span className="truncate font-medium text-slate-700">
+                        {apt.patientName}
+                      </span>
+                      <span className="ml-auto hidden shrink-0 font-mono text-[9px] text-slate-400 xl:inline">
+                        {formatSlot12h(apt.timeSlot)}
+                      </span>
+                    </button>
                   );
                 })}
-
                 {dayApts.length > 3 && (
-                  <div className="text-[10px] font-semibold text-[#2563EB] hover:underline pt-0.5">
-                    +{dayApts.length - 3} more...
+                  <div className="pl-1 text-[10px] font-semibold text-[#2563EB]">
+                    +{dayApts.length - 3} more
                   </div>
                 )}
               </div>
 
-              {/* Bottom indicators */}
-              <div className="flex items-center justify-between text-[10px] text-slate-400">
-                {isToday && (
-                  <span className="text-[#2563EB] font-bold uppercase tracking-wider text-[9px]">
-                    Today
-                  </span>
-                )}
-              </div>
+              {/* Status Distribution Bar */}
+              {totalCount > 0 && (
+                <div className="flex h-1 w-full overflow-hidden rounded-full bg-slate-100">
+                  {segments.map((s, i) => (
+                    <span
+                      key={i}
+                      className={s.color}
+                      style={{ flexGrow: s.count, flexBasis: 0 }}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           );
         })}
