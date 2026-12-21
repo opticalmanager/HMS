@@ -13,6 +13,7 @@ import {
   Sparkles,
   Calendar,
   UserCheck,
+  User,
   Users,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -195,6 +196,13 @@ export default function OpdPage() {
   }, [manualSelectedAppointment, mergedAppointments, defaultAppointment, selectedDate]);
 
   const [drawerCollapsed, setDrawerCollapsed] = React.useState(false);
+
+  // On tablet/mobile (<lg) the queue renders as an overlay slide-over; keep it closed by default
+  React.useEffect(() => {
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+      setDrawerCollapsed(true);
+    }
+  }, []);
 
   // Smart auto-minimize: when a patient is selected, automatically collapse the left queue drawer
   const handleSelectPatientFromQueue = React.useCallback((apt: Appointment) => {
@@ -401,16 +409,17 @@ export default function OpdPage() {
   return (
     <div className="flex flex-col h-full max-h-full gap-2 overflow-hidden min-w-0">
       {/* Clean Single-Row Clinical Patient Header */}
-      <header className="min-h-11 bg-white border border-slate-300/85 rounded-xl shadow-xs ring-1 ring-slate-900/[0.03] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="min-h-10 bg-white border border-slate-300/85 rounded-xl shadow-xs ring-1 ring-slate-900/[0.03] px-2.5 py-1 flex flex-nowrap items-center justify-between gap-2 text-xs shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setDrawerCollapsed((v) => !v)}
-            className="h-7 px-2 rounded-md border border-slate-300/90 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-700 font-semibold text-[11px] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            className="h-7 px-1.5 rounded-md border border-slate-300/90 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 hover:text-blue-700 font-semibold text-[11px] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
             title={drawerCollapsed ? "Show patient queue" : "Minimize patient queue"}
+            aria-label={drawerCollapsed ? "Show patient queue" : "Minimize patient queue"}
           >
             <Users className="h-3.5 w-3.5 text-blue-600" />
-            <span className="hidden sm:inline">Arrived Queue</span>
+            <span className="hidden lg:inline">Queue</span>
             <span className="px-1 py-0.2 rounded bg-blue-100 text-blue-800 text-[10px] font-mono font-bold">
               {arrivedTodayCount}
             </span>
@@ -420,7 +429,7 @@ export default function OpdPage() {
 
           {selectedAppointment ? (
             <>
-              <div className="h-7 w-7 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-xs shrink-0">
+              <div className="h-6 w-6 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-[11px] shrink-0">
                 {initial}
               </div>
 
@@ -428,26 +437,26 @@ export default function OpdPage() {
                 #{selectedAppointment.tokenNumber}
               </span>
 
-              <div className="font-bold text-slate-900 text-xs tracking-tight uppercase truncate max-w-[160px] sm:max-w-[240px]">
+              <div className="font-bold text-slate-900 text-xs tracking-tight uppercase truncate min-w-0 max-w-[120px] sm:max-w-[180px] lg:max-w-[240px]">
                 {selectedAppointment.patientName}
               </div>
 
               {demographicsLabel && (
                 <Badge
                   variant="outline"
-                  className="text-[10px] font-semibold bg-slate-50 text-slate-700 border-slate-200 shrink-0"
+                  className="text-[10px] font-semibold bg-slate-50 text-slate-700 border-slate-200 shrink-0 hidden sm:inline-flex"
                 >
                   {demographicsLabel}
                 </Badge>
               )}
 
               {selectedAppointment.patientUhid && (
-                <span className="text-[11px] font-mono text-slate-500 hidden md:inline shrink-0">
+                <span className="text-[11px] font-mono text-slate-500 hidden lg:inline shrink-0">
                   {selectedAppointment.patientUhid}
                 </span>
               )}
 
-              <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-500 pl-2 border-l border-slate-200">
+              <div className="hidden xl:flex items-center gap-2 text-[11px] text-slate-500 pl-2 border-l border-slate-200 shrink-0">
                 <span className="inline-flex items-center gap-1">
                   <Calendar className="h-3 w-3 text-slate-400" />
                   {selectedAppointment.appointmentDate} · {selectedAppointment.timeSlot}
@@ -460,12 +469,13 @@ export default function OpdPage() {
                 )}
               </div>
 
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => setInfoPopoverOpen((v) => !v)}
-                  className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="h-7 w-7 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                   title="Patient details"
+                  aria-label="Patient details"
                 >
                   <Info className="h-3.5 w-3.5" />
                 </button>
@@ -501,55 +511,63 @@ export default function OpdPage() {
           )}
         </div>
 
-        {/* Right: Focused Clinical Actions */}
+        {/* Right: Focused Clinical Actions (compact icon buttons) */}
         {selectedAppointment ? (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => setAllergyModalOpen(true)}
-            className={`px-2.5 py-1 rounded-md border font-semibold text-[11px] transition-colors cursor-pointer flex items-center gap-1 ${
+            className={`relative h-7 w-7 rounded-md border transition-colors cursor-pointer flex items-center justify-center ${
               patientAllergies.length > 0
-                ? "border-amber-300 bg-amber-50 text-amber-800"
+                ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
                 : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             }`}
+            title={`Allergy${patientAllergies.length > 0 ? ` (${patientAllergies.length})` : ""}`}
+            aria-label={`Allergy${patientAllergies.length > 0 ? ` (${patientAllergies.length})` : ""}`}
           >
-            <AlertTriangle className="h-3 w-3 text-amber-500" />
-            <span>
-              Allergy{patientAllergies.length > 0 ? ` (${patientAllergies.length})` : ""}
-            </span>
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
+            {patientAllergies.length > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-3.5 h-3.5 px-0.5 rounded-full bg-amber-500 text-white text-[9px] font-bold font-mono flex items-center justify-center leading-none">
+                {patientAllergies.length}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => setReportModalOpen(true)}
-            className="px-2.5 py-1 rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-semibold text-[11px] transition-colors cursor-pointer hidden sm:flex items-center gap-1"
+            className="h-7 w-7 rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-center"
+            title="Case Report"
+            aria-label="Case Report"
           >
-            <FileText className="h-3 w-3 text-slate-500" />
-            <span>Case Report</span>
+            <FileText className="h-3.5 w-3.5 text-slate-500" />
           </button>
 
           <Link
             href={`/patients/${selectedAppointment.patientId}`}
-            className="px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold text-[11px] transition-colors cursor-pointer flex items-center gap-1"
+            className="h-7 w-7 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors cursor-pointer flex items-center justify-center"
+            title="Patient Profile"
+            aria-label="Patient Profile"
           >
-            <FileText className="h-3 w-3 text-blue-600" />
-            <span>Patient Profile</span>
+            <User className="h-3.5 w-3.5 text-blue-600" />
           </Link>
 
           <Link
             href={`/dashboard/copilot?patientId=${selectedAppointment.patientId}&appointmentId=${selectedAppointment.id}&doctorId=${selectedAppointment.doctorId}`}
-            className="px-2.5 py-1 rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-semibold text-[11px] transition-colors cursor-pointer flex items-center gap-1"
+            className="h-7 w-7 rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-colors cursor-pointer flex items-center justify-center"
+            title="AI Copilot"
+            aria-label="AI Copilot"
           >
-            <Sparkles className="h-3 w-3 text-indigo-600" />
-            <span>AI Copilot</span>
+            <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
           </Link>
 
           <div className="relative">
             <button
               type="button"
               onClick={() => setMoreMenuOpen((v) => !v)}
-              className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer"
+              className="h-7 w-7 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-center"
               title="More clinical & print options"
+              aria-label="More clinical and print options"
             >
               <MoreVertical className="h-3.5 w-3.5" />
             </button>

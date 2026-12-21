@@ -575,7 +575,7 @@ export function OpdConsultationWorkspace({
       />
 
       {/* 2. Scrollable Active Workup Form Canvas */}
-      <div className="flex-1 overflow-y-auto rounded-xl border border-slate-300/80 bg-slate-100/65 p-3 sm:p-4 min-h-0">
+      <div className="flex-1 overflow-y-auto rounded-xl border border-slate-300/80 bg-slate-100/65 p-2 sm:p-3 min-h-0">
         {isLoading ? (
           <div className="h-48 flex items-center justify-center gap-2 text-xs text-slate-500 bg-white rounded-xl border border-slate-200">
             <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
@@ -629,46 +629,25 @@ export function OpdConsultationWorkspace({
         )}
       </div>
 
-      {/* 2.5 Staff Handoff / @Mention Remarks Bar */}
-      <div className="bg-white border border-slate-200/90 rounded-xl px-3 py-2 shadow-xs shrink-0">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider shrink-0">
-            Staff Handoff (@tag):
-          </span>
-          <div className="flex-1 min-w-0">
-            <StaffMentionInput
-              value={handoffNote}
-              onChange={(val, mentions) => {
-                setHandoffNote(val);
-                setMentionedStaff(mentions);
-              }}
-              placeholder="Type @ to tag nurse, optometrist, pharmacy or front desk with handoff remarks..."
-              onQuickNotify={(mentions) => sendStaffHandoffNotifications(mentions)}
-              quickNotifyLabel="Send Tag"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Clean Sticky Bottom Action Bar */}
-      <div className="bg-white border border-slate-300/85 rounded-xl px-3.5 py-2 shadow-xs ring-1 ring-slate-900/[0.03] flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* 2. Clean Sticky Bottom Action Bar (status + @tag handoff + actions) */}
+      <div className="bg-white border border-slate-300/85 rounded-xl px-3 py-2 shadow-xs ring-1 ring-slate-900/[0.03] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           {isReadOnly ? (
-            <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] gap-1">
+            <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] gap-1 shrink-0">
               <Lock className="h-3 w-3" />
               Finalized
             </Badge>
           ) : isActiveDirty || hasAnyDirty ? (
-            <Badge className="bg-amber-50 text-amber-700 border border-amber-200 text-[11px]">
+            <Badge className="bg-amber-50 text-amber-700 border border-amber-200 text-[11px] shrink-0">
               Unsaved Changes{dirtyReasons.length > 1 ? ` (${dirtyReasons.length} pages)` : ""}
             </Badge>
           ) : activeConsultationId ? (
-            <Badge className="bg-blue-50 text-blue-700 border border-blue-200 text-[11px]">
+            <Badge className="bg-blue-50 text-blue-700 border border-blue-200 text-[11px] shrink-0">
               Draft Saved ({savedReasons.length}{" "}
               {savedReasons.length === 1 ? "page" : "pages"})
             </Badge>
           ) : (
-            <Badge className="bg-slate-100 text-slate-600 border border-slate-200 text-[11px] gap-1">
+            <Badge className="bg-slate-100 text-slate-600 border border-slate-200 text-[11px] gap-1 shrink-0">
               <Sparkles className="h-3 w-3" />
               {OPD_WORKUP_META[selectedReason].shortLabel}
             </Badge>
@@ -676,7 +655,7 @@ export function OpdConsultationWorkspace({
 
           {feedback && (
             <span
-              className={`text-xs font-medium flex items-center gap-1 truncate ${
+              className={`text-xs font-medium flex items-center gap-1 truncate min-w-0 max-w-[220px] ${
                 feedback.type === "error" ? "text-rose-600" : "text-emerald-700"
               }`}
             >
@@ -688,9 +667,23 @@ export function OpdConsultationWorkspace({
               {feedback.message}
             </span>
           )}
+
+          <div className="flex-1 min-w-0">
+            <StaffMentionInput
+              value={handoffNote}
+              onChange={(val, mentions) => {
+                setHandoffNote(val);
+                setMentionedStaff(mentions);
+              }}
+              placeholder="Tag staff for handoff…"
+              onQuickNotify={(mentions) => sendStaffHandoffNotifications(mentions)}
+              quickNotifyLabel="Send"
+              compact
+            />
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Button
             asChild
             type="button"
@@ -700,7 +693,7 @@ export function OpdConsultationWorkspace({
           >
             <Link href={`/patients/${appointment.patientId}`}>
               <User className="h-3.5 w-3.5 text-blue-600" />
-              Patient Detail
+              <span className="hidden sm:inline">Patient Detail</span>
             </Link>
           </Button>
           {!isReadOnly && (

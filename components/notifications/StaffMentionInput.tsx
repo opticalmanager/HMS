@@ -17,6 +17,8 @@ interface StaffMentionInputProps {
   disabled?: boolean;
   onQuickNotify?: (mentionedStaff: StaffMentionOption[]) => Promise<void> | void;
   quickNotifyLabel?: string;
+  /** Hide the helper tip row when no staff are tagged (for compact inline toolbars). */
+  compact?: boolean;
 }
 
 const ROLE_BADGE: Record<string, string> = {
@@ -53,6 +55,7 @@ export function StaffMentionInput({
   disabled = false,
   onQuickNotify,
   quickNotifyLabel = "Send Tag Alert",
+  compact = false,
 }: StaffMentionInputProps) {
   const [staffCatalog, setStaffCatalog] = React.useState<StaffMentionOption[]>([]);
   const [mentionQuery, setMentionQuery] = React.useState<string | null>(null);
@@ -270,7 +273,7 @@ export function StaffMentionInput({
         </div>
       )}
 
-      {(activeMentions.length > 0 || !disabled) && (
+      {(!compact || activeMentions.length > 0) && (activeMentions.length > 0 || !disabled) && (
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex flex-wrap items-center gap-1">
             {activeMentions.length > 0 ? (

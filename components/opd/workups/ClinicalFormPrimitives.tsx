@@ -26,7 +26,7 @@ export function FormSection({
         className
       )}
     >
-      <div className="px-4 py-2.5 bg-slate-50/95 border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2">
+      <div className="px-3 py-2 bg-slate-50/95 border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="h-4 w-1 rounded-full bg-blue-600 shrink-0" />
           <div className="min-w-0">
@@ -42,7 +42,7 @@ export function FormSection({
         </div>
         {action}
       </div>
-      <div className="p-3.5 sm:p-4 space-y-3.5">{children}</div>
+      <div className="p-3 space-y-3">{children}</div>
     </section>
   );
 }

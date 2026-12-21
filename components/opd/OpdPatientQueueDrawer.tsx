@@ -41,6 +41,15 @@ export function OpdPatientQueueDrawer({
     "arrived_today"
   );
   const [search, setSearch] = React.useState("");
+  const [isDesktop, setIsDesktop] = React.useState<boolean | null>(null);
+
+  React.useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const update = () => setIsDesktop(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   const todayStr = getLocalDateStr();
   const activeDate = selectedDate || todayStr;
@@ -93,36 +102,34 @@ export function OpdPatientQueueDrawer({
     ).length;
   }, [queue, activeDate]);
 
-  if (collapsed) {
-    return (
-      <div
-        onClick={onToggleCollapse}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onToggleCollapse();
-          }
-        }}
-        title="Expand patient queue"
-        className="w-11 bg-white border border-slate-300/85 hover:border-blue-400 rounded-xl shadow-xs ring-1 ring-slate-900/[0.03] flex flex-col items-center py-3 select-none h-full shrink-0 cursor-pointer transition-all group"
-      >
-        <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200 group-hover:bg-blue-50 group-hover:border-blue-200 text-slate-600 group-hover:text-blue-700 transition-colors">
-          <ChevronRight className="h-3.5 w-3.5" />
-        </div>
-        <span className="mt-2.5 px-1.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-[10px] font-bold font-mono">
-          {filteredQueue.length}
-        </span>
-        <div className="mt-4 [writing-mode:vertical-rl] rotate-180 text-[10px] font-bold text-slate-500 group-hover:text-slate-800 tracking-widest uppercase flex items-center gap-1.5">
-          <span>Patient Queue</span>
-        </div>
+  const collapsedRail = (
+    <div
+      onClick={onToggleCollapse}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onToggleCollapse();
+        }
+      }}
+      title="Expand patient queue"
+      className="hidden lg:flex w-11 bg-white border border-slate-300/85 hover:border-blue-400 rounded-xl shadow-xs ring-1 ring-slate-900/[0.03] flex-col items-center py-3 select-none h-full shrink-0 cursor-pointer transition-all group"
+    >
+      <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200 group-hover:bg-blue-50 group-hover:border-blue-200 text-slate-600 group-hover:text-blue-700 transition-colors">
+        <ChevronRight className="h-3.5 w-3.5" />
       </div>
-    );
-  }
+      <span className="mt-2.5 px-1.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-[10px] font-bold font-mono">
+        {filteredQueue.length}
+      </span>
+      <div className="mt-4 [writing-mode:vertical-rl] rotate-180 text-[10px] font-bold text-slate-500 group-hover:text-slate-800 tracking-widest uppercase flex items-center gap-1.5">
+        <span>Patient Queue</span>
+      </div>
+    </div>
+  );
 
-  return (
-    <aside className="w-[264px] xl:w-[288px] bg-white border border-slate-300/85 rounded-xl shadow-xs ring-1 ring-slate-900/[0.03] flex flex-col h-full shrink-0 overflow-hidden text-xs transition-all">
+  const drawerBody = (
+    <>
       {/* 1. Queue Header & Collapse Trigger */}
       <div className="px-3 py-2 border-b border-slate-200/90 flex items-center justify-between bg-slate-50/90 shrink-0">
         <div className="flex items-center gap-2">
@@ -330,6 +337,33 @@ export function OpdPatientQueueDrawer({
           })
         )}
       </div>
+    </>
+  );
+
+  // Mobile / tablet (<lg): overlay slide-over so the queue never squeezes the form
+  if (isDesktop === false) {
+    if (collapsed) return null;
+    return (
+      <>
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden"
+          onClick={onToggleCollapse}
+          aria-hidden="true"
+        />
+        <aside className="fixed inset-y-0 left-0 z-40 w-[280px] max-w-[85vw] bg-white border-r border-slate-300/85 shadow-2xl flex flex-col overflow-hidden text-xs">
+          {drawerBody}
+        </aside>
+      </>
+    );
+  }
+
+  if (collapsed) {
+    return collapsedRail;
+  }
+
+  return (
+    <aside className="hidden lg:flex w-[264px] xl:w-[288px] bg-white border border-slate-300/85 rounded-xl shadow-xs ring-1 ring-slate-900/[0.03] flex-col h-full shrink-0 overflow-hidden text-xs transition-all">
+      {drawerBody}
     </aside>
   );
 }
