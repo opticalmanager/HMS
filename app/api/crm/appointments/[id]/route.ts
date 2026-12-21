@@ -225,6 +225,12 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
       appointment: cancelled,
     });
   } catch (error) {
+    if (error instanceof SchedulingRuleError) {
+      return NextResponse.json(
+        { success: false, error: error.message, code: error.code },
+        { status: error.status }
+      );
+    }
     return handleAuthError(error);
   }
 }

@@ -1,4 +1,0 @@
-﻿app/api/crm/appointments/route.ts(227,81): error TS2345: Argument of type '{ consultationFee: string; source: "WHATSAPP" | "WEB" | "VOICE_DOGRAH"; patientId: string; doctorId: string; department: string; priority: "normal" | "urgent" | "emergency"; branchId?: string | ... 1 more ... | undefined; ... 19 more ...; isWalkIn?: boolean | undefined; }' is not assignable to parameter of type 'CreateAppointmentInput'.
-  Types of property 'appointmentDate' are incompatible.
-    Type 'string | undefined' is not assignable to type 'string'.
-      Type 'undefined' is not assignable to type 'string'.

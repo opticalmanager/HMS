@@ -93,10 +93,10 @@ export function nextSlotRange<T extends { slotStart: string }>(
     return [clicked];
   }
 
-  if (Math.abs(clickedIdx - lastIdx) === 1) {
+  if (clickedIdx === lastIdx + 1) {
     return [...current, clicked];
   }
-  if (Math.abs(clickedIdx - firstIdx) === 1) {
+  if (clickedIdx === firstIdx - 1) {
     return [clicked, ...current];
   }
 
