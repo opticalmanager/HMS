@@ -6,6 +6,11 @@ import { NextResponse } from "next/server";
 import { auth } from "./auth";
 import { clinicRoles, type ClinicRole } from "./auth-permissions";
 import { getOrSetCache, invalidateCachePrefix } from "./server-cache";
+import {
+  resolveEffectiveAllowedPages,
+  resolvePageKeyForApiPath,
+} from "./staff-access";
+import type { StaffOperationalControls } from "@/db/schema/staff";
 
 const AUTH_META_TTL_MS = 30_000;
 
@@ -349,10 +354,8 @@ export async function getStaffAccessContext(
   }
 
   return {
-    allowedPages:
-      Array.isArray(row.allowedPages) && row.allowedPages.length > 0
-        ? row.allowedPages
-        : defaults.allowedPages,
+    // Fail-closed: an explicitly stored page list is authoritative even when empty.
+    allowedPages: resolveEffectiveAllowedPages(row, role),
     dataScopeMode: row.dataScopeMode,
     allowedBranchIds: Array.isArray(row.allowedBranchIds)
       ? row.allowedBranchIds
@@ -382,6 +385,121 @@ export async function getEffectiveBranchScope(
     isRestricted: true,
     allowedBranchIds: access.allowedBranchIds,
   };
+}
+
+/** Pure RBAC check against the static role matrix (no DB / cache access). */
+export function roleHasPermission(role: ClinicRole, permission: PermissionCheck): boolean {
+  const roleDef = clinicRoles[role];
+  if (!roleDef) return false;
+  return roleDef.authorize(permission)?.success === true;
+}
+
+/**
+ * Enforces the per-staff `allowedPages` module whitelist on the server.
+ * Owners are never restricted. Unknown page keys are ignored (fail-open only for
+ * unmapped paths — see `resolvePageKeyForApiPath`).
+ */
+export async function assertPageAccess(
+  clinicId: string,
+  userId: string,
+  role: ClinicRole,
+  pageKey: string | null | undefined
+): Promise<void> {
+  if (!pageKey) return;
+  if (role === "owner") return;
+  const access = await getStaffAccessContext(clinicId, userId, role);
+  if (!access.allowedPages.includes(pageKey)) {
+    throw new ForbiddenError(
+      `Access forbidden: your account is not permitted to open the '${pageKey}' module`
+    );
+  }
+}
+
+/**
+ * Enforces a per-staff operational control toggle (e.g. `canApprovePrescriptions`).
+ * Fail-closed: a control that is missing or not explicitly `true` is treated as denied.
+ * Owners bypass the toggle but still pass through RBAC on the route itself.
+ */
+export async function assertControl(
+  clinicId: string,
+  userId: string,
+  role: ClinicRole,
+  controlKey: keyof StaffOperationalControls
+): Promise<void> {
+  if (role === "owner") return;
+  const access = await getStaffAccessContext(clinicId, userId, role);
+  if (access.controls?.[controlKey] !== true) {
+    throw new ForbiddenError(
+      `Access forbidden: the '${controlKey}' operational control is disabled for your account`
+    );
+  }
+}
+
+/**
+ * Enforces branch isolation for a single-record or single-branch operation.
+ * Fail-closed: a branch-restricted staff member must always supply a branch that is
+ * inside their `allowedBranchIds`; omitting the branch is rejected.
+ */
+export function assertBranchInScope(
+  scope: { isRestricted: boolean; allowedBranchIds: string[] },
+  branchId: string | null | undefined
+): void {
+  if (!scope.isRestricted) return;
+  if (!branchId) {
+    throw new ForbiddenError(
+      "Access forbidden: a specific branch within your assigned branch scope is required"
+    );
+  }
+  if (!scope.allowedBranchIds.includes(branchId)) {
+    throw new ForbiddenError(
+      "Access forbidden: this branch is outside your assigned branch scope"
+    );
+  }
+}
+
+export interface ApiAccessOptions extends RequireClinicSessionOptions {
+  /** Explicit page key; when omitted it is derived from `pathname`. */
+  page?: string | null;
+  /** Request pathname used to derive the page key automatically. */
+  pathname?: string | null;
+  /** Operational control that must be enabled for the caller. */
+  control?: keyof StaffOperationalControls;
+  /** Branch the operation targets; validated against the caller's branch scope. */
+  branchId?: string | null;
+}
+
+export interface ApiAccessResult extends ClinicSessionResult {
+  scope: { isRestricted: boolean; allowedBranchIds: string[] };
+}
+
+/**
+ * Composite API guard: RBAC permission + module page whitelist + operational control +
+ * branch scope, resolved in a single call. Use this in every tenant API route so that
+ * `allowedPages`, `controls`, and `allowedBranchIds` are enforced server-side rather
+ * than only in the client shell.
+ */
+export async function requireApiAccess(
+  permission: PermissionCheck | undefined,
+  options: ApiAccessOptions
+): Promise<ApiAccessResult> {
+  const { page, pathname, control, branchId, ...sessionOptions } = options;
+  const session = await requireClinicSession(permission, sessionOptions);
+  const { clinicId, user, role } = session;
+
+  const pageKey = page ?? resolvePageKeyForApiPath(pathname ?? null);
+  if (pageKey) {
+    await assertPageAccess(clinicId, user.id, role, pageKey);
+  }
+  if (control) {
+    await assertControl(clinicId, user.id, role, control);
+  }
+
+  const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+  if (branchId !== undefined) {
+    assertBranchInScope(scope, branchId);
+  }
+
+  return { ...session, scope };
 }
 
 /**

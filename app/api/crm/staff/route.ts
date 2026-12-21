@@ -1,21 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { hashPassword } from "better-auth/crypto";
 import { db } from "@/lib/drizzle";
 import { account, invitation, member, user } from "@/db/schema/auth";
+import { branches } from "@/db/schema/branches";
 import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
 import { doctors } from "@/db/schema/doctors";
 import {
   requireClinicSession,
   handleAuthError,
   invalidateStaffAuthCache,
+  roleHasPermission,
 } from "@/lib/auth-guard";
 import { getOrSetCache, invalidateCachePrefix } from "@/lib/server-cache";
 import { DoctorService } from "@/services/domain/doctor-service";
 import {
-  ALL_STAFF_PAGE_KEYS,
   getDefaultAccessForRole,
+  resolveEffectiveAllowedPages,
+  sanitizeAllowedPages,
   staffOperationalControlsSchema,
 } from "@/lib/staff-access";
 
@@ -80,58 +83,75 @@ const createStaffSchema = z
 export async function GET(request: NextRequest) {
   try {
     const { clinicId, role, user: currentUser } = await requireClinicSession(
-      { clinic: ["read"] },
+      { team: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
+
+    const canManageTeam = roleHasPermission(role, { team: ["update_role"] });
 
     const directory = await getOrSetCache(
       `clinic:${clinicId}:staff:directory`,
       30_000,
       async () => {
-        const [membersRows, pendingInvites, clinicDoctors, profileRows, accessRows] =
-          await Promise.all([
-            db
-              .select({
-                memberId: member.id,
-                userId: member.userId,
-                role: member.role,
-                joinedAt: member.createdAt,
-                name: user.name,
-                email: user.email,
-                emailVerified: user.emailVerified,
-                image: user.image,
-              })
-              .from(member)
-              .innerJoin(user, eq(member.userId, user.id))
-              .where(eq(member.organizationId, clinicId))
-              .orderBy(asc(member.createdAt)),
-            db
-              .select({
-                id: invitation.id,
-                email: invitation.email,
-                role: invitation.role,
-                status: invitation.status,
-                expiresAt: invitation.expiresAt,
-                createdAt: invitation.createdAt,
-              })
-              .from(invitation)
-              .where(
-                and(
-                  eq(invitation.organizationId, clinicId),
-                  eq(invitation.status, "pending")
-                )
+        const [
+          membersRows,
+          pendingInvites,
+          clinicDoctors,
+          profileRows,
+          accessRows,
+          branchRows,
+        ] = await Promise.all([
+          db
+            .select({
+              memberId: member.id,
+              userId: member.userId,
+              role: member.role,
+              joinedAt: member.createdAt,
+              name: user.name,
+              email: user.email,
+              emailVerified: user.emailVerified,
+              image: user.image,
+            })
+            .from(member)
+            .innerJoin(user, eq(member.userId, user.id))
+            .where(eq(member.organizationId, clinicId))
+            .orderBy(asc(member.createdAt)),
+          db
+            .select({
+              id: invitation.id,
+              email: invitation.email,
+              role: invitation.role,
+              status: invitation.status,
+              expiresAt: invitation.expiresAt,
+              createdAt: invitation.createdAt,
+            })
+            .from(invitation)
+            .where(
+              and(
+                eq(invitation.organizationId, clinicId),
+                eq(invitation.status, "pending")
               )
-              .orderBy(asc(invitation.createdAt)),
-            DoctorService.listDoctors(clinicId, { isActiveOnly: false }),
-            db
-              .select()
-              .from(staffProfiles)
-              .where(eq(staffProfiles.organizationId, clinicId)),
-            db
-              .select()
-              .from(staffAccessControls)
-              .where(eq(staffAccessControls.organizationId, clinicId)),
-          ]);
+            )
+            .orderBy(asc(invitation.createdAt)),
+          DoctorService.listDoctors(clinicId, { isActiveOnly: false }),
+          db
+            .select()
+            .from(staffProfiles)
+            .where(eq(staffProfiles.organizationId, clinicId)),
+          db
+            .select()
+            .from(staffAccessControls)
+            .where(eq(staffAccessControls.organizationId, clinicId)),
+          db
+            .select({
+              id: branches.id,
+              name: branches.name,
+              branchCode: branches.branchCode,
+            })
+            .from(branches)
+            .where(eq(branches.organizationId, clinicId))
+            .orderBy(asc(branches.createdAt)),
+        ]);
 
         const doctorByUserId = new Map(
           clinicDoctors
@@ -140,12 +160,15 @@ export async function GET(request: NextRequest) {
         );
         const profileByMemberId = new Map(profileRows.map((p) => [p.memberId, p]));
         const accessByMemberId = new Map(accessRows.map((a) => [a.memberId, a]));
+        const branchById = new Map(branchRows.map((b) => [b.id, b]));
 
         const staffRows = membersRows.map((m) => {
           const linkedDoc = doctorByUserId.get(m.userId) ?? null;
           const profile = profileByMemberId.get(m.memberId) ?? null;
           const access = accessByMemberId.get(m.memberId) ?? null;
           const defaults = getDefaultAccessForRole(m.role);
+          const effectivePages = resolveEffectiveAllowedPages(access, m.role);
+          const allowedBranchIds = access ? access.allowedBranchIds : defaults.allowedBranchIds;
 
           return {
             memberId: m.memberId,
@@ -163,9 +186,11 @@ export async function GET(request: NextRequest) {
             isActive: profile?.isActive ?? true,
             loginEnabled: access ? access.loginEnabled : defaults.loginEnabled,
             dataScopeMode: access ? access.dataScopeMode : defaults.dataScopeMode,
-            allowedPagesCount: access
-              ? access.allowedPages.length
-              : defaults.allowedPages.length,
+            allowedPagesCount: effectivePages.length,
+            allowedBranchIds,
+            allowedBranchNames: allowedBranchIds
+              .map((id) => branchById.get(id)?.name ?? null)
+              .filter((n): n is string => Boolean(n)),
             linkedDoctor: linkedDoc
               ? {
                   id: linkedDoc.id,
@@ -177,7 +202,7 @@ export async function GET(request: NextRequest) {
           };
         });
 
-        return { staffRows, pendingInvites };
+        return { staffRows, pendingInvites, branchRows };
       }
     );
 
@@ -185,19 +210,22 @@ export async function GET(request: NextRequest) {
       ...s,
       isCurrentUser: s.userId === currentUser.id,
     }));
-    const pendingInvites = directory.pendingInvites;
 
     return NextResponse.json(
       {
         success: true,
         clinicId,
         role,
-        invitations: pendingInvites,
+        canManageTeam,
+        // Pending invitation emails are only exposed to owner/admin.
+        invitations: canManageTeam ? directory.pendingInvites : [],
+        branches: directory.branchRows,
         staff,
       },
       {
         headers: {
-          "Cache-Control": "no-store",
+          "Cache-Control": "private, no-store",
+          Vary: "Cookie",
         },
       }
     );
@@ -208,7 +236,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, user: currentUser } = await requireClinicSession(
+    const { clinicId, role: creatorRole, user: currentUser } = await requireClinicSession(
       { team: ["invite"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
@@ -228,6 +256,77 @@ export async function POST(request: NextRequest) {
 
     const input = parsed.data;
     const normalizedEmail = input.loginId.toLowerCase();
+    const isOwnerCreator = creatorRole === "owner";
+
+    // Only clinic owners may mint another admin account.
+    if (input.role === "admin" && !isOwnerCreator) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Only a clinic owner can create another Admin account.",
+        },
+        { status: 403 }
+      );
+    }
+
+    // Branch scope must reference branches that actually belong to this clinic.
+    const requestedBranchIds = Array.from(new Set(input.allowedBranchIds));
+    if (requestedBranchIds.length > 0) {
+      const ownedBranches = await db
+        .select({ id: branches.id })
+        .from(branches)
+        .where(
+          and(
+            eq(branches.organizationId, clinicId),
+            inArray(branches.id, requestedBranchIds)
+          )
+        );
+      if (ownedBranches.length !== requestedBranchIds.length) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "One or more selected branches do not belong to this clinic.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (input.dataScopeMode === "ASSIGNED_BRANCHES" && requestedBranchIds.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Select at least one branch when using Assigned Branches scope.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const defaults = getDefaultAccessForRole(input.role);
+    const allowedPages = input.allowedPages
+      ? sanitizeAllowedPages(input.allowedPages)
+      : defaults.allowedPages;
+    if (allowedPages.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "At least one module page must be enabled for a staff account.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const controls = { ...defaults.controls, ...(input.controls ?? {}) };
+    // Staff-management authority is owner-only.
+    if (controls.canManageStaff && !isOwnerCreator) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Only a clinic owner can grant staff-management authority.",
+        },
+        { status: 403 }
+      );
+    }
 
     const [existingUser] = await db
       .select({ id: user.id })
@@ -259,11 +358,6 @@ export async function POST(request: NextRequest) {
     }
 
     const hashedPassword = await hashPassword(input.password);
-    const defaults = getDefaultAccessForRole(input.role);
-    const allowedPages = input.allowedPages
-      ? input.allowedPages.filter((p) => ALL_STAFF_PAGE_KEYS.includes(p))
-      : defaults.allowedPages;
-    const controls = input.controls ?? defaults.controls;
 
     const created = await db.transaction(async (tx) => {
       const userId = existingUser ? existingUser.id : crypto.randomUUID();
@@ -366,7 +460,7 @@ export async function POST(request: NextRequest) {
           userId,
           allowedPages,
           dataScopeMode: input.dataScopeMode,
-          allowedBranchIds: input.allowedBranchIds,
+          allowedBranchIds: requestedBranchIds,
           canAccessAllClinicPatients: input.canAccessAllClinicPatients,
           controls,
           loginEnabled: input.loginEnabled,
@@ -380,7 +474,7 @@ export async function POST(request: NextRequest) {
         await tx.insert(doctors).values({
           organizationId: clinicId,
           userId,
-          primaryBranchId: input.allowedBranchIds[0] ?? null,
+          primaryBranchId: requestedBranchIds[0] ?? null,
           fullName: input.fullName,
           roleTitle: input.designation ?? "Consultant",
           specialty: input.doctorSpecialty || input.department || "General",

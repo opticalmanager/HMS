@@ -73,15 +73,29 @@ Better Auth manages clinic multi-tenancy (`1 Organization = 1 Clinic`) with cust
 
 In addition to role-level RBAC (`lib/auth-permissions.ts`), each staff member has a clinic-scoped `staff_access_controls` and `staff_profiles` record (`db/schema/staff.ts`):
 
-1. **Page-Level Access (`allowedPages`):**
+1. **Page-Level Access (`allowedPages`) — enforced client AND server:**
    - Controls visible sidebar navigation items (`AppSidebar.tsx`) and route access (`DashboardShell.tsx`).
+   - **Server-side enforcement:** `assertPageAccess()` / `requireApiAccess()` in `lib/auth-guard.ts` map an API request path to its module key via `resolvePageKeyForApiPath()` (`STAFF_PAGE_API_PREFIXES` in `lib/staff-access.ts`) and return `403` when the key is missing from `allowedPages`. Owners are never page-restricted.
+   - **Fail-closed resolution:** `resolveEffectiveAllowedPages()` treats an explicitly stored `allowedPages` array as authoritative **even when empty** — revoking every page locks the account out instead of silently restoring role defaults. `POST`/`PATCH /api/crm/staff*` reject an empty page list with `400`.
    - On login (`/login` and `/`), non-owners without `"dashboard"` in `allowedPages` are automatically routed to their first permitted module in `STAFF_PAGE_CATALOG`.
-2. **Branch Data Scope (`dataScopeMode` & `allowedBranchIds`):**
+2. **Operational Controls (`controls`) — enforced server-side:**
+   - The 14 toggles (`canCreatePatients`, `canApprovePrescriptions`, `canIssueInvoices`, `canGiveDiscounts`, `canVoidOrRefundBills`, `canManageInventory`, `canUseAiCopilot`, `canSendWhatsapp`, `canExportData`, `canDeletePatients`, `canManageStaff`, …) are checked with `assertControl()` / `requireApiAccess({ control })`.
+   - Fail-closed: a control that is missing or not explicitly `true` is denied. `STAFF_CONTROL_PERMISSION_MAP` documents the RBAC statement each control can only narrow, never widen.
+   - `canManageStaff` is owner-grantable only.
+3. **Branch Data Scope (`dataScopeMode` & `allowedBranchIds`):**
    - `ALL_BRANCHES`: Staff can switch across all active clinic centres (`BranchSwitcher.tsx` shows `"All Centres"`).
-   - `ASSIGNED_BRANCHES`: Server guards (`getEffectiveBranchScope` / `getStaffAccessContext` in `lib/auth-guard.ts`) restrict Appointments, Patients, Invoices, Doctors, and Branches to `allowedBranchIds`, and `BranchSwitcher.tsx` hides `"All Centres"`.
-3. **Login Kill-Switch (`loginEnabled`):**
+   - `ASSIGNED_BRANCHES`: Server guards (`getEffectiveBranchScope` / `getStaffAccessContext` in `lib/auth-guard.ts`) restrict Appointments, Patients, Invoices, Doctors, and Branches to `allowedBranchIds`, and `BranchSwitcher.tsx` hides `"All Centres"`. `assertBranchInScope()` rejects single-record operations targeting a branch outside the scope, and rejects a missing branch (fail-closed).
+   - `allowedBranchIds` is validated to belong to the caller's clinic on `POST`/`PATCH /api/crm/staff*`; a branch-restricted manager can only grant branches inside their own scope.
+4. **Login Kill-Switch (`loginEnabled`):**
    - `requireClinicSession()` and `/api/crm/me/access` return `403` when `loginEnabled === false` for non-owners, immediately signing out blocked staff on login.
-4. **Multi-Clinic Ordering on Login (`/api/crm/me/organizations`):**
+5. **Staff Directory & PII Exposure:**
+   - `GET /api/crm/staff` requires `team: ["read"]` (owner / admin / branch incharge). Pending invitation emails are only returned to `team: ["update_role"]` (owner / admin).
+   - `GET /api/crm/staff/:memberId` allows self-read or `team: ["read"]`; anything else returns `403`.
+6. **Privilege-Escalation Guards (`PATCH /api/crm/staff/:memberId`):**
+   - A non-owner can never modify their own `accessControls` or role (self-escalation guard).
+   - Admins cannot modify or remove other administrators, and cannot promote anyone to `admin`/`owner`.
+   - The `owner` role cannot be changed or removed (sole-owner protection).
+7. **Multi-Clinic Ordering on Login (`/api/crm/me/organizations`):**
    - Orders a user's clinic memberships by `COALESCE(login_enabled, true) DESC`, `staff_access_controls.updated_at DESC NULLS LAST`, `member.created_at DESC` so newly configured staff memberships always activate ahead of older/empty organizations.
-5. **Clinic Display Name (`staffProfiles.fullName`):**
+8. **Clinic Display Name (`staffProfiles.fullName`):**
    - `app/(dashboard)/layout.tsx` loads `staffProfiles.fullName` for the active clinic and passes `displayName` to `AppTopbar.tsx`, ensuring the topbar reflects the staff name saved in Staff Settings.

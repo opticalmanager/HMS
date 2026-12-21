@@ -378,3 +378,169 @@ export function getDefaultHrefForAccess(
   const firstPage = STAFF_PAGE_CATALOG.find((p) => allowedPages.includes(p.key));
   return firstPage?.href ?? null;
 }
+
+/**
+ * Maps each navigable module (`allowedPages` key) to the REST API path prefixes it owns.
+ * Used by server guards to translate an incoming API request into the page permission
+ * that must be present in `staff_access_controls.allowed_pages`.
+ *
+ * NOTE: `/api/crm/branches` and `/api/crm/doctors` are intentionally NOT mapped here —
+ * they are shared lookup endpoints consumed by the topbar BranchSwitcher and the
+ * appointment booking dropdown on every module, so they stay RBAC-only.
+ */
+export const STAFF_PAGE_API_PREFIXES: Record<string, string[]> = {
+  dashboard: ["/api/crm/dashboard"],
+  copilot: ["/api/crm/copilot"],
+  notifications: ["/api/crm/notifications"],
+  appointments: [
+    "/api/crm/appointments",
+    "/api/crm/care-plans",
+    "/api/crm/enquiries",
+    "/api/crm/waitlist",
+  ],
+  patients: ["/api/crm/patients"],
+  opd: ["/api/crm/opd", "/api/crm/prescriptions"],
+  billing: ["/api/crm/invoices", "/api/crm/billing"],
+  inventory: ["/api/crm/inventory", "/api/crm/catalog"],
+  reports: ["/api/crm/reports"],
+  whatsapp: ["/api/crm/whatsapp"],
+  staff: ["/api/crm/staff"],
+  audit_logs: ["/api/crm/audit-logs"],
+  settings: [
+    "/api/crm/settings",
+    "/api/crm/print-settings",
+    "/api/crm/schedules",
+    "/api/crm/appointment-types",
+  ],
+};
+
+/**
+ * Resolves the `allowedPages` key that governs an API request path.
+ * Returns `null` when the path is not page-gated (shared lookups, `/api/crm/me/*`).
+ */
+export function resolvePageKeyForApiPath(pathname: string | null | undefined): string | null {
+  if (!pathname) return null;
+  for (const [pageKey, prefixes] of Object.entries(STAFF_PAGE_API_PREFIXES)) {
+    for (const prefix of prefixes) {
+      if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+        return pageKey;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Normalises an untrusted page list: drops unknown keys, de-duplicates, and returns
+ * the result in canonical catalog order so comparisons stay deterministic.
+ */
+export function sanitizeAllowedPages(pages: unknown): string[] {
+  if (!Array.isArray(pages)) return [];
+  const seen = new Set<string>();
+  for (const page of pages) {
+    if (typeof page === "string" && ALL_STAFF_PAGE_KEYS.includes(page)) {
+      seen.add(page);
+    }
+  }
+  return ALL_STAFF_PAGE_KEYS.filter((key) => seen.has(key));
+}
+
+/**
+ * Fail-closed resolution of a staff member's effective page list.
+ *
+ * - No `staff_access_controls` row yet   -> role defaults (onboarding path).
+ * - Row exists with a stored array       -> that array is authoritative, **even when empty**.
+ *   Revoking every page must lock the account out of every module instead of silently
+ *   restoring the role defaults (previous fail-open behaviour).
+ * - Row exists but the column is corrupt -> empty list (fail closed).
+ */
+export function resolveEffectiveAllowedPages(
+  row: { allowedPages?: unknown } | null | undefined,
+  role: ClinicRole | string
+): string[] {
+  if (!row) return getDefaultAccessForRole(role).allowedPages;
+  if (!Array.isArray(row.allowedPages)) return [];
+  return sanitizeAllowedPages(row.allowedPages);
+}
+
+/**
+ * Maps each operational control toggle to the RBAC statement/actions that must ALSO be
+ * granted by the member's role for the control to be effective. A control can never
+ * widen access beyond the role's RBAC matrix — it can only narrow it.
+ */
+export const STAFF_CONTROL_PERMISSION_MAP: Record<
+  keyof StaffOperationalControls,
+  { statement: string; actions: string[] }
+> = {
+  canCreatePatients: { statement: "patient", actions: ["create"] },
+  canEditPatients: { statement: "patient", actions: ["update"] },
+  canDeletePatients: { statement: "patient", actions: ["delete"] },
+  canExportData: { statement: "clinic", actions: ["read"] },
+  canManageAppointments: { statement: "appointment", actions: ["create"] },
+  canViewFinancials: { statement: "billing", actions: ["read"] },
+  canIssueInvoices: { statement: "billing", actions: ["issue"] },
+  canVoidOrRefundBills: { statement: "billing", actions: ["void"] },
+  canGiveDiscounts: { statement: "billing", actions: ["draft"] },
+  canApprovePrescriptions: { statement: "prescription", actions: ["approve"] },
+  canManageInventory: { statement: "clinic", actions: ["update"] },
+  canManageStaff: { statement: "team", actions: ["update_role"] },
+  canUseAiCopilot: { statement: "prescription", actions: ["draft"] },
+  canSendWhatsapp: { statement: "clinic", actions: ["update"] },
+};
+
+export interface StaffRoleDefinition {
+  key: ClinicRole;
+  label: string;
+  shortLabel: string;
+  description: string;
+  defaultDataScopeMode: "ALL_BRANCHES" | "ASSIGNED_BRANCHES";
+  /** Whether a clinic `admin` (non-owner) is allowed to create / assign this role. */
+  assignableByAdmin: boolean;
+}
+
+export const STAFF_ROLE_CATALOG: StaffRoleDefinition[] = [
+  {
+    key: "owner",
+    label: "Owner (Clinic Director)",
+    shortLabel: "Owner",
+    description: "Full clinic control including billing, staff, and organization deletion.",
+    defaultDataScopeMode: "ALL_BRANCHES",
+    assignableByAdmin: false,
+  },
+  {
+    key: "admin",
+    label: "Admin (Operations)",
+    shortLabel: "Admin",
+    description: "Runs day-to-day operations and manages staff accounts across the clinic.",
+    defaultDataScopeMode: "ALL_BRANCHES",
+    assignableByAdmin: false,
+  },
+  {
+    key: "branch_incharge",
+    label: "Branch Incharge",
+    shortLabel: "Branch Incharge",
+    description: "Owns a centre: appointments, patients, billing, and stock for their branches.",
+    defaultDataScopeMode: "ASSIGNED_BRANCHES",
+    assignableByAdmin: true,
+  },
+  {
+    key: "doctor",
+    label: "Doctor (Consultant)",
+    shortLabel: "Doctor",
+    description: "Clinical workspace: OPD consultations, prescriptions, and AI copilot.",
+    defaultDataScopeMode: "ALL_BRANCHES",
+    assignableByAdmin: true,
+  },
+  {
+    key: "receptionist",
+    label: "Receptionist (Front Desk)",
+    shortLabel: "Receptionist",
+    description: "Front desk: patient registration, appointment booking, and billing collection.",
+    defaultDataScopeMode: "ASSIGNED_BRANCHES",
+    assignableByAdmin: true,
+  },
+];
+
+export function getStaffRoleDefinition(role: string): StaffRoleDefinition | null {
+  return STAFF_ROLE_CATALOG.find((r) => r.key === role) ?? null;
+}

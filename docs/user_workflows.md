@@ -20,8 +20,12 @@ flowchart LR
    - Calls `GET /api/crm/me/organizations` (using `NULLS LAST` on `staff_access_controls.updated_at`) so newly configured clinic memberships (e.g., Visual Eyez) always activate ahead of older/empty organizations.
 2. **Page & Branch Enforcement (`DashboardShell` + `BranchSwitcher` + API Guards):**
    - Sidebar navigation (`AppSidebar.tsx`) and route guard (`DashboardShell.tsx`) render and permit only the user's `allowedPages`.
-   - Staff with `dataScopeMode === "ASSIGNED_BRANCHES"` are locked to their `allowedBranchIds` across Appointments, Patients, Invoices, Doctors, and `BranchSwitcher` (the `"All Centres"` option is hidden).
+   - **Server-side parity:** `assertPageAccess()` / `requireApiAccess()` (`lib/auth-guard.ts`) resolve the module key from the API path via `resolvePageKeyForApiPath()` and return `403` when the key is absent from `allowedPages`. Operational controls are enforced with `assertControl()` (fail-closed). `allowedPages` resolution is fail-closed — an explicitly empty list locks the account out instead of restoring role defaults.
+   - Staff with `dataScopeMode === "ASSIGNED_BRANCHES"` are locked to their `allowedBranchIds` across Appointments, Patients, Invoices, Doctors, and `BranchSwitcher` (the `"All Centres"` option is hidden). `assertBranchInScope()` rejects single-record operations targeting a branch outside the scope.
    - `AppTopbar.tsx` displays the clinic-specific `staffProfiles.fullName` (`displayName`) alongside the user's session email.
+3. **Staff Creation & Access Management (`/staff?tab=staff` → `/staff/[memberId]`):**
+   - Owner/Admin open **New Staff** and complete the 3-step wizard (Identity → Role & Branch Scope → Permissions & Login). Choosing a role preloads that role's default module list and operational controls; the wizard requires at least one module page and, for `ASSIGNED_BRANCHES`, at least one branch.
+   - On the staff member's control panel, Owner/Admin adjust personal details, role, module access, operational controls, branch scope, and login credentials. Non-owners cannot edit their own role/access matrix, admins cannot modify other admins, and the owner role cannot be changed or removed.
 
 ---
 

@@ -286,8 +286,15 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 ### Doctors & Staff Directory (`/staff` & `/staff/doctors/[id]`)
 1. **Top-Level Section Switcher (`/staff`)**:
    - Displays two primary tabs: **Doctors** (backed by `GET /api/crm/doctors?includeAssignments=true` + today's appointment counts) and **Staff** (backed by `GET /api/crm/staff` Better Auth organization members & pending invitations), with zero hardcoded dummy data.
+   - The **Staff** tab is only rendered for members holding `team:read` (owner / admin / branch incharge); the API returns `403` for other roles. The **New Staff** button and the **Manage Team** shortcut require `team:update_role` (owner / admin).
+   - The staff table shows each member's role badge, enabled module count, branch-scope chips (`allowedBranchNames`, or `All Branches`), and login status. Pending invitation emails are only returned to owner/admin.
+   - **3-Step New Staff Wizard** (`New Staff`): (1) **Identity** — name, phone, designation, department, employee code, joining date; (2) **Role & Branch Scope** — role cards from `STAFF_ROLE_CATALOG` (Admin is owner-only) plus `ALL_BRANCHES` / `ASSIGNED_BRANCHES` with a branch picker; (3) **Permissions & Login** — module matrix from `STAFF_PAGE_CATALOG`, operational controls from `STAFF_CONTROL_CATALOG` (`canManageStaff` is owner-only), and login credentials. Selecting a role preloads that role's default page list and controls.
    - Includes quick navigation to **Schedule Rules** (`/settings/schedules`), **Configure Doctors** (`/settings/practitioners`), and **Manage Team** (`/settings/team`).
-2. **Dedicated Doctor Control Center (`/staff/doctors/[id]`)**:
+2. **Staff Member Control Panel (`/staff/[memberId]`)**:
+   - Tabs: **Personal Details**, **Access & Controls**, **Login Credentials**, backed by `GET/PATCH/DELETE /api/crm/staff/[memberId]`.
+   - Read-only banner explains why editing is locked (self-escalation guard for non-owner self-edit, owner-account protection, or missing `team:update_role`).
+   - Role selector hides `Admin`/`Owner` options for non-owner viewers; `canManageStaff` is locked to "Owner only" for non-owners; at least one module page must remain enabled.
+3. **Dedicated Doctor Control Center (`/staff/doctors/[id]`)**:
    - Central single-source-of-truth workspace for each practitioner backed by `GET/PATCH /api/crm/doctors/[id]` (`no-store`), `GET /api/crm/doctors/[id]/slots`, `/api/crm/schedules`, `/api/crm/schedules/blocks`, `/api/crm/doctors/assignments`, and `/api/crm/doctors/[id]/agent`.
    - Header shows identity + live KPIs (`Today`, `Upcoming`, `Open Today`, `Shifts`) with quick actions (`All Doctors`, `Sync`, `OPD Queue`, `Book Appointment`). Section tabs are URL-synced via `?tab=` (`overview`, `availability`, `schedule`, `profile`) so deep links from `/staff/doctors/[id]/availability` and other pages land on the right section.
      - **Overview** (`?tab=overview`): Today's slot snapshot (available/booked/blocked chips), weekly schedule snapshot, blocked slots with one-click unblock, and booked/upcoming appointments (filter: `upcoming` / `completed` / `all`) with 1-click links to `/copilot` and `/patients/[id]`.
@@ -296,7 +303,7 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
      - **Settings & Access** (`?tab=profile`): Personal/clinical details (`PATCH /api/crm/doctors/[id]`), appointment type coverage/exclusions (`coveredAppointmentTypeCodes` / `blockedAppointmentTypeCodes`), branch assignments (mode, min notice, allowed appointment types, notes; `POST`/`DELETE /api/crm/doctors/assignments`), and Hermes WhatsApp Agent settings + bearer token rotation (`PATCH`/`POST /api/crm/doctors/[id]/agent`). Admin-only sections are gated by role (`owner`/`admin`).
    - All mutations invalidate server and client SWR caches (`appts:`, `doctors:`, `doctor:`, `slots:`, `staff:`) and dispatch `hms-doctor-schedule-updated`, so updates reflect immediately across Appointment Booking, CRM pages, and Hermes WhatsApp Agent (plus automatic refresh on window focus).
 
-3. **Doctor Time Slots & Availability Studio (`/staff/doctors/[id]/availability`)**:
+4. **Doctor Time Slots & Availability Studio (`/staff/doctors/[id]/availability`)**:
    - Standalone deep-link route powered by the same `DoctorAvailabilityWorkspace` component with quick links back to the Doctor Control Center, Weekly Slots, Edit Profile, and Appointment Booking.
 
 

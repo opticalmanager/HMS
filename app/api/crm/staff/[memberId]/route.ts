@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { hashPassword } from "better-auth/crypto";
 import { db } from "@/lib/drizzle";
@@ -11,11 +11,14 @@ import {
   requireClinicSession,
   handleAuthError,
   invalidateStaffAuthCache,
+  roleHasPermission,
+  getEffectiveBranchScope,
 } from "@/lib/auth-guard";
 import { invalidateCachePrefix } from "@/lib/server-cache";
 import {
-  ALL_STAFF_PAGE_KEYS,
   getDefaultAccessForRole,
+  resolveEffectiveAllowedPages,
+  sanitizeAllowedPages,
   staffOperationalControlsSchema,
 } from "@/lib/staff-access";
 
@@ -139,6 +142,27 @@ export async function GET(
       );
     }
 
+    const isSelf = memberRow.userId === viewerUser.id;
+    const canReadTeam = roleHasPermission(viewerRole, { team: ["read"] });
+    const canManageTeam = roleHasPermission(viewerRole, { team: ["update_role"] });
+
+    // Staff PII is only readable by the member themselves or by team readers (owner/admin/branch incharge).
+    if (!isSelf && !canReadTeam) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Access forbidden: you can only view your own staff profile",
+        },
+        { status: 403 }
+      );
+    }
+
+    const viewerScope = await getEffectiveBranchScope(
+      clinicId,
+      viewerUser.id,
+      viewerRole
+    );
+
     const [profileRow, accessRow, credentialAccounts, clinicBranches, linkedDoctor] =
       await Promise.all([
         db
@@ -209,10 +233,18 @@ export async function GET(
     const profile = profileRow[0] ?? null;
     const access = accessRow[0] ?? null;
     const credAccount = credentialAccounts[0] ?? null;
+    const effectiveAllowedPages = resolveEffectiveAllowedPages(access, memberRow.role);
+
+    // A branch-restricted manager can only grant branches inside their own scope.
+    const visibleBranches = viewerScope.isRestricted
+      ? clinicBranches.filter((b) => viewerScope.allowedBranchIds.includes(b.id))
+      : clinicBranches;
 
     return NextResponse.json({
       success: true,
       viewerRole,
+      isSelf,
+      canManageTeam,
       staff: {
         memberId: memberRow.memberId,
         userId: memberRow.userId,
@@ -245,7 +277,7 @@ export async function GET(
           isActive: profile?.isActive ?? true,
         },
         accessControls: {
-          allowedPages: access ? access.allowedPages : defaults.allowedPages,
+          allowedPages: effectiveAllowedPages,
           dataScopeMode: access ? access.dataScopeMode : defaults.dataScopeMode,
           allowedBranchIds: access
             ? access.allowedBranchIds
@@ -265,7 +297,7 @@ export async function GET(
           lastUpdatedAt: credAccount?.updatedAt ?? null,
         },
       },
-      branches: clinicBranches,
+      branches: visibleBranches,
     });
   } catch (error) {
     return handleAuthError(error);
@@ -325,6 +357,128 @@ export async function PATCH(
 
     const payload = parsed.data;
     const now = new Date();
+    const isOwnerViewer = viewerRole === "owner";
+    const isSelf = targetMember.userId === viewerUser.id;
+
+    // Self-escalation guard: a non-owner may never rewrite their own role or access matrix.
+    if (isSelf && !isOwnerViewer && payload.accessControls) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "You cannot modify your own role or access controls. Ask a clinic owner to make this change.",
+        },
+        { status: 403 }
+      );
+    }
+
+    // Peer-admin guard: admins cannot modify other administrators (self-edit of
+    // personal details / credentials stays allowed; accessControls is blocked above).
+    if (!isOwnerViewer && !isSelf && targetMember.role === "admin") {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Admins cannot modify other administrator accounts.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const requestedRole = payload.accessControls?.role;
+    if (requestedRole && requestedRole !== targetMember.role) {
+      if (targetMember.role === "owner") {
+        return NextResponse.json(
+          { success: false, error: "The clinic owner role cannot be changed." },
+          { status: 400 }
+        );
+      }
+      if ((requestedRole === "owner" || requestedRole === "admin") && !isOwnerViewer) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Only a clinic owner can promote a staff member to Admin or Owner.",
+          },
+          { status: 403 }
+        );
+      }
+    }
+
+    let validatedBranchIds: string[] | null = null;
+    if (payload.accessControls) {
+      const ac = payload.accessControls;
+      validatedBranchIds = Array.from(new Set(ac.allowedBranchIds));
+
+      if (validatedBranchIds.length > 0) {
+        const ownedBranches = await db
+          .select({ id: branches.id })
+          .from(branches)
+          .where(
+            and(
+              eq(branches.organizationId, clinicId),
+              inArray(branches.id, validatedBranchIds)
+            )
+          );
+        if (ownedBranches.length !== validatedBranchIds.length) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: "One or more selected branches do not belong to this clinic.",
+            },
+            { status: 400 }
+          );
+        }
+      }
+
+      if (ac.dataScopeMode === "ASSIGNED_BRANCHES" && validatedBranchIds.length === 0) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Select at least one branch when using Assigned Branches scope.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (sanitizeAllowedPages(ac.allowedPages).length === 0) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "At least one module page must be enabled for a staff account.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (ac.controls.canManageStaff && !isOwnerViewer) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Only a clinic owner can grant staff-management authority.",
+          },
+          { status: 403 }
+        );
+      }
+
+      // A branch-restricted manager can only grant branches inside their own scope.
+      const viewerScope = await getEffectiveBranchScope(
+        clinicId,
+        viewerUser.id,
+        viewerRole
+      );
+      if (
+        viewerScope.isRestricted &&
+        validatedBranchIds.some((id) => !viewerScope.allowedBranchIds.includes(id))
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              "You cannot grant access to a branch outside your own assigned branch scope.",
+          },
+          { status: 403 }
+        );
+      }
+    }
 
     if (payload.credentials) {
       const newEmail = payload.credentials.loginId.toLowerCase();
@@ -430,10 +584,9 @@ export async function PATCH(
             );
         }
 
-        const sanitizedPages = ac.allowedPages.filter((p) =>
-          ALL_STAFF_PAGE_KEYS.includes(p)
-        );
+        const sanitizedPages = sanitizeAllowedPages(ac.allowedPages);
         const defaults = getDefaultAccessForRole(ac.role || targetMember.role);
+        const branchIdsToPersist = validatedBranchIds ?? [];
 
         await tx
           .insert(staffAccessControls)
@@ -443,7 +596,7 @@ export async function PATCH(
             userId: targetMember.userId,
             allowedPages: sanitizedPages,
             dataScopeMode: ac.dataScopeMode,
-            allowedBranchIds: ac.allowedBranchIds,
+            allowedBranchIds: branchIdsToPersist,
             canAccessAllClinicPatients: ac.canAccessAllClinicPatients,
             controls: ac.controls,
             loginEnabled: ac.loginEnabled ?? defaults.loginEnabled,
@@ -456,7 +609,7 @@ export async function PATCH(
             set: {
               allowedPages: sanitizedPages,
               dataScopeMode: ac.dataScopeMode,
-              allowedBranchIds: ac.allowedBranchIds,
+              allowedBranchIds: branchIdsToPersist,
               canAccessAllClinicPatients: ac.canAccessAllClinicPatients,
               controls: ac.controls,
               ...(typeof ac.loginEnabled === "boolean"
@@ -566,7 +719,7 @@ export async function DELETE(
   context: { params: Promise<{ memberId: string }> }
 ) {
   try {
-    const { clinicId, user: viewerUser } = await requireClinicSession(
+    const { clinicId, role: viewerRole, user: viewerUser } = await requireClinicSession(
       { team: ["remove"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
@@ -597,6 +750,15 @@ export async function DELETE(
     if (target.role === "owner") {
       return NextResponse.json(
         { success: false, error: "Clinic owner account cannot be removed" },
+        { status: 403 }
+      );
+    }
+    if (viewerRole !== "owner" && target.role === "admin") {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Only a clinic owner can remove an administrator account.",
+        },
         { status: 403 }
       );
     }

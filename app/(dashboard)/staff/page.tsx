@@ -30,6 +30,13 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { readSwrCache, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
+import {
+  STAFF_CONTROL_CATALOG,
+  STAFF_PAGE_CATALOG,
+  STAFF_ROLE_CATALOG,
+  getDefaultAccessForRole,
+} from "@/lib/staff-access";
+import type { StaffOperationalControls } from "@/db/schema/staff";
 
 interface BranchAssignment {
   id: string;
@@ -90,6 +97,8 @@ interface StaffMember {
   loginEnabled: boolean;
   dataScopeMode: "ALL_BRANCHES" | "ASSIGNED_BRANCHES";
   allowedPagesCount: number;
+  allowedBranchIds: string[];
+  allowedBranchNames: string[];
   linkedDoctor: {
     id: string;
     fullName: string;
@@ -109,6 +118,7 @@ interface PendingInvitation {
 const ROLE_STYLES: Record<string, string> = {
   owner: "bg-indigo-50 text-indigo-700 border-indigo-200",
   admin: "bg-sky-50 text-sky-700 border-sky-200",
+  branch_incharge: "bg-violet-50 text-violet-700 border-violet-200",
   doctor: "bg-emerald-50 text-emerald-700 border-emerald-200",
   receptionist: "bg-amber-50 text-amber-700 border-amber-200",
 };
@@ -136,6 +146,32 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+type AssignableRole = "admin" | "branch_incharge" | "doctor" | "receptionist";
+
+function createEmptyStaffDraft() {
+  const defaults = getDefaultAccessForRole("receptionist");
+  return {
+    fullName: "",
+    employeeCode: "",
+    designation: "",
+    department: "",
+    phone: "",
+    gender: "",
+    joiningDate: "",
+    role: "receptionist" as AssignableRole,
+    dataScopeMode: "ALL_BRANCHES" as "ALL_BRANCHES" | "ASSIGNED_BRANCHES",
+    allowedBranchIds: [] as string[],
+    allowedPages: defaults.allowedPages as string[],
+    controls: defaults.controls as StaffOperationalControls,
+    loginId: "",
+    password: "",
+    confirmPassword: "",
+    loginEnabled: true,
+    createDoctorProfile: false,
+    doctorSpecialty: "",
+  };
+}
+
 function StaffAndDoctorsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -152,6 +188,8 @@ function StaffAndDoctorsContent() {
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
   const [invitations, setInvitations] = useState<PendingInvitation[]>([]);
   const [currentRole, setCurrentRole] = useState<string>("");
+  const [canReadTeam, setCanReadTeam] = useState(false);
+  const [canManageTeam, setCanManageTeam] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -162,24 +200,8 @@ function StaffAndDoctorsContent() {
   const [createError, setCreateError] = useState<string | null>(null);
   const [showNewPwd, setShowNewPwd] = useState(false);
   const [showNewConfirmPwd, setShowNewConfirmPwd] = useState(false);
-  const [newStaff, setNewStaff] = useState({
-    fullName: "",
-    employeeCode: "",
-    designation: "",
-    department: "",
-    phone: "",
-    gender: "",
-    joiningDate: "",
-    role: "receptionist" as "admin" | "branch_incharge" | "doctor" | "receptionist",
-    dataScopeMode: "ALL_BRANCHES" as "ALL_BRANCHES" | "ASSIGNED_BRANCHES",
-    allowedBranchIds: [] as string[],
-    loginId: "",
-    password: "",
-    confirmPassword: "",
-    loginEnabled: true,
-    createDoctorProfile: false,
-    doctorSpecialty: "",
-  });
+  const [wizardStep, setWizardStep] = useState<0 | 1 | 2>(0);
+  const [newStaff, setNewStaff] = useState(createEmptyStaffDraft);
 
   const loadData = useCallback(async () => {
     const today = getLocalTodayIso();
@@ -194,6 +216,8 @@ function StaffAndDoctorsContent() {
       todayAppointments: AppointmentSummary[];
       staffMembers: StaffMember[];
       invitations: PendingInvitation[];
+      canReadTeam?: boolean;
+      canManageTeam?: boolean;
     }>(cacheKey, 5 * 60 * 1000);
 
     if (cached) {
@@ -203,6 +227,8 @@ function StaffAndDoctorsContent() {
       setTodayAppointments(cached.todayAppointments);
       setStaffMembers(cached.staffMembers);
       setInvitations(cached.invitations);
+      setCanReadTeam(Boolean(cached.canReadTeam));
+      setCanManageTeam(Boolean(cached.canManageTeam));
       setLoading(false);
     } else {
       setLoading(true);
@@ -244,13 +270,21 @@ function StaffAndDoctorsContent() {
 
       let nextStaff: StaffMember[] = [];
       let nextInvites: PendingInvitation[] = [];
+      const nextCanReadTeam = staffRes.ok;
+      let nextCanManageTeam = false;
       if (staffRes.ok) {
         const staffData = await staffRes.json();
         nextStaff = staffData.staff || [];
         nextInvites = staffData.invitations || [];
+        nextCanManageTeam = Boolean(staffData.canManageTeam);
         setStaffMembers(nextStaff);
         setInvitations(nextInvites);
+      } else {
+        setStaffMembers([]);
+        setInvitations([]);
       }
+      setCanReadTeam(nextCanReadTeam);
+      setCanManageTeam(nextCanManageTeam);
 
       writeSwrCache(cacheKey, {
         doctors: nextDoctors,
@@ -259,6 +293,8 @@ function StaffAndDoctorsContent() {
         todayAppointments: nextAppts,
         staffMembers: nextStaff,
         invitations: nextInvites,
+        canReadTeam: nextCanReadTeam,
+        canManageTeam: nextCanManageTeam,
       });
     } catch (err) {
       if (!cached) {
@@ -331,7 +367,12 @@ function StaffAndDoctorsContent() {
     [branchScopedDoctors]
   );
 
+  // The Staff tab is only rendered for members with `team:read` (owner / admin / branch incharge).
+  const resolvedTab: "doctors" | "staff" =
+    activeTab === "staff" && canReadTeam ? "staff" : "doctors";
+
   const switchTab = (tab: "doctors" | "staff") => {
+    if (tab === "staff" && !canReadTeam) return;
     setActiveTab(tab);
     const params = new URLSearchParams(searchParams.toString());
     params.set("tab", tab);
@@ -340,6 +381,13 @@ function StaffAndDoctorsContent() {
 
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Enter-key submits from earlier steps must advance the wizard, not create the account.
+    if (wizardStep !== 2) {
+      if (canAdvanceFromStep(wizardStep)) {
+        setWizardStep((prev) => (prev === 0 ? 1 : 2));
+      }
+      return;
+    }
     setCreateError(null);
 
     const failValidation = (msg: string) => {
@@ -395,24 +443,8 @@ function StaffAndDoctorsContent() {
       }
       toast.success(`Staff account for ${newStaff.fullName.trim()} created!`);
       setCreateOpen(false);
-      setNewStaff({
-        fullName: "",
-        employeeCode: "",
-        designation: "",
-        department: "",
-        phone: "",
-        gender: "",
-        joiningDate: "",
-        role: "receptionist",
-        dataScopeMode: "ALL_BRANCHES",
-        allowedBranchIds: [],
-        loginId: "",
-        password: "",
-        confirmPassword: "",
-        loginEnabled: true,
-        createDoctorProfile: false,
-        doctorSpecialty: "",
-      });
+      setNewStaff(createEmptyStaffDraft());
+      setWizardStep(0);
       invalidateSwrCache("staff:directory:");
       if (data.memberId) {
         router.push(`/staff/${data.memberId}`);
@@ -432,6 +464,64 @@ function StaffAndDoctorsContent() {
       window.clearTimeout(timeoutId);
       setCreating(false);
     }
+  };
+
+  const isOwnerViewer = currentRole === "owner";
+
+  const handleNewStaffRoleChange = (role: AssignableRole) => {
+    const defaults = getDefaultAccessForRole(role);
+    setNewStaff((prev) => ({
+      ...prev,
+      role,
+      dataScopeMode: defaults.dataScopeMode,
+      allowedBranchIds:
+        defaults.dataScopeMode === "ASSIGNED_BRANCHES" ? prev.allowedBranchIds : [],
+      allowedPages: defaults.allowedPages,
+      controls: defaults.controls,
+    }));
+  };
+
+  const toggleNewStaffPage = (key: string) => {
+    setNewStaff((prev) => {
+      const exists = prev.allowedPages.includes(key);
+      if (exists && prev.allowedPages.length === 1) {
+        toast.error("At least one module page must stay enabled.");
+        return prev;
+      }
+      return {
+        ...prev,
+        allowedPages: exists
+          ? prev.allowedPages.filter((p) => p !== key)
+          : [...prev.allowedPages, key],
+      };
+    });
+  };
+
+  const toggleNewStaffControl = (key: keyof StaffOperationalControls) => {
+    setNewStaff((prev) => ({
+      ...prev,
+      controls: { ...prev.controls, [key]: !prev.controls[key] },
+    }));
+  };
+
+  const toggleNewStaffBranch = (branchId: string) => {
+    setNewStaff((prev) => ({
+      ...prev,
+      allowedBranchIds: prev.allowedBranchIds.includes(branchId)
+        ? prev.allowedBranchIds.filter((id) => id !== branchId)
+        : [...prev.allowedBranchIds, branchId],
+    }));
+  };
+
+  const canAdvanceFromStep = (step: 0 | 1 | 2): boolean => {
+    if (step === 0) return newStaff.fullName.trim().length >= 2;
+    if (step === 1) {
+      if (newStaff.dataScopeMode === "ASSIGNED_BRANCHES") {
+        return newStaff.allowedBranchIds.length > 0;
+      }
+      return true;
+    }
+    return true;
   };
 
   return (
@@ -463,11 +553,11 @@ function StaffAndDoctorsContent() {
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === "doctors"}
+              aria-selected={resolvedTab === "doctors"}
               onClick={() => switchTab("doctors")}
               className={cn(
                 "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all",
-                activeTab === "doctors"
+                resolvedTab === "doctors"
                   ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/80"
                   : "text-slate-600 hover:text-slate-900"
               )}
@@ -477,7 +567,7 @@ function StaffAndDoctorsContent() {
               <span
                 className={cn(
                   "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
-                  activeTab === "doctors"
+                  resolvedTab === "doctors"
                     ? "bg-blue-50 text-blue-700"
                     : "bg-slate-200/80 text-slate-600"
                 )}
@@ -486,31 +576,33 @@ function StaffAndDoctorsContent() {
               </span>
             </button>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "staff"}
-              onClick={() => switchTab("staff")}
-              className={cn(
-                "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all",
-                activeTab === "staff"
-                  ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/80"
-                  : "text-slate-600 hover:text-slate-900"
-              )}
-            >
-              <Users className="h-3.5 w-3.5" />
-              <span>Staff</span>
-              <span
+            {canReadTeam && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resolvedTab === "staff"}
+                onClick={() => switchTab("staff")}
                 className={cn(
-                  "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
-                  activeTab === "staff"
-                    ? "bg-blue-50 text-blue-700"
-                    : "bg-slate-200/80 text-slate-600"
+                  "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all",
+                  resolvedTab === "staff"
+                    ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/80"
+                    : "text-slate-600 hover:text-slate-900"
                 )}
               >
-                {staffMembers.length}
-              </span>
-            </button>
+                <Users className="h-3.5 w-3.5" />
+                <span>Staff</span>
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
+                    resolvedTab === "staff"
+                      ? "bg-blue-50 text-blue-700"
+                      : "bg-slate-200/80 text-slate-600"
+                  )}
+                >
+                  {staffMembers.length}
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -521,7 +613,7 @@ function StaffAndDoctorsContent() {
               <CalendarClock className="h-3.5 w-3.5 text-slate-500" />
               Schedule Rules
             </Link>
-            {(currentRole === "owner" || currentRole === "admin") && (
+            {canManageTeam && (
               <>
                 <Link
                   href="/settings/practitioners"
@@ -552,7 +644,7 @@ function StaffAndDoctorsContent() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={
-              activeTab === "doctors"
+              resolvedTab === "doctors"
                 ? "Search doctors by name, specialty, or branch..."
                 : "Search staff by name, email, or role..."
             }
@@ -561,7 +653,7 @@ function StaffAndDoctorsContent() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          {activeTab === "doctors" && (
+          {resolvedTab === "doctors" && (
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600">
               <input
                 type="checkbox"
@@ -593,7 +685,7 @@ function StaffAndDoctorsContent() {
       )}
 
       {/* DOCTORS PANEL */}
-      {activeTab === "doctors" && (
+      {resolvedTab === "doctors" && (
         <div className="space-y-4">
           {loading ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -740,7 +832,7 @@ function StaffAndDoctorsContent() {
       )}
 
       {/* STAFF PANEL */}
-      {activeTab === "staff" && (
+      {resolvedTab === "staff" && (
         <div className="space-y-4">
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
@@ -753,11 +845,12 @@ function StaffAndDoctorsContent() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {(currentRole === "owner" || currentRole === "admin") && (
+                {canManageTeam && (
                   <button
                     type="button"
                     onClick={() => {
                       setCreateError(null);
+                      setWizardStep(0);
                       setCreateOpen(true);
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-blue-700 cursor-pointer"
@@ -860,12 +953,36 @@ function StaffAndDoctorsContent() {
                           </div>
                         </td>
                         <td className="px-5 py-3.5">
-                          <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                            <Building2 className="h-3 w-3 text-slate-400" />
-                            {member.dataScopeMode === "ALL_BRANCHES"
-                              ? "All Branches"
-                              : "Assigned Branches"}
-                          </span>
+                          {member.dataScopeMode === "ALL_BRANCHES" ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                              <Building2 className="h-3 w-3 text-slate-400" />
+                              All Branches
+                            </span>
+                          ) : (
+                            <div className="flex max-w-[220px] flex-wrap items-center gap-1">
+                              {(member.allowedBranchNames ?? []).length > 0 ? (
+                                (member.allowedBranchNames ?? []).slice(0, 2).map((name) => (
+                                  <span
+                                    key={name}
+                                    className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700"
+                                  >
+                                    <Building2 className="h-3 w-3" />
+                                    {name}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                                  <Building2 className="h-3 w-3" />
+                                  No branch assigned
+                                </span>
+                              )}
+                              {(member.allowedBranchNames ?? []).length > 2 && (
+                                <span className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  +{(member.allowedBranchNames ?? []).length - 2}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="px-5 py-3.5">
                           <span
@@ -892,7 +1009,7 @@ function StaffAndDoctorsContent() {
                             href={`/staff/${member.memberId}`}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-blue-600 hover:bg-blue-50 hover:border-blue-200 transition"
                           >
-                            Manage
+                            {canManageTeam ? "Manage" : "View"}
                             <ChevronRight className="h-3.5 w-3.5" />
                           </Link>
                         </td>
@@ -936,23 +1053,79 @@ function StaffAndDoctorsContent() {
       {/* NEW STAFF MODAL */}
       {createOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-4">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Create New Staff Account
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Add personal details, role &amp; branch access, and login credentials
-                </p>
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="sticky top-0 z-10 border-b border-slate-100 bg-white px-5 py-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Create New Staff Account
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Identity, role &amp; branch scope, then module permissions and login credentials
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(false)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+
+              {/* Step indicator */}
+              <ol className="mt-4 flex items-center gap-2">
+                {[
+                  { id: 0 as const, label: "Identity" },
+                  { id: 1 as const, label: "Role & Branches" },
+                  { id: 2 as const, label: "Permissions & Login" },
+                ].map((step, idx) => {
+                  const isActive = wizardStep === step.id;
+                  const isDone = wizardStep > step.id;
+                  return (
+                    <li key={step.id} className="flex flex-1 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (step.id <= wizardStep || canAdvanceFromStep(wizardStep)) {
+                            setWizardStep(step.id);
+                          }
+                        }}
+                        className={cn(
+                          "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer",
+                          isActive
+                            ? "bg-blue-50 text-blue-700 ring-1 ring-blue-200"
+                            : isDone
+                            ? "text-emerald-700 hover:bg-emerald-50"
+                            : "text-slate-400 hover:bg-slate-50"
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold",
+                            isActive
+                              ? "bg-blue-600 text-white"
+                              : isDone
+                              ? "bg-emerald-600 text-white"
+                              : "bg-slate-200 text-slate-500"
+                          )}
+                        >
+                          {isDone ? <CheckCircle2 className="h-3 w-3" /> : idx + 1}
+                        </span>
+                        <span className="hidden sm:inline">{step.label}</span>
+                      </button>
+                      {idx < 2 && (
+                        <span
+                          className={cn(
+                            "h-px flex-1",
+                            wizardStep > step.id ? "bg-emerald-300" : "bg-slate-200"
+                          )}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
             </div>
 
             <form noValidate onSubmit={handleCreateStaff} className="p-5 space-y-5 text-xs">
@@ -963,6 +1136,7 @@ function StaffAndDoctorsContent() {
                 </div>
               )}
 
+              {wizardStep === 0 && (
               <div className="space-y-3">
                 <h4 className="font-bold uppercase tracking-wider text-slate-500 text-[11px]">
                   1. Personal Details
@@ -1054,95 +1228,178 @@ function StaffAndDoctorsContent() {
                   </div>
                 </div>
               </div>
+              )}
 
-              <div className="space-y-3 border-t border-slate-100 pt-4">
-                <h4 className="font-bold uppercase tracking-wider text-slate-500 text-[11px]">
-                  2. Role &amp; Clinic Data Scope
-                </h4>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block font-semibold text-slate-700">
-                      RBAC Role *
-                    </label>
-                    <select
-                      value={newStaff.role}
-                      onChange={(e) =>
-                        setNewStaff({
-                          ...newStaff,
-                          role: e.target.value as
-                            | "admin"
-                            | "branch_incharge"
-                            | "doctor"
-                            | "receptionist",
-                        })
-                      }
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
-                    >
-                      <option value="receptionist">Receptionist (Front Desk)</option>
-                      <option value="doctor">Doctor (Consultant)</option>
-                      <option value="branch_incharge">Branch Incharge</option>
-                      <option value="admin">Admin (Operations)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block font-semibold text-slate-700">
-                      Clinic Branch Data Access
-                    </label>
-                    <select
-                      value={newStaff.dataScopeMode}
-                      onChange={(e) =>
-                        setNewStaff({
-                          ...newStaff,
-                          dataScopeMode: e.target.value as
-                            | "ALL_BRANCHES"
-                            | "ASSIGNED_BRANCHES",
-                        })
-                      }
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
-                    >
-                      <option value="ALL_BRANCHES">All Clinic Branches</option>
-                      <option value="ASSIGNED_BRANCHES">Assigned Branches Only</option>
-                    </select>
+              {wizardStep === 1 && (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <h4 className="font-bold uppercase tracking-wider text-slate-500 text-[11px]">
+                    2. Role &amp; Branch Scope
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    The role defines the RBAC ceiling. Page access and operational controls in the
+                    next step can only narrow it further.
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {STAFF_ROLE_CATALOG.filter(
+                      (r) =>
+                        r.key !== "owner" &&
+                        (r.assignableByAdmin || isOwnerViewer)
+                    ).map((roleDef) => {
+                      const selected = newStaff.role === roleDef.key;
+                      return (
+                        <button
+                          key={roleDef.key}
+                          type="button"
+                          onClick={() =>
+                            handleNewStaffRoleChange(roleDef.key as AssignableRole)
+                          }
+                          className={cn(
+                            "flex flex-col items-start gap-1 rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer",
+                            selected
+                              ? "border-blue-300 bg-blue-50/70 ring-1 ring-blue-200"
+                              : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                          )}
+                        >
+                          <span className="flex w-full items-center justify-between gap-2">
+                            <span
+                              className={cn(
+                                "text-xs font-bold",
+                                selected ? "text-blue-800" : "text-slate-800"
+                              )}
+                            >
+                              {roleDef.shortLabel}
+                            </span>
+                            {selected && (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-blue-600" />
+                            )}
+                          </span>
+                          <span className="text-[11px] leading-relaxed text-slate-500">
+                            {roleDef.description}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                {newStaff.dataScopeMode === "ASSIGNED_BRANCHES" &&
-                  branches.length > 0 && (
-                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
-                      <span className="block font-semibold text-slate-700">
-                        Select Permitted Branches:
+                <div className="space-y-2 border-t border-slate-100 pt-4">
+                  <h4 className="font-bold uppercase tracking-wider text-slate-500 text-[11px]">
+                    Clinic Branch Data Access
+                  </h4>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {(
+                      [
+                        {
+                          value: "ALL_BRANCHES" as const,
+                          title: "All Clinic Branches",
+                          hint: "Can view and operate across every centre in this clinic.",
+                        },
+                        {
+                          value: "ASSIGNED_BRANCHES" as const,
+                          title: "Assigned Branches Only",
+                          hint: "Locked to the specific centres selected below.",
+                        },
+                      ]
+                    ).map((opt) => {
+                      const selected = newStaff.dataScopeMode === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() =>
+                            setNewStaff((prev) => ({
+                              ...prev,
+                              dataScopeMode: opt.value,
+                              allowedBranchIds:
+                                opt.value === "ALL_BRANCHES" ? [] : prev.allowedBranchIds,
+                            }))
+                          }
+                          className={cn(
+                            "flex flex-col items-start gap-1 rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer",
+                            selected
+                              ? "border-blue-300 bg-blue-50/70 ring-1 ring-blue-200"
+                              : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                          )}
+                        >
+                          <span className="flex w-full items-center justify-between gap-2">
+                            <span
+                              className={cn(
+                                "text-xs font-bold",
+                                selected ? "text-blue-800" : "text-slate-800"
+                              )}
+                            >
+                              {opt.title}
+                            </span>
+                            {selected && (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-blue-600" />
+                            )}
+                          </span>
+                          <span className="text-[11px] leading-relaxed text-slate-500">
+                            {opt.hint}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {newStaff.dataScopeMode === "ASSIGNED_BRANCHES" && (
+                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700">
+                        Permitted Branches
                       </span>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 ring-1 ring-slate-200">
+                        {newStaff.allowedBranchIds.length} selected
+                      </span>
+                    </div>
+                    {branches.length === 0 ? (
+                      <p className="text-[11px] text-amber-700">
+                        No branches found for this clinic. Create a branch in Settings first.
+                      </p>
+                    ) : (
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {branches.map((b) => {
                           const checked = newStaff.allowedBranchIds.includes(b.id);
                           return (
-                            <label
+                            <button
                               key={b.id}
-                              className="flex items-center gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5 cursor-pointer"
+                              type="button"
+                              onClick={() => toggleNewStaffBranch(b.id)}
+                              className={cn(
+                                "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition-all cursor-pointer",
+                                checked
+                                  ? "border-blue-300 bg-blue-50 ring-1 ring-blue-200"
+                                  : "border-slate-200 bg-white hover:border-slate-300"
+                              )}
                             >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() =>
-                                  setNewStaff((prev) => ({
-                                    ...prev,
-                                    allowedBranchIds: checked
-                                      ? prev.allowedBranchIds.filter(
-                                          (id) => id !== b.id
-                                        )
-                                      : [...prev.allowedBranchIds, b.id],
-                                  }))
-                                }
-                              />
-                              <span className="truncate font-medium text-slate-800">
-                                {b.name}
+                              <span className="min-w-0">
+                                <span className="block truncate text-[11px] font-semibold text-slate-800">
+                                  {b.name}
+                                </span>
+                                <span className="block truncate font-mono text-[10px] text-slate-400">
+                                  {b.code}
+                                  {b.isPrimary ? " · Primary" : ""}
+                                </span>
                               </span>
-                            </label>
+                              <span
+                                className={cn(
+                                  "flex h-4 w-4 shrink-0 items-center justify-center rounded border",
+                                  checked
+                                    ? "border-blue-600 bg-blue-600 text-white"
+                                    : "border-slate-300 bg-white"
+                                )}
+                              >
+                                {checked && <CheckCircle2 className="h-3 w-3" />}
+                              </span>
+                            </button>
                           );
                         })}
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
+                )}
 
                 {newStaff.role === "doctor" && (
                   <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
@@ -1176,11 +1433,119 @@ function StaffAndDoctorsContent() {
                   </div>
                 )}
               </div>
+              )}
 
-              <div className="space-y-3 border-t border-slate-100 pt-4">
-                <h4 className="font-bold uppercase tracking-wider text-slate-500 text-[11px]">
-                  3. Login Credentials
-                </h4>
+              {wizardStep === 2 && (
+              <div className="space-y-5">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-bold uppercase tracking-wider text-slate-500 text-[11px]">
+                      3. Module Access
+                    </h4>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                      {newStaff.allowedPages.length} of {STAFF_PAGE_CATALOG.length} pages
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Only the modules ticked here will be visible and callable for this staff member.
+                  </p>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {STAFF_PAGE_CATALOG.map((pageDef) => {
+                      const checked = newStaff.allowedPages.includes(pageDef.key);
+                      return (
+                        <button
+                          key={pageDef.key}
+                          type="button"
+                          onClick={() => toggleNewStaffPage(pageDef.key)}
+                          className={cn(
+                            "flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition-all cursor-pointer",
+                            checked
+                              ? "border-blue-300 bg-blue-50/70"
+                              : "border-slate-200 bg-white hover:border-slate-300"
+                          )}
+                        >
+                          <span className="min-w-0">
+                            <span className="block text-[11px] font-semibold text-slate-800">
+                              {pageDef.label}
+                            </span>
+                            <span className="block truncate text-[10px] text-slate-400">
+                              {pageDef.href}
+                            </span>
+                          </span>
+                          <span
+                            className={cn(
+                              "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border",
+                              checked
+                                ? "border-blue-600 bg-blue-600 text-white"
+                                : "border-slate-300 bg-white"
+                            )}
+                          >
+                            {checked && <CheckCircle2 className="h-3 w-3" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2 border-t border-slate-100 pt-4">
+                  <h4 className="font-bold uppercase tracking-wider text-slate-500 text-[11px]">
+                    Operational Controls
+                  </h4>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {STAFF_CONTROL_CATALOG.map((ctrl) => {
+                      const enabled = Boolean(newStaff.controls[ctrl.key]);
+                      const lockedForNonOwner =
+                        ctrl.key === "canManageStaff" && !isOwnerViewer;
+                      return (
+                        <button
+                          key={ctrl.key}
+                          type="button"
+                          disabled={lockedForNonOwner}
+                          onClick={() => toggleNewStaffControl(ctrl.key)}
+                          className={cn(
+                            "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition-all",
+                            lockedForNonOwner
+                              ? "cursor-not-allowed border-slate-200 bg-slate-50 opacity-60"
+                              : "cursor-pointer",
+                            !lockedForNonOwner && enabled
+                              ? "border-emerald-300 bg-emerald-50/70"
+                              : !lockedForNonOwner
+                              ? "border-slate-200 bg-white hover:border-slate-300"
+                              : ""
+                          )}
+                        >
+                          <span className="min-w-0">
+                            <span className="block text-[11px] font-semibold text-slate-800">
+                              {ctrl.label}
+                            </span>
+                            <span className="block text-[10px] leading-snug text-slate-400">
+                              {lockedForNonOwner ? "Owner only" : ctrl.description}
+                            </span>
+                          </span>
+                          <span
+                            className={cn(
+                              "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors",
+                              enabled ? "bg-emerald-600" : "bg-slate-300"
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                "h-3 w-3 rounded-full bg-white shadow-xs transition-transform",
+                                enabled ? "translate-x-3" : "translate-x-0"
+                              )}
+                            />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-3 border-t border-slate-100 pt-4">
+                  <h4 className="font-bold uppercase tracking-wider text-slate-500 text-[11px]">
+                    4. Login Credentials
+                  </h4>
                 <div>
                   <label className="mb-1 block font-semibold text-slate-700">
                     Login ID (Email Address) *
@@ -1258,15 +1623,10 @@ function StaffAndDoctorsContent() {
                   </div>
                 </div>
               </div>
-
-              {createError && (
-                <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{createError}</span>
-                </div>
+              </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
+              <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-4">
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
@@ -1274,14 +1634,43 @@ function StaffAndDoctorsContent() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  {creating ? "Creating Staff..." : "Create Staff & Configure Access"}
-                </button>
+
+                <div className="flex items-center gap-2">
+                  {wizardStep > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setWizardStep((prev) => (prev === 2 ? 1 : 0))
+                      }
+                      className="rounded-lg border border-slate-200 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Back
+                    </button>
+                  )}
+
+                  {wizardStep < 2 ? (
+                    <button
+                      type="button"
+                      disabled={!canAdvanceFromStep(wizardStep)}
+                      onClick={() =>
+                        setWizardStep((prev) => (prev === 0 ? 1 : 2))
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                    >
+                      Continue
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={creating}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      {creating ? "Creating Staff..." : "Create Staff & Configure Access"}
+                    </button>
+                  )}
+                </div>
               </div>
             </form>
           </div>

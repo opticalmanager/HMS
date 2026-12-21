@@ -115,6 +115,8 @@ export default function StaffDetailPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [viewerRole, setViewerRole] = useState<string>("");
+  const [canManageTeam, setCanManageTeam] = useState(false);
+  const [isSelf, setIsSelf] = useState(false);
   const [staff, setStaff] = useState<StaffDetailPayload | null>(null);
   const [branches, setBranches] = useState<BranchItem[]>([]);
 
@@ -150,6 +152,8 @@ export default function StaffDetailPage() {
         throw new Error(data.error || "Failed to load staff member");
       }
       setViewerRole(data.viewerRole || "");
+      setCanManageTeam(Boolean(data.canManageTeam));
+      setIsSelf(Boolean(data.isSelf));
       setStaff(data.staff);
       setBranches(data.branches || []);
       setPersonal(data.staff.personalDetails);
@@ -173,12 +177,22 @@ export default function StaffDetailPage() {
   }, [memberId]);
 
   useEffect(() => {
-    loadStaffDetail();
+    const timer = window.setTimeout(() => {
+      void loadStaffDetail();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadStaffDetail]);
 
-  const canEdit = viewerRole === "owner" || viewerRole === "admin";
+  const canEdit = canManageTeam;
   const isTargetOwner = staff?.role === "owner";
-  const editLocked = !canEdit || (isTargetOwner && viewerRole !== "owner");
+  const isOwnerViewer = viewerRole === "owner";
+  // Non-owners can never rewrite their own role / access matrix (self-escalation guard).
+  const selfAccessLocked = isSelf && !isOwnerViewer;
+  // Profile + credentials are editable by any team manager, except on an owner account
+  // viewed by a non-owner.
+  const profileLocked = !canEdit || (isTargetOwner && !isOwnerViewer);
+  // The access matrix additionally locks out non-owner self-edits.
+  const editLocked = profileLocked || selfAccessLocked;
 
   const controlCategories = useMemo(() => {
     const groups = new Map<string, typeof STAFF_CONTROL_CATALOG>();
@@ -192,7 +206,7 @@ export default function StaffDetailPage() {
 
   const handleSavePersonal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!personal || editLocked) return;
+    if (!personal || profileLocked) return;
     setSaving(true);
     try {
       const res = await fetch(`/api/crm/staff/${memberId}`, {
@@ -263,7 +277,7 @@ export default function StaffDetailPage() {
 
   const handleSaveCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (editLocked) return;
+    if (profileLocked) return;
     if (password || confirmPassword) {
       if (password.length < 8) {
         notify("error", "Password must be at least 8 characters.");
@@ -306,7 +320,7 @@ export default function StaffDetailPage() {
   };
 
   const handleRemoveStaff = async () => {
-    if (!staff || staff.isCurrentUser || staff.role === "owner" || editLocked) {
+    if (!staff || staff.isCurrentUser || staff.role === "owner" || profileLocked) {
       return;
     }
     if (
@@ -337,6 +351,10 @@ export default function StaffDetailPage() {
 
   const togglePage = (key: string) => {
     if (!access || editLocked) return;
+    if (access.allowedPages.includes(key) && access.allowedPages.length === 1) {
+      notify("error", "At least one module page must stay enabled for this staff member.");
+      return;
+    }
     setAccess((prev) => {
       if (!prev) return prev;
       const exists = prev.allowedPages.includes(key);
@@ -421,6 +439,20 @@ export default function StaffDetailPage() {
         </div>
       )}
 
+      {profileLocked && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="space-y-0.5">
+            <p className="font-semibold">Read-only view</p>
+            <p className="text-[11px] leading-relaxed">
+              {isTargetOwner && !isOwnerViewer
+                ? "Only a clinic owner can modify an owner account."
+                : "Your role does not have permission to manage staff access."}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -486,7 +518,7 @@ export default function StaffDetailPage() {
               <RefreshCw className="h-3.5 w-3.5" />
               Refresh
             </button>
-            {!editLocked && !staff.isCurrentUser && staff.role !== "owner" && (
+            {!profileLocked && !staff.isCurrentUser && staff.role !== "owner" && (
               <button
                 type="button"
                 onClick={handleRemoveStaff}
@@ -556,7 +588,7 @@ export default function StaffDetailPage() {
         </div>
       </div>
 
-      {editLocked && (
+      {profileLocked && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
           Read-only view. Only clinic Owners or Admins can edit staff profiles, permissions, or login credentials.
         </div>
@@ -577,7 +609,7 @@ export default function StaffDetailPage() {
                 Store contact details, employment metadata, and emergency information
               </p>
             </div>
-            {!editLocked && (
+            {!profileLocked && (
               <button
                 type="submit"
                 disabled={saving}
@@ -597,7 +629,7 @@ export default function StaffDetailPage() {
               <input
                 type="text"
                 required
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.fullName}
                 onChange={(e) =>
                   setPersonal({ ...personal, fullName: e.target.value })
@@ -612,7 +644,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="text"
-                disabled={editLocked}
+                disabled={profileLocked}
                 placeholder="e.g. EMP-104"
                 value={personal.employeeCode}
                 onChange={(e) =>
@@ -628,7 +660,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="text"
-                disabled={editLocked}
+                disabled={profileLocked}
                 placeholder="e.g. Front Desk Coordinator"
                 value={personal.designation}
                 onChange={(e) =>
@@ -644,7 +676,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="text"
-                disabled={editLocked}
+                disabled={profileLocked}
                 placeholder="e.g. Reception / Ophthalmology"
                 value={personal.department}
                 onChange={(e) =>
@@ -660,7 +692,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="tel"
-                disabled={editLocked}
+                disabled={profileLocked}
                 placeholder="+91 98XXXXXXXX"
                 value={personal.phone}
                 onChange={(e) =>
@@ -676,7 +708,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="tel"
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.alternatePhone}
                 onChange={(e) =>
                   setPersonal({ ...personal, alternatePhone: e.target.value })
@@ -690,7 +722,7 @@ export default function StaffDetailPage() {
                 Gender
               </label>
               <select
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.gender}
                 onChange={(e) =>
                   setPersonal({ ...personal, gender: e.target.value })
@@ -711,7 +743,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="date"
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.dateOfBirth}
                 onChange={(e) =>
                   setPersonal({ ...personal, dateOfBirth: e.target.value })
@@ -726,7 +758,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="date"
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.joiningDate}
                 onChange={(e) =>
                   setPersonal({ ...personal, joiningDate: e.target.value })
@@ -741,7 +773,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="text"
-                disabled={editLocked}
+                disabled={profileLocked}
                 placeholder="e.g. B.Optom / MBA Healthcare"
                 value={personal.qualification}
                 onChange={(e) =>
@@ -757,7 +789,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="text"
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.registrationNumber}
                 onChange={(e) =>
                   setPersonal({
@@ -773,7 +805,7 @@ export default function StaffDetailPage() {
               <input
                 id="staff-active-toggle"
                 type="checkbox"
-                disabled={editLocked}
+                disabled={profileLocked}
                 checked={personal.isActive}
                 onChange={(e) =>
                   setPersonal({ ...personal, isActive: e.target.checked })
@@ -796,7 +828,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="text"
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.address}
                 onChange={(e) =>
                   setPersonal({ ...personal, address: e.target.value })
@@ -811,7 +843,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="text"
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.city}
                 onChange={(e) =>
                   setPersonal({ ...personal, city: e.target.value })
@@ -827,7 +859,7 @@ export default function StaffDetailPage() {
                 </label>
                 <input
                   type="text"
-                  disabled={editLocked}
+                  disabled={profileLocked}
                   value={personal.state}
                   onChange={(e) =>
                     setPersonal({ ...personal, state: e.target.value })
@@ -841,7 +873,7 @@ export default function StaffDetailPage() {
                 </label>
                 <input
                   type="text"
-                  disabled={editLocked}
+                  disabled={profileLocked}
                   value={personal.pincode}
                   onChange={(e) =>
                     setPersonal({ ...personal, pincode: e.target.value })
@@ -857,7 +889,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="text"
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.emergencyContactName}
                 onChange={(e) =>
                   setPersonal({
@@ -875,7 +907,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="tel"
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.emergencyContactPhone}
                 onChange={(e) =>
                   setPersonal({
@@ -893,7 +925,7 @@ export default function StaffDetailPage() {
               </label>
               <input
                 type="text"
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={personal.notes}
                 onChange={(e) =>
                   setPersonal({ ...personal, notes: e.target.value })
@@ -908,6 +940,15 @@ export default function StaffDetailPage() {
       {/* TAB 2: ACCESS & CONTROLS */}
       {activeTab === "access" && (
         <div className="space-y-5">
+          {selfAccessLocked && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+              <p className="text-[11px] leading-relaxed">
+                You cannot modify your own role or access controls. Ask a clinic owner to make this change.
+              </p>
+            </div>
+          )}
+
           {/* Top Save & Role Row */}
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -929,7 +970,9 @@ export default function StaffDetailPage() {
                     className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none disabled:bg-slate-50"
                   >
                     {isTargetOwner && <option value="owner">Owner (Director)</option>}
-                    <option value="admin">Admin (Operations)</option>
+                    {(isOwnerViewer || access.role === "admin") && (
+                      <option value="admin">Admin (Operations)</option>
+                    )}
                     <option value="branch_incharge">Branch Incharge</option>
                     <option value="doctor">Doctor (Consultant)</option>
                     <option value="receptionist">Receptionist (Front Desk)</option>
@@ -1228,14 +1271,18 @@ export default function StaffDetailPage() {
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     {items.map((ctrl) => {
                       const active = access.controls[ctrl.key];
+                      const ownerOnlyLock =
+                        ctrl.key === "canManageStaff" && !isOwnerViewer;
+                      const locked = editLocked || ownerOnlyLock;
                       return (
                         <button
                           key={ctrl.key}
                           type="button"
-                          disabled={editLocked}
+                          disabled={locked}
                           onClick={() => toggleControl(ctrl.key)}
                           className={cn(
-                            "flex items-center justify-between gap-3 rounded-xl border p-3 text-left transition cursor-pointer",
+                            "flex items-center justify-between gap-3 rounded-xl border p-3 text-left transition",
+                            locked ? "cursor-not-allowed opacity-60" : "cursor-pointer",
                             active
                               ? "border-indigo-200 bg-indigo-50/40"
                               : "border-slate-200 bg-white hover:bg-slate-50"
@@ -1246,7 +1293,7 @@ export default function StaffDetailPage() {
                               {ctrl.label}
                             </div>
                             <div className="text-[11px] text-slate-500">
-                              {ctrl.description}
+                              {ownerOnlyLock ? "Owner only" : ctrl.description}
                             </div>
                           </div>
                           <span
@@ -1311,7 +1358,7 @@ export default function StaffDetailPage() {
             </div>
             <button
               type="button"
-              disabled={editLocked || isTargetOwner}
+              disabled={profileLocked || isTargetOwner}
               onClick={() => setLoginEnabled((v) => !v)}
               className={cn(
                 "inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition cursor-pointer disabled:opacity-50",
@@ -1335,7 +1382,7 @@ export default function StaffDetailPage() {
               <input
                 type="email"
                 required
-                disabled={editLocked}
+                disabled={profileLocked}
                 value={loginId}
                 onChange={(e) => setLoginId(e.target.value)}
                 placeholder="staff.name@clinic.com"
@@ -1354,7 +1401,7 @@ export default function StaffDetailPage() {
                 <div className="relative">
                   <input
                     type={showPassword ? "text" : "password"}
-                    disabled={editLocked}
+                    disabled={profileLocked}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Leave blank to keep existing"
@@ -1381,7 +1428,7 @@ export default function StaffDetailPage() {
                 <div className="relative">
                   <input
                     type={showConfirm ? "text" : "password"}
-                    disabled={editLocked}
+                    disabled={profileLocked}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Re-enter new password"
@@ -1412,7 +1459,7 @@ export default function StaffDetailPage() {
               <input
                 id="revoke-sessions-checkbox"
                 type="checkbox"
-                disabled={editLocked}
+                disabled={profileLocked}
                 checked={revokeSessions}
                 onChange={(e) => setRevokeSessions(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-300 text-blue-600"
@@ -1426,7 +1473,7 @@ export default function StaffDetailPage() {
             </div>
           </div>
 
-          {!editLocked && (
+          {!profileLocked && (
             <div className="flex justify-end border-t border-slate-100 pt-4">
               <button
                 type="submit"
