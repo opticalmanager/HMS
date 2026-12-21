@@ -41,7 +41,7 @@ flowchart LR
    - **Instant Walk-In Token:** Assigns next branch/date token number and queues `appointment.confirmed` + `appointment.doctor_notified`.
    - **Waitlist Cascade:** Cancelling an appointment evaluates matching `waitlist` entries and triggers `waitlist.slot_offered` via `webhook_outbox`.
 3. **Doctor Control Center & Cross-Centre Availability (`/staff/doctors/[id]`, `/staff/doctors/[id]/availability`):**
-   - Central tabbed control center per doctor (`Overview & Appointments`, `Availability & Time Slots`, `Weekly Slot Setup`, `Edit Details, Branches & Agent`) backed by `GET/PATCH /api/crm/doctors/[id]`, `/api/crm/schedules`, `/api/crm/schedules/blocks`, `/api/crm/doctors/assignments`, and `/api/crm/doctors/[id]/agent`.
+   - Central tabbed control center per doctor (`Overview`, `Availability`, `Weekly Schedule`, `Settings & Access`) with URL-synced `?tab=` deep links, backed by `GET/PATCH /api/crm/doctors/[id]`, `/api/crm/schedules`, `/api/crm/schedules/blocks`, `/api/crm/doctors/assignments`, and `/api/crm/doctors/[id]/agent`.
    - Displays date-wise slot matrix (`AVAILABLE`, `BOOKED`, `BLOCKED`, `PAST`) with single-slot, multi-slot selection, custom range, and full-day leave blocking (with dry-run appointment conflict check and WhatsApp notification option), plus a weekly shift builder with live generated slot previews.
    - All changes invalidate server and client SWR caches immediately and reflect across Appointment Booking, OPD, CRM, and Hermes WhatsApp Agent (with automatic focus-sync on return).
 
