@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { and, eq, gt, inArray, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
+import { clinicRoles } from "@/lib/auth-permissions";
 import { db } from "@/lib/drizzle";
 import {
   appointments,
@@ -10,6 +11,7 @@ import {
   doctorSchedules,
   doctorSlotBlocks,
   monthlyVisitCalendars,
+  serviceTariffs,
 } from "@/db/schema";
 import { BranchService } from "@/services/domain/branch-service";
 import {
@@ -22,7 +24,7 @@ import { getLocalDateString } from "@/services/domain/schedule-service";
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId } = await requireClinicSession(
+    const { clinicId, role } = await requireClinicSession(
       { appointment: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false }
     );
@@ -31,7 +33,11 @@ export async function GET(request: NextRequest) {
     const isQuickWalkIn = searchParams.get("isQuickWalkIn") === "true";
     const requestedBranchId = searchParams.get("branchId") || undefined;
     const requestedTypeId = searchParams.get("appointmentTypeId") || undefined;
-    const date = searchParams.get("date") || new Date().toISOString().split("T")[0];
+    const requestedDoctorId = searchParams.get("doctorId") || undefined;
+    const dateParam = searchParams.get("date") || "";
+    const date =
+      dateParam ||
+      getLocalDateString(await AppointmentDomainService.getClinicTimeZone(clinicId), new Date());
 
     if (requestedBranchId && !z.string().uuid().safeParse(requestedBranchId).success) {
       return NextResponse.json(
@@ -42,6 +48,12 @@ export async function GET(request: NextRequest) {
     if (requestedTypeId && !z.string().uuid().safeParse(requestedTypeId).success) {
       return NextResponse.json(
         { success: false, error: "Invalid appointmentTypeId UUID query parameter" },
+        { status: 400 }
+      );
+    }
+    if (requestedDoctorId && !z.string().uuid().safeParse(requestedDoctorId).success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid doctorId UUID query parameter" },
         { status: 400 }
       );
     }
@@ -68,6 +80,7 @@ export async function GET(request: NextRequest) {
       allCalendars,
       wideSlotBlocks,
       dateActiveAppointments,
+      tariffRows,
     ] = await Promise.all([
       BranchService.listBranches(clinicId, { isActiveOnly: true }),
       AppointmentTypeService.listAppointmentTypes(clinicId, { isActiveOnly: true }),
@@ -141,9 +154,29 @@ export async function GET(request: NextRequest) {
             )
           )
         ),
+      db
+        .select({ id: serviceTariffs.id, price: serviceTariffs.price })
+        .from(serviceTariffs)
+        .where(eq(serviceTariffs.organizationId, clinicId)),
     ]);
 
     const clinicTimeZone = profileRows[0]?.timezone || "Asia/Kolkata";
+
+    const canOverrideDuration =
+      clinicRoles[role]?.authorize({ appointment: ["override_duration"] }).success === true;
+
+    const tariffPriceById = new Map<string, number>();
+    for (const row of tariffRows) {
+      const price = Number(row.price);
+      if (Number.isFinite(price)) tariffPriceById.set(row.id, price);
+    }
+    const enrichedAppointmentTypes = allAppointmentTypes.map((t) => ({
+      ...t,
+      defaultFee:
+        t.defaultTariffId && tariffPriceById.has(t.defaultTariffId)
+          ? tariffPriceById.get(t.defaultTariffId)!
+          : null,
+    }));
 
     // 1. Resolve initial branch
     const selectedBranch =
@@ -155,11 +188,11 @@ export async function GET(request: NextRequest) {
 
     // 2. Filter appointment types eligible at selectedBranch and resolve initial type
     const branchTypes = selectedBranchId
-      ? allAppointmentTypes.filter((t) => {
+      ? enrichedAppointmentTypes.filter((t) => {
           const allowed = t.allowedBranchIds || [];
           return allowed.length === 0 || allowed.includes(selectedBranchId);
         })
-      : allAppointmentTypes;
+      : enrichedAppointmentTypes;
 
     const selectedType =
       (isQuickWalkIn ? branchTypes.find((t) => t.code === "WALK_IN") : undefined) ||
@@ -231,7 +264,6 @@ export async function GET(request: NextRequest) {
       const docBlocks = wideSlotBlocks.filter(
         (b) =>
           b.doctorId === doc.id &&
-          (!selectedBranchId || b.branchId === selectedBranchId || b.branchId === null) &&
           b.startAt < ready.dayEndUtc &&
           b.endAt > ready.dayStartUtc
       );
@@ -260,10 +292,14 @@ export async function GET(request: NextRequest) {
     const preferredDoc = selectedType?.preferredDoctorId
       ? eligibleDoctors.find((d) => d.id === selectedType.preferredDoctorId)
       : undefined;
+    const requestedDoctor = requestedDoctorId
+      ? eligibleDoctors.find((d) => d.id === requestedDoctorId)
+      : undefined;
     const immediateDocs = isQuickWalkIn
       ? eligibleDoctors.filter((d) => getNoticeHours(d) === 0)
       : [];
-    const primaryDoctor = preferredDoc || immediateDocs[0] || eligibleDoctors[0] || null;
+    const primaryDoctor =
+      requestedDoctor || preferredDoc || immediateDocs[0] || eligibleDoctors[0] || null;
 
     let selectedDoctorId = primaryDoctor?.id || "";
     let slotsResult: Awaited<
@@ -281,42 +317,35 @@ export async function GET(request: NextRequest) {
         unavailableReason: string | null;
       }
     > = {};
+    const evaluatedByDoctor = new Map<string, ReturnType<typeof evaluateDocSlotsInMemory>>();
 
-    if (primaryDoctor) {
-      // Evaluate all eligible doctors at this branch in memory (0 extra DB queries)
+    if (eligibleDoctors.length > 0) {
+      // Evaluate every eligible doctor's live slots in memory (0 extra DB queries)
       for (const cand of eligibleDoctors) {
         const res = evaluateDocSlotsInMemory(cand);
-        if (cand.id === primaryDoctor.id) {
-          slotsResult = res;
-        }
+        evaluatedByDoctor.set(cand.id, res);
         prefetchedSlotsByDoctor[cand.id] = {
           slots: res.slots,
           unavailableReason: res.unavailableReason ?? null,
         };
       }
 
-      // Smart Walk-In fallback: if first immediate doctor has 0 open slots today and type does not
-      // mandate a specific preferred doctor, auto-select the first immediate doctor with open slots.
-      if (
-        isQuickWalkIn &&
-        slotsResult &&
-        slotsResult.slots.length === 0 &&
-        !preferredDoc &&
-        immediateDocs.length > 1
-      ) {
-        const fallbackDoc = immediateDocs.find(
-          (d) => d.id !== primaryDoctor.id && prefetchedSlotsByDoctor[d.id]?.slots.length
-        );
-        if (fallbackDoc) {
-          selectedDoctorId = fallbackDoc.id;
-          const hit = prefetchedSlotsByDoctor[fallbackDoc.id];
-          slotsResult = {
-            ...slotsResult,
-            slots: hit.slots,
-            unavailableCode: undefined,
-            unavailableReason: hit.unavailableReason ?? undefined,
-          };
+      // Keep the requested/preferred doctor when they have open slots; otherwise fall back to the
+      // first eligible doctor with open slots so the modal never opens on an empty grid.
+      let chosenDoctor = primaryDoctor;
+      if (chosenDoctor && !requestedDoctor) {
+        const chosenSlots = evaluatedByDoctor.get(chosenDoctor.id)?.slots.length ?? 0;
+        if (chosenSlots === 0) {
+          const withSlots = eligibleDoctors.find(
+            (d) => (evaluatedByDoctor.get(d.id)?.slots.length ?? 0) > 0
+          );
+          if (withSlots) chosenDoctor = withSlots;
         }
+      }
+
+      if (chosenDoctor) {
+        selectedDoctorId = chosenDoctor.id;
+        slotsResult = evaluatedByDoctor.get(chosenDoctor.id) ?? null;
       }
 
       if (slotsResult && slotsResult.slots.length === 0) {
@@ -334,11 +363,12 @@ export async function GET(request: NextRequest) {
       success: true,
       date,
       branches,
-      allAppointmentTypes,
+      allAppointmentTypes: enrichedAppointmentTypes,
       allDoctors,
       selectedBranchId,
       selectedTypeId,
       selectedDoctorId,
+      canOverrideDuration,
       slots: slotsResult?.slots ?? [],
       unavailableCode: slotsResult?.unavailableCode ?? null,
       unavailableReason: slotsResult?.unavailableReason ?? null,

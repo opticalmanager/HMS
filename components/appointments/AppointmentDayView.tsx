@@ -124,10 +124,7 @@ export function AppointmentDayView({
                   (a) =>
                     a.appointmentDate === selectedDate &&
                     (a.doctorId === doc.id ||
-                      a.doctorName?.toLowerCase() === doc.name.toLowerCase() ||
-                      (doc.id === "usr-1" && a.doctorId === "doc-1") ||
-                      (doc.id === "usr-2" && a.doctorId === "doc-2") ||
-                      (doc.id === "usr-3" && a.doctorId === "doc-3")) &&
+                      a.doctorName?.toLowerCase() === doc.name.toLowerCase()) &&
                     slotMatches30MinBucket(a.timeSlot, slotTime, {
                       isFirstBucket: slotIdx === 0,
                       isLastBucket: slotIdx === HOURS.length - 1,
@@ -139,10 +136,7 @@ export function AppointmentDayView({
                   const matchesDoc =
                     b.doctorId === "all" ||
                     b.doctorId === doc.id ||
-                    b.doctorName?.toLowerCase() === doc.name.toLowerCase() ||
-                    (doc.id === "usr-1" && b.doctorId === "doc-1") ||
-                    (doc.id === "usr-2" && b.doctorId === "doc-2") ||
-                    (doc.id === "usr-3" && b.doctorId === "doc-3");
+                    b.doctorName?.toLowerCase() === doc.name.toLowerCase();
                   if (!matchesDoc || selectedDate < b.startDate || selectedDate > b.endDate) {
                     return false;
                   }

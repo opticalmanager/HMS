@@ -13,7 +13,11 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { handleEnterNavigation } from "@/utils/form-navigation";
 import { getLocalDateStr } from "@/utils/appointment-time";
-import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
+import {
+  computeRangeDurationMinutes,
+  nextSlotRange,
+} from "@/utils/appointment-slot-range";
+import { clinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { AppointmentService } from "@/services/appointment.service";
 import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
@@ -54,6 +58,8 @@ interface AppointmentBookingModalProps {
   isQuickWalkIn?: boolean;
   initialPatient?: Patient | null;
   initialDate?: string;
+  initialDoctorId?: string;
+  initialTimeSlot?: string;
   initialEnquiryTicket?: {
     id: string;
     patientName: string;
@@ -95,6 +101,7 @@ interface AppointmentTypeOption {
   requiresExistingPatient: boolean;
   allowExistingOrReferral: boolean;
   requiresDoctorApproval: boolean;
+  defaultFee?: number | null;
 }
 
 interface DoctorBranchAssignmentOption {
@@ -201,6 +208,7 @@ interface SlotRecommendation {
 }
 
 let bookingMetadataCache: {
+  orgKey: string;
   branches: BranchOption[];
   allAppointmentTypes: AppointmentTypeOption[];
   allDoctors: DoctorOption[];
@@ -208,6 +216,21 @@ let bookingMetadataCache: {
   selectedTypeId: string;
   selectedDoctorId: string;
 } | null = null;
+
+function getActiveOrgCacheKey(): string {
+  if (typeof window === "undefined") return "default";
+  try {
+    return window.localStorage.getItem("hms_last_active_org_id") || "default";
+  } catch {
+    return "default";
+  }
+}
+
+function readBookingMetadataCache() {
+  if (!bookingMetadataCache) return null;
+  if (bookingMetadataCache.orgKey !== getActiveOrgCacheKey()) return null;
+  return bookingMetadataCache;
+}
 
 function formatSlotEndDisplay(slotEndIso: string): string {
   try {
@@ -221,6 +244,22 @@ function formatSlotEndDisplay(slotEndIso: string): string {
   }
 }
 
+function resolveDoctorFee(doc: DoctorOption | null | undefined): number {
+  if (!doc?.consultationFee) return 0;
+  const parsed = parseFloat(doc.consultationFee);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function resolveBookingFee(
+  typeObj: AppointmentTypeOption | null | undefined,
+  doc: DoctorOption | null | undefined
+): number {
+  if (typeObj && typeof typeObj.defaultFee === "number" && Number.isFinite(typeObj.defaultFee)) {
+    return typeObj.defaultFee;
+  }
+  return resolveDoctorFee(doc);
+}
+
 export function AppointmentBookingModal({
   open,
   onOpenChange,
@@ -228,28 +267,31 @@ export function AppointmentBookingModal({
   isQuickWalkIn = false,
   initialPatient = null,
   initialDate,
+  initialDoctorId,
+  initialTimeSlot,
   initialEnquiryTicket = null,
 }: AppointmentBookingModalProps) {
-  const store = useClinicalStore();
   const { activeBranchId } = useActiveBranch();
 
   const [branches, setBranches] = React.useState<BranchOption[]>(
-    () => bookingMetadataCache?.branches || []
+    () => readBookingMetadataCache()?.branches || []
   );
   const [selectedBranchId, setSelectedBranchId] = React.useState<string>(
-    () => bookingMetadataCache?.selectedBranchId || ""
+    () => readBookingMetadataCache()?.selectedBranchId || ""
   );
 
   const [allAppointmentTypes, setAllAppointmentTypes] = React.useState<AppointmentTypeOption[]>(
-    () => bookingMetadataCache?.allAppointmentTypes || []
+    () => readBookingMetadataCache()?.allAppointmentTypes || []
   );
   const [selectedTypeId, setSelectedTypeId] = React.useState<string>(
-    () => bookingMetadataCache?.selectedTypeId || ""
+    () => readBookingMetadataCache()?.selectedTypeId || ""
   );
 
   const [allDoctors, setAllDoctors] = React.useState<DoctorOption[]>(
-    () => bookingMetadataCache?.allDoctors || []
+    () => readBookingMetadataCache()?.allDoctors || []
   );
+  const [canOverrideDuration, setCanOverrideDuration] = React.useState(false);
+  const initialTimeSlotRef = React.useRef<string>("");
   const [contextLoaded, setContextLoaded] = React.useState(false);
   const [loadingDoctors, setLoadingDoctors] = React.useState(false);
 
@@ -330,67 +372,6 @@ export function AppointmentBookingModal({
   const [tokenPrintAppointment, setTokenPrintAppointment] = React.useState<Appointment | null>(null);
   const scrollBodyRef = React.useRef<HTMLDivElement>(null);
 
-  const selectedRangeDurationMins = React.useMemo(() => {
-    if (selectedSlotRange.length === 0) return null;
-    const first = selectedSlotRange[0];
-    const last = selectedSlotRange[selectedSlotRange.length - 1];
-    const mins = Math.round(
-      (new Date(last.slotEnd).getTime() - new Date(first.slotStart).getTime()) / 60000
-    );
-    return Number.isFinite(mins) && mins > 0 ? mins : null;
-  }, [selectedSlotRange]);
-
-  const selectedTimeRangeLabel = React.useMemo(() => {
-    if (selectedSlotRange.length === 0) return "";
-    const first = selectedSlotRange[0];
-    const last = selectedSlotRange[selectedSlotRange.length - 1];
-    const endLabel = formatSlotEndDisplay(last.slotEnd);
-    const dur = selectedRangeDurationMins ? ` (${selectedRangeDurationMins}m)` : "";
-    return endLabel ? `${first.localDisplay} – ${endLabel}${dur}` : first.localDisplay;
-  }, [selectedSlotRange, selectedRangeDurationMins]);
-
-  const handleSlotClick = React.useCallback(
-    (slot: LiveSlot) => {
-      const idxInLive = liveSlots.findIndex((s) => s.slotStart === slot.slotStart);
-      if (idxInLive === -1) return;
-
-      let nextRange: LiveSlot[];
-      if (selectedSlotRange.length === 0) {
-        nextRange = [slot];
-      } else {
-        const firstIdx = liveSlots.findIndex((s) => s.slotStart === selectedSlotRange[0].slotStart);
-        const lastIdx = liveSlots.findIndex(
-          (s) => s.slotStart === selectedSlotRange[selectedSlotRange.length - 1].slotStart
-        );
-
-        if (firstIdx === -1 || lastIdx === -1) {
-          nextRange = [slot];
-        } else if (idxInLive === lastIdx + 1) {
-          nextRange = [...selectedSlotRange, slot];
-        } else if (idxInLive === firstIdx - 1) {
-          nextRange = [slot, ...selectedSlotRange];
-        } else if (idxInLive === lastIdx && selectedSlotRange.length > 1) {
-          nextRange = selectedSlotRange.slice(0, -1);
-        } else if (idxInLive === firstIdx && selectedSlotRange.length > 1) {
-          nextRange = selectedSlotRange.slice(1);
-        } else {
-          nextRange = [slot];
-        }
-      }
-
-      setSelectedSlotRange(nextRange);
-      const first = nextRange[0];
-      const last = nextRange[nextRange.length - 1];
-      setFormData((prev) => ({
-        ...prev,
-        timeSlot: first.timeSlot,
-        selectedSlotStart: first.slotStart,
-        selectedSlotEnd: last.slotEnd,
-      }));
-    },
-    [liveSlots, selectedSlotRange]
-  );
-
   const showValidationError = React.useCallback((message: string) => {
     setBookingError(message);
     scrollBodyRef.current?.scrollTo({ top: 0, behavior: "smooth" });
@@ -398,7 +379,7 @@ export function AppointmentBookingModal({
 
   const [formData, setFormData] = React.useState({
     fullName: initialPatient?.fullName || "",
-    phone: initialPatient?.phone || "",
+    phone: (initialPatient?.phone || "").replace(/\D/g, "").slice(-10),
     uhid: initialPatient?.uhid || "",
     doctorId: "",
     doctorName: "",
@@ -409,7 +390,7 @@ export function AppointmentBookingModal({
     selectedSlotEnd: "",
     priority: "normal" as "normal" | "urgent" | "emergency",
     chiefComplaints: "",
-    fee: 500,
+    fee: 0,
   });
 
   // 1. Unified single-request modal bootstrap: branches + appointment types + doctors + initial live slots
@@ -429,6 +410,7 @@ export function AppointmentBookingModal({
       setLoadingDoctors(true);
       setLoadingSlots(true);
       setLiveSlots([]);
+      setMatrixSlots([]);
       setUnavailableReason(null);
       setRecommendations(null);
       setBookingError(null);
@@ -439,6 +421,10 @@ export function AppointmentBookingModal({
       setVisitMode("CONSULTATION");
       setRecurringSessions([]);
       setSelectedSlotRange([]);
+      setEnableDurationOverride(false);
+      setOverrideReason("");
+      setCanOverrideDuration(false);
+      initialTimeSlotRef.current = initialTimeSlot || "";
       setTypeSuggestionNote(null);
       setSearchPatient("");
       setDbPatientSuggestions([]);
@@ -532,11 +518,15 @@ export function AppointmentBookingModal({
           date: targetDate,
           isQuickWalkIn: isQuickWalkIn ? "true" : "false",
         });
-        if (initialEnquiryTicket?.branchId) {
-          params.set("branchId", initialEnquiryTicket.branchId);
+        const requestedBranchId = initialEnquiryTicket?.branchId || activeBranchId || "";
+        if (requestedBranchId) {
+          params.set("branchId", requestedBranchId);
         }
         if (initialEnquiryTicket?.preferredAppointmentTypeId) {
           params.set("appointmentTypeId", initialEnquiryTicket.preferredAppointmentTypeId);
+        }
+        if (initialDoctorId) {
+          params.set("doctorId", initialDoctorId);
         }
 
         const res = await fetch(`/api/crm/appointments/booking-context?${params.toString()}`, {
@@ -554,11 +544,13 @@ export function AppointmentBookingModal({
             ? data.allDoctors
             : [];
           const initBranchId: string =
+            data.selectedBranchId ||
             (activeBranchId && loadedBranches.some((b) => b.id === activeBranchId)
               ? activeBranchId
-              : data.selectedBranchId) || "";
+              : "") ||
+            "";
           const initTypeId: string = data.selectedTypeId || "";
-          const initDoctorId: string = data.selectedDoctorId || "";
+          const initDoctorId: string = data.selectedDoctorId || initialDoctorId || "";
           const initSlots: LiveSlot[] = Array.isArray(data.slots) ? data.slots : [];
           const initReason: string | null = data.unavailableReason || null;
           const initRecs: SlotRecommendation | null = data.recommendations || null;
@@ -569,10 +561,13 @@ export function AppointmentBookingModal({
           setSelectedBranchId(initBranchId);
           setSelectedTypeId(initTypeId);
           setLiveSlots(initSlots);
+          setMatrixSlots([]);
           setUnavailableReason(initReason);
           setRecommendations(initRecs);
+          setCanOverrideDuration(data.canOverrideDuration === true);
 
           bookingMetadataCache = {
+            orgKey: getActiveOrgCacheKey(),
             branches: loadedBranches,
             allAppointmentTypes: loadedTypes,
             allDoctors: loadedDoctors,
@@ -590,8 +585,8 @@ export function AppointmentBookingModal({
             ...prev,
             doctorId: initDoctorId,
             doctorName: chosenDoc?.fullName || "",
-            department: chosenType?.name || chosenDoc?.specialty || "Optometry",
-            fee: chosenDoc?.consultationFee ? parseFloat(chosenDoc.consultationFee) : 500,
+            department: chosenType?.name || chosenDoc?.specialty || "",
+            fee: resolveBookingFee(chosenType, chosenDoc),
             appointmentDate: targetDate,
             timeSlot: firstSlot ? firstSlot.timeSlot : "",
             selectedSlotStart: firstSlot ? firstSlot.slotStart : "",
@@ -645,7 +640,16 @@ export function AppointmentBookingModal({
       window.removeEventListener("hms-doctor-schedule-updated", handleScheduleUpdated);
       controller.abort();
     };
-  }, [open, initialPatient, initialDate, initialEnquiryTicket, isQuickWalkIn]);
+  }, [
+    open,
+    initialPatient,
+    initialDate,
+    initialDoctorId,
+    initialTimeSlot,
+    initialEnquiryTicket,
+    isQuickWalkIn,
+    activeBranchId,
+  ]);
 
   const getEligibleTypesForBranch = React.useCallback(
     (branchId: string, typesList = allAppointmentTypes) => {
@@ -755,12 +759,65 @@ export function AppointmentBookingModal({
         id: d.id,
         name: d.fullName.startsWith("Dr.") ? d.fullName : cleanName,
         dept: d.specialty || "Optometry",
-        fee: d.consultationFee ? parseFloat(d.consultationFee) : 500,
+        fee: resolveDoctorFee(d),
         assignmentMode: assign?.assignmentMode || "PRIMARY",
         minNoticeHours: Math.max(d.minAdvanceNoticeHours || 0, assign?.minNoticeHours || 0),
       };
     });
   }, [realDoctors, selectedBranchId]);
+
+  const selectedRangeDurationMins = React.useMemo(
+    () => computeRangeDurationMinutes(selectedSlotRange, selectedType?.bufferAfterMinutes ?? 0),
+    [selectedSlotRange, selectedType]
+  );
+
+  const selectedTimeRangeLabel = React.useMemo(() => {
+    if (selectedSlotRange.length === 0) return "";
+    const first = selectedSlotRange[0];
+    const last = selectedSlotRange[selectedSlotRange.length - 1];
+    const endLabel = formatSlotEndDisplay(last.slotEnd);
+    const dur = selectedRangeDurationMins ? ` (${selectedRangeDurationMins}m)` : "";
+    return endLabel ? `${first.localDisplay} – ${endLabel}${dur}` : first.localDisplay;
+  }, [selectedSlotRange, selectedRangeDurationMins]);
+
+  const effectiveDurationMins = React.useMemo(() => {
+    if (enableDurationOverride) return overrideDurationMins;
+    return selectedRangeDurationMins;
+  }, [enableDurationOverride, overrideDurationMins, selectedRangeDurationMins]);
+
+  const needsDurationOverride = React.useMemo(
+    () =>
+      effectiveDurationMins != null &&
+      selectedType != null &&
+      effectiveDurationMins !== selectedType.durationMinutes,
+    [effectiveDurationMins, selectedType]
+  );
+
+  const handleSlotClick = React.useCallback(
+    (slot: LiveSlot) => {
+      const orderedSlots =
+        matrixSlots.length > 0
+          ? matrixSlots
+          : liveSlots.map((s) => ({ ...s, status: "AVAILABLE" as const }));
+      const nextRange = nextSlotRange(selectedSlotRange, slot, orderedSlots, {
+        allowRange: canOverrideDuration,
+      });
+      if (nextRange.length > 1) {
+        setEnableDurationOverride(false);
+        setOverrideReason("");
+      }
+      setSelectedSlotRange(nextRange);
+      const first = nextRange[0];
+      const last = nextRange[nextRange.length - 1];
+      setFormData((prev) => ({
+        ...prev,
+        timeSlot: first.timeSlot,
+        selectedSlotStart: first.slotStart,
+        selectedSlotEnd: last.slotEnd,
+      }));
+    },
+    [matrixSlots, liveSlots, selectedSlotRange, canOverrideDuration]
+  );
 
   // 4. Query verified available slots when user changes practitioner, date, branch, type, or duration
   React.useEffect(() => {
@@ -779,25 +836,8 @@ export function AppointmentBookingModal({
       setMatrixSlots(payload.matrixSlots ?? []);
       setUnavailableReason(payload.unavailableReason);
       setRecommendations(payload.recommendations);
-      if (payload.slots.length > 0) {
-        const pick = payload.slots[0];
-        setSelectedSlotRange([pick]);
-        setFormData((prev) => {
-          const exists = payload.slots.find(
-            (s) => s.timeSlot === prev.timeSlot || s.localDisplay === prev.timeSlot
-          );
-          const chosen = exists || pick;
-          if (chosen !== pick) {
-            setSelectedSlotRange([chosen]);
-          }
-          return {
-            ...prev,
-            timeSlot: chosen.timeSlot,
-            selectedSlotStart: chosen.slotStart,
-            selectedSlotEnd: chosen.slotEnd,
-          };
-        });
-      } else {
+
+      if (payload.slots.length === 0 || visitMode === "CARE_PLAN") {
         setSelectedSlotRange([]);
         setFormData((prev) => ({
           ...prev,
@@ -805,7 +845,29 @@ export function AppointmentBookingModal({
           selectedSlotStart: "",
           selectedSlotEnd: "",
         }));
+        return;
       }
+
+      const requestedTimeSlot = initialTimeSlotRef.current;
+      const matched =
+        (requestedTimeSlot
+          ? payload.slots.find(
+              (s) => s.timeSlot === requestedTimeSlot || s.localDisplay === requestedTimeSlot
+            )
+          : undefined) ||
+        payload.slots.find(
+          (s) => s.timeSlot === formData.timeSlot || s.localDisplay === formData.timeSlot
+        ) ||
+        payload.slots[0];
+      initialTimeSlotRef.current = "";
+
+      setSelectedSlotRange([matched]);
+      setFormData((prev) => ({
+        ...prev,
+        timeSlot: matched.timeSlot,
+        selectedSlotStart: matched.slotStart,
+        selectedSlotEnd: matched.slotEnd,
+      }));
     };
 
     const run = async () => {
@@ -902,7 +964,32 @@ export function AppointmentBookingModal({
     effectiveTypeId,
     enableDurationOverride,
     overrideDurationMins,
+    visitMode,
   ]);
+
+  // 4b. Keep doctor name, department, and fee in sync with the effective practitioner/type
+  React.useEffect(() => {
+    if (!open || !contextLoaded || !effectiveDoctor) return;
+    const nextDepartment = selectedType?.name || effectiveDoctor.specialty || "";
+    const nextFee = resolveBookingFee(selectedType, effectiveDoctor);
+    setFormData((prev) => {
+      if (
+        prev.doctorId === effectiveDoctor.id &&
+        prev.doctorName === effectiveDoctor.fullName &&
+        prev.department === nextDepartment &&
+        prev.fee === nextFee
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        doctorId: effectiveDoctor.id,
+        doctorName: effectiveDoctor.fullName,
+        department: nextDepartment,
+        fee: nextFee,
+      };
+    });
+  }, [open, contextLoaded, effectiveDoctor, selectedType]);
 
   // 5. Search real registered patients from Postgres
   React.useEffect(() => {
@@ -1147,7 +1234,7 @@ export function AppointmentBookingModal({
         doctorId: doc.id,
         doctorName: doc.name,
         department: selectedType?.name || doc.dept,
-        fee: doc.fee,
+        fee: resolveBookingFee(selectedType, realDoctors.find((d) => d.id === doc.id)),
       }));
     }
   };
@@ -1155,6 +1242,7 @@ export function AppointmentBookingModal({
   const applyRecommendedDateSlot = (date: string, doctorId: string, slot: LiveSlot) => {
     setBookingError(null);
     setErrorSuggestions([]);
+    setSelectedSlotRange([slot]);
     setFormData((prev) => ({
       ...prev,
       doctorId,
@@ -1175,6 +1263,7 @@ export function AppointmentBookingModal({
     setErrorSuggestions([]);
     setErrorAltBranches([]);
     setSelectedBranchId(branchId);
+    setSelectedSlotRange([slot]);
     setFormData((prev) => ({
       ...prev,
       doctorId,
@@ -1310,6 +1399,22 @@ export function AppointmentBookingModal({
         throw new Error("Please select an eligible practitioner for this branch & appointment type.");
       }
 
+      const isWalkInBooking = isQuickWalkIn || bookingChannel === "WALK_IN";
+      // Only send durationMinutes when the computed duration actually differs from the appointment
+      // type's standard duration AND the user is permitted to override it. Normal single-slot and
+      // multi-slot range bookings omit durationMinutes entirely so the backend uses the type default.
+      const durationPayload =
+        needsDurationOverride && canOverrideDuration && effectiveDurationMins != null
+          ? {
+              durationMinutes: effectiveDurationMins,
+              durationOverrideReason:
+                overrideReason.trim() ||
+                (enableDurationOverride
+                  ? "Supervisor extended slot duration"
+                  : `Multi-slot range booking (${selectedSlotRange.length} slots)`),
+            }
+          : {};
+
       const apptRes = await fetch("/api/crm/appointments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1318,17 +1423,7 @@ export function AppointmentBookingModal({
           doctorId: selectedDoc.id,
           branchId: selectedBranchId || null,
           appointmentTypeId: effectiveTypeId || null,
-          ...(enableDurationOverride
-            ? {
-                durationMinutes: overrideDurationMins,
-                durationOverrideReason:
-                  overrideReason.trim() || "Supervisor extended slot duration",
-              }
-            : selectedRangeDurationMins
-            ? { durationMinutes: selectedRangeDurationMins }
-            : selectedType
-            ? { durationMinutes: selectedType.durationMinutes }
-            : {}),
+          ...durationPayload,
           hasReferral: hasReferral || referralSource === "DOCTOR_REFERRAL",
           referralSource,
           referringDoctorName:
@@ -1336,15 +1431,17 @@ export function AppointmentBookingModal({
           communicationConsent,
           enquiryTicketId: initialEnquiryTicket?.id || null,
           bookingChannel,
-          isWalkIn: isQuickWalkIn,
+          isWalkIn: isWalkInBooking,
           department: selectedType?.name || selectedDoc.dept,
           appointmentDate: formData.appointmentDate,
           timeSlot: formData.timeSlot,
           ...(formData.selectedSlotStart ? { slotStart: formData.selectedSlotStart } : {}),
           ...(formData.selectedSlotEnd ? { slotEnd: formData.selectedSlotEnd } : {}),
-          priority: isQuickWalkIn ? "urgent" : formData.priority,
+          priority: isWalkInBooking ? "urgent" : formData.priority,
           chiefComplaints: formData.chiefComplaints || undefined,
-          consultationFee: String(formData.fee || selectedDoc.fee || 500),
+          consultationFee: String(
+            formData.fee || resolveBookingFee(selectedType, realDoctors.find((d) => d.id === selectedDoc.id))
+          ),
           ...(visitMode === "CARE_PLAN"
             ? {
                 sessions: recurringSessions.map((s) => ({
@@ -1387,25 +1484,27 @@ export function AppointmentBookingModal({
         const record = AppointmentService.createAppointmentRecord(
           {
             organizationId: realAppointment.organizationId,
-            branchId: realAppointment.branchId || selectedBranchId || "br-main-001",
+            branchId: realAppointment.branchId || selectedBranchId || "",
             patientId: patientId!,
             patientName: formData.fullName,
             patientPhone: cleanPhone,
-            patientUhid: uhid || "UHID-GEN",
+            patientUhid: uhid || "",
             doctorId: selectedDoc.id,
             doctorName: selectedDoc.name,
             department: selectedType?.name || selectedDoc.dept,
             appointmentDate: realAppointment.appointmentDate || formData.appointmentDate,
             timeSlot: realAppointment.timeSlot || formData.timeSlot,
-            priority: isQuickWalkIn ? "urgent" : formData.priority,
+            priority: isWalkInBooking ? "urgent" : formData.priority,
             chiefComplaints: formData.chiefComplaints,
             consultationFee: formData.fee,
           },
-          realAppointment.tokenNumber || store.appointments.length + 100
+          realAppointment.tokenNumber
         );
         record.id = realAppointment.id;
+        // Keep the exact DB-assigned token (createAppointmentRecord recomputes from local state)
+        record.tokenNumber = realAppointment.tokenNumber;
         record.status = realAppointment.status;
-        record.source = isQuickWalkIn
+        record.source = isWalkInBooking
           ? "walk_in"
           : bookingChannel === "WHATSAPP" || bookingChannel === "WEBSITE"
           ? "online"
@@ -1460,7 +1559,12 @@ export function AppointmentBookingModal({
       invalidateSwrCache("dashboard:appts:");
       if (firstRecord && onBookSuccess) onBookSuccess(firstRecord);
       onOpenChange(false);
-      if (isQuickWalkIn && firstRecord) {
+      if (firstRecord) {
+        toast.success(
+          createdList.length > 1
+            ? `Booked ${createdList.length} sessions — Token #${firstRecord.tokenNumber}`
+            : `Appointment booked — Token #${firstRecord.tokenNumber}`
+        );
         setTokenPrintAppointment(firstRecord);
       }
     } catch (err: any) {
@@ -1498,7 +1602,7 @@ export function AppointmentBookingModal({
                   : "Book Branch-Aware Clinic Appointment"}
               </DialogTitle>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Branch &rarr; Appointment Type &rarr; Eligible Practitioner &rarr; Verified Live Slots
+                Branch &rarr; Visit Mode &rarr; Appointment Type &rarr; Eligible Practitioner &rarr; Verified Live Slots
               </p>
             </div>
           </div>
@@ -1588,7 +1692,7 @@ export function AppointmentBookingModal({
               </div>
             )}
 
-            {/* Step 1, Step 2 & Step 3: Clinic Branch, Appointment Type (Consultation vs Service), Medical Reason */}
+            {/* Step 1, Step 2 & Step 3: Clinic Branch, Visit Mode (Consultation vs Service), Appointment Type */}
             {!contextLoaded && branches.length === 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 animate-pulse">
                 <div className="h-14 rounded-md bg-slate-200/70" />
@@ -1636,10 +1740,8 @@ export function AppointmentBookingModal({
                         ...prev,
                         doctorId: nextDoc?.id || "",
                         doctorName: nextDoc?.fullName || "",
-                        department: nextType?.name || nextDoc?.specialty || "Optometry",
-                        fee: nextDoc?.consultationFee
-                          ? parseFloat(nextDoc.consultationFee)
-                          : 500,
+                        department: nextType?.name || nextDoc?.specialty || "",
+                        fee: resolveBookingFee(nextType, nextDoc),
                       }));
                     }}
                     className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
@@ -1658,11 +1760,25 @@ export function AppointmentBookingModal({
                 <div>
                   <label className="text-xs font-semibold text-slate-700 flex items-center gap-1 mb-1">
                     <CalendarClock className="h-3.5 w-3.5 text-blue-600" />
-                    <span>2. Appointment Type</span>
+                    <span>2. Visit Mode</span>
                   </label>
                   <select
                     value={visitMode}
-                    onChange={(e) => setVisitMode(e.target.value as VisitBookingMode)}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as VisitBookingMode;
+                      setVisitMode(nextMode);
+                      if (nextMode === "CARE_PLAN") {
+                        setSelectedSlotRange([]);
+                        setEnableDurationOverride(false);
+                        setOverrideReason("");
+                        setFormData((prev) => ({
+                          ...prev,
+                          timeSlot: "",
+                          selectedSlotStart: "",
+                          selectedSlotEnd: "",
+                        }));
+                      }
+                    }}
                     className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 cursor-pointer"
                   >
                     <option value="CONSULTATION">Consultation (Single Day)</option>
@@ -1673,7 +1789,7 @@ export function AppointmentBookingModal({
                 <div>
                   <label className="text-xs font-semibold text-slate-700 flex items-center gap-1 mb-1">
                     <CalendarClock className="h-3.5 w-3.5 text-indigo-600" />
-                    <span>3. Medical Reason</span>
+                    <span>3. Appointment Type / Service</span>
                   </label>
                   <select
                     value={effectiveTypeId}
@@ -1706,16 +1822,14 @@ export function AppointmentBookingModal({
                         ...prev,
                         doctorId: nextDoc?.id || "",
                         doctorName: nextDoc?.fullName || "",
-                        department: nextType?.name || nextDoc?.specialty || "Optometry",
-                        fee: nextDoc?.consultationFee
-                          ? parseFloat(nextDoc.consultationFee)
-                          : 500,
+                        department: nextType?.name || nextDoc?.specialty || "",
+                        fee: resolveBookingFee(nextType, nextDoc),
                       }));
                     }}
                     className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
                   >
                     {appointmentTypes.length === 0 ? (
-                      <option value="">General Eye Consultation (30m)</option>
+                      <option value="">No appointment types configured</option>
                     ) : (
                       appointmentTypes.map((t) => (
                         <option key={t.id} value={t.id}>
@@ -1730,11 +1844,7 @@ export function AppointmentBookingModal({
                 {selectedType && (
                   <div className="sm:col-span-3 flex flex-wrap items-center gap-1.5 text-[10px]">
                     <Badge variant="outline" className="bg-white font-mono">
-                      Occupancy:{" "}
-                      {enableDurationOverride
-                        ? overrideDurationMins
-                        : selectedRangeDurationMins || selectedType.durationMinutes}
-                      m
+                      Occupancy: {effectiveDurationMins ?? selectedType.durationMinutes}m
                       {selectedType.bufferAfterMinutes > 0
                         ? ` + ${selectedType.bufferAfterMinutes}m buffer`
                         : ""}
@@ -2034,11 +2144,11 @@ export function AppointmentBookingModal({
               </div>
             )}
 
-            {/* Step 3: Eligible Practitioner Selection */}
+            {/* Step 4: Eligible Practitioner Selection */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-semibold text-slate-700">
-                  3. Select Eligible Practitioner
+                  4. Select Eligible Practitioner
                 </label>
                 <span className="text-[10px] text-slate-400">
                   {loadingDoctors ? "Filtering matrix..." : `${doctors.length} eligible`}
@@ -2117,9 +2227,9 @@ export function AppointmentBookingModal({
                 branchId={selectedBranchId}
                 appointmentTypeId={effectiveTypeId}
                 durationOverrideMinutes={
-                  enableDurationOverride
-                    ? overrideDurationMins
-                    : selectedRangeDurationMins ?? undefined
+                  needsDurationOverride && canOverrideDuration && effectiveDurationMins != null
+                    ? effectiveDurationMins
+                    : undefined
                 }
               />
             )}
@@ -2155,55 +2265,77 @@ export function AppointmentBookingModal({
               </div>
             </div>
 
-            {/* Optional Supervisor Duration Override */}
+            {/* Optional Supervisor Duration Override (permission-gated server-side) */}
             {selectedType && (
               <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
-                <label className="flex items-center justify-between text-xs cursor-pointer">
-                  <span className="font-medium text-slate-700">
-                    Branch Incharge Duration Override (Standard: {selectedType.durationMinutes}m
-                    {selectedType.durationMaxMinutes
-                      ? `–${selectedType.durationMaxMinutes}m`
-                      : ""}
-                    )
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={enableDurationOverride}
-                    onChange={(e) => setEnableDurationOverride(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                  />
-                </label>
-                {enableDurationOverride && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                    <div>
-                      <Input
-                        type="number"
-                        min={5}
-                        max={240}
-                        value={overrideDurationMins}
-                        onChange={(e) => setOverrideDurationMins(Number(e.target.value))}
-                        className="h-8 text-xs bg-white"
+                {canOverrideDuration ? (
+                  <>
+                    <label className="flex items-center justify-between text-xs cursor-pointer">
+                      <span className="font-medium text-slate-700">
+                        Branch Incharge Duration Override (Standard: {selectedType.durationMinutes}m
+                        {selectedType.durationMaxMinutes
+                          ? `–${selectedType.durationMaxMinutes}m`
+                          : ""}
+                        )
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={enableDurationOverride}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setEnableDurationOverride(checked);
+                          if (checked && selectedSlotRange.length > 1) {
+                            const first = selectedSlotRange[0];
+                            setSelectedSlotRange([first]);
+                            setFormData((prev) => ({
+                              ...prev,
+                              timeSlot: first.timeSlot,
+                              selectedSlotStart: first.slotStart,
+                              selectedSlotEnd: first.slotEnd,
+                            }));
+                          }
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600"
                       />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <Input
-                        value={overrideReason}
-                        onChange={(e) => setOverrideReason(e.target.value)}
-                        placeholder="Audit reason (e.g. Complex binocular evaluation)"
-                        className="h-8 text-xs bg-white"
-                      />
-                    </div>
-                  </div>
+                    </label>
+                    {enableDurationOverride && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                        <div>
+                          <Input
+                            type="number"
+                            min={5}
+                            max={240}
+                            value={overrideDurationMins}
+                            onChange={(e) => setOverrideDurationMins(Number(e.target.value))}
+                            className="h-8 text-xs bg-white"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Input
+                            value={overrideReason}
+                            onChange={(e) => setOverrideReason(e.target.value)}
+                            placeholder="Audit reason (e.g. Complex binocular evaluation)"
+                            className="h-8 text-xs bg-white"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Standard duration: <b>{selectedType.durationMinutes}m</b>. Extending duration or
+                    selecting a multi-slot range requires Branch Incharge, Admin, or Owner permission.
+                  </p>
                 )}
               </div>
             )}
 
-            {/* Step 4: Live Verified Slots (Single Consultation Only; Recurring manages its own preview) */}
+            {/* Step 5: Live Verified Slots (Single Consultation Only; Recurring manages its own preview) */}
             {visitMode === "CONSULTATION" && <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5 text-blue-600" />
-                  <span>4. Verified Available Time Slots</span>
+                  <span>5. Verified Available Time Slots</span>
                 </label>
                 {loadingSlots ? (
                   <span className="text-[10px] text-slate-400 flex items-center gap-1">
@@ -2246,8 +2378,11 @@ export function AppointmentBookingModal({
                         </span>
                       </span>
                       <span className="text-[10px] text-blue-700">
-                        Click adjacent slots to extend range ({selectedSlotRange.length} slot
-                        {selectedSlotRange.length > 1 ? "s" : ""})
+                        {canOverrideDuration
+                          ? `Click adjacent slots to extend range (${selectedSlotRange.length} slot${
+                              selectedSlotRange.length > 1 ? "s" : ""
+                            })`
+                          : "Single-slot selection (range requires override permission)"}
                       </span>
                     </div>
                   )}

@@ -79,11 +79,75 @@ export default function AppointmentsPage() {
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const tabParam = new URLSearchParams(window.location.search).get("tab");
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab");
+    const dateParam = params.get("date");
+    const doctorIdParam = params.get("doctorId");
+    const patientIdParam = params.get("patientId");
+    const timeSlotParam = params.get("timeSlot");
+    const openBookingParam = params.get("openBooking") === "1";
+    const walkInParam = params.get("walkIn") === "1";
+
+    const timers: number[] = [];
+
     if (tabParam === "enquiries" || tabParam === "waitlist" || tabParam === "calendar") {
-      const id = window.setTimeout(() => setWorkspaceTab(tabParam), 0);
-      return () => window.clearTimeout(id);
+      timers.push(window.setTimeout(() => setWorkspaceTab(tabParam), 0));
     }
+
+    if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      const [yStr, mStr] = dateParam.split("-");
+      const yNum = Number(yStr);
+      const mNum = Number(mStr);
+      timers.push(
+        window.setTimeout(() => {
+          setSelectedDate(dateParam);
+          if (Number.isFinite(yNum) && Number.isFinite(mNum)) {
+            setCurrentYear(yNum);
+            setCurrentMonth(mNum - 1);
+          }
+        }, 0)
+      );
+    }
+
+    if (doctorIdParam) {
+      timers.push(window.setTimeout(() => setSelectedDoctorId(doctorIdParam), 0));
+    }
+
+    if (openBookingParam || walkInParam || patientIdParam) {
+      timers.push(
+        window.setTimeout(() => {
+          void (async () => {
+            if (patientIdParam) {
+              try {
+                const res = await fetch(`/api/crm/patients/${encodeURIComponent(patientIdParam)}`);
+                const data = await res.json().catch(() => ({}));
+                if (data.success && data.patient) {
+                  setSelectedPatientForBooking(data.patient as Patient);
+                }
+              } catch {
+                // Ignore patient prefill failures; staff can still search manually
+              }
+            }
+            setSelectedEnquiryForBooking(null);
+            setIsQuickWalkIn(walkInParam);
+            setInitialDoctorIdForBooking(doctorIdParam || "");
+            setInitialTimeSlotForBooking(timeSlotParam || "");
+            setBookingModalOpen(true);
+          })();
+        }, 0)
+      );
+    }
+
+    if (patientIdParam || openBookingParam || walkInParam || dateParam || doctorIdParam) {
+      const cleanUrl = `${window.location.pathname}${
+        tabParam ? `?tab=${encodeURIComponent(tabParam)}` : ""
+      }`;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+    };
   }, []);
 
   // 1. Fetch real active clinic doctors from PostgreSQL (with instant SWR cache)
@@ -224,6 +288,8 @@ export default function AppointmentsPage() {
   const [selectedPatientForBooking, setSelectedPatientForBooking] = React.useState<Patient | null>(null);
   const [selectedEnquiryForBooking, setSelectedEnquiryForBooking] =
     React.useState<EnquiryTicketRow | null>(null);
+  const [initialDoctorIdForBooking, setInitialDoctorIdForBooking] = React.useState<string>("");
+  const [initialTimeSlotForBooking, setInitialTimeSlotForBooking] = React.useState<string>("");
   const [mergeModalOpen, setMergeModalOpen] = React.useState(false);
   const [printModalOpen, setPrintModalOpen] = React.useState(false);
   const [selectedAppointment, setSelectedAppointment] = React.useState<Appointment | null>(null);
@@ -285,12 +351,16 @@ export default function AppointmentsPage() {
   // Quick action openers
   const handleOpenWalkIn = () => {
     setSelectedPatientForBooking(null);
+    setInitialDoctorIdForBooking("");
+    setInitialTimeSlotForBooking("");
     setIsQuickWalkIn(true);
     setBookingModalOpen(true);
   };
 
   const handleOpenNewBooking = () => {
     setSelectedPatientForBooking(null);
+    setInitialDoctorIdForBooking("");
+    setInitialTimeSlotForBooking("");
     setIsQuickWalkIn(false);
     setBookingModalOpen(true);
   };
@@ -298,13 +368,17 @@ export default function AppointmentsPage() {
   const handlePatientCreatedForBooking = (patient: Patient) => {
     setAddPatientModalOpen(false);
     setSelectedPatientForBooking(patient);
+    setInitialDoctorIdForBooking("");
+    setInitialTimeSlotForBooking("");
     setIsQuickWalkIn(false);
     setBookingModalOpen(true);
   };
 
-  const handleSlotClickToBook = (docId: string, _docName: string, _timeSlot: string) => {
+  const handleSlotClickToBook = (docId: string, _docName: string, timeSlot: string) => {
     setSelectedDoctorId(docId);
     setSelectedPatientForBooking(null);
+    setInitialDoctorIdForBooking(docId);
+    setInitialTimeSlotForBooking(timeSlot || "");
     setIsQuickWalkIn(false);
     setBookingModalOpen(true);
   };
@@ -360,6 +434,29 @@ export default function AppointmentsPage() {
       }
       toast.error(e instanceof Error ? e.message : "Failed to update appointment status");
     }
+  };
+
+  const handleReferToOpd = async (apt: Appointment) => {
+    if (
+      apt.status === "pending_approval" ||
+      apt.status === "cancelled" ||
+      apt.status === "no_show"
+    ) {
+      toast.error(
+        "Only scheduled, arrived, or in-consultation appointments can be referred to OPD."
+      );
+      return;
+    }
+    const today = getLocalDateStr();
+    if (apt.appointmentDate === today && apt.status === "scheduled") {
+      await handleStatusTransition(apt.id, "arrived");
+    }
+    setDetailsPopoverOpen(false);
+    router.push(
+      `/opd?patientId=${encodeURIComponent(apt.patientId)}&appointmentId=${encodeURIComponent(
+        apt.id
+      )}`
+    );
   };
 
   const handleExportCsv = () => {
@@ -727,6 +824,7 @@ export default function AppointmentsPage() {
           onOpenBooking={handleOpenNewBooking}
           onStatusTransition={handleStatusTransition}
           onSelectAppointment={handleAppointmentClick}
+          onReferToOpd={handleReferToOpd}
           onEditAppointment={(apt) => {
             setEditingAppointment(apt);
             setEditModalOpen(true);
@@ -818,6 +916,7 @@ export default function AppointmentsPage() {
                 <TableHead>Priority</TableHead>
                 <TableHead>Status Transition</TableHead>
                 <TableHead className="text-right">Consultation Fee</TableHead>
+                <TableHead className="text-right">OPD</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -883,10 +982,27 @@ export default function AppointmentsPage() {
                         <option value="in_consultation">In Consultation</option>
                         <option value="completed">Completed</option>
                         <option value="cancelled">Cancelled</option>
+                        <option value="no_show">No Show</option>
                       </select>
                     </TableCell>
                     <TableCell className="text-right font-mono font-bold text-slate-900 text-xs">
                       {formatCurrencyINR(item.consultationFee)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={
+                          item.status === "pending_approval" ||
+                          item.status === "cancelled" ||
+                          item.status === "no_show"
+                        }
+                        onClick={() => void handleReferToOpd(item)}
+                        className="h-7 text-[11px] border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                      >
+                        Refer to OPD
+                      </Button>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -924,15 +1040,23 @@ export default function AppointmentsPage() {
         open={bookingModalOpen}
         onOpenChange={(v) => {
           setBookingModalOpen(v);
-          if (!v) setSelectedEnquiryForBooking(null);
+          if (!v) {
+            setSelectedEnquiryForBooking(null);
+            setInitialDoctorIdForBooking("");
+            setInitialTimeSlotForBooking("");
+          }
         }}
         isQuickWalkIn={isQuickWalkIn}
         initialPatient={selectedPatientForBooking}
         initialDate={selectedDate}
+        initialDoctorId={initialDoctorIdForBooking || undefined}
+        initialTimeSlot={initialTimeSlotForBooking || undefined}
         initialEnquiryTicket={selectedEnquiryForBooking}
         onBookSuccess={(booked) => {
           setSelectedPatientForBooking(null);
           setSelectedEnquiryForBooking(null);
+          setInitialDoctorIdForBooking("");
+          setInitialTimeSlotForBooking("");
           invalidateSwrCache("appts:list:");
           invalidateSwrCache("opd:appts:");
           invalidateSwrCache("dashboard:appts:");
@@ -960,8 +1084,7 @@ export default function AppointmentsPage() {
             ) {
               setSelectedDoctorId("all");
             }
-            const bookedBranchId =
-              booked.branchId && booked.branchId !== "br-main-001" ? booked.branchId : null;
+            const bookedBranchId = booked.branchId || null;
             if (activeBranchId && bookedBranchId !== activeBranchId && typeof window !== "undefined") {
               window.dispatchEvent(
                 new CustomEvent("hms-set-branch", {
@@ -1009,6 +1132,7 @@ export default function AppointmentsPage() {
         open={detailsPopoverOpen}
         onOpenChange={setDetailsPopoverOpen}
         onStatusTransition={handleStatusTransition}
+        onReferToOpd={handleReferToOpd}
         onReschedule={(_aptId, _date, _slot) => {
           invalidateSwrCache("appts:list:");
           invalidateSwrCache("opd:appts:");

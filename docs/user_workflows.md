@@ -28,9 +28,12 @@ flowchart LR
 ## 2. Front Desk & Appointment Scheduling (`/appointments`)
 
 1. **Booking Modes (`AppointmentBookingModal.tsx`):**
-   - **Consultancy (Single Date):** Select branch, patient (search by UHID/phone/name or register inline), medical reason, doctor, date, and verified open slot.
+   - **Consultancy (Single Date):** Select branch, visit mode, appointment type/service, patient (search by UHID/phone/name or register inline), doctor, date, and verified open slot. The modal bootstraps from `GET /api/crm/appointments/booking-context` (clinic-local default date, `canOverrideDuration`, `defaultFee` from linked `service_tariffs`, prefetched per-doctor slots) and auto-selects the requested/preferred practitioner with open slots.
    - **Service / Follow-ups (Multi-Day Schedule):** Select `From Date`, `To Date`, `Day Pattern` (`Every Day`, `Alternate Days`, `Weekdays`, `Custom`), and optional `Same Time Each Day`.
+   - **Multi-Slot Range Selection:** Users with `appointment: ["override_duration"]` (Branch Incharge, Admin, Owner) can click adjacent AVAILABLE slots to extend a contiguous range; the bookable duration excludes the single trailing buffer already included in each slot's `slotEnd`. Users without the permission get single-slot selection and a standard-duration notice.
    - **Instant Batch Slot Engine:** `RecurringSessionScheduler` seeds `startDate` from the modal cache, fetches all remaining uncached dates in **1 single HTTP request** (`/api/crm/appointments/slots?dates=...&includeMatrix=true`), and evaluates `Same Time Each Day` changes instantaneously in memory.
+   - **Deep Links & Prefill:** `/patients/[id]` opens the booking modal inline prefilled with the patient; `/appointments?patientId=...&date=...&doctorId=...&openBooking=1&walkIn=1` prefills and opens the modal, then cleans the URL.
+   - **Refer to OPD:** Queue cards, the appointment details popover, and the classic table provide **Refer to OPD** (blocked for `pending_approval`, `cancelled`, `no_show`), checking in today's scheduled appointment and deep-linking to `/opd?patientId=...&appointmentId=...`.
 2. **Walk-In Token & Waitlist Cascade:**
    - **Instant Walk-In Token:** Assigns next branch/date token number and queues `appointment.confirmed` + `appointment.doctor_notified`.
    - **Waitlist Cascade:** Cancelling an appointment evaluates matching `waitlist` entries and triggers `waitlist.slot_offered` via `webhook_outbox`.

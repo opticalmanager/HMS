@@ -186,6 +186,11 @@ export const appointments = pgTable(
     uniqueIndex("appointments_idempotency_key_idx")
       .on(table.organizationId, table.idempotencyKey)
       .where(sql`idempotency_key IS NOT NULL`),
+    uniqueIndex("appointments_org_date_token_uidx").on(
+      table.organizationId,
+      table.appointmentDate,
+      table.tokenNumber
+    ),
   ]
 );
 

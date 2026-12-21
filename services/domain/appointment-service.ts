@@ -106,6 +106,12 @@ export interface AppointmentActorContext {
   userEmail?: string;
 }
 
+/**
+ * Drizzle transaction handle type, used to compose multiple domain writes
+ * (e.g. recurring series) into a single atomic PostgreSQL transaction.
+ */
+export type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 export class SlotConflictError extends Error {
   code = "SLOT_CONFLICT";
   status = 409;
@@ -356,6 +362,19 @@ function formatMinutes(totalMins: number): string {
 }
 
 export class AppointmentDomainService {
+  /**
+   * Resolves the clinic-level IANA timezone (defaults to Asia/Kolkata).
+   * Used by API routes to compute clinic-local default calendar dates.
+   */
+  static async getClinicTimeZone(organizationId: string): Promise<string> {
+    const [row] = await db
+      .select({ timezone: clinicProfiles.timezone })
+      .from(clinicProfiles)
+      .where(eq(clinicProfiles.organizationId, organizationId))
+      .limit(1);
+    return row?.timezone || "Asia/Kolkata";
+  }
+
   /**
    * Lists appointments strictly scoped by clinic organization with patient and doctor details.
    */
@@ -1670,7 +1689,7 @@ export class AppointmentDomainService {
     ]);
 
     const clinicTimeZone = profileRows[0]?.timezone || "Asia/Kolkata";
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = getLocalDateString(clinicTimeZone, now);
     const holidayByDate = new Map<string, (typeof holidayRows)[number]>();
     for (const h of holidayRows) {
       if (!holidayByDate.has(h.holidayDate)) {
@@ -1784,7 +1803,7 @@ export class AppointmentDomainService {
             } else {
               status = "RESTRICTED";
               unavailableLabel =
-                contextResult.unavailableCode === "MIN_ADVANCE_NOTICE"
+                contextResult.unavailableCode === "ADVANCE_NOTICE_REQUIRED"
                   ? "Notice Window"
                   : "Unavailable";
             }
@@ -2634,7 +2653,8 @@ export class AppointmentDomainService {
   static async createAppointment(
     clinicId: string,
     input: CreateAppointmentInput,
-    actor?: AppointmentActorContext
+    actor?: AppointmentActorContext,
+    existingTx?: DbTransaction
   ): Promise<{ appointment: AppointmentEntity; isDuplicate?: boolean }> {
     const now = input.now ?? new Date();
     const nowMs = now.getTime();
@@ -3194,9 +3214,13 @@ export class AppointmentDomainService {
       );
     }
 
-    // 7 & 8. Atomic write with per-doctor advisory lock, sequential token, block/overlap checks, and Transactional Outbox
-    try {
-      return await db.transaction(async (tx) => {
+    // 7 & 8. Atomic write with date-scoped token lock + per-doctor advisory lock, sequential token,
+    // block/overlap checks, and Transactional Outbox
+    const runInsert = async (tx: DbTransaction) => {
+        // Serialize daily token assignment for (clinicId, appointmentDate) before the doctor lock
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`${clinicId}:token:${input.appointmentDate}`}))`
+        );
         // Serialize concurrent bookings for same (clinicId, doctorId) to prevent variable-duration overlap races
         await tx.execute(
           sql`SELECT pg_advisory_xact_lock(hashtext(${`${clinicId}:${input.doctorId}`}))`
@@ -3594,7 +3618,13 @@ export class AppointmentDomainService {
         await Promise.all(postInsertOps);
 
         return { appointment: finalAppointment, isDuplicate: false };
-      });
+    };
+
+    try {
+      if (existingTx) {
+        return await runInsert(existingTx);
+      }
+      return await db.transaction(runInsert);
     } catch (err: any) {
       if (err instanceof SlotBlockedError) {
         let suggestedSlots: AvailableSlot[] = [];
@@ -3684,6 +3714,19 @@ export class AppointmentDomainService {
               return { appointment: existing, isDuplicate: true };
             }
           }
+        }
+
+        // Daily token uniqueness index conflict (should be prevented by the date-scoped advisory lock)
+        if (
+          detail.includes("org_date_token") ||
+          detail.includes("token_number") ||
+          err.constraint?.includes("org_date_token")
+        ) {
+          throw new SchedulingRuleError(
+            "Token number conflict for this appointment date. Please retry booking.",
+            409,
+            "TOKEN_CONFLICT"
+          );
         }
 
         // Concurrency index conflict: slot is already booked
@@ -3812,9 +3855,19 @@ export class AppointmentDomainService {
 
     const seriesId = crypto.randomUUID();
     const totalSessions = sessions.length;
-    const created: AppointmentEntity[] = [];
+    const sortedDates = Array.from(new Set(sessions.map((s) => s.appointmentDate))).sort();
 
-    try {
+    // Single atomic transaction: acquire date-scoped token locks in deterministic sorted order
+    // before inserting any session, so a mid-series race rolls back the entire series cleanly
+    // (including enquiry tickets, outbox events, and audit rows).
+    return await db.transaction(async (tx) => {
+      for (const dateStr of sortedDates) {
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`${clinicId}:token:${dateStr}`}))`
+        );
+      }
+
+      const created: AppointmentEntity[] = [];
       for (let i = 0; i < sessions.length; i++) {
         const s = sessions[i];
         const res = await this.createAppointment(
@@ -3832,29 +3885,13 @@ export class AppointmentDomainService {
               ? `${baseInput.idempotencyKey}-s${i + 1}`
               : `${seriesId}-s${i + 1}`,
           },
-          actor
+          actor,
+          tx
         );
         created.push(res.appointment);
       }
       return { seriesId, appointments: created };
-    } catch (err) {
-      // Roll back partially inserted sessions from this series on mid-batch race failure
-      if (created.length > 0) {
-        const createdIds = created.map((a) => a.id);
-        await db
-          .delete(appointments)
-          .where(
-            and(
-              eq(appointments.organizationId, clinicId),
-              inArray(appointments.id, createdIds)
-            )
-          )
-          .catch((cleanupErr) => {
-            console.error("[RECURRING_SERIES_ROLLBACK_ERR]", cleanupErr);
-          });
-      }
-      throw err;
-    }
+    });
   }
 
   /**
@@ -4987,6 +5024,17 @@ export class AppointmentDomainService {
 
     try {
       return await db.transaction(async (tx) => {
+        const targetDateForLock = input.appointmentDate || existing.appointmentDate;
+        const dateChanged = Boolean(
+          input.appointmentDate && input.appointmentDate !== existing.appointmentDate
+        );
+
+        if (dateChanged) {
+          await tx.execute(
+            sql`SELECT pg_advisory_xact_lock(hashtext(${`${clinicId}:token:${targetDateForLock}`}))`
+          );
+        }
+
         if ((isRescheduling || durationOverrideChanged) && parsedStart && parsedEnd) {
           await tx.execute(
             sql`SELECT pg_advisory_xact_lock(hashtext(${`${clinicId}:${existing.doctorId}`}))`
@@ -5037,6 +5085,37 @@ export class AppointmentDomainService {
               `Dr. slot at ${targetTime} (${targetDate}) overlaps an existing ${overlappingApts[0].timeSlot} booking.`
             );
           }
+        }
+
+        // Re-read the appointment inside the transaction to guard against concurrent updates
+        const [freshExisting] = await tx
+          .select({
+            id: appointments.id,
+            appointmentDate: appointments.appointmentDate,
+            tokenNumber: appointments.tokenNumber,
+          })
+          .from(appointments)
+          .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, appointmentId)))
+          .limit(1);
+
+        if (!freshExisting) {
+          return null;
+        }
+
+        // Rescheduling to a different calendar date reassigns a fresh daily token for that date
+        if (dateChanged && input.appointmentDate) {
+          const [maxTokenRow] = await tx
+            .select({
+              maxToken: sql<number>`COALESCE(MAX(${appointments.tokenNumber}), 0)::int`,
+            })
+            .from(appointments)
+            .where(
+              and(
+                eq(appointments.organizationId, clinicId),
+                eq(appointments.appointmentDate, input.appointmentDate)
+              )
+            );
+          updateValues.tokenNumber = Number(maxTokenRow?.maxToken || 0) + 1;
         }
 
         if (slotActuallyChanged) {
@@ -5263,6 +5342,18 @@ export class AppointmentDomainService {
 
       const code = err.code || err.cause?.code;
       if (code === "23505") {
+        const detail = String(err.detail || err.message || "");
+        if (
+          detail.includes("org_date_token") ||
+          detail.includes("token_number") ||
+          err.constraint?.includes("org_date_token")
+        ) {
+          throw new SchedulingRuleError(
+            "Token number conflict for this appointment date. Please retry rescheduling.",
+            409,
+            "TOKEN_CONFLICT"
+          );
+        }
         let suggestedSlots: AvailableSlot[] = [];
         try {
           suggestedSlots = await AppointmentDomainService.getAvailableSlots({
@@ -5304,6 +5395,14 @@ export class AppointmentDomainService {
         .limit(1);
 
       if (!existing) return null;
+
+      if (existing.status === "completed") {
+        throw new SchedulingRuleError(
+          "Completed appointments cannot be cancelled.",
+          409,
+          "APPOINTMENT_ALREADY_COMPLETED"
+        );
+      }
 
       const [cancelled] = await tx
         .update(appointments)

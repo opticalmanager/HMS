@@ -167,8 +167,21 @@ export default function OpdPage() {
     }
   }, []);
 
+  const deepLinkFetchRef = React.useRef<string | null>(null);
+
   React.useEffect(() => {
-    if (!deepLinkTarget || mergedAppointments.length === 0) return;
+    if (!deepLinkTarget) return;
+    let cancelled = false;
+
+    const applyMatch = (match: Appointment) => {
+      if (cancelled) return;
+      setManualSelectedAppointment(match);
+      if (match.appointmentDate) {
+        setSelectedDate(match.appointmentDate);
+      }
+      setDeepLinkTarget(null);
+    };
+
     const match =
       (deepLinkTarget.appointmentId
         ? mergedAppointments.find((a) => a.id === deepLinkTarget.appointmentId)
@@ -176,25 +189,43 @@ export default function OpdPage() {
       (deepLinkTarget.patientId
         ? mergedAppointments.find((a) => a.patientId === deepLinkTarget.patientId)
         : undefined);
+
     if (match) {
-      void Promise.resolve().then(() => {
-        setManualSelectedAppointment(match);
-        setDeepLinkTarget(null);
-      });
+      void Promise.resolve().then(() => applyMatch(match));
+      return () => {
+        cancelled = true;
+      };
     }
+
+    // Deep-linked appointment may be older than the latest 200 rows: fetch it directly once
+    const targetId = deepLinkTarget.appointmentId;
+    if (targetId && deepLinkFetchRef.current !== targetId) {
+      deepLinkFetchRef.current = targetId;
+      void (async () => {
+        try {
+          const res = await fetch(`/api/crm/appointments/${encodeURIComponent(targetId)}`);
+          const data = await res.json().catch(() => ({}));
+          if (data.success && data.appointment) {
+            applyMatch(mapDbAppointmentToUi(data.appointment));
+          }
+        } catch {
+          // Ignore fetch failures; queue selection remains available
+        }
+      })();
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [deepLinkTarget, mergedAppointments]);
+
   const selectedAppointment = React.useMemo(() => {
     if (manualSelectedAppointment) {
       const liveMatch = mergedAppointments.find((a) => a.id === manualSelectedAppointment.id);
-      if (liveMatch && liveMatch.appointmentDate === selectedDate) {
-        return liveMatch;
-      }
-      if (manualSelectedAppointment.appointmentDate === selectedDate) {
-        return manualSelectedAppointment;
-      }
+      return liveMatch || manualSelectedAppointment;
     }
     return defaultAppointment;
-  }, [manualSelectedAppointment, mergedAppointments, defaultAppointment, selectedDate]);
+  }, [manualSelectedAppointment, mergedAppointments, defaultAppointment]);
 
   const [drawerCollapsed, setDrawerCollapsed] = React.useState(false);
 

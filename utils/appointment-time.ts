@@ -101,7 +101,7 @@ export function mapDbAppointmentToUi(a: Record<string, unknown>): Appointment {
   return {
     id: String(a.id),
     organizationId: String(a.organizationId || ""),
-    branchId: a.branchId ? String(a.branchId) : "br-main-001",
+    branchId: a.branchId ? String(a.branchId) : "",
     branchName: a.branchName ? String(a.branchName) : undefined,
     branchCode: a.branchCode ? String(a.branchCode) : undefined,
     appointmentTypeId: a.appointmentTypeId ? String(a.appointmentTypeId) : undefined,
@@ -164,7 +164,7 @@ export function mapDbAppointmentToUi(a: Record<string, unknown>): Appointment {
       : undefined,
     pendingRescheduleJson: (a.pendingRescheduleJson || null) as Appointment["pendingRescheduleJson"],
     chiefComplaints: a.chiefComplaints ? String(a.chiefComplaints) : "",
-    consultationFee: Number(a.consultationFee) || 500,
+    consultationFee: Number.isFinite(Number(a.consultationFee)) ? Number(a.consultationFee) : 0,
     isPaid: Boolean(a.isPaid),
     createdAt: a.createdAt ? String(a.createdAt) : new Date().toISOString(),
     updatedAt: a.updatedAt ? String(a.updatedAt) : new Date().toISOString(),

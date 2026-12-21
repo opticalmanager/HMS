@@ -39,6 +39,7 @@ interface AppointmentQueueDrawerProps {
   onStatusTransition?: (aptId: string, newStatus: AppointmentStatus) => void;
   onSelectAppointment?: (apt: Appointment) => void;
   onEditAppointment?: (apt: Appointment) => void;
+  onReferToOpd?: (apt: Appointment) => void;
 }
 
 export function AppointmentQueueDrawer({
@@ -51,6 +52,7 @@ export function AppointmentQueueDrawer({
   onStatusTransition,
   onSelectAppointment,
   onEditAppointment,
+  onReferToOpd,
 }: AppointmentQueueDrawerProps) {
   const [activeTab, setActiveTab] = React.useState<"appointments" | "followups">("appointments");
   const [search, setSearch] = React.useState("");
@@ -513,6 +515,19 @@ export function AppointmentQueueDrawer({
 
                 {/* Secondary Actions */}
                 <div className="flex items-center gap-1">
+                  {onReferToOpd &&
+                    apt.status !== "pending_approval" &&
+                    apt.status !== "cancelled" &&
+                    apt.status !== "no_show" && (
+                      <button
+                        type="button"
+                        onClick={() => onReferToOpd(apt)}
+                        className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded cursor-pointer"
+                        title="Refer to OPD"
+                      >
+                        <Stethoscope className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   <button
                     type="button"
                     onClick={() => {

@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Printer, CheckCircle2, ReceiptText, FileText } from "lucide-react";
 import type { Appointment } from "@/types/hms";
 import { useClinicalStore } from "@/services/clinical-store";
+import { readSwrCache } from "@/lib/client-swr";
 import { formatCurrencyINR } from "@/utils/formatting";
 
 export type TokenPageFormat = "thermal" | "a5" | "a4";
@@ -74,15 +75,24 @@ export function TokenSlipPrintModal({
     window.print();
   };
 
-  const clinicName =
-    store.settings.hospitalName || "Visual Eyez India: RE-Vision Optometry";
-  const clinicPhone = store.settings.phone || "+91 92052 40505";
+  const branding = readSwrCache<{ clinicName?: string; clinicLogoUrl?: string }>(
+    "clinic:branding",
+    60 * 60 * 1000
+  );
+  const clinicName = store.settings.hospitalName || branding?.clinicName || "";
+  const clinicPhone = store.settings.phone || "";
   const clinicEmail = store.settings.email || "";
   const clinicAddress = store.settings.address || "";
-  const clinicLogoUrl = store.settings.letterheadConfig?.headerLogoUrl || "";
+  const clinicLogoUrl =
+    store.settings.letterheadConfig?.headerLogoUrl || branding?.clinicLogoUrl || "";
   const visitTypeLabel =
     appointment.appointmentTypeName || appointment.department || "OPD Consultation";
   const generatedTimestamp = new Date().toLocaleString("en-IN");
+  const isWalkInSlip =
+    (appointment.bookingChannel || "").toUpperCase() === "WALK_IN" ||
+    appointment.source === "walk_in";
+  const slipTitle = isWalkInSlip ? "OPD Walk-In Token" : "OPD Appointment Token";
+  const slipBadge = isWalkInSlip ? "OPD Token Slip" : "OPD Appointment Slip";
 
   const dialogWidthClass =
     pageFormat === "thermal"
@@ -157,13 +167,13 @@ export function TokenSlipPrintModal({
                     {appointment.branchCode ? ` (${appointment.branchCode})` : ""}
                   </div>
                 )}
-                <div className="text-[10px] text-slate-600">{clinicPhone}</div>
+                {clinicPhone && <div className="text-[10px] text-slate-600">{clinicPhone}</div>}
               </div>
 
               {/* Big Token Number Box */}
               <div className="my-3 py-2.5 px-3 rounded-lg bg-slate-50 border border-slate-300 text-center">
                 <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                  OPD Walk-In Token
+                  {slipTitle}
                 </div>
                 <div className="text-3xl font-black font-mono text-slate-950 tracking-tight mt-0.5">
                   #{appointment.tokenNumber}
@@ -262,7 +272,7 @@ export function TokenSlipPrintModal({
                         </div>
                       )}
                       <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-3">
-                        <span>Tel: {clinicPhone}</span>
+                        {clinicPhone && <span>Tel: {clinicPhone}</span>}
                         {clinicEmail && <span>Email: {clinicEmail}</span>}
                       </div>
                     </div>
@@ -270,7 +280,7 @@ export function TokenSlipPrintModal({
 
                   <div className="text-right shrink-0">
                     <span className="inline-block rounded border border-slate-800 bg-slate-900 text-white px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider">
-                      OPD Token Slip
+                      {slipBadge}
                     </span>
                     <div className="text-[11px] text-slate-500 font-mono mt-1.5">
                       {appointment.appointmentDate}

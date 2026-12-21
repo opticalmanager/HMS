@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useClinicalStore } from "@/services/clinical-store";
+import { readSwrCache } from "@/lib/client-swr";
 import type { Appointment } from "@/types/hms";
 import { Printer, Calendar } from "lucide-react";
 
@@ -44,6 +45,20 @@ export function PrintDayScheduleModal({
   const handlePrint = () => {
     window.print();
   };
+
+  const branding = readSwrCache<{ clinicName?: string; clinicLogoUrl?: string }>(
+    "clinic:branding",
+    60 * 60 * 1000
+  );
+  const clinicName = store.settings.hospitalName || branding?.clinicName || "";
+  const clinicAddress = store.settings.address || "";
+  const clinicPhone = store.settings.phone || "";
+  const clinicContactLine = [
+    clinicAddress,
+    clinicPhone ? `Tel: ${clinicPhone}` : "",
+  ]
+    .filter(Boolean)
+    .join(" • ");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -82,11 +97,11 @@ export function PrintDayScheduleModal({
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="text-xl font-bold tracking-tight text-slate-900 uppercase">
-                  {store.settings.hospitalName || "Visual Eyez India"}
+                  {clinicName}
                 </h2>
-                <p className="text-xs text-slate-600">
-                  {store.settings.address || "Main Healthcare Campus, New Delhi"} • Tel: {store.settings.phone || "+91 11 4903 8890"}
-                </p>
+                {clinicContactLine && (
+                  <p className="text-xs text-slate-600">{clinicContactLine}</p>
+                )}
               </div>
               <div className="text-right">
                 <span className="text-xs font-bold uppercase tracking-wider bg-slate-100 px-2.5 py-1 rounded">
@@ -148,7 +163,9 @@ export function PrintDayScheduleModal({
 
           {/* Footer */}
           <div className="mt-8 pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-            <span>Generated from Visual Eyez HMS • Verified Medical Records</span>
+            <span>
+              Generated from {clinicName || "Clinic HMS"} • Verified Medical Records
+            </span>
             <span>Printed on: {new Date().toLocaleString()}</span>
           </div>
         </div>

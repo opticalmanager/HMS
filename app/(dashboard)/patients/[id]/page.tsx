@@ -37,6 +37,8 @@ import {
 } from "@/components/ui/dialog";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
+import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
+import { getLocalDateStr } from "@/utils/appointment-time";
 import type { MockPrintData } from "@/components/print/PrintoutEngine";
 import type { PrintTemplateType } from "@/lib/print-defaults";
 import { OPD_WORKUP_META } from "@/lib/validations/opd-workup";
@@ -56,10 +58,12 @@ import {
   SendPatientWhatsAppModal,
   type PatientWhatsAppDocType,
 } from "@/components/patients/SendPatientWhatsAppModal";
-import type { Appointment } from "@/types/hms";
+import type { Appointment, Patient } from "@/types/hms";
 
 interface PatientEntity {
   id: string;
+  organizationId?: string | null;
+  branchId?: string | null;
   uhid: string | null;
   fullName: string;
   gender: string | null;
@@ -72,7 +76,12 @@ interface PatientEntity {
   bloodGroup: string | null;
   allergies: string[] | null;
   chronicConditions: string[] | null;
+  referralSource?: string | null;
+  referringDoctorName?: string | null;
+  specialRequirements?: string | null;
+  communicationConsent?: boolean | null;
   createdAt: string;
+  updatedAt?: string | null;
 }
 
 export default function PatientDetailPage() {
@@ -97,6 +106,9 @@ export default function PatientDetailPage() {
   // Token Slip Print Modal state (for Appointment documents)
   const [tokenPrintOpen, setTokenPrintOpen] = useState(false);
   const [tokenPrintAppt, setTokenPrintAppt] = useState<Appointment | null>(null);
+
+  // Inline appointment booking modal state
+  const [bookingOpen, setBookingOpen] = useState(false);
 
   // Print Modal state using Clinic Print Settings
   const [printOpen, setPrintOpen] = useState(false);
@@ -652,11 +664,9 @@ export default function PatientDetailPage() {
               AI Copilot
             </Link>
           </Button>
-          <Button size="sm" asChild>
-            <Link href={`/appointments?patientId=${patient.id}`}>
-              <Calendar className="h-3.5 w-3.5" />
-              Book Appointment
-            </Link>
+          <Button size="sm" type="button" onClick={() => setBookingOpen(true)}>
+            <Calendar className="h-3.5 w-3.5" />
+            Book Appointment
           </Button>
         </div>
       </div>
@@ -1222,6 +1232,40 @@ export default function PatientDetailPage() {
         open={tokenPrintOpen}
         onOpenChange={setTokenPrintOpen}
         appointment={tokenPrintAppt}
+      />
+
+      {/* Inline Appointment Booking Modal (prefilled with this patient) */}
+      <AppointmentBookingModal
+        open={bookingOpen}
+        onOpenChange={setBookingOpen}
+        initialPatient={
+          {
+            id: patient.id,
+            uhid: patient.uhid || "",
+            organizationId: patient.organizationId || "",
+            branchId: patient.branchId || "",
+            fullName: patient.fullName,
+            gender: (patient.gender as Patient["gender"]) || "other",
+            dateOfBirth: patient.dateOfBirth || undefined,
+            age: patient.age ?? undefined,
+            phone: patient.phone || patient.phoneE164 || "",
+            email: patient.email || undefined,
+            address: patient.address || undefined,
+            bloodGroup: (patient.bloodGroup as Patient["bloodGroup"]) || undefined,
+            referralSource: patient.referralSource || undefined,
+            referringDoctorName: patient.referringDoctorName || undefined,
+            specialRequirements: patient.specialRequirements || undefined,
+            communicationConsent: patient.communicationConsent ?? undefined,
+            allergies: patient.allergies || undefined,
+            chronicConditions: patient.chronicConditions || undefined,
+            createdAt: patient.createdAt,
+            updatedAt: patient.updatedAt || patient.createdAt,
+          } satisfies Patient
+        }
+        initialDate={getLocalDateStr()}
+        onBookSuccess={() => {
+          void loadPatientRecords();
+        }}
       />
 
       {/* Clinic Print Settings Modal */}

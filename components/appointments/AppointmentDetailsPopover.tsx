@@ -35,6 +35,7 @@ interface AppointmentDetailsPopoverProps {
   onStatusTransition?: (aptId: string, status: AppointmentStatus) => void;
   onReschedule?: (aptId: string, date: string, slot: string) => void;
   onApprovalChanged?: () => void;
+  onReferToOpd?: (apt: Appointment) => void;
 }
 
 export function AppointmentDetailsPopover({
@@ -44,6 +45,7 @@ export function AppointmentDetailsPopover({
   onStatusTransition,
   onReschedule,
   onApprovalChanged,
+  onReferToOpd,
 }: AppointmentDetailsPopoverProps) {
   const [rescheduleMode, setRescheduleMode] = React.useState(false);
   const [newDate, setNewDate] = React.useState("");
@@ -801,6 +803,21 @@ export function AppointmentDetailsPopover({
             >
               <Calendar className="h-3.5 w-3.5 text-slate-500" /> Reschedule
             </Button>
+
+            {onReferToOpd &&
+              appointment.status !== "pending_approval" &&
+              appointment.status !== "cancelled" &&
+              appointment.status !== "no_show" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onReferToOpd(appointment)}
+                  className="text-xs gap-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                >
+                  <Stethoscope className="h-3.5 w-3.5" /> Refer to OPD
+                </Button>
+              )}
 
             <a
               href={`/billing?patientId=${appointment.patientId}`}

@@ -320,6 +320,9 @@ Outpatient appointments with contiguous duration+buffer occupancy locking, pract
 - **Partial Unique Idempotency Index**:
   `appointments_idempotency_key_idx` on (`organization_id`, `idempotency_key`)
   WHERE `idempotency_key IS NOT NULL`
+- **Daily Token Uniqueness Index (`0011_appointment_token_uniqueness.sql`)**:
+  `appointments_org_date_token_uidx` on (`organization_id`, `appointment_date`, `token_number`)
+  (migration renumbers only dates that already contain duplicate tokens, ordered by `created_at, id`, before creating the index)
 - **`appointment_reschedules`**: Rolling 90-day audit log of every reschedule (`id`, `organizationId`, `appointmentId`, `patientId`, `oldDate`, `oldTimeSlot`, `newDate`, `newTimeSlot`, `isLateReschedule`, `requiresPractitionerApproval`, `approvedByUserId`, `initiatedByUserId`, `reason`, `createdAt`).
 
 ### 9b. `enquiry_tickets` (`db/schema/enquiry-tickets.ts`)

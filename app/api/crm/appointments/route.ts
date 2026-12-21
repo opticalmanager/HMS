@@ -16,48 +16,69 @@ import { NotificationDomainService } from "@/services/domain/notification-servic
 
 import { bookingChannels, referralSources } from "@/lib/validations/intake-waitlist";
 
-const createAppointmentSchema = z.object({
-  patientId: z.string().uuid("Invalid patient UUID"),
-  doctorId: z.string().uuid("Invalid doctor UUID"),
-  branchId: z.string().uuid("Invalid branch UUID").nullable().optional(),
-  appointmentTypeId: z.string().uuid("Invalid appointment type UUID").nullable().optional(),
-  durationMinutes: z.number().int().min(5).max(240).nullable().optional(),
-  durationOverrideReason: z.string().trim().nullable().optional(),
-  hasReferral: z.boolean().optional(),
-  referralSource: z.enum(referralSources).nullable().optional(),
-  referringDoctorName: z.string().trim().nullable().optional(),
-  referringClinicName: z.string().trim().nullable().optional(),
-  referralNotes: z.string().trim().nullable().optional(),
-  communicationConsent: z.boolean().optional(),
-  approveImmediately: z.boolean().optional(),
-  isWalkIn: z.boolean().optional(),
-  department: z.string().min(1, "Department is required"),
-  appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD"),
-  timeSlot: z.string().min(1, "Time slot is required"),
-  slotStart: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
-  slotEnd: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
-  source: z.enum(["WEB", "WHATSAPP", "VOICE_DOGRAH"]).default("WEB"),
-  bookingChannel: z.enum(bookingChannels).optional(),
-  enquiryTicketId: z.string().uuid("Invalid enquiry ticket UUID").nullable().optional(),
-  waitlistEntryId: z.string().uuid("Invalid waitlist entry UUID").nullable().optional(),
-  idempotencyKey: z.string().trim().min(1).optional().nullable(),
-  tokenNumber: z.number().int().positive().optional(),
-  priority: z.enum(["normal", "urgent", "emergency"]).default("normal"),
-  chiefComplaints: z.string().optional().nullable(),
-  consultationFee: z.string().or(z.number()).transform((v) => String(v)).default("500.00"),
-  sessions: z
-    .array(
-      z.object({
-        appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD"),
-        timeSlot: z.string().min(1, "Time slot is required"),
-        slotStart: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
-        slotEnd: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
-      })
-    )
-    .min(2)
-    .max(30)
-    .optional(),
-});
+const createAppointmentSchema = z
+  .object({
+    patientId: z.string().uuid("Invalid patient UUID"),
+    doctorId: z.string().uuid("Invalid doctor UUID"),
+    branchId: z.string().uuid("Invalid branch UUID").nullable().optional(),
+    appointmentTypeId: z.string().uuid("Invalid appointment type UUID").nullable().optional(),
+    durationMinutes: z.number().int().min(5).max(240).nullable().optional(),
+    durationOverrideReason: z.string().trim().nullable().optional(),
+    hasReferral: z.boolean().optional(),
+    referralSource: z.enum(referralSources).nullable().optional(),
+    referringDoctorName: z.string().trim().nullable().optional(),
+    referringClinicName: z.string().trim().nullable().optional(),
+    referralNotes: z.string().trim().nullable().optional(),
+    communicationConsent: z.boolean().optional(),
+    approveImmediately: z.boolean().optional(),
+    isWalkIn: z.boolean().optional(),
+    department: z.string().min(1, "Department is required"),
+    appointmentDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD")
+      .optional(),
+    timeSlot: z.string().min(1, "Time slot is required").optional(),
+    slotStart: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
+    slotEnd: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
+    source: z.enum(["WEB", "WHATSAPP", "VOICE_DOGRAH"]).default("WEB"),
+    bookingChannel: z.enum(bookingChannels).optional(),
+    enquiryTicketId: z.string().uuid("Invalid enquiry ticket UUID").nullable().optional(),
+    waitlistEntryId: z.string().uuid("Invalid waitlist entry UUID").nullable().optional(),
+    idempotencyKey: z.string().trim().min(1).optional().nullable(),
+    priority: z.enum(["normal", "urgent", "emergency"]).default("normal"),
+    chiefComplaints: z.string().optional().nullable(),
+    consultationFee: z.string().or(z.number()).transform((v) => String(v)).default("500.00"),
+    sessions: z
+      .array(
+        z.object({
+          appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD"),
+          timeSlot: z.string().min(1, "Time slot is required"),
+          slotStart: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
+          slotEnd: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
+        })
+      )
+      .min(2)
+      .max(30)
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasSessions = Array.isArray(data.sessions) && data.sessions.length > 0;
+    if (hasSessions) return;
+    if (!data.appointmentDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["appointmentDate"],
+        message: "Appointment date is required",
+      });
+    }
+    if (!data.timeSlot) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["timeSlot"],
+        message: "Time slot is required",
+      });
+    }
+  });
 
 export async function GET(request: NextRequest) {
   try {
@@ -189,7 +210,27 @@ export async function POST(request: NextRequest) {
       }
 
       // Concurrency locks, branch scheduling rules, slot blocks & idempotency managed by single domain service
-      const result = await AppointmentDomainService.createAppointment(clinicId, singleInput, {
+      if (!singleInput.appointmentDate || !singleInput.timeSlot) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Validation failed",
+            details: {
+              appointmentDate: singleInput.appointmentDate ? [] : ["Appointment date is required"],
+              timeSlot: singleInput.timeSlot ? [] : ["Time slot is required"],
+            },
+          },
+          { status: 400 }
+        );
+      }
+
+      const singlePayload = {
+        ...singleInput,
+        appointmentDate: singleInput.appointmentDate,
+        timeSlot: singleInput.timeSlot,
+      };
+
+      const result = await AppointmentDomainService.createAppointment(clinicId, singlePayload, {
         userId: user.id,
         role,
         userEmail: user.email,

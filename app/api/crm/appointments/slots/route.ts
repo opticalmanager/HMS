@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireClinicSession, handleAuthError } from "@/lib/auth-guard";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
+import { getLocalDateString } from "@/services/domain/schedule-service";
 
 export async function GET(request: NextRequest) {
   try {
@@ -18,7 +19,12 @@ export async function GET(request: NextRequest) {
     const includeAlternatives = searchParams.get("includeAlternatives") === "true";
     const includeMatrix = searchParams.get("includeMatrix") === "true";
     const datesParam = searchParams.get("dates");
-    const date = searchParams.get("date") || new Date().toISOString().split("T")[0];
+    const dateParam = searchParams.get("date");
+    let date = dateParam || "";
+    if (!date && !datesParam) {
+      const clinicTimeZone = await AppointmentDomainService.getClinicTimeZone(clinicId);
+      date = getLocalDateString(clinicTimeZone, new Date());
+    }
 
     if (!doctorId || !z.string().uuid().safeParse(doctorId).success) {
       return NextResponse.json(
