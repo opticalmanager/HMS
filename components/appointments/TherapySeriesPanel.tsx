@@ -545,11 +545,11 @@ export function TherapySeriesPanel({
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Failed to update care plan");
       }
-      toast.success("Care plan updated.");
+      toast.success("Therapy plan updated.");
       setEditOpen(false);
       refreshAll();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to update care plan");
+      toast.error(err instanceof Error ? err.message : "Failed to update therapy plan");
     } finally {
       setSavingEdit(false);
     }
@@ -826,12 +826,12 @@ export function TherapySeriesPanel({
                 </div>
               </div>
 
-              {/* Care Plan & Package Billing */}
+              {/* Therapy Plan & Package Billing */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
                     <FileText className="h-3.5 w-3.5 text-[#2563EB]" />
-                    Care Plan &amp; Package Billing
+                    Therapy Plan &amp; Package Billing
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Button
@@ -867,7 +867,7 @@ export function TherapySeriesPanel({
                 {carePlanLoading ? (
                   <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
                     <Loader2 className="h-3 w-3 animate-spin" />
-                    Loading care plan...
+                    Loading therapy plan...
                   </div>
                 ) : carePlanDetail ? (
                   <>
@@ -946,7 +946,7 @@ export function TherapySeriesPanel({
                   </>
                 ) : (
                   <div className="text-[11px] text-slate-500">
-                    No care plan metadata available for this series.
+                    No therapy plan metadata available for this series.
                   </div>
                 )}
               </div>
@@ -1023,6 +1023,14 @@ export function TherapySeriesPanel({
                           <span className="text-[11px] text-slate-500 truncate">
                             {apt.doctorName} • {apt.appointmentTypeName || apt.department}
                           </span>
+                          {apt.sessionNotes && (
+                            <span
+                              className="text-[10px] text-indigo-700 bg-indigo-50/70 border border-indigo-100 rounded px-1.5 py-0.5 truncate max-w-[220px]"
+                              title={apt.sessionNotes}
+                            >
+                              {apt.sessionNotes}
+                            </span>
+                          )}
                         </div>
                         <Badge
                           variant="outline"
@@ -1311,13 +1319,13 @@ export function TherapySeriesPanel({
         </DialogContent>
       </Dialog>
 
-      {/* Edit Care Plan Dialog */}
+      {/* Edit Therapy Plan Dialog */}
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <DialogContent className="max-w-md p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Pencil className="h-4 w-4 text-[#2563EB]" />
-              Edit Care Plan
+              Edit Therapy Plan
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
               Update plan details and the package price used for package invoicing.
@@ -1331,7 +1339,7 @@ export function TherapySeriesPanel({
               <Input
                 value={editPlanName}
                 onChange={(e) => setEditPlanName(e.target.value)}
-                placeholder="e.g. Vision Therapy Care Plan"
+                placeholder="e.g. Vision Therapy Plan"
                 className="h-8 text-xs"
               />
             </div>

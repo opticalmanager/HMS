@@ -108,7 +108,7 @@ describe("Recurring Care Plan / Therapy Session Booking", () => {
         now: futureNow,
       },
       [
-        { appointmentDate: "2027-01-04", timeSlot: "10:00" },
+        { appointmentDate: "2027-01-04", timeSlot: "10:00", sessionNotes: "Baseline assessment" },
         { appointmentDate: "2027-01-11", timeSlot: "10:00" },
         { appointmentDate: "2027-01-18", timeSlot: "10:00" },
       ]
@@ -121,6 +121,8 @@ describe("Recurring Care Plan / Therapy Session Booking", () => {
     assert.equal(result.appointments[2].sessionNumber, 3);
     assert.equal(result.appointments[0].totalSessions, 3);
     assert.equal(result.appointments[0].seriesId, result.seriesId);
+    assert.equal(result.appointments[0].sessionNotes, "Baseline assessment");
+    assert.equal(result.appointments[1].sessionNotes, null);
 
     // Attempt another series overlapping 2027-01-11 at 10:00 — should reject upfront with 0 partial inserts
     await assert.rejects(

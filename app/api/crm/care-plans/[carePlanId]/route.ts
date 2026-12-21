@@ -26,7 +26,7 @@ const updateCarePlanSchema = z.object({
     .nullable()
     .optional(),
   recurrencePattern: z
-    .enum(["DAILY", "WEEKDAYS", "ALTERNATE", "CUSTOM_DATES"])
+    .enum(["DAILY", "WEEKLY", "WEEKDAYS", "ALTERNATE", "CUSTOM_DATES"])
     .nullable()
     .optional(),
   packagePrice: z.union([z.number(), z.string()]).nullable().optional(),

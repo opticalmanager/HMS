@@ -48,6 +48,7 @@ const createAppointmentSchema = z
     idempotencyKey: z.string().trim().min(1).optional().nullable(),
     priority: z.enum(["normal", "urgent", "emergency"]).default("normal"),
     chiefComplaints: z.string().optional().nullable(),
+    sessionNotes: z.string().trim().max(1000).nullable().optional(),
     consultationFee: z.string().or(z.number()).transform((v) => String(v)).default("500.00"),
     sessions: z
       .array(
@@ -65,6 +66,7 @@ const createAppointmentSchema = z
           durationMinutes: z.number().int().min(5).max(240).nullable().optional(),
           durationOverrideReason: z.string().trim().nullable().optional(),
           department: z.string().trim().min(1).optional(),
+          sessionNotes: z.string().trim().max(1000).nullable().optional(),
         })
       )
       .min(2)

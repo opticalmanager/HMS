@@ -1302,21 +1302,21 @@ export function AppointmentBookingModal({
 
     if (visitMode === "CARE_PLAN") {
       if (recurringSessions.length < 2) {
-        showValidationError("Recurring Care Plan must have at least 2 scheduled sessions.");
+        showValidationError("A Therapy Plan must have at least 2 scheduled sessions.");
         return;
       }
       if (recurringSessions.length > 30) {
-        showValidationError("A therapy plan can include at most 30 sessions.");
+        showValidationError("A Therapy Plan can include at most 30 sessions.");
         return;
       }
       const missingSlot = recurringSessions.find((s) => !s.appointmentDate || !s.timeSlot);
       if (missingSlot) {
-        showValidationError("Please ensure every session in the Care Plan has a valid date and time slot.");
+        showValidationError("Please ensure every session in the Therapy Plan has a valid date and time slot.");
         return;
       }
       const hasConflict = recurringSessions.some((s) => s.availabilityStatus === "conflict");
       if (hasConflict) {
-        showValidationError("Please resolve conflicting session slots in the Care Plan preview before booking.");
+        showValidationError("Please resolve conflicting session slots in the Therapy Plan preview before booking.");
         return;
       }
       const hasUnchecked = recurringSessions.some(
@@ -1474,6 +1474,7 @@ export function AppointmentBookingModal({
                     ? { durationOverrideReason: s.durationOverrideReason }
                     : {}),
                   ...(s.department ? { department: s.department } : {}),
+                  ...(s.sessionNotes?.trim() ? { sessionNotes: s.sessionNotes.trim() } : {}),
                 })),
               }
             : {}),

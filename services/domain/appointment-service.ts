@@ -223,6 +223,8 @@ export interface CreateAppointmentInput {
   seriesId?: string | null;
   sessionNumber?: number | null;
   totalSessions?: number | null;
+  /** Optional per-session note for multi-session therapy / care plan appointments. */
+  sessionNotes?: string | null;
   /**
    * Optional existing DRAFT care plan to schedule. When supplied to
    * createRecurringAppointments, the plan id becomes the seriesId and the plan is activated.
@@ -256,6 +258,8 @@ export interface RecurringSessionInput {
   durationOverrideReason?: string | null;
   /** Optional per-session department override. */
   department?: string;
+  /** Optional per-session note (e.g. focus area for this session). */
+  sessionNotes?: string | null;
 }
 
 export interface AppointmentSeriesSummary {
@@ -313,6 +317,8 @@ export interface UpdateAppointmentInput {
   chiefComplaints?: string | null;
   consultationFee?: string;
   isPaid?: boolean;
+  /** Optional per-session note for multi-session therapy / care plan appointments. */
+  sessionNotes?: string | null;
 }
 
 // -------------------------------------------------------------
@@ -3414,6 +3420,7 @@ export class AppointmentDomainService {
             seriesId: input.seriesId || null,
             sessionNumber: input.sessionNumber ?? null,
             totalSessions: input.totalSessions ?? null,
+            sessionNotes: input.sessionNotes?.trim() || null,
             status: initialStatus,
             approvalStatus,
             approvedByUserId,
@@ -4013,6 +4020,7 @@ export class AppointmentDomainService {
             seriesId,
             sessionNumber: i + 1,
             totalSessions,
+            sessionNotes: s.sessionNotes?.trim() || seriesBaseInput.sessionNotes?.trim() || null,
             idempotencyKey: seriesBaseInput.idempotencyKey
               ? `${seriesBaseInput.idempotencyKey}-s${i + 1}`
               : `${seriesId}-s${i + 1}`,
@@ -4705,6 +4713,7 @@ export class AppointmentDomainService {
             seriesId,
             sessionNumber,
             totalSessions: newTotal,
+            sessionNotes: s.sessionNotes?.trim() || null,
             idempotencyKey: `${seriesId}-s${sessionNumber}`,
             suppressEnquiryTicket: true,
             suppressNotifications: i > 0,
@@ -5644,6 +5653,9 @@ export class AppointmentDomainService {
     if (input.chiefComplaints !== undefined) updateValues.chiefComplaints = input.chiefComplaints;
     if (input.consultationFee !== undefined) updateValues.consultationFee = input.consultationFee;
     if (input.isPaid !== undefined) updateValues.isPaid = input.isPaid;
+    if (input.sessionNotes !== undefined) {
+      updateValues.sessionNotes = input.sessionNotes?.trim() || null;
+    }
     if (input.cancellationReason !== undefined && !slotActuallyChanged) {
       updateValues.cancellationReason = input.cancellationReason;
     }

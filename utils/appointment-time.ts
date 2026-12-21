@@ -169,6 +169,7 @@ export function mapDbAppointmentToUi(a: Record<string, unknown>): Appointment {
     seriesId: a.seriesId ? String(a.seriesId) : undefined,
     sessionNumber: typeof a.sessionNumber === "number" ? a.sessionNumber : undefined,
     totalSessions: typeof a.totalSessions === "number" ? a.totalSessions : undefined,
+    sessionNotes: a.sessionNotes ? String(a.sessionNotes) : undefined,
     createdAt: a.createdAt ? String(a.createdAt) : new Date().toISOString(),
     updatedAt: a.updatedAt ? String(a.updatedAt) : new Date().toISOString(),
   };

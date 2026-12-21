@@ -31,6 +31,7 @@ export type CarePlanBillingStatus =
   | "VOID";
 export type CarePlanRecurrencePattern =
   | "DAILY"
+  | "WEEKLY"
   | "WEEKDAYS"
   | "ALTERNATE"
   | "CUSTOM_DATES";

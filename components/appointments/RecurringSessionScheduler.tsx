@@ -10,6 +10,7 @@ import {
   Plus,
   X,
   SlidersHorizontal,
+  StickyNote,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,7 +19,12 @@ import { getLocalDateStr } from "@/utils/appointment-time";
 import { cn } from "@/lib/utils";
 
 export type VisitBookingMode = "CONSULTATION" | "CARE_PLAN";
-export type RecurrencePattern = "DAILY" | "WEEKDAYS" | "ALTERNATE" | "CUSTOM_DATES";
+export type RecurrencePattern =
+  | "DAILY"
+  | "WEEKLY"
+  | "WEEKDAYS"
+  | "ALTERNATE"
+  | "CUSTOM_DATES";
 
 export interface MatrixSlotOption {
   slotStart: string;
@@ -48,6 +54,8 @@ export interface RecurringSessionDraft {
   durationOverrideReason?: string;
   /** Optional per-session department override. */
   department?: string;
+  /** Optional per-session note (e.g. focus area for this session). */
+  sessionNotes?: string;
 }
 
 export interface LiveSlotOption {
@@ -135,6 +143,7 @@ export function generateSessionDatesByRange(params: {
     endDate && endDate >= startDate ? endDate : addDaysToYmd(startDate, 7);
   const dates: string[] = [];
   const activeDays = weekdays.length > 0 ? new Set(weekdays) : new Set([1, 3, 5]);
+  const startWeekday = getWeekdayNumber(startDate);
   let cursorOffset = 0;
 
   while (cursorOffset < 366) {
@@ -144,6 +153,11 @@ export function generateSessionDatesByRange(params: {
 
     if (pattern === "DAILY") {
       if (dow !== 0) {
+        dates.push(candidate);
+      }
+      cursorOffset += 1;
+    } else if (pattern === "WEEKLY") {
+      if (dow === startWeekday) {
         dates.push(candidate);
       }
       cursorOffset += 1;
@@ -637,6 +651,22 @@ export function RecurringSessionScheduler({
     );
   };
 
+  const handlePatternChange = (next: RecurrencePattern) => {
+    setPattern(next);
+    // Weekly plans default to 8 weekly sessions so the preview is immediately useful.
+    if (next === "WEEKLY" && endDate < addDaysToYmd(startDate, 7)) {
+      setEndDate(addDaysToYmd(startDate, 7 * 7));
+    }
+  };
+
+  const handleSessionNotesChange = (idx: number, notes: string) => {
+    const sess = sessions[idx];
+    if (!sess) return;
+    const updated = [...sessions];
+    updated[idx] = { ...sess, sessionNotes: notes || undefined };
+    onChangeSessions(updated);
+  };
+
   const handleAddCustomDate = () => {
     if (!customDateInput) return;
     setCustomDates((prev) =>
@@ -802,12 +832,32 @@ export function RecurringSessionScheduler({
     (s) => s.availabilityStatus === "available"
   ).length;
 
+  const patternLabel: Record<RecurrencePattern, string> = {
+    DAILY: "Every Day (Mon–Sat)",
+    WEEKLY: "Weekly (Same Weekday)",
+    WEEKDAYS: "Selected Weekdays",
+    ALTERNATE: "Alternate Days",
+    CUSTOM_DATES: "Custom Dates",
+  };
+  const sortedSessionDates = sessions
+    .map((s) => s.appointmentDate)
+    .filter(Boolean)
+    .sort();
+  const scheduleRangeLabel =
+    sortedSessionDates.length > 0
+      ? sortedSessionDates[0] === sortedSessionDates[sortedSessionDates.length - 1]
+        ? sortedSessionDates[0]
+        : `${sortedSessionDates[0]} → ${sortedSessionDates[sortedSessionDates.length - 1]}`
+      : "";
+  const distinctTimes = new Set(sessions.map((s) => s.timeSlot).filter(Boolean));
+  const hasMixedTimes = distinctTimes.size > 1 && !selectedTimeSlot;
+
   return (
     <div className="rounded-xl border border-indigo-200/90 bg-indigo-50/35 p-3 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
           <CalendarDays className="h-3.5 w-3.5 text-indigo-600" />
-          Service (Follow-ups) — Multi-Day Schedule
+          Therapy Plan — Multi-Day Schedule
         </span>
         <div className="flex items-center gap-1.5">
           {selectedTimeRangeLabel && (
@@ -827,11 +877,37 @@ export function RecurringSessionScheduler({
         </div>
       </div>
 
+      {sessions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
+          <span className="font-semibold text-indigo-900">
+            {sessions.length} session{sessions.length === 1 ? "" : "s"}
+          </span>
+          {scheduleRangeLabel && (
+            <>
+              <span className="text-slate-300">•</span>
+              <span className="font-mono">{scheduleRangeLabel}</span>
+            </>
+          )}
+          <span className="text-slate-300">•</span>
+          <span>{patternLabel[pattern]}</span>
+        </div>
+      )}
+
+      {hasMixedTimes && (
+        <div className="flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+          <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+          <span>
+            Sessions currently have different times. Pick a slot in <b>Same Time Each Day</b> to
+            align all sessions, or set each session individually below.
+          </span>
+        </div>
+      )}
+
       {generatedDateCount > MAX_SERIES_SESSIONS && (
         <div className="flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
           <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
           <span>
-            A therapy plan can include at most <b>{MAX_SERIES_SESSIONS}</b> sessions. Your date
+            A Therapy Plan can include at most <b>{MAX_SERIES_SESSIONS}</b> sessions. Your date
             range generates <b>{generatedDateCount}</b> dates — showing the first{" "}
             <b>{MAX_SERIES_SESSIONS}</b>. Narrow the date range or use Custom Dates to choose
             specific sessions.
@@ -874,10 +950,11 @@ export function RecurringSessionScheduler({
           </label>
           <select
             value={pattern}
-            onChange={(e) => setPattern(e.target.value as RecurrencePattern)}
+            onChange={(e) => handlePatternChange(e.target.value as RecurrencePattern)}
             className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-800"
           >
             <option value="DAILY">Every Day (Mon–Sat)</option>
+            <option value="WEEKLY">Weekly (Same Weekday)</option>
             <option value="WEEKDAYS">Selected Weekdays</option>
             <option value="ALTERNATE">Alternate Days</option>
             <option value="CUSTOM_DATES">Custom Specific Dates</option>
@@ -1150,7 +1227,16 @@ export function RecurringSessionScheduler({
                     </span>
                   )}
 
-                  {allowPerSessionOverride && (doctors?.length || appointmentTypes?.length) ? (
+                  {sess.sessionNotes?.trim() && (
+                    <span
+                      title={sess.sessionNotes}
+                      className="inline-flex text-indigo-500 shrink-0"
+                    >
+                      <StickyNote className="h-3.5 w-3.5" />
+                    </span>
+                  )}
+
+                  {allowPerSessionOverride ? (
                     <button
                       type="button"
                       onClick={() =>
@@ -1158,11 +1244,11 @@ export function RecurringSessionScheduler({
                       }
                       className={cn(
                         "p-0.5 rounded cursor-pointer",
-                        sess.doctorId || sess.appointmentTypeId
+                        sess.doctorId || sess.appointmentTypeId || sess.sessionNotes
                           ? "text-indigo-600 bg-indigo-50"
                           : "text-slate-400 hover:text-indigo-600"
                       )}
-                      title="Customize practitioner / service for this session"
+                      title="Customize practitioner / service / note for this session"
                     >
                       <SlidersHorizontal className="h-3.5 w-3.5" />
                     </button>
@@ -1223,15 +1309,32 @@ export function RecurringSessionScheduler({
                         </select>
                       </label>
                     )}
-                    {(sess.doctorId || sess.appointmentTypeId) && (
+                    <label className="flex items-center gap-1 text-slate-600 flex-1 min-w-[180px]">
+                      Note
+                      <Input
+                        value={sess.sessionNotes || ""}
+                        onChange={(e) => handleSessionNotesChange(idx, e.target.value)}
+                        placeholder="Optional note for this session"
+                        className="h-7 text-[11px] bg-white border-slate-200 flex-1"
+                      />
+                    </label>
+                    {(sess.doctorId || sess.appointmentTypeId || sess.sessionNotes) && (
                       <button
                         type="button"
-                        onClick={() =>
-                          handleSessionOverrideChange(idx, {
+                        onClick={() => {
+                          const current = sessions[idx];
+                          if (!current) return;
+                          const updated = [...sessions];
+                          updated[idx] = {
+                            ...current,
                             doctorId: undefined,
                             appointmentTypeId: undefined,
-                          })
-                        }
+                            sessionNotes: undefined,
+                            availabilityStatus: doctorId ? "checking" : "unchecked",
+                          };
+                          onChangeSessions(updated);
+                          void verifySingleSession(idx, updated[idx]);
+                        }}
                         className="text-[10px] font-semibold text-indigo-700 hover:underline cursor-pointer"
                       >
                         Reset to plan default

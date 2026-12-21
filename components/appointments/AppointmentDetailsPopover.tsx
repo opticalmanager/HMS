@@ -534,6 +534,16 @@ export function AppointmentDetailsPopover({
             </div>
           )}
 
+          {/* Session Note (Therapy / Care Plan sessions) */}
+          {appointment.sessionNotes && (
+            <div className="border-t border-slate-200/80 pt-2 text-xs">
+              <span className="font-semibold text-slate-600 block mb-0.5">Session Note:</span>
+              <p className="text-slate-700 italic bg-white p-2 rounded border border-slate-200">
+                {appointment.sessionNotes}
+              </p>
+            </div>
+          )}
+
           {/* Fee & Billing */}
           <div className="border-t border-slate-200/80 pt-2 flex items-center justify-between text-xs">
             <span className="text-slate-500">Consultation Fee</span>

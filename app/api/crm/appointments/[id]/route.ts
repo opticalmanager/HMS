@@ -45,6 +45,7 @@ const updateAppointmentSchema = z.object({
   chiefComplaints: z.string().optional(),
   consultationFee: z.string().optional(),
   isPaid: z.boolean().optional(),
+  sessionNotes: z.string().trim().max(1000).nullable().optional(),
 });
 
 interface RouteContext {

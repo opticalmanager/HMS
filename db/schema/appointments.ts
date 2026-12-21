@@ -159,6 +159,7 @@ export const appointments = pgTable(
     seriesId: uuid("series_id"),
     sessionNumber: integer("session_number"),
     totalSessions: integer("total_sessions"),
+    sessionNotes: text("session_notes"),
     calledAt: timestamp("called_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

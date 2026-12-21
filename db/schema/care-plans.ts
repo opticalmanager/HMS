@@ -55,7 +55,7 @@ export const carePlans = pgTable(
     startDate: text("start_date"), // YYYY-MM-DD
     endDate: text("end_date"), // YYYY-MM-DD
     recurrencePattern: text("recurrence_pattern", {
-      enum: ["DAILY", "WEEKDAYS", "ALTERNATE", "CUSTOM_DATES"],
+      enum: ["DAILY", "WEEKLY", "WEEKDAYS", "ALTERNATE", "CUSTOM_DATES"],
     }),
     // Package billing (single invoice covering the full session bundle)
     packagePrice: numeric("package_price", { precision: 12, scale: 2 }).default("0.00").notNull(),

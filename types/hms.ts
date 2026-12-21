@@ -149,6 +149,8 @@ export interface Appointment {
   seriesId?: string;
   sessionNumber?: number;
   totalSessions?: number;
+  /** Optional per-session note for multi-session therapy / care plan appointments. */
+  sessionNotes?: string;
   createdAt: string;
   updatedAt: string;
 }
