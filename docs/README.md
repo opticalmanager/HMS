@@ -14,7 +14,7 @@ This directory is the living source of truth for the Clinic CRM architecture, da
 | [**overview.md**](./overview.md) | Product, Leads, Engineers | System vision, multi-tenant clinic SaaS model, and module completion status |
 | [**architecture.md**](./architecture.md) | System Architects, Backend | Layered monolith architecture, domain services, AI orchestration, and outbox pattern |
 | [**tech_stack.md**](./tech_stack.md) | All Engineers | Verified frameworks, Drizzle ORM, Neon PostgreSQL, Better Auth, Gemini SDK, Meta WABA |
-| [**database_schema.md**](./database_schema.md) | Backend, DBAs | All 26 Drizzle schema modules (`db/schema/*`), foreign keys, indexes, and tenant isolation |
+| [**database_schema.md**](./database_schema.md) | Backend, DBAs | All 27 Drizzle schema modules (`db/schema/*`), foreign keys, indexes, and tenant isolation |
 | [**api_contract.md**](./api_contract.md) | Backend, Frontend, Agents | Complete `/api/crm/*`, `/api/agent/*`, `/api/internal/*`, and `/api/webhooks/*` reference |
 | [**rbac_matrix.md**](./rbac_matrix.md) | Security, Auth, Admins | Better Auth roles (`owner`, `admin`, `doctor`, `receptionist`), `staff_access_controls`, page & branch scoping |
 | [**user_workflows.md**](./user_workflows.md) | Product, QA, Clinical Ops | End-to-end user journeys: Login, Appointments, AI Copilot, OPD Forms, Billing, Printouts, Notifications |

@@ -63,6 +63,9 @@ export interface PatientAppointmentRecord {
   branchId: string | null;
   branchName: string | null;
   branchCode: string | null;
+  seriesId?: string | null;
+  sessionNumber?: number | null;
+  totalSessions?: number | null;
 }
 
 export interface PatientWorkupRecord {

@@ -25,7 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { clinicalStore } from "@/services/clinical-store";
-import { formatSlot12h } from "@/utils/appointment-time";
+import { formatSessionLabel, formatSlot12h } from "@/utils/appointment-time";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
 import { toast } from "sonner";
 
@@ -430,6 +430,14 @@ export function AppointmentQueueDrawer({
                   >
                     {apt.status.replace(/_/g, " ")}
                   </Badge>
+                  {formatSessionLabel(apt) && (
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] py-0 bg-indigo-50 text-indigo-700 border-indigo-200 font-semibold"
+                    >
+                      {formatSessionLabel(apt)}
+                    </Badge>
+                  )}
                 </div>
 
                 <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">

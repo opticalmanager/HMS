@@ -166,9 +166,25 @@ export function mapDbAppointmentToUi(a: Record<string, unknown>): Appointment {
     chiefComplaints: a.chiefComplaints ? String(a.chiefComplaints) : "",
     consultationFee: Number.isFinite(Number(a.consultationFee)) ? Number(a.consultationFee) : 0,
     isPaid: Boolean(a.isPaid),
+    seriesId: a.seriesId ? String(a.seriesId) : undefined,
+    sessionNumber: typeof a.sessionNumber === "number" ? a.sessionNumber : undefined,
+    totalSessions: typeof a.totalSessions === "number" ? a.totalSessions : undefined,
     createdAt: a.createdAt ? String(a.createdAt) : new Date().toISOString(),
     updatedAt: a.updatedAt ? String(a.updatedAt) : new Date().toISOString(),
   };
+}
+
+/**
+ * Returns a compact "Session 2/10" label for recurring therapy plan appointments, or null.
+ */
+export function formatSessionLabel(
+  apt:
+    | Pick<Appointment, "sessionNumber" | "totalSessions">
+    | null
+    | undefined
+): string | null {
+  if (!apt || !apt.sessionNumber || !apt.totalSessions) return null;
+  return `Session ${apt.sessionNumber}/${apt.totalSessions}`;
 }
 
 /**

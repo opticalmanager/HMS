@@ -357,6 +357,9 @@ export function getPageKeyForPath(pathname: string | null): string | null {
   ) {
     return "copilot";
   }
+  if (pathname === "/therapy-plans" || pathname.startsWith("/therapy-plans/")) {
+    return "appointments";
+  }
   const match = STAFF_PAGE_CATALOG.find(
     (p) =>
       p.key !== "dashboard" &&

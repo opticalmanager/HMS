@@ -3,6 +3,7 @@
 import * as React from "react";
 import type { Appointment } from "@/types/hms";
 import { Badge } from "@/components/ui/badge";
+import { formatSessionLabel } from "@/utils/appointment-time";
 
 interface AppointmentMonthViewProps {
   year: number;
@@ -89,6 +90,11 @@ export function AppointmentMonthView({
                     className="p-1 rounded bg-slate-100 text-[10px] truncate hover:bg-slate-200"
                   >
                     <span className="font-semibold text-slate-900">#{a.tokenNumber}</span> {a.patientName}
+                    {formatSessionLabel(a) && (
+                      <span className="ml-1 text-[9px] font-semibold text-indigo-700">
+                        {formatSessionLabel(a)}
+                      </span>
+                    )}
                   </div>
                 ))}
                 {dayApts.length > 2 && (

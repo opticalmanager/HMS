@@ -145,6 +145,10 @@ export interface Appointment {
   isPaid: boolean;
   notes?: string;
   cancellationReason?: string;
+  /** Recurring therapy / care plan series linkage (null for single-visit appointments). */
+  seriesId?: string;
+  sessionNumber?: number;
+  totalSessions?: number;
   createdAt: string;
   updatedAt: string;
 }

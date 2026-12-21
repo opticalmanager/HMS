@@ -60,6 +60,8 @@ interface AppointmentBookingModalProps {
   initialDate?: string;
   initialDoctorId?: string;
   initialTimeSlot?: string;
+  /** Optional initial visit mode (e.g. CARE_PLAN when launched from the Therapy Plans tab). */
+  initialVisitMode?: VisitBookingMode;
   initialEnquiryTicket?: {
     id: string;
     patientName: string;
@@ -269,6 +271,7 @@ export function AppointmentBookingModal({
   initialDate,
   initialDoctorId,
   initialTimeSlot,
+  initialVisitMode = "CONSULTATION",
   initialEnquiryTicket = null,
 }: AppointmentBookingModalProps) {
   const { activeBranchId } = useActiveBranch();
@@ -292,6 +295,7 @@ export function AppointmentBookingModal({
   );
   const [canOverrideDuration, setCanOverrideDuration] = React.useState(false);
   const initialTimeSlotRef = React.useRef<string>("");
+  const bookingIdempotencyKeyRef = React.useRef<string>("");
   const [contextLoaded, setContextLoaded] = React.useState(false);
   const [loadingDoctors, setLoadingDoctors] = React.useState(false);
 
@@ -418,7 +422,11 @@ export function AppointmentBookingModal({
       setErrorAltBranches([]);
       setWaitlistOpen(false);
       setWaitlistSavedMsg(null);
-      setVisitMode("CONSULTATION");
+      setVisitMode(initialVisitMode || "CONSULTATION");
+      bookingIdempotencyKeyRef.current =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `book-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       setRecurringSessions([]);
       setSelectedSlotRange([]);
       setEnableDurationOverride(false);
@@ -648,6 +656,7 @@ export function AppointmentBookingModal({
     initialTimeSlot,
     initialEnquiryTicket,
     isQuickWalkIn,
+    initialVisitMode,
     activeBranchId,
   ]);
 
@@ -1296,6 +1305,10 @@ export function AppointmentBookingModal({
         showValidationError("Recurring Care Plan must have at least 2 scheduled sessions.");
         return;
       }
+      if (recurringSessions.length > 30) {
+        showValidationError("A therapy plan can include at most 30 sessions.");
+        return;
+      }
       const missingSlot = recurringSessions.find((s) => !s.appointmentDate || !s.timeSlot);
       if (missingSlot) {
         showValidationError("Please ensure every session in the Care Plan has a valid date and time slot.");
@@ -1430,6 +1443,7 @@ export function AppointmentBookingModal({
             referralSource === "DOCTOR_REFERRAL" ? referringDoctorName.trim() : null,
           communicationConsent,
           enquiryTicketId: initialEnquiryTicket?.id || null,
+          idempotencyKey: bookingIdempotencyKeyRef.current || undefined,
           bookingChannel,
           isWalkIn: isWalkInBooking,
           department: selectedType?.name || selectedDoc.dept,
@@ -1449,6 +1463,17 @@ export function AppointmentBookingModal({
                   timeSlot: s.timeSlot,
                   ...(s.slotStart ? { slotStart: s.slotStart } : {}),
                   ...(s.slotEnd ? { slotEnd: s.slotEnd } : {}),
+                  ...(s.doctorId ? { doctorId: s.doctorId } : {}),
+                  ...(s.appointmentTypeId !== undefined
+                    ? { appointmentTypeId: s.appointmentTypeId }
+                    : {}),
+                  ...(s.durationMinutes !== undefined
+                    ? { durationMinutes: s.durationMinutes }
+                    : {}),
+                  ...(s.durationOverrideReason
+                    ? { durationOverrideReason: s.durationOverrideReason }
+                    : {}),
+                  ...(s.department ? { department: s.department } : {}),
                 })),
               }
             : {}),
@@ -1516,6 +1541,9 @@ export function AppointmentBookingModal({
         record.branchCode = selectedBranch?.branchCode;
         record.appointmentTypeName = selectedType?.name;
         record.approvalStatus = realAppointment.approvalStatus;
+        record.seriesId = realAppointment.seriesId ?? undefined;
+        record.sessionNumber = realAppointment.sessionNumber ?? undefined;
+        record.totalSessions = realAppointment.totalSessions ?? undefined;
 
         clinicalStore.addAppointment(record);
         if (!firstRecord) firstRecord = record;
@@ -1553,6 +1581,7 @@ export function AppointmentBookingModal({
         }
       }
 
+      bookingIdempotencyKeyRef.current = "";
       slotsCacheRef.current.clear();
       invalidateSwrCache("appts:list:");
       invalidateSwrCache("opd:appts:");
@@ -2231,6 +2260,13 @@ export function AppointmentBookingModal({
                     ? effectiveDurationMins
                     : undefined
                 }
+                doctors={doctors.map((d) => ({ id: d.id, name: d.name }))}
+                appointmentTypes={appointmentTypes.map((t) => ({
+                  id: t.id,
+                  name: t.name,
+                  durationMinutes: t.durationMinutes,
+                }))}
+                allowPerSessionOverride
               />
             )}
 

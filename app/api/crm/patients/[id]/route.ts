@@ -139,6 +139,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
             branchId: appointments.branchId,
             branchName: branches.name,
             branchCode: branches.branchCode,
+            seriesId: appointments.seriesId,
+            sessionNumber: appointments.sessionNumber,
+            totalSessions: appointments.totalSessions,
           })
           .from(appointments)
           .leftJoin(doctors, eq(appointments.doctorId, doctors.id))

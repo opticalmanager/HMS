@@ -52,6 +52,10 @@ Better Auth manages clinic multi-tenancy (`1 Organization = 1 Clinic`) with cust
 | `knowledge` | `read`, `manage` | All | All | All | `read` | `read` |
 | `aiSettings` | `read`, `manage` | All | All | — | — | — |
 
+> **Therapy Plan Series Endpoints** (`/api/crm/appointments/series*`) reuse the existing `appointment` statement: `GET` requires `appointment:read`, cancel requires `appointment:cancel`, reschedule requires `appointment:update`, and extend requires `appointment:create`. All series routes are tenant-scoped by `requireClinicSession()` and branch-scoped via `getEffectiveBranchScope()`.
+>
+> **Care Plan Endpoints** (`/api/crm/care-plans*`): `GET` requires `appointment:read`, `POST` requires `appointment:create`, `PATCH` requires `appointment:update`, and `POST /:carePlanId/invoice` requires `billing:issue` (owner, admin, branch_incharge, receptionist; doctors cannot issue package invoices). The `/therapy-plans` page requires `appointment:read` and maps to the `appointments` page key for `allowedPages` enforcement. All care plan routes are tenant-scoped by `requireClinicSession()` and branch-scoped via `getEffectiveBranchScope()`.
+
 ---
 
 ## 3. High-Risk Clinical & Financial Invariants

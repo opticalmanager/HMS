@@ -4,7 +4,7 @@ import * as React from "react";
 import type { Appointment } from "@/types/hms";
 import { Badge } from "@/components/ui/badge";
 import { Clock, User, Stethoscope } from "lucide-react";
-import { getLocalDateStr } from "@/utils/appointment-time";
+import { formatSessionLabel, getLocalDateStr } from "@/utils/appointment-time";
 
 interface AppointmentMatrixGridProps {
   year: number;
@@ -188,6 +188,11 @@ export function AppointmentMatrixGrid({
                       <div className="truncate flex items-center gap-1">
                         <span className="font-bold text-slate-900">({tokenLabel})</span>
                         <span className="truncate">{apt.patientName}</span>
+                        {formatSessionLabel(apt) && (
+                          <span className="text-[9px] font-semibold text-indigo-700 shrink-0">
+                            {formatSessionLabel(apt)}
+                          </span>
+                        )}
                         {apt.chiefComplaints && (
                           <span className="text-slate-500 text-[10px] truncate hidden xl:inline">
                             [{apt.chiefComplaints}]

@@ -54,6 +54,8 @@ import {
   type EnquiryTicketRow,
 } from "@/components/appointments/EnquiriesWaitlistPanel";
 import { PatientMergeModal } from "@/components/appointments/PatientMergeModal";
+import { TherapySeriesPanel } from "@/components/appointments/TherapySeriesPanel";
+import type { VisitBookingMode } from "@/components/appointments/RecurringSessionScheduler";
 
 export default function AppointmentsPage() {
   const router = useRouter();
@@ -70,9 +72,9 @@ export default function AppointmentsPage() {
   const [currentYear, setCurrentYear] = React.useState<number>(new Date().getFullYear());
   const [currentMonth, setCurrentMonth] = React.useState<number>(new Date().getMonth()); // 0-indexed
   const [viewMode, setViewMode] = React.useState<CalendarViewType>("matrix");
-  const [workspaceTab, setWorkspaceTab] = React.useState<"calendar" | "enquiries" | "waitlist">(
-    "calendar"
-  );
+  const [workspaceTab, setWorkspaceTab] = React.useState<
+    "calendar" | "enquiries" | "waitlist" | "therapy"
+  >("calendar");
   const [selectedDoctorId, setSelectedDoctorId] = React.useState<string>("all");
   const [drawerCollapsed, setDrawerCollapsed] = React.useState<boolean>(false);
   const [showTableView, setShowTableView] = React.useState<boolean>(false);
@@ -87,10 +89,17 @@ export default function AppointmentsPage() {
     const timeSlotParam = params.get("timeSlot");
     const openBookingParam = params.get("openBooking") === "1";
     const walkInParam = params.get("walkIn") === "1";
+    const visitModeParam = params.get("visitMode");
+    const seriesIdParam = params.get("seriesId");
 
     const timers: number[] = [];
 
-    if (tabParam === "enquiries" || tabParam === "waitlist" || tabParam === "calendar") {
+    if (
+      tabParam === "enquiries" ||
+      tabParam === "waitlist" ||
+      tabParam === "calendar" ||
+      tabParam === "therapy"
+    ) {
       timers.push(window.setTimeout(() => setWorkspaceTab(tabParam), 0));
     }
 
@@ -113,6 +122,15 @@ export default function AppointmentsPage() {
       timers.push(window.setTimeout(() => setSelectedDoctorId(doctorIdParam), 0));
     }
 
+    if (seriesIdParam) {
+      timers.push(
+        window.setTimeout(() => {
+          setFocusSeriesId(seriesIdParam);
+          setWorkspaceTab("therapy");
+        }, 0)
+      );
+    }
+
     if (openBookingParam || walkInParam || patientIdParam) {
       timers.push(
         window.setTimeout(() => {
@@ -132,13 +150,24 @@ export default function AppointmentsPage() {
             setIsQuickWalkIn(walkInParam);
             setInitialDoctorIdForBooking(doctorIdParam || "");
             setInitialTimeSlotForBooking(timeSlotParam || "");
+            setInitialVisitModeForBooking(
+              visitModeParam === "CARE_PLAN" ? "CARE_PLAN" : "CONSULTATION"
+            );
             setBookingModalOpen(true);
           })();
         }, 0)
       );
     }
 
-    if (patientIdParam || openBookingParam || walkInParam || dateParam || doctorIdParam) {
+    if (
+      patientIdParam ||
+      openBookingParam ||
+      walkInParam ||
+      dateParam ||
+      doctorIdParam ||
+      visitModeParam ||
+      seriesIdParam
+    ) {
       const cleanUrl = `${window.location.pathname}${
         tabParam ? `?tab=${encodeURIComponent(tabParam)}` : ""
       }`;
@@ -290,6 +319,9 @@ export default function AppointmentsPage() {
     React.useState<EnquiryTicketRow | null>(null);
   const [initialDoctorIdForBooking, setInitialDoctorIdForBooking] = React.useState<string>("");
   const [initialTimeSlotForBooking, setInitialTimeSlotForBooking] = React.useState<string>("");
+  const [initialVisitModeForBooking, setInitialVisitModeForBooking] =
+    React.useState<VisitBookingMode>("CONSULTATION");
+  const [focusSeriesId, setFocusSeriesId] = React.useState<string | null>(null);
   const [mergeModalOpen, setMergeModalOpen] = React.useState(false);
   const [printModalOpen, setPrintModalOpen] = React.useState(false);
   const [selectedAppointment, setSelectedAppointment] = React.useState<Appointment | null>(null);
@@ -353,6 +385,7 @@ export default function AppointmentsPage() {
     setSelectedPatientForBooking(null);
     setInitialDoctorIdForBooking("");
     setInitialTimeSlotForBooking("");
+    setInitialVisitModeForBooking("CONSULTATION");
     setIsQuickWalkIn(true);
     setBookingModalOpen(true);
   };
@@ -361,6 +394,17 @@ export default function AppointmentsPage() {
     setSelectedPatientForBooking(null);
     setInitialDoctorIdForBooking("");
     setInitialTimeSlotForBooking("");
+    setInitialVisitModeForBooking("CONSULTATION");
+    setIsQuickWalkIn(false);
+    setBookingModalOpen(true);
+  };
+
+  const handleOpenTherapyPlanBooking = () => {
+    setSelectedPatientForBooking(null);
+    setSelectedEnquiryForBooking(null);
+    setInitialDoctorIdForBooking("");
+    setInitialTimeSlotForBooking("");
+    setInitialVisitModeForBooking("CARE_PLAN");
     setIsQuickWalkIn(false);
     setBookingModalOpen(true);
   };
@@ -370,6 +414,7 @@ export default function AppointmentsPage() {
     setSelectedPatientForBooking(patient);
     setInitialDoctorIdForBooking("");
     setInitialTimeSlotForBooking("");
+    setInitialVisitModeForBooking("CONSULTATION");
     setIsQuickWalkIn(false);
     setBookingModalOpen(true);
   };
@@ -379,6 +424,7 @@ export default function AppointmentsPage() {
     setSelectedPatientForBooking(null);
     setInitialDoctorIdForBooking(docId);
     setInitialTimeSlotForBooking(timeSlot || "");
+    setInitialVisitModeForBooking("CONSULTATION");
     setIsQuickWalkIn(false);
     setBookingModalOpen(true);
   };
@@ -768,6 +814,17 @@ export default function AppointmentsPage() {
         >
           Waitlist Auto-Cascade &amp; Lifecycle
         </button>
+        <button
+          type="button"
+          onClick={() => setWorkspaceTab("therapy")}
+          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+            workspaceTab === "therapy"
+              ? "bg-[#2563EB] text-white"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          Therapy Plans
+        </button>
       </div>
 
       {/* Pending Doctor Approval Queue Banner (real non-walk-in bookings e.g. WhatsApp/Online) */}
@@ -794,7 +851,18 @@ export default function AppointmentsPage() {
         </div>
       )}
 
-      {workspaceTab === "enquiries" || workspaceTab === "waitlist" ? (
+      {workspaceTab === "therapy" ? (
+        <TherapySeriesPanel
+          activeBranchId={activeBranchId}
+          focusSeriesId={focusSeriesId}
+          onFocusHandled={() => setFocusSeriesId(null)}
+          onOpenBooking={handleOpenTherapyPlanBooking}
+          onAppointmentsChanged={() => {
+            invalidateSwrCache("appts:list:");
+            void loadAppointments({ skipSwrHydrate: true });
+          }}
+        />
+      ) : workspaceTab === "enquiries" || workspaceTab === "waitlist" ? (
         <EnquiriesWaitlistPanel
           mode={workspaceTab}
           onBookFromEnquiry={(ticket) => {
@@ -936,6 +1004,11 @@ export default function AppointmentsPage() {
                       <div className="text-[11px] text-slate-500 font-mono">
                         {item.patientUhid} • {item.patientPhone}
                       </div>
+                      {item.sessionNumber && item.totalSessions && (
+                        <div className="text-[10px] font-semibold text-indigo-700 mt-0.5">
+                          Session {item.sessionNumber}/{item.totalSessions}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="font-medium text-slate-900 text-xs">{item.doctorName}</div>
@@ -1051,12 +1124,14 @@ export default function AppointmentsPage() {
         initialDate={selectedDate}
         initialDoctorId={initialDoctorIdForBooking || undefined}
         initialTimeSlot={initialTimeSlotForBooking || undefined}
+        initialVisitMode={initialVisitModeForBooking}
         initialEnquiryTicket={selectedEnquiryForBooking}
         onBookSuccess={(booked) => {
           setSelectedPatientForBooking(null);
           setSelectedEnquiryForBooking(null);
           setInitialDoctorIdForBooking("");
           setInitialTimeSlotForBooking("");
+          setInitialVisitModeForBooking("CONSULTATION");
           invalidateSwrCache("appts:list:");
           invalidateSwrCache("opd:appts:");
           invalidateSwrCache("dashboard:appts:");
@@ -1142,6 +1217,11 @@ export default function AppointmentsPage() {
           invalidateSwrCache("appts:list:");
           invalidateSwrCache("opd:appts:");
           void loadAppointments({ skipSwrHydrate: true });
+        }}
+        onViewSeries={(seriesId) => {
+          setDetailsPopoverOpen(false);
+          setFocusSeriesId(seriesId);
+          setWorkspaceTab("therapy");
         }}
       />
 

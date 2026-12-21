@@ -9,6 +9,7 @@ import {
   Loader2,
   Plus,
   X,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,6 +39,15 @@ export interface RecurringSessionDraft {
   conflictReason?: string;
   alternateSlots?: LiveSlotOption[];
   matrixSlots?: MatrixSlotOption[];
+  /** Optional per-session practitioner override (defaults to the plan's base doctor). */
+  doctorId?: string;
+  /** Optional per-session appointment type override (defaults to the plan's base type). */
+  appointmentTypeId?: string;
+  /** Optional per-session duration override in minutes. */
+  durationMinutes?: number;
+  durationOverrideReason?: string;
+  /** Optional per-session department override. */
+  department?: string;
 }
 
 export interface LiveSlotOption {
@@ -61,7 +71,15 @@ interface RecurringSessionSchedulerProps {
   branchId: string;
   appointmentTypeId: string;
   durationOverrideMinutes?: number;
+  /** Optional practitioner list for per-session overrides. */
+  doctors?: Array<{ id: string; name: string }>;
+  /** Optional appointment type / service list for per-session overrides. */
+  appointmentTypes?: Array<{ id: string; name: string; durationMinutes?: number }>;
+  /** When true, each session row can override doctor / service independently. */
+  allowPerSessionOverride?: boolean;
 }
+
+const MAX_SERIES_SESSIONS = 30;
 
 const WEEKDAY_LABELS = [
   { day: 1, label: "Mon" },
@@ -110,7 +128,7 @@ export function generateSessionDatesByRange(params: {
   const { startDate, endDate, pattern, weekdays, customDates } = params;
 
   if (pattern === "CUSTOM_DATES") {
-    return Array.from(new Set(customDates.filter(Boolean))).sort().slice(0, 30);
+    return Array.from(new Set(customDates.filter(Boolean))).sort();
   }
 
   const effectiveEnd =
@@ -119,7 +137,7 @@ export function generateSessionDatesByRange(params: {
   const activeDays = weekdays.length > 0 ? new Set(weekdays) : new Set([1, 3, 5]);
   let cursorOffset = 0;
 
-  while (dates.length < 30 && cursorOffset < 180) {
+  while (cursorOffset < 366) {
     const candidate = addDaysToYmd(startDate, cursorOffset);
     if (candidate > effectiveEnd) break;
     const dow = getWeekdayNumber(candidate);
@@ -161,6 +179,9 @@ export function RecurringSessionScheduler({
   branchId,
   appointmentTypeId,
   durationOverrideMinutes,
+  doctors,
+  appointmentTypes,
+  allowPerSessionOverride = false,
 }: RecurringSessionSchedulerProps) {
   const [endDate, setEndDate] = React.useState<string>(() =>
     addDaysToYmd(startDate, 6)
@@ -175,6 +196,8 @@ export function RecurringSessionScheduler({
     addDaysToYmd(startDate, 1),
   ]);
   const [verifyingAll, setVerifyingAll] = React.useState(false);
+  const [generatedDateCount, setGeneratedDateCount] = React.useState(0);
+  const [expandedOverrideId, setExpandedOverrideId] = React.useState<string | null>(null);
 
   const sessionsRef = React.useRef(sessions);
   sessionsRef.current = sessions;
@@ -190,10 +213,34 @@ export function RecurringSessionScheduler({
     >
   >(new Map());
 
+  const getSessionCombo = React.useCallback(
+    (
+      sess?: Pick<
+        RecurringSessionDraft,
+        "doctorId" | "appointmentTypeId" | "durationMinutes"
+      > | null
+    ) => ({
+      doctorId: sess?.doctorId || doctorId,
+      appointmentTypeId:
+        sess?.appointmentTypeId !== undefined ? sess.appointmentTypeId : appointmentTypeId,
+      durationMinutes:
+        sess?.durationMinutes !== undefined ? sess.durationMinutes : durationOverrideMinutes,
+    }),
+    [doctorId, appointmentTypeId, durationOverrideMinutes]
+  );
+
+  const buildComboKey = React.useCallback(
+    (combo: { doctorId: string; appointmentTypeId: string; durationMinutes?: number }) =>
+      `${combo.doctorId}|${branchId || ""}|${combo.appointmentTypeId || ""}|${combo.durationMinutes ?? ""}`,
+    [branchId]
+  );
+
   const makeCacheKey = React.useCallback(
-    (date: string) =>
-      `${doctorId}|${branchId || ""}|${appointmentTypeId || ""}|${durationOverrideMinutes || ""}|${date}`,
-    [doctorId, branchId, appointmentTypeId, durationOverrideMinutes]
+    (
+      date: string,
+      combo: { doctorId: string; appointmentTypeId: string; durationMinutes?: number }
+    ) => `${buildComboKey(combo)}|${date}`,
+    [buildComboKey]
   );
 
   // Seed startDate into cache when parent already fetched it
@@ -201,7 +248,7 @@ export function RecurringSessionScheduler({
     if (!doctorId || !startDate) return;
     const safeMatrix = matrixSlotsOnStartDate ?? [];
     if (liveSlotsOnStartDate.length === 0 && safeMatrix.length === 0) return;
-    daySlotsCacheRef.current.set(makeCacheKey(startDate), {
+    daySlotsCacheRef.current.set(makeCacheKey(startDate, getSessionCombo(null)), {
       openSlots: liveSlotsOnStartDate,
       matrixSlots:
         safeMatrix.length > 0
@@ -213,7 +260,7 @@ export function RecurringSessionScheduler({
             })),
       unavailableReason: null,
     });
-  }, [doctorId, startDate, liveSlotsOnStartDate, matrixSlotsOnStartDate, makeCacheKey]);
+  }, [doctorId, startDate, liveSlotsOnStartDate, matrixSlotsOnStartDate, makeCacheKey, getSessionCombo]);
 
   // Keep endDate >= startDate
   React.useEffect(() => {
@@ -226,24 +273,26 @@ export function RecurringSessionScheduler({
     async (
       date: string,
       _preferredTimeSlot: string,
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      comboOverride?: { doctorId: string; appointmentTypeId: string; durationMinutes?: number }
     ): Promise<{
       openSlots: LiveSlotOption[];
       matrixSlots: MatrixSlotOption[];
       unavailableReason: string | null;
     }> => {
-      const key = makeCacheKey(date);
+      const combo = comboOverride ?? getSessionCombo(null);
+      const key = makeCacheKey(date, combo);
       const cached = daySlotsCacheRef.current.get(key);
       if (cached) return cached;
 
       const qs = new URLSearchParams({
-        doctorId,
+        doctorId: combo.doctorId,
         date,
         includeMatrix: "true",
         ...(branchId ? { branchId } : {}),
-        ...(appointmentTypeId ? { appointmentTypeId } : {}),
-        ...(durationOverrideMinutes
-          ? { durationOverrideMinutes: String(durationOverrideMinutes) }
+        ...(combo.appointmentTypeId ? { appointmentTypeId: combo.appointmentTypeId } : {}),
+        ...(combo.durationMinutes
+          ? { durationOverrideMinutes: String(combo.durationMinutes) }
           : {}),
       });
 
@@ -269,7 +318,7 @@ export function RecurringSessionScheduler({
       daySlotsCacheRef.current.set(key, result);
       return result;
     },
-    [doctorId, branchId, appointmentTypeId, durationOverrideMinutes, makeCacheKey]
+    [branchId, getSessionCombo, makeCacheKey]
   );
 
   const evaluateSessionWithResult = React.useCallback(
@@ -375,17 +424,38 @@ export function RecurringSessionScheduler({
       if (!doctorId || targetSessions.length === 0) return;
       const runId = ++fetchRunIdRef.current;
 
-      const missingDates = Array.from(
-        new Set(
-          targetSessions
-            .map((s) => s.appointmentDate)
-            .filter((d) => forceRefresh || !daySlotsCacheRef.current.has(makeCacheKey(d)))
-        )
-      );
+      // Group uncached dates by unique (doctorId, appointmentTypeId, durationMinutes) combo
+      const combos = new Map<
+        string,
+        {
+          combo: { doctorId: string; appointmentTypeId: string; durationMinutes?: number };
+          dates: Set<string>;
+        }
+      >();
+      for (const sess of targetSessions) {
+        const combo = getSessionCombo(sess);
+        const ck = buildComboKey(combo);
+        let entry = combos.get(ck);
+        if (!entry) {
+          entry = { combo, dates: new Set() };
+          combos.set(ck, entry);
+        }
+        if (
+          forceRefresh ||
+          !daySlotsCacheRef.current.has(makeCacheKey(sess.appointmentDate, combo))
+        ) {
+          entry.dates.add(sess.appointmentDate);
+        }
+      }
 
-      if (missingDates.length === 0) {
+      const pendingCombos = Array.from(combos.values()).filter((c) => c.dates.size > 0);
+
+      if (pendingCombos.length === 0) {
         const instant = targetSessions.map((sess) => {
-          const cached = daySlotsCacheRef.current.get(makeCacheKey(sess.appointmentDate));
+          const combo = getSessionCombo(sess);
+          const cached = daySlotsCacheRef.current.get(
+            makeCacheKey(sess.appointmentDate, combo)
+          );
           return cached
             ? evaluateSessionWithResult(sess, cached, preferredTimeSlot)
             : sess;
@@ -398,52 +468,59 @@ export function RecurringSessionScheduler({
       setVerifyingAll(true);
 
       try {
-        const qs = new URLSearchParams({
-          doctorId,
-          dates: missingDates.join(","),
-          includeMatrix: "true",
-          ...(branchId ? { branchId } : {}),
-          ...(appointmentTypeId ? { appointmentTypeId } : {}),
-          ...(durationOverrideMinutes
-            ? { durationOverrideMinutes: String(durationOverrideMinutes) }
-            : {}),
-        });
-
-        const res = await fetch(`/api/crm/appointments/slots?${qs.toString()}`, {
-          signal,
-        });
-        const data = await res.json().catch(() => ({}));
-        const byDate = (data?.byDate || {}) as Record<
-          string,
-          {
-            slots?: LiveSlotOption[];
-            matrixSlots?: MatrixSlotOption[];
-            unavailableReason?: string | null;
-          }
-        >;
-
-        for (const d of missingDates) {
-          const entry = byDate[d];
-          if (entry) {
-            const openSlots = Array.isArray(entry.slots) ? entry.slots : [];
-            const matrixSlots = Array.isArray(entry.matrixSlots)
-              ? entry.matrixSlots
-              : openSlots.map((s) => ({
-                  ...s,
-                  status: "AVAILABLE" as const,
-                  unavailableLabel: null,
-                }));
-            daySlotsCacheRef.current.set(makeCacheKey(d), {
-              openSlots,
-              matrixSlots,
-              unavailableReason: entry.unavailableReason || null,
+        await Promise.all(
+          pendingCombos.map(async ({ combo, dates }) => {
+            const qs = new URLSearchParams({
+              doctorId: combo.doctorId,
+              dates: Array.from(dates).join(","),
+              includeMatrix: "true",
+              ...(branchId ? { branchId } : {}),
+              ...(combo.appointmentTypeId ? { appointmentTypeId: combo.appointmentTypeId } : {}),
+              ...(combo.durationMinutes
+                ? { durationOverrideMinutes: String(combo.durationMinutes) }
+                : {}),
             });
-          }
-        }
+
+            const res = await fetch(`/api/crm/appointments/slots?${qs.toString()}`, {
+              signal,
+            });
+            const data = await res.json().catch(() => ({}));
+            const byDate = (data?.byDate || {}) as Record<
+              string,
+              {
+                slots?: LiveSlotOption[];
+                matrixSlots?: MatrixSlotOption[];
+                unavailableReason?: string | null;
+              }
+            >;
+
+            for (const d of dates) {
+              const entry = byDate[d];
+              if (entry) {
+                const openSlots = Array.isArray(entry.slots) ? entry.slots : [];
+                const matrixSlots = Array.isArray(entry.matrixSlots)
+                  ? entry.matrixSlots
+                  : openSlots.map((s) => ({
+                      ...s,
+                      status: "AVAILABLE" as const,
+                      unavailableLabel: null,
+                    }));
+                daySlotsCacheRef.current.set(makeCacheKey(d, combo), {
+                  openSlots,
+                  matrixSlots,
+                  unavailableReason: entry.unavailableReason || null,
+                });
+              }
+            }
+          })
+        );
 
         if (fetchRunIdRef.current === runId) {
           const checked = targetSessions.map((sess) => {
-            const cached = daySlotsCacheRef.current.get(makeCacheKey(sess.appointmentDate));
+            const combo = getSessionCombo(sess);
+            const cached = daySlotsCacheRef.current.get(
+              makeCacheKey(sess.appointmentDate, combo)
+            );
             if (cached) {
               return evaluateSessionWithResult(sess, cached, preferredTimeSlot);
             }
@@ -466,8 +543,8 @@ export function RecurringSessionScheduler({
     [
       doctorId,
       branchId,
-      appointmentTypeId,
-      durationOverrideMinutes,
+      getSessionCombo,
+      buildComboKey,
       makeCacheKey,
       evaluateSessionWithResult,
       onChangeSessions,
@@ -476,13 +553,15 @@ export function RecurringSessionScheduler({
 
   // Re-generate session drafts & batch-fetch only uncached dates when range/pattern/doctor/branch/type changes
   React.useEffect(() => {
-    const dates = generateSessionDatesByRange({
+    const allDates = generateSessionDatesByRange({
       startDate,
       endDate,
       pattern,
       weekdays: selectedWeekdays,
       customDates,
     });
+    setGeneratedDateCount(allDates.length);
+    const dates = allDates.slice(0, MAX_SERIES_SESSIONS);
 
     const prevByDate = new Map(
       sessionsRef.current.map((s) => [s.appointmentDate, s])
@@ -490,13 +569,19 @@ export function RecurringSessionScheduler({
 
     const nextDrafts: RecurringSessionDraft[] = dates.map((d, idx) => {
       const existing = prevByDate.get(d);
-      const cached = doctorId ? daySlotsCacheRef.current.get(makeCacheKey(d)) : undefined;
+      const combo = getSessionCombo(existing);
+      const cached = doctorId ? daySlotsCacheRef.current.get(makeCacheKey(d, combo)) : undefined;
       const timeSlot =
         selectedTimeSlot || existing?.timeSlot || liveSlotsOnStartDate[0]?.timeSlot || "";
       const base: RecurringSessionDraft = {
         id: `sess-${d}-${idx}`,
         appointmentDate: d,
         timeSlot,
+        doctorId: existing?.doctorId,
+        appointmentTypeId: existing?.appointmentTypeId,
+        durationMinutes: existing?.durationMinutes,
+        durationOverrideReason: existing?.durationOverrideReason,
+        department: existing?.department,
         availabilityStatus: doctorId ? "checking" : "unchecked",
         alternateSlots: cached?.openSlots ?? existing?.alternateSlots,
         matrixSlots: cached?.matrixSlots ?? existing?.matrixSlots,
@@ -527,7 +612,9 @@ export function RecurringSessionScheduler({
   React.useEffect(() => {
     if (!doctorId || sessionsRef.current.length === 0) return;
     const updated = sessionsRef.current.map((sess) => {
-      const cached = daySlotsCacheRef.current.get(makeCacheKey(sess.appointmentDate));
+      const cached = daySlotsCacheRef.current.get(
+        makeCacheKey(sess.appointmentDate, getSessionCombo(sess))
+      );
       if (cached) {
         return evaluateSessionWithResult(sess, cached, selectedTimeSlot);
       }
@@ -574,7 +661,12 @@ export function RecurringSessionScheduler({
 
     if (!doctorId || !newDate) return;
     try {
-      const result = await fetchDaySlots(newDate, sess.timeSlot);
+      const result = await fetchDaySlots(
+        newDate,
+        sess.timeSlot,
+        undefined,
+        getSessionCombo(sess)
+      );
       const evaluated = evaluateSessionWithResult(
         updated[idx],
         result,
@@ -586,6 +678,46 @@ export function RecurringSessionScheduler({
     } catch {
       // ignore
     }
+  };
+
+  const verifySingleSession = React.useCallback(
+    async (idx: number, sessionOverride?: RecurringSessionDraft) => {
+      const sess = sessionOverride ?? sessionsRef.current[idx];
+      if (!sess || !doctorId) return;
+      const combo = getSessionCombo(sess);
+      try {
+        const result = await fetchDaySlots(sess.appointmentDate, sess.timeSlot, undefined, combo);
+        const evaluated = evaluateSessionWithResult(sess, result, selectedTimeSlot);
+        const latest = [...sessionsRef.current];
+        if (latest[idx]?.id === sess.id) {
+          latest[idx] = evaluated;
+          onChangeSessions(latest);
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [
+      doctorId,
+      fetchDaySlots,
+      getSessionCombo,
+      evaluateSessionWithResult,
+      selectedTimeSlot,
+      onChangeSessions,
+    ]
+  );
+
+  const handleSessionOverrideChange = (idx: number, patch: Partial<RecurringSessionDraft>) => {
+    const sess = sessions[idx];
+    if (!sess) return;
+    const updated = [...sessions];
+    updated[idx] = {
+      ...sess,
+      ...patch,
+      availabilityStatus: doctorId ? "checking" : "unchecked",
+    };
+    onChangeSessions(updated);
+    void verifySingleSession(idx, updated[idx]);
   };
 
   // Build unified options for "Same Time Each Day" across start date + fetched schedule dates
@@ -694,6 +826,18 @@ export function RecurringSessionScheduler({
           </Badge>
         </div>
       </div>
+
+      {generatedDateCount > MAX_SERIES_SESSIONS && (
+        <div className="flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+          <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+          <span>
+            A therapy plan can include at most <b>{MAX_SERIES_SESSIONS}</b> sessions. Your date
+            range generates <b>{generatedDateCount}</b> dates — showing the first{" "}
+            <b>{MAX_SERIES_SESSIONS}</b>. Narrow the date range or use Custom Dates to choose
+            specific sessions.
+          </span>
+        </div>
+      )}
 
       {/* From Date -> To Date + Pattern + Preferred Time */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -898,13 +1042,13 @@ export function RecurringSessionScheduler({
             );
 
             return (
-              <div
-                key={sess.id}
-                className={cn(
-                  "px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs",
-                  sess.availabilityStatus === "conflict" && "bg-rose-50/60"
-                )}
-              >
+              <div key={sess.id}>
+                <div
+                  className={cn(
+                    "px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs",
+                    sess.availabilityStatus === "conflict" && "bg-rose-50/60"
+                  )}
+                >
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
                     #{idx + 1}
@@ -1006,6 +1150,23 @@ export function RecurringSessionScheduler({
                     </span>
                   )}
 
+                  {allowPerSessionOverride && (doctors?.length || appointmentTypes?.length) ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedOverrideId((prev) => (prev === sess.id ? null : sess.id))
+                      }
+                      className={cn(
+                        "p-0.5 rounded cursor-pointer",
+                        sess.doctorId || sess.appointmentTypeId
+                          ? "text-indigo-600 bg-indigo-50"
+                          : "text-slate-400 hover:text-indigo-600"
+                      )}
+                      title="Customize practitioner / service for this session"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
                   {sessions.length > 2 && (
                     <button
                       type="button"
@@ -1017,6 +1178,67 @@ export function RecurringSessionScheduler({
                     </button>
                   )}
                 </div>
+                </div>
+                {expandedOverrideId === sess.id && allowPerSessionOverride && (
+                  <div className="px-3 pb-2 pt-1 flex flex-wrap items-center gap-2 text-[11px] bg-indigo-50/40 border-t border-indigo-100">
+                    {doctors && doctors.length > 0 && (
+                      <label className="flex items-center gap-1 text-slate-600">
+                        Doctor
+                        <select
+                          value={sess.doctorId || ""}
+                          onChange={(e) =>
+                            handleSessionOverrideChange(idx, {
+                              doctorId: e.target.value || undefined,
+                            })
+                          }
+                          className="h-7 rounded border border-slate-200 bg-white px-1.5 text-[11px]"
+                        >
+                          <option value="">Plan default</option>
+                          {doctors.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {appointmentTypes && appointmentTypes.length > 0 && (
+                      <label className="flex items-center gap-1 text-slate-600">
+                        Service
+                        <select
+                          value={sess.appointmentTypeId || ""}
+                          onChange={(e) =>
+                            handleSessionOverrideChange(idx, {
+                              appointmentTypeId: e.target.value || undefined,
+                            })
+                          }
+                          className="h-7 rounded border border-slate-200 bg-white px-1.5 text-[11px]"
+                        >
+                          <option value="">Plan default</option>
+                          {appointmentTypes.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {(sess.doctorId || sess.appointmentTypeId) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSessionOverrideChange(idx, {
+                            doctorId: undefined,
+                            appointmentTypeId: undefined,
+                          })
+                        }
+                        className="text-[10px] font-semibold text-indigo-700 hover:underline cursor-pointer"
+                      >
+                        Reset to plan default
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}

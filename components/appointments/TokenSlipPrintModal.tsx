@@ -14,6 +14,7 @@ import type { Appointment } from "@/types/hms";
 import { useClinicalStore } from "@/services/clinical-store";
 import { readSwrCache } from "@/lib/client-swr";
 import { formatCurrencyINR } from "@/utils/formatting";
+import { formatSessionLabel } from "@/utils/appointment-time";
 
 export type TokenPageFormat = "thermal" | "a5" | "a4";
 
@@ -211,6 +212,14 @@ export function TokenSlipPrintModal({
                   <span className="text-slate-500 font-medium shrink-0">Visit Type:</span>
                   <span className="text-right">{visitTypeLabel}</span>
                 </div>
+                {formatSessionLabel(appointment) && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 font-medium shrink-0">Session:</span>
+                    <span className="font-semibold text-right">
+                      {formatSessionLabel(appointment)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-500 font-medium shrink-0">Date &amp; Slot:</span>
                   <span className="font-mono font-semibold text-right">
@@ -367,6 +376,14 @@ export function TokenSlipPrintModal({
                         <span className="text-slate-500">Visit Type:</span>
                         <span className="text-right">{visitTypeLabel}</span>
                       </div>
+                      {formatSessionLabel(appointment) && (
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-500">Session:</span>
+                          <span className="font-semibold text-right">
+                            {formatSessionLabel(appointment)}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex justify-between gap-2">
                         <span className="text-slate-500">Fee:</span>
                         <span className="font-bold text-slate-950 text-right">

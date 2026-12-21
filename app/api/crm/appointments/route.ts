@@ -44,6 +44,7 @@ const createAppointmentSchema = z
     bookingChannel: z.enum(bookingChannels).optional(),
     enquiryTicketId: z.string().uuid("Invalid enquiry ticket UUID").nullable().optional(),
     waitlistEntryId: z.string().uuid("Invalid waitlist entry UUID").nullable().optional(),
+    carePlanId: z.string().uuid("Invalid care plan UUID").nullable().optional(),
     idempotencyKey: z.string().trim().min(1).optional().nullable(),
     priority: z.enum(["normal", "urgent", "emergency"]).default("normal"),
     chiefComplaints: z.string().optional().nullable(),
@@ -55,6 +56,15 @@ const createAppointmentSchema = z
           timeSlot: z.string().min(1, "Time slot is required"),
           slotStart: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
           slotEnd: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
+          doctorId: z.string().uuid("Invalid doctor UUID").optional(),
+          appointmentTypeId: z
+            .string()
+            .uuid("Invalid appointment type UUID")
+            .nullable()
+            .optional(),
+          durationMinutes: z.number().int().min(5).max(240).nullable().optional(),
+          durationOverrideReason: z.string().trim().nullable().optional(),
+          department: z.string().trim().min(1).optional(),
         })
       )
       .min(2)
@@ -95,6 +105,7 @@ export async function GET(request: NextRequest) {
     const appointmentDate = searchParams.get("date") || undefined;
     const startDate = searchParams.get("startDate") || undefined;
     const endDate = searchParams.get("endDate") || undefined;
+    const seriesId = searchParams.get("seriesId") || undefined;
     const sortParam = searchParams.get("sort");
     const sort = sortParam === "token" || sortParam === "recent" ? sortParam : undefined;
     const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 200;
@@ -107,6 +118,9 @@ export async function GET(request: NextRequest) {
     }
     if (patientId && !z.string().uuid().safeParse(patientId).success) {
       return NextResponse.json({ success: false, error: "Invalid patientId UUID" }, { status: 400 });
+    }
+    if (seriesId && !z.string().uuid().safeParse(seriesId).success) {
+      return NextResponse.json({ success: false, error: "Invalid seriesId UUID" }, { status: 400 });
     }
 
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
@@ -121,6 +135,7 @@ export async function GET(request: NextRequest) {
       appointmentDate,
       startDate,
       endDate,
+      seriesId,
       limit,
       sort,
     });
@@ -189,6 +204,20 @@ export async function POST(request: NextRequest) {
           }
         );
 
+        const firstSeriesAppointment = seriesResult.appointments[0];
+        if (
+          !seriesResult.isDuplicate &&
+          firstSeriesAppointment &&
+          firstSeriesAppointment.approvalStatus === "APPROVED"
+        ) {
+          void NotificationDomainService.sendAppointmentApprovalWhatsAppNotifications({
+            organizationId: clinicId,
+            appointmentId: firstSeriesAppointment.id,
+          }).catch((err) => {
+            console.warn("[WHATSAPP_APPROVAL_NOTIFY_DEFERRED]", err);
+          });
+        }
+
         void NotificationDomainService.dispatchPendingOutboxEvents({
           organizationId: clinicId,
           batchSize: 20,
@@ -199,13 +228,13 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
           {
             success: true,
-            appointment: seriesResult.appointments[0],
+            appointment: firstSeriesAppointment,
             appointments: seriesResult.appointments,
             seriesId: seriesResult.seriesId,
             count: seriesResult.appointments.length,
-            duplicate: false,
+            duplicate: seriesResult.isDuplicate,
           },
-          { status: 201 }
+          { status: seriesResult.isDuplicate ? 200 : 201 }
         );
       }
 

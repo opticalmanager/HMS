@@ -7,6 +7,7 @@ import {
   type OpdConsultationEntity,
 } from "@/db/schema/clinical";
 import { appointments } from "@/db/schema/appointments";
+import { carePlans } from "@/db/schema/care-plans";
 import { appointmentTypes } from "@/db/schema/appointment-types";
 import { patients } from "@/db/schema/patients";
 import { doctors } from "@/db/schema/doctors";
@@ -16,6 +17,8 @@ import {
   validateWorkupData,
   inferWorkupReasonFromAppointmentType,
 } from "@/lib/validations/opd-workup";
+
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export class OpdNotFoundError extends Error {
   constructor(message: string) {
@@ -387,6 +390,40 @@ export class OpdDomainService {
           );
       }
 
+      // OPD therapiesJson link: auto-create a DRAFT care plan from prescribed therapies
+      const workup = (existing.workupDataJson || {}) as Record<string, unknown>;
+      const rawTherapies = Array.isArray(workup.therapies) ? workup.therapies : [];
+      const therapies = rawTherapies
+        .map((t) => {
+          if (typeof t === "string") {
+            const [therapyName, frequency, duration] = t.split("•").map((s) => s.trim());
+            return {
+              therapyName: therapyName || "",
+              frequency: frequency || undefined,
+              duration: duration || undefined,
+              instructions: undefined as string | undefined,
+            };
+          }
+          if (t && typeof t === "object") {
+            const obj = t as Record<string, unknown>;
+            return {
+              therapyName: typeof obj.therapyName === "string" ? obj.therapyName.trim() : "",
+              frequency: typeof obj.frequency === "string" ? obj.frequency : undefined,
+              duration: typeof obj.duration === "string" ? obj.duration : undefined,
+              instructions: typeof obj.instructions === "string" ? obj.instructions : undefined,
+            };
+          }
+          return {
+            therapyName: "",
+            frequency: undefined,
+            duration: undefined,
+            instructions: undefined,
+          };
+        })
+        .filter((t) => t.therapyName.length > 0);
+
+      await this.ensureCarePlanFromOpdTherapies(tx, clinicId, updated, therapies, now);
+
       return updated;
     });
   }
@@ -642,6 +679,9 @@ export class OpdDomainService {
             )
           )
           .returning();
+        if (targetStatus === "FINALIZED" && input.therapies && input.therapies.length > 0) {
+          await this.ensureCarePlanFromOpdTherapies(tx, clinicId, updated, input.therapies, now);
+        }
         return updated;
       }
 
@@ -667,7 +707,89 @@ export class OpdDomainService {
         })
         .returning();
 
+      if (targetStatus === "FINALIZED" && input.therapies && input.therapies.length > 0) {
+        await this.ensureCarePlanFromOpdTherapies(tx, clinicId, created, input.therapies, now);
+      }
+
       return created;
+    });
+  }
+
+  /**
+   * Creates a DRAFT care plan linked to the finalized OPD consultation when therapies were
+   * prescribed. Idempotent per consultation (one care plan per OPD consultation).
+   */
+  private static async ensureCarePlanFromOpdTherapies(
+    tx: DbTransaction,
+    clinicId: string,
+    consultation: OpdConsultationEntity,
+    therapies: Array<{
+      therapyName: string;
+      frequency?: string;
+      duration?: string;
+      instructions?: string;
+    }>,
+    now: Date
+  ): Promise<void> {
+    const clean = therapies
+      .map((t) => ({
+        therapyName: (t.therapyName || "").trim(),
+        frequency: t.frequency?.trim() || undefined,
+        duration: t.duration?.trim() || undefined,
+        instructions: t.instructions?.trim() || undefined,
+      }))
+      .filter((t) => t.therapyName.length > 0);
+    if (clean.length === 0 || !consultation.doctorRecordId) return;
+
+    const [existingPlan] = await tx
+      .select({ id: carePlans.id })
+      .from(carePlans)
+      .where(
+        and(
+          eq(carePlans.organizationId, clinicId),
+          eq(carePlans.opdConsultationId, consultation.id)
+        )
+      )
+      .limit(1);
+    if (existingPlan) return;
+
+    let department = "General OPD";
+    let appointmentTypeId: string | null = null;
+    if (consultation.appointmentId) {
+      const [apptRow] = await tx
+        .select({
+          department: appointments.department,
+          appointmentTypeId: appointments.appointmentTypeId,
+        })
+        .from(appointments)
+        .where(
+          and(
+            eq(appointments.organizationId, clinicId),
+            eq(appointments.id, consultation.appointmentId)
+          )
+        )
+        .limit(1);
+      if (apptRow) {
+        department = apptRow.department || department;
+        appointmentTypeId = apptRow.appointmentTypeId ?? null;
+      }
+    }
+
+    await tx.insert(carePlans).values({
+      organizationId: clinicId,
+      branchId: consultation.branchId,
+      patientId: consultation.patientId,
+      doctorId: consultation.doctorRecordId,
+      appointmentTypeId,
+      department,
+      planName: `${clean[0].therapyName} Care Plan`,
+      status: "DRAFT",
+      totalSessions: 0,
+      source: "OPD_CONSULTATION",
+      opdConsultationId: consultation.id,
+      therapiesJson: clean,
+      createdAt: now,
+      updatedAt: now,
     });
   }
 }

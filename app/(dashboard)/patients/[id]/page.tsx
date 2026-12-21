@@ -1146,6 +1146,11 @@ export default function PatientDetailPage() {
                     <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold capitalize text-slate-700">
                       {apt.status.replace("_", " ")}
                     </span>
+                    {apt.sessionNumber && apt.totalSessions && (
+                      <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                        Session {apt.sessionNumber}/{apt.totalSessions}
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-3 text-[11px] text-slate-500">
                     {apt.doctorName && (

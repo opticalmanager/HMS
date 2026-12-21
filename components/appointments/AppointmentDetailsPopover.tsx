@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { clinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR } from "@/utils/formatting";
+import { formatSessionLabel } from "@/utils/appointment-time";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
 import {
   Clock,
@@ -36,6 +37,7 @@ interface AppointmentDetailsPopoverProps {
   onReschedule?: (aptId: string, date: string, slot: string) => void;
   onApprovalChanged?: () => void;
   onReferToOpd?: (apt: Appointment) => void;
+  onViewSeries?: (seriesId: string) => void;
 }
 
 export function AppointmentDetailsPopover({
@@ -46,6 +48,7 @@ export function AppointmentDetailsPopover({
   onReschedule,
   onApprovalChanged,
   onReferToOpd,
+  onViewSeries,
 }: AppointmentDetailsPopoverProps) {
   const [rescheduleMode, setRescheduleMode] = React.useState(false);
   const [newDate, setNewDate] = React.useState("");
@@ -340,6 +343,14 @@ export function AppointmentDetailsPopover({
               <span className="font-mono font-bold text-sm bg-blue-100 text-[#2563EB] px-2 py-0.5 rounded">
                 Token #{appointment.tokenNumber}
               </span>
+              {formatSessionLabel(appointment) && (
+                <Badge
+                  variant="outline"
+                  className="text-[10px] bg-indigo-50 text-indigo-700 border-indigo-200 font-semibold"
+                >
+                  {formatSessionLabel(appointment)}
+                </Badge>
+              )}
               <Badge
                 variant={
                   appointment.status === "in_consultation"
@@ -803,6 +814,18 @@ export function AppointmentDetailsPopover({
             >
               <Calendar className="h-3.5 w-3.5 text-slate-500" /> Reschedule
             </Button>
+
+            {onViewSeries && appointment.seriesId && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onViewSeries(appointment.seriesId!)}
+                className="text-xs gap-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+              >
+                <Calendar className="h-3.5 w-3.5" /> View Therapy Plan
+              </Button>
+            )}
 
             {onReferToOpd &&
               appointment.status !== "pending_approval" &&

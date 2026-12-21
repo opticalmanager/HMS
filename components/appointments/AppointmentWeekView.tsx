@@ -4,7 +4,11 @@ import * as React from "react";
 import type { Appointment, DoctorBlock } from "@/types/hms";
 import { Badge } from "@/components/ui/badge";
 import { Clock } from "lucide-react";
-import { getLocalDateStr, slotMatchesHourBucket } from "@/utils/appointment-time";
+import {
+  formatSessionLabel,
+  getLocalDateStr,
+  slotMatchesHourBucket,
+} from "@/utils/appointment-time";
 
 interface AppointmentWeekViewProps {
   selectedDate: string; // "YYYY-MM-DD"
@@ -112,6 +116,11 @@ export function AppointmentWeekView({
                       className="p-1 rounded bg-blue-50/70 border border-blue-200 text-[10px] cursor-pointer hover:bg-blue-100/70 truncate"
                     >
                       <span className="font-bold text-blue-900">#{a.tokenNumber}</span> {a.patientName}
+                      {formatSessionLabel(a) && (
+                        <span className="ml-1 text-[9px] font-semibold text-indigo-700">
+                          {formatSessionLabel(a)}
+                        </span>
+                      )}
                     </div>
                   ))}
                 </div>

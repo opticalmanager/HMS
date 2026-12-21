@@ -5,6 +5,7 @@ import type { Appointment, DoctorBlock } from "@/types/hms";
 import { Badge } from "@/components/ui/badge";
 import { Clock, Plus, Coffee, AlertCircle } from "lucide-react";
 import {
+  formatSessionLabel,
   formatSlot12h,
   parseSlotMinutes,
   slotMatches30MinBucket,
@@ -193,6 +194,11 @@ export function AppointmentDayView({
                               {apt.status.replace(/_/g, " ")}
                             </Badge>
                           </div>
+                          {formatSessionLabel(apt) && (
+                            <div className="text-[9px] font-semibold text-indigo-700 mt-0.5">
+                              {formatSessionLabel(apt)}
+                            </div>
+                          )}
                           <div className="text-[10px] text-slate-500 font-mono mt-0.5 truncate">
                             {formatSlot12h(apt.timeSlot)} • {apt.patientUhid}
                           </div>

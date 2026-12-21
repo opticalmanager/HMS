@@ -30,6 +30,7 @@ export * from "./enquiry-tickets";
 export * from "./waitlist";
 export * from "./staff";
 export * from "./notifications";
+export * from "./care-plans";
 
 import { relations } from "drizzle-orm";
 import { organizations } from "./organizations";
@@ -63,6 +64,7 @@ import { appointmentTypes } from "./appointment-types";
 import { staffProfiles, staffAccessControls } from "./staff";
 import { enquiryTickets } from "./enquiry-tickets";
 import { waitlistEntries } from "./waitlist";
+import { carePlans } from "./care-plans";
 
 // Organization Relations
 export const organizationsRelations = relations(organizations, ({ one, many }) => ({
@@ -90,6 +92,7 @@ export const organizationsRelations = relations(organizations, ({ one, many }) =
   outbox: many(webhookOutbox),
   aiAuditLogs: many(aiAuditLogs),
   printSettings: many(printSettings),
+  carePlans: many(carePlans),
 }));
 
 // Clinic Profile Relations
@@ -120,6 +123,7 @@ export const doctorsRelations = relations(doctors, ({ one, many }) => ({
   monthlyVisitCalendars: many(monthlyVisitCalendars),
   appointments: many(appointments),
   prescriptions: many(prescriptions),
+  carePlans: many(carePlans),
 }));
 
 export const doctorBranchAssignmentsRelations = relations(doctorBranchAssignments, ({ one }) => ({
@@ -332,6 +336,7 @@ export const patientsRelations = relations(patients, ({ one, many }) => ({
   ipdAdmissions: many(ipdAdmissions),
   invoices: many(invoices),
   prescriptions: many(prescriptions),
+  carePlans: many(carePlans),
 }));
 
 // Appointment Relations
@@ -550,6 +555,34 @@ export const staffAccessControlsRelations = relations(staffAccessControls, ({ on
   }),
   user: one(user, {
     fields: [staffAccessControls.userId],
+    references: [user.id],
+  }),
+}));
+
+// Phase 2: Care Plan Relations
+export const carePlansRelations = relations(carePlans, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [carePlans.organizationId],
+    references: [organizations.id],
+  }),
+  branch: one(branches, {
+    fields: [carePlans.branchId],
+    references: [branches.id],
+  }),
+  patient: one(patients, {
+    fields: [carePlans.patientId],
+    references: [patients.id],
+  }),
+  doctor: one(doctors, {
+    fields: [carePlans.doctorId],
+    references: [doctors.id],
+  }),
+  appointmentType: one(appointmentTypes, {
+    fields: [carePlans.appointmentTypeId],
+    references: [appointmentTypes.id],
+  }),
+  createdByUser: one(user, {
+    fields: [carePlans.createdByUserId],
     references: [user.id],
   }),
 }));

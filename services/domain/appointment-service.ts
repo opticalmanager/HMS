@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { eq, and, or, desc, asc, lt, gt, lte, gte, sql, inArray, isNull } from "drizzle-orm";
+import { eq, and, or, desc, asc, lt, gt, lte, gte, sql, inArray, isNull, isNotNull } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import {
   appointments,
@@ -25,6 +25,7 @@ import { waitlistEntries } from "@/db/schema/waitlist";
 import { opdConsultations } from "@/db/schema/clinical";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { auditLogs } from "@/db/schema/audit";
+import { carePlans } from "@/db/schema/care-plans";
 import { clinicRoles, type ClinicRole } from "@/lib/auth-permissions";
 import { isPractitionerEligibleForType } from "./appointment-type-service";
 import { enqueueWebhookEvent } from "./notification-service";
@@ -222,7 +223,63 @@ export interface CreateAppointmentInput {
   seriesId?: string | null;
   sessionNumber?: number | null;
   totalSessions?: number | null;
+  /**
+   * Optional existing DRAFT care plan to schedule. When supplied to
+   * createRecurringAppointments, the plan id becomes the seriesId and the plan is activated.
+   */
+  carePlanId?: string | null;
+  /**
+   * When true, do not auto-create a CRM enquiry ticket for this appointment.
+   * If `enquiryTicketId` is supplied it is still linked (without mutating the ticket).
+   * Used for sessions 2..N of a recurring series so one ticket covers the whole plan.
+   */
+  suppressEnquiryTicket?: boolean;
+  /**
+   * When true, skip enqueuing appointment confirmation / doctor notification outbox events.
+   * Used for sessions 2..N of a recurring series to avoid notification spam.
+   */
+  suppressNotifications?: boolean;
   now?: Date;
+}
+
+export interface RecurringSessionInput {
+  appointmentDate: string; // YYYY-MM-DD
+  timeSlot: string; // HH:mm
+  slotStart?: Date | string | null;
+  slotEnd?: Date | string | null;
+  /** Optional per-session practitioner override (defaults to the series base doctor). */
+  doctorId?: string;
+  /** Optional per-session appointment type override (defaults to the series base type). */
+  appointmentTypeId?: string | null;
+  /** Optional per-session duration override in minutes. */
+  durationMinutes?: number | null;
+  durationOverrideReason?: string | null;
+  /** Optional per-session department override. */
+  department?: string;
+}
+
+export interface AppointmentSeriesSummary {
+  seriesId: string;
+  patientId: string;
+  patientName?: string | null;
+  patientPhone?: string | null;
+  patientUhid?: string | null;
+  doctorId: string;
+  doctorName?: string | null;
+  branchId?: string | null;
+  branchName?: string | null;
+  department: string;
+  appointmentTypeId?: string | null;
+  appointmentTypeName?: string | null;
+  totalSessions: number;
+  completedSessions: number;
+  cancelledSessions: number;
+  upcomingSessions: number;
+  firstSessionDate: string;
+  lastSessionDate: string;
+  nextSessionDate?: string | null;
+  status: "ACTIVE" | "COMPLETED" | "CANCELLED";
+  createdAt: string;
 }
 
 export interface UpdateAppointmentInput {
@@ -390,10 +447,15 @@ export class AppointmentDomainService {
       appointmentDate?: string;
       startDate?: string;
       endDate?: string;
+      seriesId?: string;
       sort?: "recent" | "token";
     } = {}
   ): Promise<AppointmentWithDetails[]> {
     const conditions = [eq(appointments.organizationId, clinicId)];
+
+    if (options.seriesId) {
+      conditions.push(eq(appointments.seriesId, options.seriesId));
+    }
 
     if (options.doctorId && options.doctorId !== "all") {
       conditions.push(eq(appointments.doctorId, options.doctorId));
@@ -3339,7 +3401,10 @@ export class AppointmentDomainService {
             slotEnd: parsedEnd,
             source: input.source || "WEB",
             bookingChannel: resolvedBookingChannel,
-            enquiryTicketId: preAssignedTicketId,
+            enquiryTicketId:
+              input.suppressEnquiryTicket && !providedEnquiryTicketId
+                ? null
+                : preAssignedTicketId,
             waitlistEntryId: providedWaitlistEntryId,
             idempotencyKey: trimmedKey,
             tokenNumber,
@@ -3391,23 +3456,25 @@ export class AppointmentDomainService {
         }
 
         if (providedEnquiryTicketId) {
-          postInsertOps.push(
-            tx
-              .update(enquiryTickets)
-              .set({
-                status: "CONVERTED",
-                patientId: input.patientId,
-                appointmentId: finalAppointment.id,
-                updatedAt: now,
-              })
-              .where(
-                and(
-                  eq(enquiryTickets.organizationId, clinicId),
-                  eq(enquiryTickets.id, providedEnquiryTicketId)
+          if (!input.suppressEnquiryTicket) {
+            postInsertOps.push(
+              tx
+                .update(enquiryTickets)
+                .set({
+                  status: "CONVERTED",
+                  patientId: input.patientId,
+                  appointmentId: finalAppointment.id,
+                  updatedAt: now,
+                })
+                .where(
+                  and(
+                    eq(enquiryTickets.organizationId, clinicId),
+                    eq(enquiryTickets.id, providedEnquiryTicketId)
+                  )
                 )
-              )
-          );
-        } else {
+            );
+          }
+        } else if (!input.suppressEnquiryTicket) {
           const validReferralSources: ReadonlySet<string> = new Set([
             "WALK_IN",
             "WHATSAPP",
@@ -3522,7 +3589,7 @@ export class AppointmentDomainService {
             ? `${formattedStart12} - ${formattedEnd12}`
             : finalAppointment.timeSlot;
 
-        postInsertOps.push(
+        if (!input.suppressNotifications) postInsertOps.push(
           enqueueWebhookEvent(tx, {
             organizationId: clinicId,
             eventType:
@@ -3582,7 +3649,7 @@ export class AppointmentDomainService {
         );
 
         const doctorNotifyPhone = doctorRow.whatsappPhone || doctorRow.phoneE164 || null;
-        if (isConfirmedImmediately && doctorNotifyPhone) {
+        if (!input.suppressNotifications && isConfirmedImmediately && doctorNotifyPhone) {
           postInsertOps.push(
             enqueueWebhookEvent(tx, {
               organizationId: clinicId,
@@ -3791,20 +3858,17 @@ export class AppointmentDomainService {
 
   /**
    * Schedules a recurring Care Plan / Therapy session series in PostgreSQL.
-   * Pre-validates every session date & slot before writing, and rolls back created rows
-   * if a concurrent slot collision occurs mid-series.
+   * Pre-validates every session date & slot (including per-session doctor / appointment type
+   * overrides) before writing, and rolls back created rows if a concurrent slot collision
+   * occurs mid-series. Only the first session creates the CRM enquiry ticket and enqueues
+   * confirmation / doctor notifications; sessions 2..N link to the same ticket silently.
    */
   static async createRecurringAppointments(
     clinicId: string,
     baseInput: Omit<CreateAppointmentInput, "appointmentDate" | "timeSlot" | "slotStart" | "slotEnd">,
-    sessions: Array<{
-      appointmentDate: string;
-      timeSlot: string;
-      slotStart?: Date | string | null;
-      slotEnd?: Date | string | null;
-    }>,
+    sessions: RecurringSessionInput[],
     actor?: AppointmentActorContext
-  ): Promise<{ seriesId: string; appointments: AppointmentEntity[] }> {
+  ): Promise<{ seriesId: string; appointments: AppointmentEntity[]; isDuplicate: boolean }> {
     if (!sessions || sessions.length < 2 || sessions.length > 30) {
       throw new AppointmentReferenceError(
         "Recurring care plan must include between 2 and 30 sessions.",
@@ -3812,10 +3876,10 @@ export class AppointmentDomainService {
       );
     }
 
-    // Ensure no duplicate date+time within the same request
+    // Ensure no duplicate date+time+doctor within the same request
     const seenKeys = new Set<string>();
     for (const s of sessions) {
-      const k = `${s.appointmentDate}|${s.timeSlot}`;
+      const k = `${s.appointmentDate}|${s.timeSlot}|${s.doctorId || baseInput.doctorId}`;
       if (seenKeys.has(k)) {
         throw new AppointmentReferenceError(
           `Duplicate session date & time in schedule (${s.appointmentDate} at ${s.timeSlot}).`,
@@ -3825,16 +3889,65 @@ export class AppointmentDomainService {
       seenKeys.add(k);
     }
 
+    // Optional: schedule an existing DRAFT care plan (e.g. created from an OPD therapy prescription)
+    const { carePlanId: requestedCarePlanId, ...seriesBaseInput } = baseInput;
+    let existingCarePlan: typeof carePlans.$inferSelect | null = null;
+    if (requestedCarePlanId) {
+      const [cp] = await db
+        .select()
+        .from(carePlans)
+        .where(
+          and(eq(carePlans.organizationId, clinicId), eq(carePlans.id, requestedCarePlanId))
+        )
+        .limit(1);
+      if (!cp) {
+        throw new AppointmentReferenceError(
+          "Selected care plan does not belong to this clinic.",
+          "CARE_PLAN_NOT_FOUND"
+        );
+      }
+      if (cp.patientId !== baseInput.patientId) {
+        throw new AppointmentReferenceError(
+          "Selected care plan belongs to a different patient.",
+          "CARE_PLAN_PATIENT_MISMATCH"
+        );
+      }
+      const [existingSession] = await db
+        .select({ id: appointments.id })
+        .from(appointments)
+        .where(
+          and(
+            eq(appointments.organizationId, clinicId),
+            eq(appointments.seriesId, requestedCarePlanId)
+          )
+        )
+        .limit(1);
+      if (existingSession) {
+        throw new SchedulingRuleError(
+          "This care plan already has scheduled sessions. Use Extend Plan to add more sessions.",
+          409,
+          "CARE_PLAN_ALREADY_SCHEDULED"
+        );
+      }
+      existingCarePlan = cp;
+    }
+
     // Pre-validate every session against live doctor schedule, blocks, holidays & bookings
     for (let i = 0; i < sessions.length; i++) {
       const s = sessions[i];
+      const sessionDoctorId = s.doctorId || baseInput.doctorId;
+      const sessionTypeId =
+        s.appointmentTypeId !== undefined ? s.appointmentTypeId : baseInput.appointmentTypeId;
+      const sessionDuration =
+        s.durationMinutes !== undefined ? s.durationMinutes : baseInput.durationMinutes;
+
       const ctx = await this.getAvailableSlotsWithContext({
         organizationId: clinicId,
-        doctorId: baseInput.doctorId,
+        doctorId: sessionDoctorId,
         date: s.appointmentDate,
         branchId: baseInput.branchId,
-        appointmentTypeId: baseInput.appointmentTypeId,
-        durationOverrideMinutes: baseInput.durationMinutes ?? undefined,
+        appointmentTypeId: sessionTypeId,
+        durationOverrideMinutes: sessionDuration ?? undefined,
         maxSlots: 200,
         filterPastSlots: true,
         now: baseInput.now,
@@ -3853,7 +3966,7 @@ export class AppointmentDomainService {
       s.slotEnd = match.slotEnd;
     }
 
-    const seriesId = crypto.randomUUID();
+    const seriesId = requestedCarePlanId || crypto.randomUUID();
     const totalSessions = sessions.length;
     const sortedDates = Array.from(new Set(sessions.map((s) => s.appointmentDate))).sort();
 
@@ -3868,12 +3981,31 @@ export class AppointmentDomainService {
       }
 
       const created: AppointmentEntity[] = [];
+      let effectiveSeriesId: string = seriesId;
+      let seriesTicketId: string | null = seriesBaseInput.enquiryTicketId?.trim() || null;
+      let isDuplicateSeries = false;
+
       for (let i = 0; i < sessions.length; i++) {
         const s = sessions[i];
+        const isFirst = i === 0;
         const res = await this.createAppointment(
           clinicId,
           {
-            ...baseInput,
+            ...seriesBaseInput,
+            doctorId: s.doctorId || seriesBaseInput.doctorId,
+            appointmentTypeId:
+              s.appointmentTypeId !== undefined
+                ? s.appointmentTypeId
+                : seriesBaseInput.appointmentTypeId,
+            durationMinutes:
+              s.durationMinutes !== undefined
+                ? s.durationMinutes
+                : seriesBaseInput.durationMinutes,
+            durationOverrideReason:
+              s.durationOverrideReason !== undefined
+                ? s.durationOverrideReason
+                : seriesBaseInput.durationOverrideReason,
+            department: s.department?.trim() || seriesBaseInput.department,
             appointmentDate: s.appointmentDate,
             timeSlot: s.timeSlot,
             slotStart: s.slotStart,
@@ -3881,16 +4013,736 @@ export class AppointmentDomainService {
             seriesId,
             sessionNumber: i + 1,
             totalSessions,
-            idempotencyKey: baseInput.idempotencyKey
-              ? `${baseInput.idempotencyKey}-s${i + 1}`
+            idempotencyKey: seriesBaseInput.idempotencyKey
+              ? `${seriesBaseInput.idempotencyKey}-s${i + 1}`
               : `${seriesId}-s${i + 1}`,
+            enquiryTicketId: isFirst ? seriesTicketId : null,
+            suppressEnquiryTicket: !isFirst,
+            suppressNotifications: !isFirst,
           },
           actor,
           tx
         );
+
+        if (isFirst) {
+          isDuplicateSeries = Boolean(res.isDuplicate);
+          if (res.isDuplicate && res.appointment.seriesId) {
+            effectiveSeriesId = res.appointment.seriesId;
+          }
+          seriesTicketId = res.appointment.enquiryTicketId ?? seriesTicketId;
+        }
         created.push(res.appointment);
       }
-      return { seriesId, appointments: created };
+
+      // Link sessions 2..N to the single series enquiry ticket inside the same transaction.
+      // (The ticket is uncommitted until this transaction commits, so it cannot be passed into
+      // createAppointment's separate-connection validation query for later sessions.)
+      if (seriesTicketId) {
+        await tx
+          .update(appointments)
+          .set({ enquiryTicketId: seriesTicketId })
+          .where(
+            and(
+              eq(appointments.organizationId, clinicId),
+              eq(appointments.seriesId, effectiveSeriesId),
+              isNull(appointments.enquiryTicketId)
+            )
+          );
+        for (const apt of created) {
+          if (!apt.enquiryTicketId) apt.enquiryTicketId = seriesTicketId;
+        }
+      }
+
+      // First-class Care Plan row (id = seriesId) created/activated in the same transaction
+      const now = seriesBaseInput.now ?? new Date();
+      const sessionDates = sessions.map((s) => s.appointmentDate).sort();
+      const startDate = sessionDates[0];
+      const endDate = sessionDates[sessionDates.length - 1];
+      const firstDoctorId = sessions[0].doctorId || seriesBaseInput.doctorId;
+      const firstTypeId =
+        sessions[0].appointmentTypeId !== undefined
+          ? sessions[0].appointmentTypeId
+          : seriesBaseInput.appointmentTypeId;
+
+      if (existingCarePlan && !isDuplicateSeries) {
+        await tx
+          .update(carePlans)
+          .set({
+            status: "ACTIVE",
+            totalSessions,
+            completedSessions: 0,
+            cancelledSessions: 0,
+            startDate,
+            endDate,
+            branchId: seriesBaseInput.branchId || existingCarePlan.branchId,
+            doctorId: firstDoctorId,
+            appointmentTypeId: firstTypeId ?? existingCarePlan.appointmentTypeId,
+            department: seriesBaseInput.department || existingCarePlan.department,
+            enquiryTicketId: seriesTicketId ?? existingCarePlan.enquiryTicketId,
+            updatedAt: now,
+          })
+          .where(
+            and(eq(carePlans.organizationId, clinicId), eq(carePlans.id, effectiveSeriesId))
+          );
+      } else {
+        let typeName: string | null = null;
+        if (firstTypeId) {
+          const [typeRow] = await tx
+            .select({ name: appointmentTypes.name })
+            .from(appointmentTypes)
+            .where(
+              and(
+                eq(appointmentTypes.organizationId, clinicId),
+                eq(appointmentTypes.id, firstTypeId)
+              )
+            )
+            .limit(1);
+          typeName = typeRow?.name ?? null;
+        }
+        await tx
+          .insert(carePlans)
+          .values({
+            id: effectiveSeriesId,
+            organizationId: clinicId,
+            branchId: seriesBaseInput.branchId || null,
+            patientId: seriesBaseInput.patientId,
+            doctorId: firstDoctorId,
+            appointmentTypeId: firstTypeId || null,
+            department: seriesBaseInput.department,
+            planName: typeName
+              ? `${typeName} Care Plan`
+              : `${seriesBaseInput.department} Care Plan`,
+            status: "ACTIVE",
+            totalSessions,
+            completedSessions: 0,
+            cancelledSessions: 0,
+            startDate,
+            endDate,
+            source: "DIRECT",
+            enquiryTicketId: seriesTicketId,
+            createdByUserId: actor?.userId ?? null,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoNothing();
+      }
+
+      return { seriesId: effectiveSeriesId, appointments: created, isDuplicate: isDuplicateSeries };
+    });
+  }
+
+  private static buildSeriesSummary(rows: AppointmentWithDetails[]): AppointmentSeriesSummary | null {
+    if (rows.length === 0) return null;
+    const sorted = [...rows].sort((a, b) => {
+      const an = a.sessionNumber ?? 0;
+      const bn = b.sessionNumber ?? 0;
+      if (an !== bn) return an - bn;
+      return a.appointmentDate.localeCompare(b.appointmentDate);
+    });
+    const first = sorted[0];
+    const totalSessions = Math.max(
+      sorted.length,
+      ...sorted.map((r) => r.totalSessions ?? 0),
+      ...sorted.map((r) => r.sessionNumber ?? 0)
+    );
+    const completedSessions = sorted.filter((r) => r.status === "completed").length;
+    const cancelledSessions = sorted.filter((r) => r.status === "cancelled").length;
+    const upcomingRows = sorted.filter((r) =>
+      ["pending_approval", "scheduled", "arrived", "in_consultation"].includes(r.status)
+    );
+    const status: AppointmentSeriesSummary["status"] =
+      upcomingRows.length > 0 ? "ACTIVE" : completedSessions > 0 ? "COMPLETED" : "CANCELLED";
+    return {
+      seriesId: first.seriesId ?? "",
+      patientId: first.patientId,
+      patientName: first.patientName ?? null,
+      patientPhone: first.patientPhone ?? null,
+      patientUhid: first.patientUhid ?? null,
+      doctorId: first.doctorId,
+      doctorName: first.doctorName ?? null,
+      branchId: first.branchId ?? null,
+      branchName: first.branchName ?? null,
+      department: first.department,
+      appointmentTypeId: first.appointmentTypeId ?? null,
+      appointmentTypeName: first.appointmentTypeName ?? null,
+      totalSessions,
+      completedSessions,
+      cancelledSessions,
+      upcomingSessions: upcomingRows.length,
+      firstSessionDate: sorted[0].appointmentDate,
+      lastSessionDate: sorted[sorted.length - 1].appointmentDate,
+      nextSessionDate: upcomingRows.length > 0 ? upcomingRows[0].appointmentDate : null,
+      status,
+      createdAt:
+        first.createdAt instanceof Date ? first.createdAt.toISOString() : String(first.createdAt),
+    };
+  }
+
+  /**
+   * Recomputes and persists care plan progress counters from the live session rows.
+   * Called inside the same transaction whenever a series session is created, updated,
+   * cancelled or extended so the care_plans row stays in sync.
+   */
+  private static async syncCarePlanProgress(
+    tx: DbTransaction,
+    clinicId: string,
+    seriesId: string,
+    now: Date
+  ): Promise<void> {
+    const rows = await tx
+      .select({
+        status: appointments.status,
+        appointmentDate: appointments.appointmentDate,
+        sessionNumber: appointments.sessionNumber,
+        totalSessions: appointments.totalSessions,
+      })
+      .from(appointments)
+      .where(and(eq(appointments.organizationId, clinicId), eq(appointments.seriesId, seriesId)));
+    if (rows.length === 0) return;
+
+    const completedSessions = rows.filter((r) => r.status === "completed").length;
+    const cancelledSessions = rows.filter((r) => r.status === "cancelled").length;
+    const upcomingSessions = rows.filter((r) =>
+      ["pending_approval", "scheduled", "arrived", "in_consultation"].includes(r.status)
+    ).length;
+    const totalSessions = Math.max(
+      rows.length,
+      ...rows.map((r) => r.totalSessions ?? 0),
+      ...rows.map((r) => r.sessionNumber ?? 0)
+    );
+    const dates = rows.map((r) => r.appointmentDate).sort();
+    const status =
+      upcomingSessions > 0 ? "ACTIVE" : completedSessions > 0 ? "COMPLETED" : "CANCELLED";
+
+    await tx
+      .update(carePlans)
+      .set({
+        status,
+        totalSessions,
+        completedSessions,
+        cancelledSessions,
+        startDate: dates[0],
+        endDate: dates[dates.length - 1],
+        updatedAt: now,
+      })
+      .where(and(eq(carePlans.organizationId, clinicId), eq(carePlans.id, seriesId)));
+  }
+
+  /**
+   * Lists recurring therapy / care plan series summaries for the active clinic organization.
+   * Every query is tenant-scoped and optionally branch-scoped.
+   */
+  static async listSeries(
+    clinicId: string,
+    options: {
+      patientId?: string;
+      doctorId?: string;
+      branchId?: string;
+      allowedBranchIds?: string[];
+      status?: "ACTIVE" | "COMPLETED" | "CANCELLED";
+      limit?: number;
+    } = {}
+  ): Promise<AppointmentSeriesSummary[]> {
+    const conditions = [
+      eq(appointments.organizationId, clinicId),
+      isNotNull(appointments.seriesId),
+    ];
+    if (options.patientId) conditions.push(eq(appointments.patientId, options.patientId));
+    if (options.doctorId && options.doctorId !== "all") {
+      conditions.push(eq(appointments.doctorId, options.doctorId));
+    }
+    if (options.allowedBranchIds) {
+      if (options.allowedBranchIds.length === 0) return [];
+      if (options.branchId && options.branchId !== "all") {
+        if (!options.allowedBranchIds.includes(options.branchId)) return [];
+        conditions.push(eq(appointments.branchId, options.branchId));
+      } else {
+        conditions.push(inArray(appointments.branchId, options.allowedBranchIds));
+      }
+    } else if (options.branchId && options.branchId !== "all") {
+      conditions.push(eq(appointments.branchId, options.branchId));
+    }
+
+    const rows = await db
+      .select({
+        appointment: appointments,
+        patientName: patients.fullName,
+        patientPhone: patients.phone,
+        patientUhid: patients.uhid,
+        doctorName: doctors.fullName,
+        branchName: branches.name,
+        appointmentTypeName: appointmentTypes.name,
+      })
+      .from(appointments)
+      .leftJoin(patients, eq(appointments.patientId, patients.id))
+      .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+      .leftJoin(branches, eq(appointments.branchId, branches.id))
+      .leftJoin(appointmentTypes, eq(appointments.appointmentTypeId, appointmentTypes.id))
+      .where(and(...conditions))
+      .orderBy(asc(appointments.appointmentDate), asc(appointments.sessionNumber))
+      .limit(5000);
+
+    const grouped = new Map<string, AppointmentWithDetails[]>();
+    for (const row of rows) {
+      const sid = row.appointment.seriesId;
+      if (!sid) continue;
+      const mapped: AppointmentWithDetails = {
+        ...row.appointment,
+        patientName: row.patientName,
+        patientPhone: row.patientPhone,
+        patientUhid: row.patientUhid,
+        doctorName: row.doctorName,
+        branchName: row.branchName,
+        appointmentTypeName: row.appointmentTypeName,
+      };
+      const list = grouped.get(sid);
+      if (list) list.push(mapped);
+      else grouped.set(sid, [mapped]);
+    }
+
+    const summaries: AppointmentSeriesSummary[] = [];
+    for (const seriesRows of grouped.values()) {
+      const summary = this.buildSeriesSummary(seriesRows);
+      if (!summary) continue;
+      if (options.status && summary.status !== options.status) continue;
+      summaries.push(summary);
+    }
+
+    const statusOrder: Record<AppointmentSeriesSummary["status"], number> = {
+      ACTIVE: 0,
+      COMPLETED: 1,
+      CANCELLED: 2,
+    };
+    summaries.sort((a, b) => {
+      if (a.status !== b.status) return statusOrder[a.status] - statusOrder[b.status];
+      const aDate = a.nextSessionDate || a.lastSessionDate;
+      const bDate = b.nextSessionDate || b.lastSessionDate;
+      return bDate.localeCompare(aDate);
+    });
+
+    const limit = Math.max(1, Math.min(200, options.limit || 100));
+    return summaries.slice(0, limit);
+  }
+
+  /**
+   * Loads a single recurring series with its summary and all session rows (tenant + branch scoped).
+   */
+  static async getSeriesById(
+    clinicId: string,
+    seriesId: string,
+    options: { allowedBranchIds?: string[] } = {}
+  ): Promise<{
+    seriesId: string;
+    summary: AppointmentSeriesSummary;
+    appointments: AppointmentWithDetails[];
+  } | null> {
+    const rows = await this.listAppointments(clinicId, {
+      seriesId,
+      allowedBranchIds: options.allowedBranchIds,
+      limit: 500,
+    });
+    if (rows.length === 0) return null;
+    const summary = this.buildSeriesSummary(rows);
+    if (!summary) return null;
+    const sorted = [...rows].sort((a, b) => {
+      const an = a.sessionNumber ?? 0;
+      const bn = b.sessionNumber ?? 0;
+      if (an !== bn) return an - bn;
+      return a.appointmentDate.localeCompare(b.appointmentDate);
+    });
+    return { seriesId, summary, appointments: sorted };
+  }
+
+  /**
+   * Cancels all cancellable sessions in a recurring series (optionally from a given date).
+   * Completed / no-show / already-cancelled sessions are preserved and session numbers stay stable
+   * (gaps are allowed). Frees each slot for waitlist auto-cascade and emits one series cancellation event.
+   */
+  static async cancelSeries(
+    clinicId: string,
+    seriesId: string,
+    input: { reason?: string | null; fromDate?: string | null; now?: Date } = {},
+    actor?: AppointmentActorContext
+  ): Promise<{
+    seriesId: string;
+    cancelledAppointments: AppointmentEntity[];
+    skippedCount: number;
+  } | null> {
+    const now = input.now ?? new Date();
+    const reason = input.reason?.trim() || "Therapy plan series cancelled";
+
+    return await db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select()
+        .from(appointments)
+        .where(and(eq(appointments.organizationId, clinicId), eq(appointments.seriesId, seriesId)))
+        .orderBy(asc(appointments.sessionNumber));
+
+      if (existingRows.length === 0) return null;
+
+      const cancellable = existingRows.filter((row) => {
+        if (row.status === "completed" || row.status === "cancelled" || row.status === "no_show") {
+          return false;
+        }
+        if (input.fromDate && row.appointmentDate < input.fromDate) return false;
+        return true;
+      });
+
+      if (cancellable.length === 0) {
+        throw new SchedulingRuleError(
+          "No upcoming sessions are available to cancel in this therapy plan.",
+          409,
+          "NO_CANCELLABLE_SESSIONS"
+        );
+      }
+
+      const cancelled: AppointmentEntity[] = [];
+      for (const row of cancellable) {
+        const [updated] = await tx
+          .update(appointments)
+          .set({ status: "cancelled", cancellationReason: reason, updatedAt: now })
+          .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, row.id)))
+          .returning();
+        if (updated) cancelled.push(updated);
+
+        if (row.branchId && row.slotStart && row.slotEnd) {
+          await WaitlistService.triggerCascadeForFreedSlot(tx, clinicId, {
+            branchId: row.branchId,
+            doctorId: row.doctorId,
+            appointmentDate: row.appointmentDate,
+            timeSlot: row.timeSlot,
+            slotStart: row.slotStart,
+            slotEnd: row.slotEnd,
+            freedFromAppointmentId: row.id,
+            now,
+          });
+        }
+      }
+
+      const [pat] = await tx
+        .select({ fullName: patients.fullName, phoneE164: patients.phoneE164 })
+        .from(patients)
+        .where(
+          and(eq(patients.organizationId, clinicId), eq(patients.id, existingRows[0].patientId))
+        )
+        .limit(1);
+
+      await enqueueWebhookEvent(tx, {
+        organizationId: clinicId,
+        eventType: "appointment.series_cancelled",
+        payload: {
+          seriesId,
+          patientId: existingRows[0].patientId,
+          patientName: pat?.fullName ?? null,
+          recipientPhone: pat?.phoneE164 ?? null,
+          doctorId: existingRows[0].doctorId,
+          branchId: existingRows[0].branchId,
+          cancelledCount: cancelled.length,
+          cancelledSessionNumbers: cancelled.map((c) => c.sessionNumber),
+          reason,
+          channels: ["WHATSAPP"],
+        },
+      });
+
+      if (actor) {
+        await tx.insert(auditLogs).values({
+          organizationId: clinicId,
+          branchId: existingRows[0].branchId || null,
+          actorUserId: actor.userId,
+          userEmail: actor.userEmail || "staff@clinic.local",
+          userRole: actor.role,
+          action: "SERIES_CANCELLED",
+          module: "appointments",
+          entityType: "appointment_series",
+          entityId: seriesId,
+          oldData: { cancelledSessionNumbers: cancellable.map((r) => r.sessionNumber) },
+          newData: { reason, cancelledCount: cancelled.length, fromDate: input.fromDate ?? null },
+        });
+      }
+
+      await this.syncCarePlanProgress(tx, clinicId, seriesId, now);
+
+      return {
+        seriesId,
+        cancelledAppointments: cancelled,
+        skippedCount: existingRows.length - cancellable.length,
+      };
+    });
+  }
+
+  /**
+   * Reschedules one or more sessions of a recurring series. Every target slot is pre-validated
+   * against live schedules/blocks before any write; each session is then updated atomically via
+   * updateAppointment (token reassignment, continuity approval, audit, outbox, waitlist cascade).
+   */
+  static async rescheduleSeries(
+    clinicId: string,
+    seriesId: string,
+    input: {
+      sessions: Array<{
+        appointmentId: string;
+        appointmentDate: string;
+        timeSlot: string;
+        slotStart?: Date | string | null;
+        slotEnd?: Date | string | null;
+      }>;
+      reason?: string | null;
+      practitionerApproved?: boolean;
+      requestApprovalIfNeeded?: boolean;
+      now?: Date;
+    },
+    actor?: AppointmentActorContext
+  ): Promise<{ seriesId: string; rescheduled: AppointmentEntity[] } | null> {
+    if (!input.sessions || input.sessions.length === 0) {
+      throw new AppointmentReferenceError(
+        "At least one session must be provided to reschedule a therapy plan.",
+        "INVALID_SERIES_RESCHEDULE"
+      );
+    }
+
+    const existing = await this.listAppointments(clinicId, { seriesId, limit: 500 });
+    if (existing.length === 0) return null;
+    const byId = new Map(existing.map((a) => [a.id, a]));
+    const now = input.now ?? new Date();
+
+    for (const s of input.sessions) {
+      const apt = byId.get(s.appointmentId);
+      if (!apt) {
+        throw new AppointmentReferenceError(
+          `Session ${s.appointmentId} does not belong to this therapy plan.`,
+          "SESSION_NOT_IN_SERIES"
+        );
+      }
+      if (apt.status === "completed" || apt.status === "cancelled" || apt.status === "no_show") {
+        throw new SchedulingRuleError(
+          `Session #${apt.sessionNumber ?? "?"} is ${apt.status} and cannot be rescheduled.`,
+          409,
+          "INVALID_APPOINTMENT_STATUS"
+        );
+      }
+    }
+
+    // Pre-validate every target slot before mutating any session
+    for (const s of input.sessions) {
+      const apt = byId.get(s.appointmentId)!;
+      const ctx = await this.getAvailableSlotsWithContext({
+        organizationId: clinicId,
+        doctorId: apt.doctorId,
+        date: s.appointmentDate,
+        branchId: apt.branchId,
+        appointmentTypeId: apt.appointmentTypeId,
+        durationOverrideMinutes: apt.durationMinutes ?? undefined,
+        maxSlots: 200,
+        filterPastSlots: false,
+        enforceAdvanceNotice: false,
+        now,
+      });
+      const match = ctx.slots.find((slot) => slot.timeSlot === s.timeSlot);
+      if (!match) {
+        throw new SlotConflictError(
+          `Session #${apt.sessionNumber ?? "?"} (${s.appointmentDate} at ${s.timeSlot}) is unavailable${
+            ctx.unavailableReason ? `: ${ctx.unavailableReason}` : "."
+          }`,
+          ctx.slots.slice(0, 4)
+        );
+      }
+      s.slotStart = match.slotStart;
+      s.slotEnd = match.slotEnd;
+    }
+
+    const rescheduled: AppointmentEntity[] = [];
+    for (const s of input.sessions) {
+      const updated = await this.updateAppointment(
+        clinicId,
+        s.appointmentId,
+        {
+          appointmentDate: s.appointmentDate,
+          timeSlot: s.timeSlot,
+          slotStart: s.slotStart,
+          slotEnd: s.slotEnd,
+          cancellationReason: input.reason ?? undefined,
+          practitionerApproved: input.practitionerApproved,
+          requestApprovalIfNeeded: input.requestApprovalIfNeeded,
+          now,
+        },
+        actor
+      );
+      if (updated) rescheduled.push(updated);
+    }
+
+    return { seriesId, rescheduled };
+  }
+
+  /**
+   * Appends new sessions to an existing recurring series. Session numbering continues from the
+   * highest existing sessionNumber (gaps from cancellations are preserved) and totalSessions is
+   * updated on every session row so `Session n/N` stays accurate. Only the first newly added
+   * session enqueues a confirmation notification; all new sessions link to the series enquiry ticket.
+   */
+  static async extendSeries(
+    clinicId: string,
+    seriesId: string,
+    input: { sessions: RecurringSessionInput[]; now?: Date },
+    actor?: AppointmentActorContext
+  ): Promise<{ seriesId: string; added: AppointmentEntity[]; totalSessions: number } | null> {
+    if (!input.sessions || input.sessions.length === 0) {
+      throw new AppointmentReferenceError(
+        "At least one new session is required to extend a therapy plan.",
+        "INVALID_SERIES_EXTEND"
+      );
+    }
+    if (input.sessions.length > 30) {
+      throw new AppointmentReferenceError(
+        "A therapy plan can be extended by at most 30 sessions at a time.",
+        "INVALID_SERIES_COUNT"
+      );
+    }
+
+    const existing = await this.listAppointments(clinicId, { seriesId, limit: 500 });
+    if (existing.length === 0) return null;
+    const sortedExisting = [...existing].sort(
+      (a, b) => (a.sessionNumber ?? 0) - (b.sessionNumber ?? 0)
+    );
+    const anchor = sortedExisting[0];
+    const maxSessionNumber = Math.max(0, ...sortedExisting.map((a) => a.sessionNumber ?? 0));
+    const existingTotal = Math.max(
+      maxSessionNumber,
+      ...sortedExisting.map((a) => a.totalSessions ?? 0),
+      sortedExisting.length
+    );
+    const newTotal = existingTotal + input.sessions.length;
+    const seriesTicketId = sortedExisting.find((a) => a.enquiryTicketId)?.enquiryTicketId ?? null;
+    const now = input.now ?? new Date();
+
+    const seenKeys = new Set<string>();
+    for (const s of input.sessions) {
+      const k = `${s.appointmentDate}|${s.timeSlot}|${s.doctorId || anchor.doctorId}`;
+      if (seenKeys.has(k)) {
+        throw new AppointmentReferenceError(
+          `Duplicate session date & time in extension (${s.appointmentDate} at ${s.timeSlot}).`,
+          "DUPLICATE_SESSION_DATE"
+        );
+      }
+      seenKeys.add(k);
+    }
+
+    for (const s of input.sessions) {
+      const sessionDoctorId = s.doctorId || anchor.doctorId;
+      const sessionTypeId =
+        s.appointmentTypeId !== undefined ? s.appointmentTypeId : anchor.appointmentTypeId;
+      const sessionDuration =
+        s.durationMinutes !== undefined ? s.durationMinutes : anchor.durationMinutes;
+      const ctx = await this.getAvailableSlotsWithContext({
+        organizationId: clinicId,
+        doctorId: sessionDoctorId,
+        date: s.appointmentDate,
+        branchId: anchor.branchId,
+        appointmentTypeId: sessionTypeId,
+        durationOverrideMinutes: sessionDuration ?? undefined,
+        maxSlots: 200,
+        filterPastSlots: true,
+        now,
+      });
+      const match = ctx.slots.find((slot) => slot.timeSlot === s.timeSlot);
+      if (!match) {
+        throw new SlotConflictError(
+          `New session (${s.appointmentDate} at ${s.timeSlot}) is unavailable${
+            ctx.unavailableReason ? `: ${ctx.unavailableReason}` : "."
+          }`,
+          ctx.slots.slice(0, 4)
+        );
+      }
+      s.slotStart = match.slotStart;
+      s.slotEnd = match.slotEnd;
+    }
+
+    const sortedDates = Array.from(new Set(input.sessions.map((s) => s.appointmentDate))).sort();
+
+    return await db.transaction(async (tx) => {
+      for (const dateStr of sortedDates) {
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`${clinicId}:token:${dateStr}`}))`
+        );
+      }
+
+      const added: AppointmentEntity[] = [];
+      let nextSessionNumber = maxSessionNumber + 1;
+      for (let i = 0; i < input.sessions.length; i++) {
+        const s = input.sessions[i];
+        const sessionNumber = nextSessionNumber++;
+        const res = await this.createAppointment(
+          clinicId,
+          {
+            patientId: anchor.patientId,
+            doctorId: s.doctorId || anchor.doctorId,
+            branchId: anchor.branchId,
+            appointmentTypeId:
+              s.appointmentTypeId !== undefined ? s.appointmentTypeId : anchor.appointmentTypeId,
+            durationMinutes:
+              s.durationMinutes !== undefined ? s.durationMinutes : anchor.durationMinutes,
+            durationOverrideReason:
+              s.durationOverrideReason !== undefined
+                ? s.durationOverrideReason
+                : anchor.durationOverrideReason,
+            hasReferral: anchor.hasReferral,
+            referralSource: anchor.referralSource,
+            referringDoctorName: anchor.referringDoctorName,
+            referringClinicName: anchor.referringClinicName,
+            referralNotes: anchor.referralNotes,
+            communicationConsent: anchor.communicationConsent,
+            isWalkIn: anchor.bookingChannel === "WALK_IN",
+            department: s.department?.trim() || anchor.department,
+            appointmentDate: s.appointmentDate,
+            timeSlot: s.timeSlot,
+            slotStart: s.slotStart,
+            slotEnd: s.slotEnd,
+            source: anchor.source,
+            bookingChannel: anchor.bookingChannel,
+            enquiryTicketId: seriesTicketId,
+            priority: anchor.priority,
+            chiefComplaints: anchor.chiefComplaints,
+            consultationFee: anchor.consultationFee,
+            seriesId,
+            sessionNumber,
+            totalSessions: newTotal,
+            idempotencyKey: `${seriesId}-s${sessionNumber}`,
+            suppressEnquiryTicket: true,
+            suppressNotifications: i > 0,
+            now,
+          },
+          actor,
+          tx
+        );
+        added.push(res.appointment);
+      }
+
+      await tx
+        .update(appointments)
+        .set({ totalSessions: newTotal, updatedAt: now })
+        .where(and(eq(appointments.organizationId, clinicId), eq(appointments.seriesId, seriesId)));
+
+      if (actor) {
+        await tx.insert(auditLogs).values({
+          organizationId: clinicId,
+          branchId: anchor.branchId || null,
+          actorUserId: actor.userId,
+          userEmail: actor.userEmail || "staff@clinic.local",
+          userRole: actor.role,
+          action: "SERIES_EXTENDED",
+          module: "appointments",
+          entityType: "appointment_series",
+          entityId: seriesId,
+          oldData: { totalSessions: existingTotal, maxSessionNumber },
+          newData: {
+            totalSessions: newTotal,
+            addedSessionNumbers: added.map((a) => a.sessionNumber),
+          },
+        });
+      }
+
+      await this.syncCarePlanProgress(tx, clinicId, seriesId, now);
+
+      return { seriesId, added, totalSessions: newTotal };
     });
   }
 
@@ -5299,6 +6151,10 @@ export class AppointmentDomainService {
               now,
             });
           }
+        }
+
+        if (updated && existing.seriesId) {
+          await this.syncCarePlanProgress(tx, clinicId, existing.seriesId, now);
         }
 
         return updated || null;
