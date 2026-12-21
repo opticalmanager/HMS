@@ -748,10 +748,11 @@ export function PrintoutEngine({
           <div className="text-right mb-3 font-bold text-[9pt] text-slate-900">
             <EditableText
               textKey="signatoryName"
-              value={t(
-                "signatoryName",
-                hasCustomData ? mergedData.doctorName || "Consulting Doctor" : "Dr. Varun Raman"
-              )}
+              value={
+                hasCustomData
+                  ? mergedData.doctorName || "Consulting Doctor"
+                  : t("signatoryName", "Dr. Varun Raman")
+              }
               editable={editable}
               onChange={onEditableTextChange}
               onFocusField={onFieldFocus}
@@ -903,6 +904,31 @@ export function PrintoutEngine({
               onChange={onSampleValueChange}
               onFocusField={onFieldFocus}
             />
+          </div>
+        ),
+      clinicalFindings:
+        (!hasCustomData || findingsList.length > 0 || Boolean(workupText)) && (
+          <div key="clinicalFindings" className="space-y-1 text-[8.5pt]">
+            <div className="font-bold text-[9.5pt] text-slate-950">
+              {mergedData.causeLabel
+                ? `Clinical Workup & Findings (${mergedData.causeLabel})`
+                : "Clinical Workup & Findings"}
+            </div>
+            {workupText && (
+              <p className="text-slate-800 whitespace-pre-line leading-relaxed">
+                {workupText}
+              </p>
+            )}
+            {findingsList.length > 0 && (
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+                {findingsList.map((f, idx) => (
+                  <div key={idx} className="text-[8pt]">
+                    <span className="font-bold text-slate-900">{f.label}: </span>
+                    <span className="text-slate-800">{f.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ),
       rx:
@@ -1092,7 +1118,7 @@ export function PrintoutEngine({
     };
 
     const baseOrder = config.printOrder || DEFAULT_PRINT_CONFIGS.opd_treatment.printOrder;
-    const extraKeys = ["allergies", "therapies", "advice"].filter(
+    const extraKeys = ["allergies", "clinicalFindings", "therapies", "advice"].filter(
       (k) => !baseOrder.includes(k)
     );
     const order = ["allergies", ...baseOrder.filter((k) => k !== "allergies"), ...extraKeys.filter((k) => k !== "allergies")];

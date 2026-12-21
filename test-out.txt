@@ -1,0 +1,47 @@
+﻿Γû╢ OPD Doctor Consultation & Clinical Desk Engine Tests
+  Γû╢ Screenshot Queue & Patient Verification
+    Γ£ö should find all 5 seeded patients from the Healthray screenshot (4.5447ms)
+  Γ£ö Screenshot Queue & Patient Verification (6.5604ms)
+  Γû╢ Patient Allergy Management
+    Γ£ö should retrieve pre-seeded allergies for Mr. Vijay (2.0175ms)
+    Γ£ö should add and remove a patient allergy (9.0523ms)
+  Γ£ö Patient Allergy Management (11.62ms)
+  Γû╢ Clinical Attachments Tray Management
+    Γ£ö should add, retrieve, and remove clinical documents (2.4848ms)
+  Γ£ö Clinical Attachments Tray Management (2.8719ms)
+  Γû╢ OPD Consultation Lifecycle (Draft & Complete)
+    Γ£ö should save consultation draft in clinicalStore (2.4367ms)
+    Γ£ö should complete consultation and transition appointment to completed (2.5006ms)
+  Γ£ö OPD Consultation Lifecycle (Draft & Complete) (5.578ms)
+  Γû╢ OPD Billing Calculations & Thermal Slip
+    Γ£ö should calculate OPD bill with consultation fee and procedure (514.7288ms)
+  Γ£ö OPD Billing Calculations & Thermal Slip (514.9978ms)
+Γ£ö OPD Doctor Consultation & Clinical Desk Engine Tests (543.7193ms)
+Γû╢ OPD multi-page workup cache & merge helper
+  Γ£ö builds isolated per-clinic and per-appointment scope keys (4.593ms)
+  Γ£ö merges DB-saved pages and preserves unsaved multi-page edits across switches (8.1329ms)
+  Γ£ö does not overwrite finalized DB workups with stale cached dirty edits (0.7923ms)
+Γ£ö OPD multi-page workup cache & merge helper (96.2796ms)
+Γû╢ OPD Reason-Driven Clinical Workups
+  Γ£ö validates factory empty payloads for all 6 OPD workup reasons (19.9039ms)
+  Γ£ö infers correct OPD workup reason from appointment type code & name (0.7514ms)
+  Γ£ö persists, retrieves, finalizes, and tenant-isolates OPD workups in PostgreSQL (13939.836ms)
+Γ£ö OPD Reason-Driven Clinical Workups (14696.4262ms)
+Γû╢ Healthray Print Settings & Domain Service
+  Γ£ö defines all 11 required clinical print template types (4.4117ms)
+  Γ£ö builds tenant-scoped fallback entity with factory defaults (0.851ms)
+  Γ£ö retrieves default config gracefully for unconfigured clinic tenant (2063.848ms)
+  Γ£ö retrieves all 11 template configurations in a unified dictionary (343.093ms)
+  Γ£ö validates print settings input schema with Zod guardrails (7.3267ms)
+  Γ£ö validates print template enum query param parser (0.5891ms)
+  Γ£ö validates all 11 factory default template configurations against savePrintSettingsSchema (5.6323ms)
+  Γ£ö validates columnWidth bounds (10% to 100%) (0.9794ms)
+Γ£ö Healthray Print Settings & Domain Service (2430.9551ms)
+Γä╣ tests 22
+Γä╣ suites 8
+Γä╣ pass 22
+Γä╣ fail 0
+Γä╣ cancelled 0
+Γä╣ skipped 0
+Γä╣ todo 0
+Γä╣ duration_ms 40468.8261

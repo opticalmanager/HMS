@@ -34,7 +34,8 @@ import {
   formatWorkupValue,
   type PatientWorkupRecord,
 } from "@/components/patients/PatientDocumentModal";
-import { OPD_WORKUP_META } from "@/lib/validations/opd-workup";
+import { OPD_WORKUP_META, type OpdWorkupReason } from "@/lib/validations/opd-workup";
+import { WORKUP_INTERNAL_KEYS } from "@/lib/opd-workup-format";
 import type { PrintTemplateType } from "@/db/schema/print-settings";
 
 import { useClinicalStore } from "@/services/clinical-store";
@@ -231,6 +232,8 @@ export default function OpdPage() {
   const [printUniversalModalOpen, setPrintUniversalModalOpen] = React.useState(false);
   const [printOpdTemplate, setPrintOpdTemplate] =
     React.useState<PrintTemplateType>("opd_treatment");
+  const [printWorkupReason, setPrintWorkupReason] =
+    React.useState<OpdWorkupReason | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [infoPopoverOpen, setInfoPopoverOpen] = React.useState(false);
 
@@ -296,6 +299,7 @@ export default function OpdPage() {
   // Load live DB prescription count/items & bill count for active selected patient (with SWR + clean switch)
   React.useEffect(() => {
     const patId = selectedAppointment?.patientId;
+    setPrintWorkupReason(null);
     if (
       !patId ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patId)
@@ -669,11 +673,13 @@ export default function OpdPage() {
               });
               router.push(`/opd/prescription?${qs.toString()}`);
             }}
-            onOpenPrintModal={() => {
+            onOpenPrintModal={(reason) => {
+              setPrintWorkupReason(reason ?? null);
               setPrintOpdTemplate("opd_case_paper");
               setPrintUniversalModalOpen(true);
             }}
-            onOpenPrintRx={() => {
+            onOpenPrintRx={(reason) => {
+              setPrintWorkupReason(reason ?? null);
               setPrintOpdTemplate("opd_treatment");
               setPrintUniversalModalOpen(true);
             }}
@@ -813,14 +819,19 @@ export default function OpdPage() {
             : undefined;
 
           const activeConsult =
+            (printWorkupReason
+              ? dbConsultations.find(
+                  (c) =>
+                    c.appointmentId === selectedAppointment.id &&
+                    c.workupReason === printWorkupReason
+                )
+              : undefined) ||
             dbConsultations.find((c) => c.appointmentId === selectedAppointment.id) ||
             dbConsultations[0];
           const workupJson = (activeConsult?.workupDataJson || {}) as Record<string, unknown>;
           const excludedKeys = new Set([
-            "internalDictationTranscript",
+            ...WORKUP_INTERNAL_KEYS,
             "clinicalSummary",
-            "source",
-            "capturedAt",
             "therapies",
           ]);
           const clinicalFindings = Object.entries(workupJson)

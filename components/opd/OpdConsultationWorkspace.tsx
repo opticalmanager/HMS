@@ -61,8 +61,8 @@ interface OpdConsultationWorkspaceProps {
   patient: Patient | null;
   onOpenBillingModal: () => void;
   onOpenPrescriptionModal?: (context?: { chiefComplaint?: string; diagnosis?: string }) => void;
-  onOpenPrintModal: () => void;
-  onOpenPrintRx?: () => void;
+  onOpenPrintModal: (reason?: OpdWorkupReason) => void;
+  onOpenPrintRx?: (reason?: OpdWorkupReason) => void;
   onOpenPrintBill?: () => void;
   onAppointmentUpdated?: () => void;
   rxCount?: number;
@@ -778,7 +778,7 @@ export function OpdConsultationWorkspace({
                       variant="outline"
                       onClick={() => {
                         setCompletionModalOpen(false);
-                        onOpenPrintRx();
+                        onOpenPrintRx(selectedReason);
                       }}
                       className="h-8 text-xs gap-1.5 border-blue-200 bg-white text-blue-700 hover:bg-blue-50"
                     >

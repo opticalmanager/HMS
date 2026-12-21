@@ -1,0 +1,306 @@
+/**
+ * Shared formatting helpers for OPD workup data.
+ *
+ * Workup payloads are nested objects/arrays (e.g. `distanceBcva: { right, left, both }`,
+ * `retinoscopyEntries: [{ rightEye: {...}, leftEye: {...} }]`). These helpers render
+ * them into human-readable labels/values for patient cards, document modals and printouts.
+ */
+
+export const WORKUP_INTERNAL_KEYS = new Set<string>([
+  "internalDictationTranscript",
+  "source",
+  "capturedAt",
+]);
+
+export const WORKUP_KEY_LABELS: Record<string, string> = {
+  // Internal / metadata keys (never rendered)
+  id: "",
+  internalDictationTranscript: "",
+  source: "",
+  capturedAt: "",
+
+  // Orthoptics & Binocular Vision
+  chiefComplaints: "Chief Complaints",
+  distanceBcva: "Distance BCVA",
+  nearBcva: "Near BCVA",
+  retinoscopyEntries: "Retinoscopy Entries",
+  npa: "NPA",
+  npc: "NPC",
+  accommodativeFacility: "Accommodative Facility",
+  vergenceFacility: "Vergence Facility",
+  fusionVergenceRange: "Fusion Vergence Range",
+  vts: "VTS",
+  nra: "NRA",
+  pra: "PRA",
+  sphericalAdds: "Spherical Adds",
+  otherInvestigations: "Other Investigations",
+  otherComments: "Other Comments",
+
+  // Shared eye / refraction keys
+  right: "Right",
+  left: "Left",
+  both: "Both",
+  top: "Top",
+  bottom: "Bottom",
+  method: "Method",
+  sph: "SPH",
+  cyl: "CYL",
+  axis: "Axis",
+  notes: "Notes",
+  rightEye: "Right Eye",
+  leftEye: "Left Eye",
+  od: "OD",
+  os: "OS",
+  ou: "OU",
+  odCm: "OD (cm)",
+  osCm: "OS (cm)",
+  ouCm: "OU (cm)",
+  ouCm1: "OU (cm) #1",
+  target1: "Target #1",
+  ouCm2: "OU (cm) #2",
+  target2: "Target #2",
+  odCpm: "OD (cpm)",
+  osCpm: "OS (cpm)",
+  ouCpm: "OU (cpm)",
+  flipperUsedD: "Flipper Used (D)",
+  flipperUsedPrism: "Flipper Used (Prism)",
+  withPrismBar: "With Prism Bar",
+  nfvBlur: "NFV Blur",
+  nfvBreak: "NFV Break",
+  nfvRecovery: "NFV Recovery",
+  pfvBlur: "PFV Blur",
+  pfvBreak: "PFV Break",
+  pfvRecovery: "PFV Recovery",
+  workingDistanceInches: "Working Distance (inches)",
+  biBreak: "BI Break",
+  biRecovery: "BI Recovery",
+  boBreak: "BO Break",
+  boRecovery: "BO Recovery",
+  odPlus: "OD Plus",
+  odMinus: "OD Minus",
+  osPlus: "OS Plus",
+  osMinus: "OS Minus",
+
+  // Myopia case sheet
+  ageOfApparentOnsetYears: "Age of Apparent Onset (years)",
+  usingSpectaclesSinceYears: "Using Spectacles Since (years)",
+  usingContactLensYears: "Using Contact Lens (years)",
+  currentSpectaclePower: "Current Spectacle Power",
+  historicalSpectaclePowers: "Historical Spectacle Powers",
+  antiMyopiaStrategy: "Anti-Myopia Strategy",
+  antiMyopiaComments: "Anti-Myopia Comments",
+  familyHistory: "Family History",
+  lifestyle: "Lifestyle",
+  axialLengthEntries: "Axial Length Entries",
+  relativePeripheralRefraction: "Relative Peripheral Refraction",
+  others: "Others",
+  date: "Date",
+  prism: "Prism",
+  base: "Base",
+  bcva: "BCVA",
+  addNear: "Add Near",
+  remarks: "Remarks",
+  rightSph: "Right SPH",
+  rightCyl: "Right CYL",
+  rightAxis: "Right Axis",
+  rightRemarks: "Right Remarks",
+  leftSph: "Left SPH",
+  leftCyl: "Left CYL",
+  leftAxis: "Left Axis",
+  leftRemarks: "Left Remarks",
+  comments: "Comments",
+  myopicParentsCount: "Myopic Parents Count",
+  myopicParentsType: "Myopic Parents Type",
+  myopicParentsNotes: "Myopic Parents Notes",
+  myopicSiblingsCount: "Myopic Siblings Count",
+  myopicSiblingsType: "Myopic Siblings Type",
+  myopicSiblingsNotes: "Myopic Siblings Notes",
+  outdoorWeekdaysValue: "Outdoor Weekdays Value",
+  outdoorWeekdaysUnit: "Outdoor Weekdays Unit",
+  outdoorWeekdaysNotes: "Outdoor Weekdays Notes",
+  outdoorWeekendsValue: "Outdoor Weekends Value",
+  outdoorWeekendsUnit: "Outdoor Weekends Unit",
+  outdoorWeekendsNotes: "Outdoor Weekends Notes",
+  nearWorkWeekdaysValue: "Near Work Weekdays Value",
+  nearWorkWeekdaysUnit: "Near Work Weekdays Unit",
+  nearWorkWeekdaysNotes: "Near Work Weekdays Notes",
+  nearWorkWeekendsValue: "Near Work Weekends Value",
+  nearWorkWeekendsUnit: "Near Work Weekends Unit",
+  nearWorkWeekendsNotes: "Near Work Weekends Notes",
+  viewingDistanceType: "Viewing Distance Type",
+  viewingDistanceCm: "Viewing Distance (cm)",
+  hobbyOfReading: "Hobby of Reading",
+  sleepQuality: "Sleep Quality",
+  readsWritesBeforeBed: "Reads/Writes Before Bed",
+  usesSmartphoneBeforeSleep: "Uses Smartphone Before Sleep",
+  bedLightOnWhileSleeping: "Bed Light On While Sleeping",
+  temporalRight: "Temporal Right",
+  temporalLeft: "Temporal Left",
+  nasalRight: "Nasal Right",
+  nasalLeft: "Nasal Left",
+  leadLagType: "Lead/Lag Type",
+  leadLagValue: "Lead/Lag Value",
+  leadLagUnit: "Lead/Lag Unit",
+  leadLagNotes: "Lead/Lag Notes",
+  phoriaDistanceType: "Phoria Distance Type",
+  phoriaDistanceNotes: "Phoria Distance Notes",
+  phoriaNearType: "Phoria Near Type",
+  phoriaNearNotes: "Phoria Near Notes",
+  miscellaneous: "Miscellaneous",
+
+  // RGP / Soft contact lens
+  insertedTrialsOd: "Inserted Trials (OD)",
+  insertedTrialsOs: "Inserted Trials (OS)",
+  fittingAssessmentOd: "Fitting Assessment (OD)",
+  fittingAssessmentOs: "Fitting Assessment (OS)",
+  overRefractionOd: "Over-Refraction (OD)",
+  overRefractionOs: "Over-Refraction (OS)",
+  overAcceptanceOd: "Over-Acceptance (OD)",
+  overAcceptanceOs: "Over-Acceptance (OS)",
+  sphericalEquivalenceOd: "Spherical Equivalence (OD)",
+  sphericalEquivalenceOs: "Spherical Equivalence (OS)",
+  finalParametersOd: "Final Parameters (OD)",
+  finalParametersOs: "Final Parameters (OS)",
+  careRegimenExplained: "Care Regimen Explained",
+  adviceToPatient: "Advice to Patient",
+  baseCurveMm: "Base Curve (mm)",
+  diameterMm: "Diameter (mm)",
+  result: "Result",
+  mode: "Mode",
+  position: "Position",
+  stability: "Stability",
+  centration: "Centration",
+  movementType: "Movement Type",
+  movementAmountMm: "Movement Amount (mm)",
+  movementSpeed: "Movement Speed",
+  movementDirection: "Movement Direction",
+  opticZoneCoveringPupil: "Optic Zone Covering Pupil",
+  nearVision: "Near Vision",
+  power: "Power",
+  diaMm: "DIA (mm)",
+  ozMm: "OZ (mm)",
+  tint: "Tint",
+  pcr1: "PCR1",
+  pcr2: "PCR2",
+  rgp: "RGP",
+  cl: "CL",
+  addNearValue: "Add Near Value",
+  addNearSelect: "Add Near Select",
+
+  // Scleral lens
+  averageWearingTimeHrs: "Average Wearing Time (hrs)",
+  wearingRemarks: "Wearing Remarks",
+  ageOfContactLensYears: "Age of Contact Lens (years)",
+  ageOfContactLensMonths: "Age of Contact Lens (months)",
+  wakingWearingTimeHrs: "Waking Wearing Time (hrs)",
+  usageOfSaline: "Usage of Saline",
+  dailyCleaner: "Daily Cleaner",
+  historySleepingWithCl: "History of Sleeping with CL",
+  parameterTrials: "Parameter Trials",
+  visionUnit: "Vision Unit",
+  distanceVisionOd: "Distance Vision (OD)",
+  distanceVisionOs: "Distance Vision (OS)",
+  nearVisionOd: "Near Vision (OD)",
+  nearVisionOs: "Near Vision (OS)",
+  corneaOdNotes: "Cornea Notes (OD)",
+  corneaOsNotes: "Cornea Notes (OS)",
+  impressionOfFitOd: "Impression of Fit (OD)",
+  impressionOfFitOs: "Impression of Fit (OS)",
+  finalAdjustmentOd: "Final Adjustment (OD)",
+  finalAdjustmentOs: "Final Adjustment (OS)",
+  remarksOd: "Remarks (OD)",
+  remarksOs: "Remarks (OS)",
+  preOrderTrainingSession: "Pre-Order Training Session",
+  advice: "Advice",
+  lensNumber: "Lens Number",
+  vault: "Vault",
+  dia: "DIA",
+  baseCurve: "Base Curve",
+  eccentricity: "Eccentricity",
+  hapticInnerSurface: "Haptic Inner Surface",
+  hapticOuterSurface: "Haptic Outer Surface",
+  toricity: "Toricity",
+  impression: "Impression",
+  haptic: "Haptic",
+  mhc: "MHC",
+  edgeLift: "Edge Lift",
+  impingement: "Impingement",
+  lensMovement: "Lens Movement",
+  conjunctivalCrowding: "Conjunctival Crowding",
+  frontSurfaceDebris: "Front Surface Debris",
+  debriCollection: "Debris Collection",
+
+  // Soft contact lens fitting
+  coverage: "Coverage",
+  centrationXMm: "Centration X (mm)",
+  centrationYMm: "Centration Y (mm)",
+  displacement: "Displacement",
+  lagType: "Lag Type",
+  lagMm: "Lag (mm)",
+  tightnessPercent: "Tightness (%)",
+  fluting: "Fluting",
+  rotationDeg: "Rotation (deg)",
+  rotationDirection: "Rotation Direction",
+
+  // General OPD
+  chiefComplaint: "Chief Complaint",
+  durationValue: "Duration",
+  durationUnit: "Duration Unit",
+  clinicalHistoryTags: "Clinical History Tags",
+  ocularExamination: "Ocular Examination",
+  diagnosisSummary: "Diagnosis Summary",
+  followUpDate: "Follow-Up Date",
+};
+
+export function formatWorkupKey(key: string): string {
+  if (Object.prototype.hasOwnProperty.call(WORKUP_KEY_LABELS, key)) {
+    return WORKUP_KEY_LABELS[key];
+  }
+  return key
+    .replace(/([A-Z])/g, " $1")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+
+function isEmptyWorkupValue(val: unknown): boolean {
+  if (val === null || val === undefined) return true;
+  if (typeof val === "string") return val.trim() === "";
+  if (Array.isArray(val)) return val.length === 0;
+  if (typeof val === "object") {
+    return Object.entries(val as Record<string, unknown>).every(([k, v]) =>
+      k === "id" ? true : isEmptyWorkupValue(v)
+    );
+  }
+  return false;
+}
+
+export function formatWorkupValue(val: unknown): string {
+  if (isEmptyWorkupValue(val)) return "—";
+  if (typeof val === "boolean") return val ? "Yes" : "No";
+  if (Array.isArray(val)) {
+    const parts = val
+      .map((item) => formatWorkupValue(item))
+      .filter((part) => part && part !== "—");
+    if (parts.length === 0) return "—";
+    const hasObjectItems = val.some(
+      (item) => item !== null && typeof item === "object" && !Array.isArray(item)
+    );
+    return hasObjectItems
+      ? parts.map((part, idx) => `Row ${idx + 1}: ${part}`).join("; ")
+      : parts.join(", ");
+  }
+  if (typeof val === "object") {
+    const parts = Object.entries(val as Record<string, unknown>)
+      .filter(([k]) => k !== "id")
+      .map(([k, v]) => {
+        if (isEmptyWorkupValue(v)) return null;
+        const label = formatWorkupKey(k);
+        if (!label) return null;
+        return `${label}: ${formatWorkupValue(v)}`;
+      })
+      .filter((part): part is string => Boolean(part));
+    return parts.length > 0 ? parts.join(" | ") : "—";
+  }
+  return String(val);
+}

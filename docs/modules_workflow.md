@@ -100,6 +100,7 @@ The hospital monolith coordinates patient care through a seamless multi-departme
    - **Soft Contact Lens (`SOFT_CONTACT_LENS`)**: Repeatable Inserted CL parameters OD/OS, Fitting Assessment (Coverage, Centration X/Y, Displacement, Movement, Lag, Tightness %, Fluting, Rotation R/L, Impression), Over-CL Refraction/Acceptance, Spherical Equivalence, Final CL parameters & Care Regimen.
    - **General OPD (`GENERAL_OPD`)**: Chief complaint, history tags, ocular examination, diagnosis summary, advice & follow-up.
 3. The sticky bottom action bar merges the save-status badge, an inline **Staff Handoff** `@tag` input (notifies tagged staff on save/finalize), and the **Patient Detail** / **Save Draft** (or **Save All Drafts**, persisting each dirty workup sheet independently to `opd_consultations` via `POST /api/crm/opd/consultations`) / **Finalize & Complete** (`POST /api/crm/opd/consultations/:id/finalize`) actions, marking all visit sheets `FINALIZED` and the appointment completed.
+4. **Per-Workup Printing & Clinical Labels**: Each added workup sheet prints independently from its own `opd_consultations` row (`appointmentId` + `workupReason`); printing from the active sheet never merges or substitutes another sheet's data. OPD Treatment (Rx) and OPD Case Paper render the active workup's `clinicalFindings` (nested objects and repeatable rows formatted with clinical labels such as `Distance BCVA`, `NPA`, `NPC`, `VTS`, `NRA`, `PRA`, `OD (cm)`, `PCR1`) and `workupSummary`, and the signature block uses the treating doctor's real name. Internal-only keys (`internalDictationTranscript`, `source`, `capturedAt`) are excluded from all patient-facing cards, modals, and printouts.
 
 ### Step 4: Pharmacy Dispensing & GRN Inward
 1. Pharmacist opens `/inventory`.
@@ -260,7 +261,7 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 ### 5. Healthray-Compatible Printout Templates & Dynamic Print Engine
 1. **Dedicated Settings Studio (`/settings/printouts` or `/settings/print`)**:
    - Covers 11 clinical & financial templates:
-     - `opd_treatment`: OPD Treatment (Prescription) with Vaccine table, Chief Complaints, Diagnosis, Rx table, Investigations, Follow-Up, Examination, and multi-branch footer.
+     - `opd_treatment`: OPD Treatment (Prescription) with Vaccine table, Chief Complaints, Diagnosis, Clinical Workup & Findings (active workup's `clinicalFindings` + `workupSummary`), Rx table, Investigations, Follow-Up, Examination, and multi-branch footer.
      - `opd_case_paper`: Wide-banner clinical case record with patient demographics, vital signs, barcode, and authorized signatory.
      - `opd_consent_form`: Procedural medical consent form with patient/payer/kin details, editable declaration clauses, and signatory block.
      - `ipd_document`: 2-page IPD Case Paper & IPD Vaccination record with Operation Details and Mediclaim Details tables.
@@ -298,7 +299,7 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 
 
 ### Patient Detail & Post-Finalize OPD Print Flow (`/patients/[id]` & `/opd`)
-- **OPD Consultation Finalize (`/opd`)**: Clicking **Finalize & Complete** saves dirty workup sheets, finalizes via `POST /api/crm/opd/consultations/:id/finalize` (with timeout safeguard), displays the **Patient Records Added Successfully** completion dialog, offers 1-click **Print Finalized Rx** (`opd_treatment`) and **Print Finalized Bill** (`opd_billing`) rendered via `UniversalPrintModal` using the clinic's saved Print Settings, and provides direct navigation to `/patients/[id]`.
+- **OPD Consultation Finalize (`/opd`)**: Clicking **Finalize & Complete** saves dirty workup sheets, finalizes via `POST /api/crm/opd/consultations/:id/finalize` (with timeout safeguard), displays the **Patient Records Added Successfully** completion dialog, offers 1-click **Print Finalized Rx** (`opd_treatment`) and **Print Finalized Bill** (`opd_billing`) rendered via `UniversalPrintModal` using the clinic's saved Print Settings, and provides direct navigation to `/patients/[id]`. **Print Finalized Rx** prints the currently active workup sheet (matched by `appointmentId` + `workupReason`), so multiple workups on one visit print independently without merging.
 - **Patient Detail & Clinical Record (`/patients/[id]`)**: Displays demographics, allergies, OPD medical workups, finalized prescriptions, bills/invoices, and appointments, with template-driven print actions (`opd_treatment`, `opd_case_paper`, `opd_billing`, `opd_receipt`, `thermal_print`).
 
 

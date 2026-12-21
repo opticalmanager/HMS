@@ -273,6 +273,7 @@ const BASE_VISIBLE_FIELDS: Record<string, boolean> = {
   vitals: true,
   complaints: true,
   diagnosis: true,
+  clinicalFindings: true,
   rx: true,
   investigations: true,
   advice: true,
@@ -342,7 +343,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayHsnCode: false,
     displayGstNumber: false,
     hsnCodeLabel: "HSN Code",
-    printOrder: ["vaccine", "complaints", "diagnosis", "rx", "investigations", "followUp", "examination"],
+    printOrder: ["vaccine", "complaints", "diagnosis", "clinicalFindings", "rx", "investigations", "followUp", "examination"],
     visibleFields: { ...BASE_VISIBLE_FIELDS },
     customConfig: {
       ...BASE_CUSTOM_CONFIG,
@@ -1263,7 +1264,16 @@ export function normalizePrintConfig(
     columnType: (raw.columnType as "single" | "double") || base.columnType,
     headerImageUrl: raw.headerImageUrl !== undefined ? raw.headerImageUrl : base.headerImageUrl,
     footerImageUrl: raw.footerImageUrl !== undefined ? raw.footerImageUrl : base.footerImageUrl,
-    printOrder: Array.isArray(rawPrintOrder) && rawPrintOrder.length > 0 ? rawPrintOrder : base.printOrder,
+    printOrder: (() => {
+      const saved =
+        Array.isArray(rawPrintOrder) && rawPrintOrder.length > 0
+          ? rawPrintOrder
+          : base.printOrder;
+      if (templateType === "opd_treatment" && !saved.includes("clinicalFindings")) {
+        return [...saved, "clinicalFindings"];
+      }
+      return saved;
+    })(),
     visibleFields: {
       ...base.visibleFields,
       ...(rawVisibleFields || {}),

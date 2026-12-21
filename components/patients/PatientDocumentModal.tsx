@@ -35,6 +35,13 @@ import {
 import { cn } from "@/lib/utils";
 import { OPD_WORKUP_META, type OpdWorkupReason } from "@/lib/validations/opd-workup";
 import { formatCurrencyINR } from "@/utils/formatting";
+import {
+  formatWorkupKey,
+  formatWorkupValue,
+  WORKUP_INTERNAL_KEYS,
+} from "@/lib/opd-workup-format";
+
+export { formatWorkupKey, formatWorkupValue, WORKUP_INTERNAL_KEYS };
 
 export interface PatientAppointmentRecord {
   id: string;
@@ -177,27 +184,6 @@ interface PatientDocumentModalProps {
   onSaved: () => Promise<void> | void;
   onPrint: (doc: PatientDocumentSelection) => void;
   onSendToPatient: (doc: PatientDocumentSelection) => void;
-}
-
-export function formatWorkupKey(key: string): string {
-  return key
-    .replace(/([A-Z])/g, " $1")
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase())
-    .trim();
-}
-
-export function formatWorkupValue(val: unknown): string {
-  if (val === null || val === undefined || val === "") return "—";
-  if (typeof val === "boolean") return val ? "Yes" : "No";
-  if (Array.isArray(val)) return val.map((v) => String(v)).join(", ");
-  if (typeof val === "object") {
-    return Object.entries(val as Record<string, unknown>)
-      .filter(([, v]) => v !== null && v !== undefined && v !== "")
-      .map(([k, v]) => `${formatWorkupKey(k)}: ${String(v)}`)
-      .join(" | ");
-  }
-  return String(val);
 }
 
 export function PatientDocumentModal({
@@ -769,9 +755,7 @@ export function PatientDocumentModal({
               {/* Specialty Workup Data (Excludes internal-only dictation transcript) */}
               {Object.entries(doc.data.workupDataJson || {}).filter(
                 ([k, val]) =>
-                  k !== "internalDictationTranscript" &&
-                  k !== "source" &&
-                  k !== "capturedAt" &&
+                  !WORKUP_INTERNAL_KEYS.has(k) &&
                   val !== null &&
                   val !== undefined &&
                   val !== ""
@@ -784,9 +768,7 @@ export function PatientDocumentModal({
                     {Object.entries(doc.data.workupDataJson || {})
                       .filter(
                         ([k, val]) =>
-                          k !== "internalDictationTranscript" &&
-                          k !== "source" &&
-                          k !== "capturedAt" &&
+                          !WORKUP_INTERNAL_KEYS.has(k) &&
                           val !== null &&
                           val !== undefined &&
                           val !== ""

@@ -59,7 +59,7 @@ flowchart LR
 
 ### Mode B: Cause-Driven OPD Clinic (`/opd`)
 1. **Queue Selection:** Selecting a patient automatically minimizes the left queue drawer for maximum clinical workspace.
-2. **Cause-Driven Workup Forms:** Select or auto-load from appointment medical reason (`Orthoptics / BV`, `Myopia Sheet`, `RGP Lens`, `Scleral Lens`, `Soft Lens`, `General OPD`), fill structured clinical parameters, prescribe medicines, finalize consultation (`/api/crm/opd/consultations/[id]/finalize`), and launch `UniversalPrintModal` (OPD Treatment, OPD Case Paper, OPD Bill A4, 80mm Thermal).
+2. **Cause-Driven Workup Forms:** Select or auto-load from appointment medical reason (`Orthoptics / BV`, `Myopia Sheet`, `RGP Lens`, `Scleral Lens`, `Soft Lens`, `General OPD`), fill structured clinical parameters, prescribe medicines, finalize consultation (`/api/crm/opd/consultations/[id]/finalize`), and launch `UniversalPrintModal` (OPD Treatment, OPD Case Paper, OPD Bill A4, 80mm Thermal). Each workup sheet prints independently from its own `opd_consultations` row (`appointmentId` + `workupReason`); OPD Treatment and OPD Case Paper include the active workup's **Clinical Workup & Findings** (nested fields and repeatable rows rendered with clinical labels) and the treating doctor's real name.
 
 ---
 

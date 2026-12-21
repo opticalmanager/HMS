@@ -40,6 +40,7 @@ import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintMod
 import type { MockPrintData } from "@/components/print/PrintoutEngine";
 import type { PrintTemplateType } from "@/lib/print-defaults";
 import { OPD_WORKUP_META } from "@/lib/validations/opd-workup";
+import { WORKUP_INTERNAL_KEYS } from "@/lib/opd-workup-format";
 import {
   PatientDocumentModal,
   formatWorkupKey,
@@ -170,10 +171,8 @@ export default function PatientDetailPage() {
     if (!patient) return {};
     const workupJson = (targetWorkup?.workupDataJson || {}) as Record<string, unknown>;
     const excludedWorkupKeys = new Set([
-      "internalDictationTranscript",
+      ...WORKUP_INTERNAL_KEYS,
       "clinicalSummary",
-      "source",
-      "capturedAt",
       "therapies",
     ]);
 
@@ -324,8 +323,16 @@ export default function PatientDetailPage() {
 
   const openPrintPrescription = (rx: PatientPrescriptionRecord) => {
     if (!patient) return;
+    const appointmentWorkups = rx.appointmentId
+      ? workups.filter((w) => w.appointmentId === rx.appointmentId)
+      : [];
     const matchedWorkup =
-      workups.find((w) => rx.appointmentId && w.appointmentId === rx.appointmentId) ||
+      appointmentWorkups.find(
+        (w) =>
+          (rx.doctorName && w.doctorName && w.doctorName === rx.doctorName) ||
+          (rx.doctorId && w.doctorRecordId && w.doctorRecordId === rx.doctorId)
+      ) ||
+      appointmentWorkups[0] ||
       workups[0];
     const matchedAppt =
       appointments.find((a) => rx.appointmentId && a.id === rx.appointmentId) ||
