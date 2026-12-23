@@ -32,10 +32,18 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { InvoiceBuilder } from "@/components/billing/InvoiceBuilder";
+import { InvoiceBuilder, type InvoiceBillingEntity } from "@/components/billing/InvoiceBuilder";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { formatCurrencyINR, formatClinicalDate } from "@/utils/formatting";
 import type { Invoice, PaymentMode } from "@/types/hms";
+
+type BillingInvoiceRow = Invoice & {
+  billingEntityId?: string | null;
+  billingEntityName?: string | null;
+  billingEntityCode?: string | null;
+};
+
+const ACTIVE_ENTITY_STORAGE_KEY = "hms_active_billing_entity_code_v1";
 
 function getLocalTodayIso(): string {
   const now = new Date();
@@ -131,8 +139,74 @@ function BillingPageContent() {
     };
   }, [patientIdParam, appointmentIdParam, doctorIdParam]);
 
-  const [invoicesList, setInvoicesList] = React.useState<Invoice[]>([]);
+  const [invoicesList, setInvoicesList] = React.useState<BillingInvoiceRow[]>([]);
   const [loadingInvoices, setLoadingInvoices] = React.useState(false);
+
+  const [billingEntities, setBillingEntities] = React.useState<InvoiceBillingEntity[]>([]);
+  const [activeEntityCode, setActiveEntityCode] = React.useState<string>("");
+  const [showAllEntities, setShowAllEntities] = React.useState(false);
+  const [loadingEntities, setLoadingEntities] = React.useState(true);
+
+  const entityParam = (searchParams.get("entity") || "").trim().toUpperCase();
+
+  React.useEffect(() => {
+    let active = true;
+    const loadEntities = async () => {
+      setLoadingEntities(true);
+      try {
+        const res = await fetch("/api/crm/settings/billing-entities");
+        const data = await res.json().catch(() => ({}));
+        if (!active) return;
+        if (res.ok && data?.success && Array.isArray(data.entities)) {
+          const list = data.entities as InvoiceBillingEntity[];
+          setBillingEntities(list);
+          if (list.length > 0) {
+            const savedCode =
+              typeof window !== "undefined"
+                ? (window.localStorage.getItem(ACTIVE_ENTITY_STORAGE_KEY) || "").toUpperCase()
+                : "";
+            const preferred =
+              (entityParam && list.find((e) => e.code.toUpperCase() === entityParam)) ||
+              (savedCode && list.find((e) => e.code.toUpperCase() === savedCode)) ||
+              list.find((e) => e.isDefault) ||
+              list[0];
+            if (preferred) setActiveEntityCode(preferred.code);
+          }
+        }
+      } catch {
+        // Fallback silently to default single-entity mode
+      } finally {
+        if (active) setLoadingEntities(false);
+      }
+    };
+    void loadEntities();
+    return () => {
+      active = false;
+    };
+  }, [entityParam]);
+
+  const activeBillingEntity = React.useMemo(() => {
+    if (billingEntities.length === 0) return null;
+    return (
+      billingEntities.find((e) => e.code === activeEntityCode) ||
+      billingEntities.find((e) => e.isDefault) ||
+      billingEntities[0]
+    );
+  }, [billingEntities, activeEntityCode]);
+
+  const handleSelectEntity = React.useCallback(
+    (code: string) => {
+      setActiveEntityCode(code);
+      setShowAllEntities(false);
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(ACTIVE_ENTITY_STORAGE_KEY, code);
+      }
+      const nextParams = new URLSearchParams(searchParams.toString());
+      nextParams.set("entity", code);
+      router.replace(`/billing?${nextParams.toString()}`, { scroll: false });
+    },
+    [router, searchParams]
+  );
 
   const loadDbInvoices = React.useCallback(async () => {
     setLoadingInvoices(true);
@@ -141,7 +215,11 @@ function BillingPageContent() {
         activeBranchId && activeBranchId !== "all"
           ? `&branchId=${encodeURIComponent(activeBranchId)}`
           : "";
-      const res = await fetch(`/api/crm/invoices?limit=150${branchQs}`);
+      const entityQs =
+        !showAllEntities && activeBillingEntity?.id
+          ? `&billingEntityId=${encodeURIComponent(activeBillingEntity.id)}`
+          : "";
+      const res = await fetch(`/api/crm/invoices?limit=150${branchQs}${entityQs}`);
       const data = await res.json();
       if (res.ok && data?.success && Array.isArray(data.invoices)) {
         setInvoicesList(
@@ -150,6 +228,9 @@ function BillingPageContent() {
             invoiceNumber: String(inv.invoiceNumber || ""),
             organizationId: String(inv.organizationId || ""),
             branchId: String(inv.branchId || ""),
+            billingEntityId: inv.billingEntityId ? String(inv.billingEntityId) : null,
+            billingEntityName: inv.billingEntityName ? String(inv.billingEntityName) : null,
+            billingEntityCode: inv.billingEntityCode ? String(inv.billingEntityCode) : null,
             patientId: String(inv.patientId || ""),
             patientName: String(inv.patientName || "Unknown Patient"),
             patientPhone: String(inv.patientPhone || ""),
@@ -183,11 +264,12 @@ function BillingPageContent() {
     } finally {
       setLoadingInvoices(false);
     }
-  }, [activeBranchId]);
+  }, [activeBranchId, activeBillingEntity?.id, showAllEntities]);
 
   React.useEffect(() => {
+    if (loadingEntities) return;
     void Promise.resolve().then(() => loadDbInvoices());
-  }, [loadDbInvoices]);
+  }, [loadingEntities, loadDbInvoices]);
 
   // Payment Update Modal State
   const [paymentModalInv, setPaymentModalInv] = React.useState<Invoice | null>(null);
@@ -350,7 +432,62 @@ function BillingPageContent() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!loadingEntities && billingEntities.length >= 2 && (
+            <div
+              role="group"
+              aria-label="Select billing entity"
+              className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 shadow-2xs"
+            >
+              {billingEntities.map((entity) => {
+                const isSelected = activeBillingEntity?.id === entity.id;
+                return (
+                  <button
+                    key={entity.id}
+                    type="button"
+                    onClick={() => handleSelectEntity(entity.code)}
+                    aria-pressed={isSelected}
+                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                      isSelected
+                        ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {entity.logoUrl ? (
+                      <img
+                        src={entity.logoUrl}
+                        alt=""
+                        className="h-4 w-4 rounded object-contain shrink-0 bg-white"
+                      />
+                    ) : (
+                      <span
+                        className={`h-4 w-4 rounded text-[9px] font-bold flex items-center justify-center shrink-0 ${
+                          isSelected
+                            ? entity.isGstEnabled
+                              ? "bg-indigo-100 text-indigo-700"
+                              : "bg-blue-100 text-blue-700"
+                            : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {entity.code.slice(0, 2)}
+                      </span>
+                    )}
+                    <span className="whitespace-nowrap">{entity.name}</span>
+                    <span
+                      className={`hidden md:inline-block rounded px-1 py-0.5 text-[9px] font-bold leading-none ${
+                        entity.isGstEnabled
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200/80"
+                          : "bg-slate-100 text-slate-500 border border-slate-200/80"
+                      }`}
+                    >
+                      {entity.isGstEnabled ? "GST" : "Non-GST"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <Tabs value={activeTab} onValueChange={setActiveTab}>
             <TabsList>
               <TabsTrigger value="create">New Invoice</TabsTrigger>
@@ -384,6 +521,7 @@ function BillingPageContent() {
           appointmentId={prefillPatient?.appointmentId}
           doctorName={prefillPatient?.doctorName}
           initialConsultationFee={prefillPatient?.initialConsultationFee}
+          selectedEntity={activeBillingEntity}
           onInvoiceCreated={() => {
             void loadDbInvoices();
           }}
@@ -412,7 +550,11 @@ function BillingPageContent() {
                   <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
                     {formatCurrencyINR(totalBilled)}
                   </p>
-                  <p className="text-[11px] text-slate-400">Active branch total</p>
+                  <p className="text-[11px] text-slate-400">
+                    {showAllEntities
+                      ? "All billing entities"
+                      : activeBillingEntity?.name || "Active branch total"}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
                   <p className="text-[11px] font-medium text-slate-500">Collected</p>
@@ -444,6 +586,21 @@ function BillingPageContent() {
               </div>
 
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                {billingEntities.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllEntities((prev) => !prev)}
+                    aria-pressed={showAllEntities}
+                    className={`rounded-lg border px-2.5 h-8 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      showAllEntities
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    {showAllEntities ? "All Entities" : `${activeBillingEntity?.name || "Entity"} Only`}
+                  </button>
+                )}
+
                 <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
                   {(
                     [
@@ -518,13 +675,27 @@ function BillingPageContent() {
                     filteredInvoices.map((inv) => (
                       <TableRow key={inv.id} className="hover:bg-slate-50/70">
                         <TableCell className="font-mono font-semibold text-[#2563EB] text-xs">
-                          <button
-                            type="button"
-                            onClick={() => router.push(`/billing/invoices/${inv.id}`)}
-                            className="hover:underline cursor-pointer"
-                          >
-                            {inv.invoiceNumber}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                              className="hover:underline cursor-pointer"
+                            >
+                              {inv.invoiceNumber}
+                            </button>
+                            {showAllEntities && inv.billingEntityCode && (
+                              <span
+                                title={inv.billingEntityName || inv.billingEntityCode}
+                                className={`inline-flex items-center rounded px-1 py-0.5 text-[9px] font-sans font-bold leading-none border ${
+                                  inv.billingEntityCode === "RV"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-blue-50 text-blue-700 border-blue-200"
+                                }`}
+                              >
+                                {inv.billingEntityCode}
+                              </span>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
                           {formatClinicalDate(inv.createdAt)}
@@ -622,7 +793,7 @@ function BillingPageContent() {
         /* TAB 3: LIVE COLLECTIONS LEDGER (100% REAL DB DATA) */
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700">
               <Calendar className="h-4 w-4 text-blue-600" />
               <span>Filter Collections by Date:</span>
               <input
@@ -638,6 +809,20 @@ function BillingPageContent() {
                   className="text-[11px] font-semibold text-blue-600 hover:underline"
                 >
                   Show All Dates
+                </button>
+              )}
+              {billingEntities.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllEntities((prev) => !prev)}
+                  aria-pressed={showAllEntities}
+                  className={`ml-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    showAllEntities
+                      ? "bg-slate-900 text-white border-slate-900"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {showAllEntities ? "All Entities" : `${activeBillingEntity?.name || "Entity"} Only`}
                 </button>
               )}
             </div>
@@ -747,13 +932,27 @@ function BillingPageContent() {
                           )}
                         </TableCell>
                         <TableCell className="font-mono font-bold text-[#2563EB] text-xs">
-                          <button
-                            type="button"
-                            onClick={() => router.push(`/billing/invoices/${inv.id}`)}
-                            className="hover:underline cursor-pointer"
-                          >
-                            {inv.invoiceNumber}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                              className="hover:underline cursor-pointer"
+                            >
+                              {inv.invoiceNumber}
+                            </button>
+                            {showAllEntities && inv.billingEntityCode && (
+                              <span
+                                title={inv.billingEntityName || inv.billingEntityCode}
+                                className={`inline-flex items-center rounded px-1 py-0.5 text-[9px] font-sans font-bold leading-none border ${
+                                  inv.billingEntityCode === "RV"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-blue-50 text-blue-700 border-blue-200"
+                                }`}
+                              >
+                                {inv.billingEntityCode}
+                              </span>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className="text-xs text-slate-500 tabular-nums">
                           {formatClinicalDate(inv.createdAt)}

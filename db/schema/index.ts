@@ -11,6 +11,7 @@ export * from "./appointments";
 export * from "./clinical";
 export * from "./ipd";
 export * from "./billing";
+export * from "./billing-entities";
 export * from "./inventory";
 export * from "./services";
 export * from "./whatsapp";
@@ -65,6 +66,7 @@ import { staffProfiles, staffAccessControls } from "./staff";
 import { enquiryTickets } from "./enquiry-tickets";
 import { waitlistEntries } from "./waitlist";
 import { carePlans } from "./care-plans";
+import { billingEntities } from "./billing-entities";
 
 // Organization Relations
 export const organizationsRelations = relations(organizations, ({ one, many }) => ({
@@ -93,6 +95,15 @@ export const organizationsRelations = relations(organizations, ({ one, many }) =
   aiAuditLogs: many(aiAuditLogs),
   printSettings: many(printSettings),
   carePlans: many(carePlans),
+  billingEntities: many(billingEntities),
+}));
+
+// Billing Entity Relations
+export const billingEntitiesRelations = relations(billingEntities, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [billingEntities.organizationId],
+    references: [organizations.id],
+  }),
 }));
 
 // Clinic Profile Relations

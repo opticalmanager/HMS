@@ -5,6 +5,10 @@ import {
   BillingDomainService,
   type GroundedInvoiceItem,
 } from "@/services/domain/billing-service";
+import {
+  BillingEntityError,
+  BillingEntityService,
+} from "@/services/domain/billing-entity-service";
 import { ExtractedBillableItemSchema } from "@/lib/validations/clinical-ai";
 import { computeLineItemGst } from "@/lib/indian-states";
 import crypto from "node:crypto";
@@ -22,6 +26,8 @@ const createInvoiceApiSchema = z.object({
   patientId: z.string().uuid("Invalid patient UUID"),
   appointmentId: z.string().uuid("Invalid appointment UUID").optional().nullable(),
   branchId: z.string().uuid("Invalid branch UUID").optional().nullable(),
+  billingEntityId: z.string().uuid("Invalid billing entity UUID").optional().nullable(),
+  allowGstOverride: z.boolean().optional().default(false),
   invoiceType: z
     .enum(["opd", "ipd", "pharmacy", "lab", "combined"])
     .optional()
@@ -55,16 +61,22 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const patientId = searchParams.get("patientId") || undefined;
     const branchId = searchParams.get("branchId") || undefined;
+    const billingEntityIdParam = searchParams.get("billingEntityId") || undefined;
     const status = (searchParams.get("status") as "DRAFT" | "ISSUED" | "PAID" | "VOID" | undefined) || undefined;
     const limit = searchParams.get("limit") ? parseInt(searchParams.get("limit")!, 10) : 50;
 
     const isValidBranchUuid = Boolean(
       branchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(branchId)
     );
+    const isValidEntityUuid = Boolean(
+      billingEntityIdParam &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(billingEntityIdParam)
+    );
 
     const data = await BillingDomainService.listInvoices(clinicId, {
       patientId,
       branchId: isValidBranchUuid ? branchId : undefined,
+      billingEntityId: isValidEntityUuid ? billingEntityIdParam : undefined,
       allowedBranchIds: scope.isRestricted ? scope.allowedBranchIds : undefined,
       status,
       limit,
@@ -129,7 +141,36 @@ export async function POST(request: NextRequest) {
     const isDirectCounterItems = "description" in firstItem;
 
     if (isDirectCounterItems) {
-      const gstMode = parsed.data.gstMode;
+      let resolvedEntity = null;
+      if (parsed.data.billingEntityId) {
+        resolvedEntity = await BillingEntityService.getEntityById(
+          clinicId,
+          parsed.data.billingEntityId
+        );
+        if (!resolvedEntity) {
+          return NextResponse.json(
+            { success: false, error: "Selected billing entity not found in this clinic." },
+            { status: 404 }
+          );
+        }
+        if (!resolvedEntity.isActive) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: "Selected billing entity is inactive. Please activate it in Settings first.",
+            },
+            { status: 400 }
+          );
+        }
+      } else {
+        resolvedEntity = await BillingEntityService.getDefaultEntity(clinicId);
+      }
+
+      // Enforce non-GST entity default server-side unless explicitly overridden
+      const gstMode =
+        resolvedEntity && !resolvedEntity.isGstEnabled && !parsed.data.allowGstOverride
+          ? "exempt"
+          : parsed.data.gstMode;
       let totalLineDiscount = 0;
       const groundedItems: Array<GroundedInvoiceItem & { discount?: number; gstRate?: number }> =
         (parsed.data.items as Array<z.infer<typeof directBillItemSchema>>).map((it) => {
@@ -137,7 +178,7 @@ export async function POST(request: NextRequest) {
             quantity: it.quantity,
             unitPrice: it.unitPrice,
             discount: it.discount,
-            gstRate: it.gstRate,
+            gstRate: gstMode === "exempt" ? 0 : it.gstRate,
             gstMode,
           });
           totalLineDiscount += calc.discount;
@@ -179,6 +220,7 @@ export async function POST(request: NextRequest) {
         patientId: parsed.data.patientId,
         appointmentId: parsed.data.appointmentId,
         branchId: parsed.data.branchId,
+        billingEntityId: resolvedEntity?.id ?? null,
         invoiceType: parsed.data.invoiceType,
         groundedItems,
         billerUserId: user.id,
@@ -221,6 +263,7 @@ export async function POST(request: NextRequest) {
       items: parsed.data.items as Array<z.infer<typeof ExtractedBillableItemSchema>>,
       billerUserId: user.id,
       branchId: parsed.data.branchId,
+      billingEntityId: parsed.data.billingEntityId ?? null,
       invoiceType: parsed.data.invoiceType,
       notes: parsed.data.notes,
     });
@@ -233,6 +276,12 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof BillingEntityError) {
+      return NextResponse.json(
+        { success: false, error: error.message, code: error.code },
+        { status: error.status }
+      );
+    }
     return handleAuthError(error);
   }
 }

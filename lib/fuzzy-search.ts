@@ -136,6 +136,7 @@ export async function fuzzyMatchTariffs(
   const results = await db.execute<{
     id: string;
     organization_id: string;
+    billing_entity_id: string | null;
     name: string;
     category: ServiceTariffEntity["category"];
     price: string;
@@ -149,6 +150,7 @@ export async function fuzzyMatchTariffs(
     SELECT
       id,
       organization_id,
+      billing_entity_id,
       name,
       category,
       price,
@@ -183,6 +185,7 @@ export async function fuzzyMatchTariffs(
     return {
       id: String(row.id),
       organizationId: String(row.organization_id),
+      billingEntityId: row.billing_entity_id ? String(row.billing_entity_id) : null,
       name: String(row.name),
       category: row.category as ServiceTariffEntity["category"],
       price: String(row.price),

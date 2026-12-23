@@ -4,6 +4,7 @@ import { branches } from "./branches";
 import { patients } from "./patients";
 import { profiles } from "./profiles";
 import { appointments } from "./appointments";
+import { billingEntities, type BillingEntitySnapshot } from "./billing-entities";
 import type { InvoiceItem } from "@/types/hms";
 
 export const invoices = pgTable(
@@ -17,6 +18,10 @@ export const invoices = pgTable(
     branchId: uuid("branch_id")
       .notNull()
       .references(() => branches.id, { onDelete: "cascade" }),
+    billingEntityId: uuid("billing_entity_id").references(() => billingEntities.id, {
+      onDelete: "set null",
+    }),
+    billingEntitySnapshotJson: jsonb("billing_entity_snapshot_json").$type<BillingEntitySnapshot | null>(),
     patientId: uuid("patient_id")
       .notNull()
       .references(() => patients.id, { onDelete: "cascade" }),
@@ -54,6 +59,7 @@ export const invoices = pgTable(
   (table) => [
     index("invoices_organization_id_idx").on(table.organizationId),
     index("invoices_org_branch_idx").on(table.organizationId, table.branchId),
+    index("invoices_org_entity_idx").on(table.organizationId, table.billingEntityId),
     uniqueIndex("invoices_org_number_uidx").on(table.organizationId, table.invoiceNumber),
   ]
 );

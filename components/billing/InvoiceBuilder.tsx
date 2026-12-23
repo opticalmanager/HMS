@@ -81,6 +81,27 @@ interface BuilderLineItem extends InvoiceItem {
   discount: number;
 }
 
+export interface InvoiceBillingEntity {
+  id: string;
+  name: string;
+  legalName?: string | null;
+  code: string;
+  invoicePrefix: string;
+  logoUrl?: string | null;
+  isGstEnabled: boolean;
+  defaultGstMode: "exempt" | "exclude" | "include";
+  gstin?: string | null;
+  stateCode: string;
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  city?: string | null;
+  pincode?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  bannerTitle?: string | null;
+  isDefault?: boolean;
+}
+
 interface InvoiceBuilderProps {
   patientId?: string;
   patientName?: string;
@@ -92,6 +113,7 @@ interface InvoiceBuilderProps {
   appointmentId?: string;
   doctorName?: string;
   initialConsultationFee?: number;
+  selectedEntity?: InvoiceBillingEntity | null;
   onInvoiceCreated?: (invoice: Invoice) => void;
 }
 
@@ -106,6 +128,7 @@ export function InvoiceBuilder({
   appointmentId = "",
   doctorName = "",
   initialConsultationFee,
+  selectedEntity = null,
   onInvoiceCreated,
 }: InvoiceBuilderProps) {
   const router = useRouter();
@@ -132,6 +155,7 @@ export function InvoiceBuilder({
   const [placeOfSupply, setPlaceOfSupply] = React.useState("09 - Uttar Pradesh");
   const [stateDropdownOpen, setStateDropdownOpen] = React.useState(false);
   const [gstMode, setGstMode] = React.useState<GstMode>("exclude");
+  const [gstOverrideUnlocked, setGstOverrideUnlocked] = React.useState(false);
   const [paymentOption, setPaymentOption] = React.useState<"full" | "partial" | "unpaid">("full");
   const [partialPaidInput, setPartialPaidInput] = React.useState<string>("");
   const [paymentMode, setPaymentMode] = React.useState<PaymentMode>("upi");
@@ -140,25 +164,43 @@ export function InvoiceBuilder({
 
   React.useEffect(() => {
     const prefs = loadBillingPreferences(store.settings.stateCode);
-    setPlaceOfSupply(prefs.placeOfSupply);
-    setGstMode(prefs.gstMode);
+    if (!selectedEntity) {
+      setPlaceOfSupply(prefs.placeOfSupply);
+      setGstMode(prefs.gstMode);
+    }
     setPaymentOption(prefs.paymentOption);
     setPaymentMode(prefs.paymentMode);
     setPrefsLoaded(true);
-  }, [store.settings.stateCode]);
+  }, [store.settings.stateCode, selectedEntity]);
+
+  // Sync GST defaults & state whenever the selected billing entity changes
+  React.useEffect(() => {
+    if (!selectedEntity) return;
+    setGstOverrideUnlocked(false);
+    setGstMode(selectedEntity.isGstEnabled ? selectedEntity.defaultGstMode : "exempt");
+    const st = INDIAN_STATES.find((s) => s.code === selectedEntity.stateCode);
+    if (st) {
+      setPlaceOfSupply(`${st.code} - ${st.name}`);
+    }
+  }, [selectedEntity]);
+
+  const isGstLockedExempt = Boolean(
+    selectedEntity && !selectedEntity.isGstEnabled && !gstOverrideUnlocked
+  );
 
   const savePreferences = React.useCallback(
     (next: Partial<BillingPreferences>) => {
       if (typeof window === "undefined") return;
+      const existing = loadBillingPreferences(store.settings.stateCode);
       const merged: BillingPreferences = {
-        placeOfSupply: next.placeOfSupply ?? placeOfSupply,
-        gstMode: next.gstMode ?? gstMode,
+        placeOfSupply: selectedEntity ? existing.placeOfSupply : (next.placeOfSupply ?? placeOfSupply),
+        gstMode: selectedEntity ? existing.gstMode : (next.gstMode ?? gstMode),
         paymentOption: next.paymentOption ?? paymentOption,
         paymentMode: next.paymentMode ?? paymentMode,
       };
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(merged));
     },
-    [placeOfSupply, gstMode, paymentOption, paymentMode]
+    [selectedEntity, store.settings.stateCode, placeOfSupply, gstMode, paymentOption, paymentMode]
   );
 
   // Filtered Indian states for searchable Place of Supply dropdown
@@ -374,7 +416,7 @@ export function InvoiceBuilder({
     }
 
     const posCode = extractStateCode(placeOfSupply);
-    const clinicCode = store.settings.stateCode || "09";
+    const clinicCode = selectedEntity?.stateCode || store.settings.stateCode || "09";
     const isInterState = Boolean(posCode && clinicCode && posCode !== clinicCode);
 
     return {
@@ -385,7 +427,7 @@ export function InvoiceBuilder({
       grandTotal: round2(grandTotal),
       isInterState,
     };
-  }, [computedLines, placeOfSupply, store.settings.stateCode]);
+  }, [computedLines, placeOfSupply, selectedEntity?.stateCode, store.settings.stateCode]);
 
   const paidNowAmount = React.useMemo(() => {
     if (paymentOption === "full") return totals.grandTotal;
@@ -506,6 +548,8 @@ export function InvoiceBuilder({
           patientId: currentPatientId,
           appointmentId: appointmentId || null,
           branchId: activeBranchId || null,
+          billingEntityId: selectedEntity?.id || null,
+          allowGstOverride: gstOverrideUnlocked,
           invoiceType: "opd",
           gstMode,
           placeOfSupply,
@@ -822,21 +866,41 @@ export function InvoiceBuilder({
 
               {/* GST Include / Exclude / Exempt Dropdown */}
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  GST Pricing Mode
-                </label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="block text-xs font-medium text-slate-600">
+                    GST Pricing Mode
+                  </label>
+                  {selectedEntity && !selectedEntity.isGstEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isGstLockedExempt) {
+                          setGstOverrideUnlocked(true);
+                          setGstMode("exclude");
+                        } else {
+                          setGstOverrideUnlocked(false);
+                          setGstMode("exempt");
+                        }
+                      }}
+                      className="text-[10px] font-medium text-blue-600 hover:underline cursor-pointer"
+                    >
+                      {isGstLockedExempt ? "Override" : "Lock Exempt"}
+                    </button>
+                  )}
+                </div>
                 <select
-                  value={gstMode}
+                  value={isGstLockedExempt ? "exempt" : gstMode}
+                  disabled={isGstLockedExempt}
                   onChange={(e) => {
                     const nextMode = e.target.value as GstMode;
                     setGstMode(nextMode);
                     savePreferences({ gstMode: nextMode });
                   }}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-100 disabled:text-slate-500"
                 >
+                  <option value="exempt">Exempt (0% Non-GST)</option>
                   <option value="exclude">GST Exclusive</option>
                   <option value="include">GST Inclusive</option>
-                  <option value="exempt">Exempt (0%)</option>
                 </select>
               </div>
             </div>
@@ -1513,6 +1577,28 @@ export function InvoiceBuilder({
           billNo: createdInvoice?.invoiceNumber || "",
           invoiceNo: createdInvoice?.invoiceNumber || "",
           date: new Date().toLocaleDateString("en-IN"),
+          billingEntity: selectedEntity
+            ? {
+                name: selectedEntity.name,
+                legalName: selectedEntity.legalName,
+                logoUrl: selectedEntity.logoUrl,
+                gstin: selectedEntity.gstin,
+                stateCode: selectedEntity.stateCode,
+                address: [
+                  selectedEntity.addressLine1,
+                  selectedEntity.addressLine2,
+                  selectedEntity.city,
+                  selectedEntity.pincode,
+                ]
+                  .filter(Boolean)
+                  .join(", "),
+                phone: selectedEntity.phone,
+                email: selectedEntity.email,
+                bannerTitle: selectedEntity.bannerTitle,
+                isGstEnabled:
+                  (selectedEntity.isGstEnabled || gstOverrideUnlocked) && gstMode !== "exempt",
+              }
+            : undefined,
           billingItems: computedLines.map((row, idx) => ({
             srNo: idx + 1,
             description: row.description,
@@ -1520,6 +1606,8 @@ export function InvoiceBuilder({
             qty: row.quantity,
             rate: row.unitPrice,
             discount: row.calc.discount,
+            gstRate: row.calc.gstRate,
+            taxable: row.calc.taxableValue,
             tax: row.calc.gstAmount,
             amount: row.calc.lineTotal,
           })),

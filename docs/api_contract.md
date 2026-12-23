@@ -905,9 +905,10 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **RBAC Requirement**: `{ patient: ["read"] }`.
 
 
-### 52. `GET /api/crm/invoices/:id` & GST/Discount Billing Support
-- **`GET /api/crm/invoices/:id`**: Returns tenant-scoped invoice, payment history, patient summary, and branch info (`{ billing: ["read"] }`).
-- **`POST /api/crm/invoices`**: Extended to support direct billing counter items (`description`, `quantity`, `unitPrice`, `gstRate`, `discount`) with `gstMode` (`"exclude" | "include" | "exempt"`) and `placeOfSupply` (Indian GST state code + name).
+### 52. `GET /api/crm/invoices/:id` & Multi-Entity / GST Billing Support
+- **`GET /api/crm/invoices`**: Lists tenant-scoped invoices with optional `?branchId=`, `?billingEntityId=`, and `?limit=`. Each row returns `billingEntityId`, `billingEntityName`, and `billingEntityCode`.
+- **`GET /api/crm/invoices/:id`**: Returns tenant-scoped invoice (including immutable `billingEntitySnapshotJson`), payment history, patient summary, and branch info (`{ billing: ["read"] }`).
+- **`POST /api/crm/invoices`**: Supports direct billing counter items (`description`, `quantity`, `unitPrice`, `gstRate`, `discount`) with `gstMode` (`"exclude" | "include" | "exempt"`), `placeOfSupply` (Indian GST state code + name), optional `billingEntityId`, and optional `allowGstOverride`. When the selected billing entity has `isGstEnabled === false`, the server enforces `gstMode = "exempt"` and `gstRate = 0` unless `allowGstOverride === true`. Invoice numbers are reserved atomically per entity (`<PREFIX>-<YEAR>-<0001>`, e.g., `VE-2026-0001`, `RV-2026-0001`) inside a DB transaction.
 
 
 ### 53. `GET /api/crm/patients?directory=true`
@@ -947,3 +948,10 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 ### 60. `POST /api/crm/copilot/chat` & `POST /api/crm/copilot/actions/confirm` — Staff `@Tagging` & Notification Dispatch
 - **`ChatOrchestrator` Tools (`list_staff_members`, `prepare_staff_notification`)**: When asked to tag or notify clinic staff, resolves active clinic members from `member` + `staff_profiles` + `staff_access_controls` and streams a `NOTIFY_STAFF` action card with attached patient context.
 - **`POST /api/crm/copilot/actions/confirm` (`action: "CONFIRM_NOTIFY_STAFF"`)**: Validates tenant membership for `recipientUserIds`, inserts rows into `staff_notifications`, and emits real-time updates via `publishStaffNotification` to the in-app Notification Panel.
+
+### 61. `GET/POST /api/crm/settings/billing-entities`, `GET/PATCH/DELETE /api/crm/settings/billing-entities/:id` & `POST /api/crm/settings/billing-entities/:id/logo`
+- **Purpose**: Manage sister / multi-entity billing organizations under one clinic tenant (e.g., `Visual Eyez` [`VE`, non-GST `exempt`] and `Re Vision` [`RV`, GST `exclude`]). Mapped in `lib/staff-access.ts` to `["settings", "billing"]` so billing staff can read active entities on `/billing`.
+- **`GET /api/crm/settings/billing-entities`** (`{ clinic: ["read"] }`): Lists clinic billing entities (`?includeInactive=true` optional).
+- **`POST /api/crm/settings/billing-entities`** (`{ clinic: ["update"] }`): Creates a new entity with Zod validation, 15-character GSTIN format check, unique `(organizationId, code)`, `invoicePrefix`, `defaultGstMode`, `isGstEnabled`, `bannerTitle`, address, and `isDefault`.
+- **`GET / PATCH / DELETE /api/crm/settings/billing-entities/:id`**: Fetch (`{ clinic: ["read"] }`), update (`{ clinic: ["update"] }`), or soft-deactivate (`{ clinic: ["update"] }`) an entity.
+- **`POST /api/crm/settings/billing-entities/:id/logo`** (`{ clinic: ["update"] }`): Multipart image upload (≤ 2 MB, PNG/JPG/WebP/SVG) saved under `public/uploads/logos/entity-<id>-<ts>.<ext>`, updating `billing_entities.logo_url`.

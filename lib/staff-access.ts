@@ -455,6 +455,10 @@ export const STAFF_API_PAGE_KEYS: StaffApiPageMapping[] = [
     prefix: "/api/crm/settings/notifications",
     pages: ["settings", "patients"],
   },
+  {
+    prefix: "/api/crm/settings/billing-entities",
+    pages: ["settings", "billing"],
+  },
   // Clinic branding is read by AppSidebar on every page — never page-gated.
   { prefix: "/api/crm/settings/clinic", pages: [] },
   { prefix: "/api/crm/settings", pages: ["settings"] },

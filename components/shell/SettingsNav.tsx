@@ -16,6 +16,7 @@ import {
   Settings,
   ArrowLeft,
   Bell,
+  Layers,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +36,13 @@ export const SETTINGS_TABS: SettingsTabItem[] = [
     href: "/settings/clinic",
     icon: Building2,
     description: "Timezone, slot durations, WABA ID & webhook secrets",
+  },
+  {
+    id: "billing-entities",
+    label: "Billing Entities",
+    href: "/settings/billing-entities",
+    icon: Layers,
+    description: "Sister organizations (e.g. Visual Eyez & Re Vision), logos, prefixes & GST",
   },
   {
     id: "branches",

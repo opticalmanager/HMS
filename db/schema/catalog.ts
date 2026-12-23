@@ -1,5 +1,6 @@
 import { pgTable, text, timestamp, boolean, uuid, integer, numeric, index } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations";
+import { billingEntities } from "./billing-entities";
 
 export const medicineMaster = pgTable(
   "medicine_master",
@@ -42,6 +43,9 @@ export const serviceTariffs = pgTable(
     price: numeric("price", { precision: 10, scale: 2 }).notNull(),
     taxRate: numeric("tax_rate", { precision: 5, scale: 2 }).default("0.00").notNull(),
     hsnSacCode: text("hsn_sac_code"),
+    billingEntityId: uuid("billing_entity_id").references(() => billingEntities.id, {
+      onDelete: "set null",
+    }),
     isActive: boolean("is_active").default(true).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

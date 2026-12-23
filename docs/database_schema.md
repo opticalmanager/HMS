@@ -192,6 +192,7 @@ Standard clinic formulary and procedure charge master with `pg_trgm` GIN indexes
 - **`service_tariffs`**:
   - `id` (UUID, PK)
   - `organizationId` (UUID, FK -> organizations.id, Indexed)
+  - `billingEntityId` (UUID, nullable FK -> billing_entities.id, ON DELETE SET NULL)
   - `name` (TEXT, NOT NULL)
   - `category` (ENUM: `CONSULTATION`, `LAB`, `PROCEDURE`, `DIAGNOSTIC`, `OTHER`)
   - `price` (NUMERIC(10,2), NOT NULL)
@@ -355,8 +356,9 @@ Branch waitlist & 2-hour auto-cascade offer queue.
 - **2-Hour Offer Tracking**: `offeredAppointmentDate`, `offeredTimeSlot`, `offeredSlotStart`, `offeredSlotEnd`, `offeredDoctorId`, `offeredFromAppointmentId`, `offerSentAt`, `offerExpiresAt`, `offerReplyCode`, `confirmedAppointmentId`, `confirmedAt`, `cascadeAttemptCount`
 - **Partial Index**: `waitlist_entries_offer_expiry_idx` on (`status`, `offer_expires_at`) WHERE `status = 'OFFERED'`.
 
-### 10. `invoices` & `payments` (`db/schema/billing.ts`)
-- **`invoices`**: `id`, `organizationId` (FK, Indexed), `branchId` (FK), `patientId` (FK), `appointmentId` (nullable FK -> appointments.id), `billerId` (FK), `invoiceNumber` (UNIQUE), `status` (ENUM: `DRAFT`, `ISSUED`, `PAID`, `VOID`, default: 'ISSUED'), `invoiceType`, `items` (JSONB), `subtotal`, `taxTotal`, `discountTotal`, `grandTotal`, `amountPaid`, `balanceDue`, `paymentStatus`.
+### 10. `invoices`, `payments` & `billing_entities` (`db/schema/billing.ts`, `db/schema/billing-entities.ts`)
+- **`billing_entities`**: Multi-entity / sister billing organizations under one clinic tenant (e.g., `Visual Eyez` [`VE`, non-GST `exempt`] and `Re Vision` [`RV`, GST `exclude`]). Columns: `id` (UUID PK), `organizationId` (UUID FK -> organizations.id, ON DELETE CASCADE), `name`, `legalName`, `code` (unique per org via `billing_entities_org_code_uidx`), `invoicePrefix`, `nextInvoiceSeq` (INTEGER, incremented atomically in transactions), `logoUrl`, `isGstEnabled` (BOOLEAN, default `false`), `defaultGstMode` (`exempt` | `exclude` | `include`), `gstin`, `stateCode` (default `'09'`), `addressLine1`, `addressLine2`, `city`, `pincode`, `phone`, `email`, `bannerTitle`, `isDefault`, `isActive`, `sortOrder`, `createdAt`, `updatedAt`. Indexed on `(organization_id, is_active)` via `billing_entities_org_active_idx`.
+- **`invoices`**: `id`, `organizationId` (FK, Indexed), `branchId` (FK), `billingEntityId` (nullable FK -> billing_entities.id, ON DELETE SET NULL, indexed via `invoices_org_entity_idx`), `billingEntitySnapshotJson` (immutable JSONB snapshot of entity header/logo/GSTIN/address at invoice creation), `patientId` (FK), `appointmentId` (nullable FK -> appointments.id), `billerId` (FK), `invoiceNumber` (UNIQUE per org, e.g. `VE-2026-0001` / `RV-2026-0001`), `status` (ENUM: `DRAFT`, `ISSUED`, `PAID`, `VOID`, default: 'ISSUED'), `invoiceType`, `items` (JSONB), `subtotal`, `taxTotal`, `discountTotal`, `grandTotal`, `amountPaid`, `balanceDue`, `paymentStatus`.
 - **`payments`**: `id`, `organizationId` (FK, Indexed), `receiptNumber`, `invoiceId` (FK), `patientId` (FK), `collectedBy`, `amount`, `paymentMode`.
 
 ### 11. `print_settings` (`db/schema/print-settings.ts`)

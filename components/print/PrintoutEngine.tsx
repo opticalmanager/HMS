@@ -116,6 +116,18 @@ export interface MockPrintData {
   workupSummary?: string;
   causeLabel?: string;
   clinicalFindings?: Array<{ label: string; value: string }>;
+  billingEntity?: {
+    name: string;
+    legalName?: string | null;
+    logoUrl?: string | null;
+    gstin?: string | null;
+    stateCode?: string | null;
+    address?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    bannerTitle?: string | null;
+    isGstEnabled?: boolean;
+  };
 }
 
 const SAMPLE_CLINIC_NAME = "Visual Eyez India: RE-Vision Optometry";
@@ -259,19 +271,25 @@ export function PrintoutEngine({
     return samples[key] !== undefined ? samples[key] : fallback;
   };
 
-  // Clinic identity: when printing real records, prefer runtime clinic data and never
-  // fall back to sample/dummy clinic branding.
+  // Clinic / Billing Entity identity: when printing real records, prefer active billing entity
+  // snapshot first, then runtime clinic data, and never fall back to dummy clinic branding.
+  const activeEntity = mergedData.billingEntity;
   const clinicNameValue = hasCustomData
-    ? mergedData.clinicName ||
+    ? activeEntity?.name ||
+      mergedData.clinicName ||
       (texts.clinicName && texts.clinicName !== SAMPLE_CLINIC_NAME ? texts.clinicName : "")
-    : t("clinicName", mergedData.clinicName || SAMPLE_CLINIC_NAME);
+    : t("clinicName", activeEntity?.name || mergedData.clinicName || SAMPLE_CLINIC_NAME);
   const clinicAddressValue = hasCustomData
-    ? mergedData.clinicAddress || ""
-    : t("clinicAddress", mergedData.clinicAddress || "");
+    ? activeEntity?.address || mergedData.clinicAddress || ""
+    : t("clinicAddress", activeEntity?.address || mergedData.clinicAddress || "");
   const clinicPhoneValue = hasCustomData
-    ? mergedData.clinicPhone ||
+    ? activeEntity?.phone ||
+      mergedData.clinicPhone ||
       (texts.clinicPhone && texts.clinicPhone !== SAMPLE_CLINIC_PHONE ? texts.clinicPhone : "")
-    : t("clinicPhone", mergedData.clinicPhone || SAMPLE_CLINIC_PHONE);
+    : t("clinicPhone", activeEntity?.phone || mergedData.clinicPhone || SAMPLE_CLINIC_PHONE);
+  const activeLogoSrc =
+    activeEntity?.logoUrl || config.headerImageUrl || "/assets/print/clinic-logo.svg";
+  const activeGstin = activeEntity?.isGstEnabled ? activeEntity.gstin || null : null;
 
   const marginTop = config.marginTop ? `${config.marginTop}in` : "0.25in";
   const marginBottom = config.marginBottom ? `${config.marginBottom}in` : "0.25in";
@@ -439,10 +457,10 @@ export function PrintoutEngine({
       <header className="pb-2.5 mb-2.5 border-b border-slate-400">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
-            {config.includeLogo !== false && config.headerImageUrl !== null && (
+            {config.includeLogo !== false && (activeEntity?.logoUrl || config.headerImageUrl !== null) && (
               <img
-                src={config.headerImageUrl || "/assets/print/clinic-logo.svg"}
-                alt="Clinic Logo"
+                src={activeLogoSrc}
+                alt={clinicNameValue || "Clinic Logo"}
                 style={{ height: `${Math.round(parseFloat(config.headerHeight || "1.25") * 44)}px` }}
                 className="object-contain shrink-0"
               />
@@ -488,6 +506,11 @@ export function PrintoutEngine({
                     />
                   </div>
                 )
+              )}
+              {activeGstin && (
+                <div className="text-[8pt] font-mono font-bold text-slate-900">
+                  GSTIN: {activeGstin}
+                </div>
               )}
             </div>
           </div>
@@ -2137,7 +2160,15 @@ export function PrintoutEngine({
   // ============================================================================
   const renderFinancialA4 = (kind: "bill" | "deposit" | "receipt") => {
     const defaultBanner =
-      kind === "bill" ? "OPD BILL" : kind === "deposit" ? "OPD DEPOSIT PAYMENT" : "OPD RECEIPT";
+      kind === "bill"
+        ? activeEntity?.bannerTitle ||
+          (activeEntity?.isGstEnabled ? "TAX INVOICE" : "OPD BILL")
+        : kind === "deposit"
+        ? "OPD DEPOSIT PAYMENT"
+        : "OPD RECEIPT";
+    const showGstColumns = activeEntity
+      ? Boolean(activeEntity.isGstEnabled) || taxTotal > 0
+      : true;
 
     return (
       <div id={id} data-printout-paper style={pageDimensionStyle} className={paperFrameClass}>
@@ -2146,13 +2177,17 @@ export function PrintoutEngine({
 
           {/* Shaded Banner Box */}
           <div className="bg-slate-200/80 border border-slate-700 text-center font-bold text-[10.5pt] py-1.5 tracking-wide">
-            <EditableText
-              textKey="documentBannerTitle"
-              value={t("documentBannerTitle", defaultBanner)}
-              editable={editable}
-              onChange={onEditableTextChange}
-              onFocusField={onFieldFocus}
-            />
+            {activeEntity?.bannerTitle && kind === "bill" ? (
+              <span>{activeEntity.bannerTitle}</span>
+            ) : (
+              <EditableText
+                textKey="documentBannerTitle"
+                value={t("documentBannerTitle", defaultBanner)}
+                editable={editable}
+                onChange={onEditableTextChange}
+                onFocusField={onFieldFocus}
+              />
+            )}
           </div>
 
           {/* Bordered 2-Column Metadata Box */}
@@ -2286,9 +2321,13 @@ export function PrintoutEngine({
                     <th className="p-1.5 border-r border-slate-700 text-right w-10">QTY</th>
                     <th className="p-1.5 border-r border-slate-700 text-right w-16">RATE(₹)</th>
                     <th className="p-1.5 border-r border-slate-700 text-right w-16">DISC(₹)</th>
-                    <th className="p-1.5 border-r border-slate-700 text-right w-12">GST%</th>
-                    <th className="p-1.5 border-r border-slate-700 text-right w-20">TAXABLE(₹)</th>
-                    <th className="p-1.5 border-r border-slate-700 text-right w-16">TAX(₹)</th>
+                    {showGstColumns && (
+                      <>
+                        <th className="p-1.5 border-r border-slate-700 text-right w-12">GST%</th>
+                        <th className="p-1.5 border-r border-slate-700 text-right w-20">TAXABLE(₹)</th>
+                        <th className="p-1.5 border-r border-slate-700 text-right w-16">TAX(₹)</th>
+                      </>
+                    )}
                     <th className="p-1.5 text-right w-20">TOTAL(₹)</th>
                   </tr>
                 </thead>
@@ -2308,15 +2347,19 @@ export function PrintoutEngine({
                         <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
                           {(it.discount || 0).toFixed(2)}
                         </td>
-                        <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
-                          {(it.gstRate ?? 0)}%
-                        </td>
-                        <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
-                          {lineTaxable.toFixed(2)}
-                        </td>
-                        <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
-                          {(it.tax || 0).toFixed(2)}
-                        </td>
+                        {showGstColumns && (
+                          <>
+                            <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
+                              {(it.gstRate ?? 0)}%
+                            </td>
+                            <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
+                              {lineTaxable.toFixed(2)}
+                            </td>
+                            <td className="p-1.5 border-r border-slate-700 text-right tabular-nums">
+                              {(it.tax || 0).toFixed(2)}
+                            </td>
+                          </>
+                        )}
                         <td className="p-1.5 text-right font-semibold tabular-nums">{it.amount.toFixed(2)}</td>
                       </tr>
                     );
@@ -2345,10 +2388,12 @@ export function PrintoutEngine({
                       <span className="tabular-nums">-{discountTotal.toFixed(2)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between px-2.5 py-1 border-b border-slate-300">
-                    <span className="font-semibold">Taxable Value (₹)</span>
-                    <span className="tabular-nums">{taxableTotal.toFixed(2)}</span>
-                  </div>
+                  {showGstColumns && (
+                    <div className="flex justify-between px-2.5 py-1 border-b border-slate-300">
+                      <span className="font-semibold">Taxable Value (₹)</span>
+                      <span className="tabular-nums">{taxableTotal.toFixed(2)}</span>
+                    </div>
+                  )}
                   {taxTotal > 0 && (
                     <>
                       <div className="flex justify-between px-2.5 py-0.5 border-b border-slate-200 text-[8pt] text-slate-600">
@@ -2529,7 +2574,10 @@ export function PrintoutEngine({
           <div className="text-center font-bold text-[12pt] border-b border-slate-800 pb-1">
             <EditableText
               textKey="documentBannerTitle"
-              value={t("documentBannerTitle", config.billHeader || "OPD BILL")}
+              value={
+                activeEntity?.bannerTitle ||
+                (activeEntity?.isGstEnabled ? "TAX INVOICE" : t("documentBannerTitle", config.billHeader || "OPD BILL"))
+              }
               editable={editable}
               onChange={onEditableTextChange}
               onFocusField={onFieldFocus}

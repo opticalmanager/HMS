@@ -16,6 +16,11 @@ import { env } from "@/lib/env";
 import { fuzzyMatchTariffs } from "@/lib/fuzzy-search";
 import { formatSequenceNumber } from "@/utils/document-series";
 import { enqueueWebhookEvent } from "./notification-service";
+import {
+  BillingEntityError,
+  BillingEntityService,
+  buildBillingEntitySnapshot,
+} from "./billing-entity-service";
 import type { ExtractedBillableItem } from "@/lib/validations/clinical-ai";
 
 export class CannotModifyIssuedInvoiceError extends Error {
@@ -71,6 +76,7 @@ export interface CreateDraftInvoiceInput {
   items: ExtractedBillableItem[];
   billerUserId?: string | null;
   branchId?: string | null;
+  billingEntityId?: string | null;
   invoiceType?: "opd" | "ipd" | "pharmacy" | "lab" | "combined";
   notes?: string | null;
 }
@@ -195,6 +201,7 @@ export class BillingDomainService {
     options: {
       patientId?: string;
       branchId?: string;
+      billingEntityId?: string;
       allowedBranchIds?: string[];
       status?: "DRAFT" | "ISSUED" | "PAID" | "VOID";
       limit?: number;
@@ -205,6 +212,8 @@ export class BillingDomainService {
         patientName: string | null;
         patientPhone: string | null;
         patientUhid: string | null;
+        billingEntityName: string | null;
+        billingEntityCode: string | null;
       }
     >
   > {
@@ -216,6 +225,9 @@ export class BillingDomainService {
 
     if (options.patientId) {
       conditions.push(eq(invoices.patientId, options.patientId));
+    }
+    if (options.billingEntityId) {
+      conditions.push(eq(invoices.billingEntityId, options.billingEntityId));
     }
     if (options.allowedBranchIds) {
       conditions.push(inArray(invoices.branchId, options.allowedBranchIds));
@@ -251,6 +263,8 @@ export class BillingDomainService {
       patientName: r.patientName ?? null,
       patientPhone: r.patientPhone ?? r.patientRawPhone ?? null,
       patientUhid: r.patientUhid ?? null,
+      billingEntityName: r.invoice.billingEntitySnapshotJson?.name ?? null,
+      billingEntityCode: r.invoice.billingEntitySnapshotJson?.code ?? null,
     }));
   }
 
@@ -347,6 +361,7 @@ export class BillingDomainService {
     groundedItems: GroundedInvoiceItem[];
     billerUserId?: string | null;
     branchId?: string | null;
+    billingEntityId?: string | null;
     invoiceType?: "opd" | "ipd" | "pharmacy" | "lab" | "combined";
     discountTotal?: string;
     notes?: string | null;
@@ -358,6 +373,7 @@ export class BillingDomainService {
       groundedItems,
       billerUserId,
       branchId: preferredBranchId,
+      billingEntityId: requestedEntityId,
       discountTotal,
       notes,
     } = input;
@@ -370,37 +386,67 @@ export class BillingDomainService {
 
     const totals = this.computeInvoiceTotals(groundedItems, discountTotal ?? "0.00");
 
-    const [countResult] = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(invoices)
-      .where(eq(invoices.organizationId, organizationId));
-
-    const seqNumber = (countResult?.count || 0) + 1;
-    const randomSuffix = Math.floor(Math.random() * 9000 + 1000);
-    const invoiceNumber = formatSequenceNumber("INV", seqNumber * 10000 + randomSuffix);
-
-    const [created] = await db
-      .insert(invoices)
-      .values({
+    // Resolve billing entity (use default entity for org if none specified)
+    let resolvedEntityId: string | null = requestedEntityId || null;
+    if (resolvedEntityId) {
+      const ownedEntity = await BillingEntityService.getEntityById(
         organizationId,
-        invoiceNumber,
-        branchId,
-        patientId,
-        appointmentId: appointmentId || null,
-        billerId,
-        status: "DRAFT",
-        invoiceType: input.invoiceType || "opd",
-        items: groundedItems as any,
-        subtotal: totals.subtotal,
-        taxTotal: totals.taxTotal,
-        discountTotal: totals.discountTotal,
-        grandTotal: totals.grandTotal,
-        amountPaid: "0.00",
-        balanceDue: totals.grandTotal,
-        paymentStatus: "pending",
-        notes: notes || null,
-      })
-      .returning();
+        resolvedEntityId
+      );
+      if (!ownedEntity) {
+        throw new BillingEntityError(
+          "Selected billing entity not found in this clinic.",
+          404,
+          "NOT_FOUND"
+        );
+      }
+      if (!ownedEntity.isActive) {
+        throw new BillingEntityError(
+          "Selected billing entity is inactive. Activate it in Settings before issuing invoices.",
+          400,
+          "ENTITY_INACTIVE"
+        );
+      }
+    } else {
+      const defaultEntity = await BillingEntityService.getDefaultEntity(organizationId);
+      resolvedEntityId = defaultEntity?.id ?? null;
+    }
+
+    const created = await db.transaction(async (tx) => {
+      const { invoiceNumber, entity } = await BillingEntityService.reserveNextInvoiceNumber(
+        tx,
+        organizationId,
+        resolvedEntityId
+      );
+      const snapshot = entity ? buildBillingEntitySnapshot(entity) : null;
+
+      const [row] = await tx
+        .insert(invoices)
+        .values({
+          organizationId,
+          invoiceNumber,
+          branchId,
+          billingEntityId: entity?.id ?? null,
+          billingEntitySnapshotJson: snapshot,
+          patientId,
+          appointmentId: appointmentId || null,
+          billerId,
+          status: "DRAFT",
+          invoiceType: input.invoiceType || "opd",
+          items: groundedItems as any,
+          subtotal: totals.subtotal,
+          taxTotal: totals.taxTotal,
+          discountTotal: totals.discountTotal,
+          grandTotal: totals.grandTotal,
+          amountPaid: "0.00",
+          balanceDue: totals.grandTotal,
+          paymentStatus: "pending",
+          notes: notes || null,
+        })
+        .returning();
+
+      return row;
+    });
 
     return created;
   }
@@ -423,6 +469,7 @@ export class BillingDomainService {
       groundedItems,
       billerUserId: input.billerUserId,
       branchId: input.branchId,
+      billingEntityId: input.billingEntityId,
       invoiceType: input.invoiceType,
       notes: input.notes,
     });

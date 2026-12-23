@@ -59,6 +59,23 @@ interface InvoiceRecord {
   paymentMode: string;
   notes: string | null;
   createdAt: string;
+  billingEntityId?: string | null;
+  billingEntitySnapshotJson?: {
+    id: string;
+    name: string;
+    legalName?: string | null;
+    code: string;
+    invoicePrefix: string;
+    logoUrl?: string | null;
+    isGstEnabled: boolean;
+    defaultGstMode: "exempt" | "exclude" | "include";
+    gstin?: string | null;
+    stateCode?: string;
+    address?: string;
+    phone?: string | null;
+    email?: string | null;
+    bannerTitle?: string | null;
+  } | null;
 }
 
 interface PaymentRecord {
@@ -247,6 +264,20 @@ export default function InvoiceDetailPage() {
     paymentStatus: invoice.paymentStatus,
     paymentMode: invoice.paymentMode,
     invoiceNotes: invoice.notes || undefined,
+    billingEntity: invoice.billingEntitySnapshotJson
+      ? {
+          name: invoice.billingEntitySnapshotJson.name,
+          legalName: invoice.billingEntitySnapshotJson.legalName,
+          logoUrl: invoice.billingEntitySnapshotJson.logoUrl,
+          gstin: invoice.billingEntitySnapshotJson.gstin,
+          stateCode: invoice.billingEntitySnapshotJson.stateCode,
+          address: invoice.billingEntitySnapshotJson.address,
+          phone: invoice.billingEntitySnapshotJson.phone,
+          email: invoice.billingEntitySnapshotJson.email,
+          bannerTitle: invoice.billingEntitySnapshotJson.bannerTitle,
+          isGstEnabled: invoice.billingEntitySnapshotJson.isGstEnabled,
+        }
+      : undefined,
     paymentTransactions: payments.map((p) => ({
       receiptNumber: p.receiptNumber,
       amount: Number(p.amount || 0),
