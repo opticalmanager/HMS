@@ -8,6 +8,7 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { organizations } from "./organizations";
 
 export const BILLING_ENTITY_GST_MODES = ["exempt", "exclude", "include"] as const;
@@ -64,6 +65,9 @@ export const billingEntities = pgTable(
   },
   (table) => [
     uniqueIndex("billing_entities_org_code_uidx").on(table.organizationId, table.code),
+    uniqueIndex("billing_entities_org_default_uidx")
+      .on(table.organizationId)
+      .where(sql`${table.isDefault} = true AND ${table.isActive} = true`),
     index("billing_entities_org_active_idx").on(table.organizationId, table.isActive),
   ]
 );

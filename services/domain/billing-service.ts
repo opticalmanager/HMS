@@ -253,7 +253,10 @@ export class BillingDomainService {
         patientUhid: patients.uhid,
       })
       .from(invoices)
-      .leftJoin(patients, eq(invoices.patientId, patients.id))
+      .leftJoin(
+        patients,
+        and(eq(invoices.patientId, patients.id), eq(patients.organizationId, organizationId))
+      )
       .where(and(...conditions))
       .orderBy(desc(invoices.createdAt))
       .limit(limit);

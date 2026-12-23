@@ -7,7 +7,6 @@ import {
   Search,
   Printer,
   CheckCircle2,
-  BookOpen,
   Eye,
   MessageSquare,
   Wallet,
@@ -18,10 +17,14 @@ import {
   Send,
   AlertCircle,
   Receipt,
+  ChevronDown,
+  Check,
+  FilePlus2,
+  FileText,
+  Landmark,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -146,6 +149,26 @@ function BillingPageContent() {
   const [activeEntityCode, setActiveEntityCode] = React.useState<string>("");
   const [showAllEntities, setShowAllEntities] = React.useState(false);
   const [loadingEntities, setLoadingEntities] = React.useState(true);
+  const [entityMenuOpen, setEntityMenuOpen] = React.useState(false);
+  const entityMenuRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!entityMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (entityMenuRef.current && !entityMenuRef.current.contains(e.target as Node)) {
+        setEntityMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setEntityMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [entityMenuOpen]);
 
   const entityParam = (searchParams.get("entity") || "").trim().toUpperCase();
 
@@ -264,7 +287,7 @@ function BillingPageContent() {
     } finally {
       setLoadingInvoices(false);
     }
-  }, [activeBranchId, activeBillingEntity?.id, showAllEntities]);
+  }, [activeBranchId, activeBillingEntity, showAllEntities]);
 
   React.useEffect(() => {
     if (loadingEntities) return;
@@ -418,93 +441,194 @@ function BillingPageContent() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-100 text-[#2563EB] flex items-center justify-center shrink-0">
-            <Receipt className="h-5 w-5" />
+      {/* Compact Header & Distinct Billing Navigation Bar */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="h-8 w-8 rounded-lg bg-blue-50 border border-blue-100 text-[#2563EB] flex items-center justify-center shrink-0">
+              <Receipt className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight leading-none">
+                Billing &amp; Invoicing
+              </h1>
+              <span className="hidden sm:inline text-[11px] text-slate-500">
+                Invoices, settlement &amp; collections
+              </span>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">Billing &amp; Invoicing</h1>
-            <p className="text-xs text-slate-500">
-              GST tax invoices, payment settlement, and live clinic collections
-            </p>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {!loadingEntities && billingEntities.length >= 2 && (
-            <div
-              role="group"
-              aria-label="Select billing entity"
-              className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 shadow-2xs"
-            >
-              {billingEntities.map((entity) => {
-                const isSelected = activeBillingEntity?.id === entity.id;
-                return (
-                  <button
-                    key={entity.id}
-                    type="button"
-                    onClick={() => handleSelectEntity(entity.code)}
-                    aria-pressed={isSelected}
-                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                      isSelected
-                        ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80"
-                        : "text-slate-600 hover:text-slate-900"
+          {!loadingEntities && billingEntities.length >= 2 && activeBillingEntity && (
+            <div ref={entityMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setEntityMenuOpen((o) => !o)}
+                aria-haspopup="listbox"
+                aria-expanded={entityMenuOpen}
+                aria-label="Select billing entity"
+                className="flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 cursor-pointer"
+              >
+                {activeBillingEntity.logoUrl ? (
+                  <img
+                    src={activeBillingEntity.logoUrl}
+                    alt=""
+                    className="h-5 w-5 rounded object-contain shrink-0 bg-white"
+                  />
+                ) : (
+                  <span
+                    className={`h-5 w-5 rounded text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                      activeBillingEntity.isGstEnabled
+                        ? "bg-emerald-100 text-emerald-700"
+                        : "bg-blue-100 text-blue-700"
                     }`}
                   >
-                    {entity.logoUrl ? (
-                      <img
-                        src={entity.logoUrl}
-                        alt=""
-                        className="h-4 w-4 rounded object-contain shrink-0 bg-white"
-                      />
-                    ) : (
-                      <span
-                        className={`h-4 w-4 rounded text-[9px] font-bold flex items-center justify-center shrink-0 ${
+                    {activeBillingEntity.code.slice(0, 2)}
+                  </span>
+                )}
+                <span className="whitespace-nowrap">{activeBillingEntity.name}</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold leading-none border ${
+                    activeBillingEntity.isGstEnabled
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-slate-100 text-slate-500 border-slate-200"
+                  }`}
+                >
+                  {activeBillingEntity.isGstEnabled ? "GST" : "Non-GST"}
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-150 ${
+                    entityMenuOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {entityMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Billing entities"
+                  className="absolute right-0 top-10 z-50 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
+                >
+                  <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    Billing Entity
+                  </div>
+                  {billingEntities.map((entity) => {
+                    const isSelected = activeBillingEntity.id === entity.id;
+                    return (
+                      <button
+                        key={entity.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          handleSelectEntity(entity.code);
+                          setEntityMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
                           isSelected
-                            ? entity.isGstEnabled
-                              ? "bg-indigo-100 text-indigo-700"
-                              : "bg-blue-100 text-blue-700"
-                            : "bg-slate-200 text-slate-600"
+                            ? "bg-blue-50/80 text-slate-900"
+                            : "text-slate-700 hover:bg-slate-50"
                         }`}
                       >
-                        {entity.code.slice(0, 2)}
-                      </span>
-                    )}
-                    <span className="whitespace-nowrap">{entity.name}</span>
-                    <span
-                      className={`hidden md:inline-block rounded px-1 py-0.5 text-[9px] font-bold leading-none ${
-                        entity.isGstEnabled
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200/80"
-                          : "bg-slate-100 text-slate-500 border border-slate-200/80"
-                      }`}
-                    >
-                      {entity.isGstEnabled ? "GST" : "Non-GST"}
-                    </span>
-                  </button>
-                );
-              })}
+                        <div className="flex items-center gap-2 min-w-0">
+                          {entity.logoUrl ? (
+                            <img
+                              src={entity.logoUrl}
+                              alt=""
+                              className="h-5 w-5 rounded object-contain shrink-0 bg-white"
+                            />
+                          ) : (
+                            <span
+                              className={`h-5 w-5 rounded text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                                entity.isGstEnabled
+                                  ? "bg-emerald-100 text-emerald-700"
+                                  : "bg-blue-100 text-blue-700"
+                              }`}
+                            >
+                              {entity.code.slice(0, 2)}
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold leading-tight">
+                              {entity.name}
+                            </div>
+                            <div className="text-[10px] font-medium text-slate-500">
+                              {entity.isGstEnabled
+                                ? `GST · ${entity.invoicePrefix}-YYYY`
+                                : `Non-GST · ${entity.invoicePrefix}-YYYY`}
+                            </div>
+                          </div>
+                        </div>
+                        {isSelected && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
+        </div>
 
-          <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList>
-              <TabsTrigger value="create">New Invoice</TabsTrigger>
-              <TabsTrigger value="history">Invoice Register ({branchFilteredInvoices.length})</TabsTrigger>
-              <TabsTrigger value="drawer">Collections Ledger</TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => router.push("/settings/catalog")}
-            className="text-xs gap-1.5 h-8 font-medium text-slate-700 hover:text-blue-600"
+        {/* Distinct Top-Left Color-Coded Billing Navigation Bar */}
+        <div
+          role="tablist"
+          aria-label="Billing sections"
+          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "create"}
+            onClick={() => setActiveTab("create")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
+              activeTab === "create"
+                ? "bg-[#2563EB] text-white shadow-xs"
+                : "text-blue-700/80 hover:bg-blue-50 hover:text-blue-700"
+            }`}
           >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Tariff Catalog</span>
-          </Button>
+            <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
+            <span>New Invoice</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "history"}
+            onClick={() => setActiveTab("history")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
+              activeTab === "history"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-indigo-700/80 hover:bg-indigo-50 hover:text-indigo-700"
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5 shrink-0" />
+            <span>Invoice Register</span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${
+                activeTab === "history"
+                  ? "bg-white/20 text-white"
+                  : "bg-indigo-100 text-indigo-700"
+              }`}
+            >
+              {branchFilteredInvoices.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "drawer"}
+            onClick={() => setActiveTab("drawer")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
+              activeTab === "drawer"
+                ? "bg-emerald-600 text-white shadow-xs"
+                : "text-emerald-700/80 hover:bg-emerald-50 hover:text-emerald-700"
+            }`}
+          >
+            <Landmark className="h-3.5 w-3.5 shrink-0" />
+            <span>Collections Ledger</span>
+          </button>
         </div>
       </div>
 

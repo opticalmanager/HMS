@@ -52,6 +52,7 @@ export const serviceTariffs = pgTable(
   },
   (table) => [
     index("service_tariffs_organization_id_idx").on(table.organizationId),
+    index("service_tariffs_org_entity_idx").on(table.organizationId, table.billingEntityId),
   ]
 );
 
