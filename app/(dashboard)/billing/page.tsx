@@ -277,10 +277,16 @@ function BillingPageContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "send_test",
+          action: "send_patient_document",
+          patientId: waModalInv.patientId,
           recipientPhone: waPhone.trim(),
-          patientName: waModalInv.patientName,
-          templateName: waTemplate,
+          documentType:
+            waTemplate === "bill_receipt_v1"
+              ? "invoice"
+              : waTemplate === "prescription_ready_v1"
+              ? "prescription"
+              : "appointment",
+          documentId: waTemplate === "bill_receipt_v1" ? waModalInv.id : null,
           branchId: activeBranchId || waModalInv.branchId || null,
         }),
       });
@@ -333,7 +339,7 @@ function BillingPageContent() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-indigo-50 to-violet-50 border border-indigo-200/80 text-indigo-600 flex items-center justify-center shrink-0 shadow-2xs">
+          <div className="h-10 w-10 rounded-xl bg-blue-50 border border-blue-100 text-[#2563EB] flex items-center justify-center shrink-0">
             <Receipt className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -384,179 +390,234 @@ function BillingPageContent() {
         />
       ) : activeTab === "history" ? (
         /* TAB 2: INVOICE REGISTER */
-        <Card className="border-slate-200 shadow-2xs">
-          <CardHeader className="py-3.5 px-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100">
-            <div>
-              <CardTitle className="text-sm font-bold text-slate-900">
-                Invoice Register
-              </CardTitle>
-              <p className="text-[11px] text-slate-500">
-                Click View/Print for clinic printout, Update Payment to record balances with date, or WhatsApp to share
-              </p>
-            </div>
+        <div className="space-y-4">
+          {(() => {
+            const totalBilled = branchFilteredInvoices.reduce((s, i) => s + i.grandTotal, 0);
+            const totalPaid = branchFilteredInvoices.reduce((s, i) => s + i.amountPaid, 0);
+            const totalDue = branchFilteredInvoices.reduce((s, i) => s + i.balanceDue, 0);
+            const pendingCount = branchFilteredInvoices.filter((i) => i.balanceDue > 0).length;
+            return (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
+                  <p className="text-[11px] font-medium text-slate-500">Invoices</p>
+                  <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
+                    {branchFilteredInvoices.length}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {pendingCount} with balance due
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
+                  <p className="text-[11px] font-medium text-slate-500">Total Billed</p>
+                  <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
+                    {formatCurrencyINR(totalBilled)}
+                  </p>
+                  <p className="text-[11px] text-slate-400">Active branch total</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
+                  <p className="text-[11px] font-medium text-slate-500">Collected</p>
+                  <p className="mt-1 text-xl font-bold text-emerald-700 tabular-nums">
+                    {formatCurrencyINR(totalPaid)}
+                  </p>
+                  <p className="text-[11px] text-slate-400">All payment modes</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
+                  <p className="text-[11px] font-medium text-slate-500">Outstanding</p>
+                  <p className="mt-1 text-xl font-bold text-amber-700 tabular-nums">
+                    {formatCurrencyINR(totalDue)}
+                  </p>
+                  <p className="text-[11px] text-slate-400">Pending &amp; partial dues</p>
+                </div>
+              </div>
+            );
+          })()}
 
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
-              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-semibold">
-                {(
-                  [
-                    { id: "all", label: "All" },
-                    { id: "paid", label: "Paid" },
-                    { id: "partially_paid", label: "Partial" },
-                    { id: "pending", label: "Unpaid" },
-                  ] as const
-                ).map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setStatusFilter(s.id)}
-                    className={`rounded-md px-2.5 py-1 transition ${
-                      statusFilter === s.id
-                        ? "bg-white text-blue-700 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
+          <Card className="border-slate-200 shadow-2xs rounded-xl overflow-hidden">
+            <CardHeader className="py-3 px-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 bg-slate-50/70">
+              <div>
+                <CardTitle className="text-sm font-semibold text-slate-900">
+                  Invoice Register
+                </CardTitle>
+                <p className="text-xs text-slate-500">
+                  View &amp; print tax invoices, record balance payments, or share on WhatsApp
+                </p>
               </div>
 
-              <div className="relative w-56">
-                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search invoice #, patient, phone..."
-                  className="pl-8 h-8 text-xs"
-                />
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
+                  {(
+                    [
+                      { id: "all", label: "All" },
+                      { id: "paid", label: "Paid" },
+                      { id: "partially_paid", label: "Partial" },
+                      { id: "pending", label: "Unpaid" },
+                    ] as const
+                  ).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setStatusFilter(s.id)}
+                      className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+                        statusFilter === s.id
+                          ? "bg-[#2563EB] text-white"
+                          : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative w-56">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search invoice #, patient, phone..."
+                    className="pl-8 h-8 rounded-lg text-xs bg-white"
+                  />
+                </div>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={loadDbInvoices}
+                  disabled={loadingInvoices}
+                  aria-label="Refresh invoice register"
+                  className="h-8 w-8 p-0 rounded-lg bg-white"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingInvoices ? "animate-spin" : ""}`} />
+                </Button>
               </div>
+            </CardHeader>
 
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={loadDbInvoices}
-                disabled={loadingInvoices}
-                className="h-8 px-2.5 text-xs"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingInvoices ? "animate-spin" : ""}`} />
-              </Button>
-            </div>
-          </CardHeader>
-
-          <CardContent className="p-0 overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-slate-50/70">
-                  <TableHead>Invoice #</TableHead>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Patient</TableHead>
-                  <TableHead>Mode</TableHead>
-                  <TableHead className="text-right">Total (₹)</TableHead>
-                  <TableHead className="text-right">Paid (₹)</TableHead>
-                  <TableHead className="text-right">Balance Due (₹)</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredInvoices.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={9} className="text-center py-8 text-xs text-slate-400">
-                      No invoices found matching your filter.
-                    </TableCell>
+            <CardContent className="p-0 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-slate-50">
+                    <TableHead>Invoice #</TableHead>
+                    <TableHead>Date</TableHead>
+                    <TableHead>Patient</TableHead>
+                    <TableHead>Mode</TableHead>
+                    <TableHead className="text-right">Total (₹)</TableHead>
+                    <TableHead className="text-right">Paid (₹)</TableHead>
+                    <TableHead className="text-right">Balance (₹)</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
-                ) : (
-                  filteredInvoices.map((inv) => (
-                    <TableRow key={inv.id} className="hover:bg-slate-50/60">
-                      <TableCell className="font-mono font-bold text-[#2563EB] text-xs">
-                        <button
-                          type="button"
-                          onClick={() => router.push(`/billing/invoices/${inv.id}`)}
-                          className="hover:underline cursor-pointer"
-                        >
-                          {inv.invoiceNumber}
-                        </button>
+                </TableHeader>
+                <TableBody>
+                  {filteredInvoices.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={9} className="text-center py-10 text-slate-400 text-xs">
+                        No invoices found matching your current filter.
                       </TableCell>
-                      <TableCell className="text-xs text-slate-500 tabular-nums">
-                        {formatClinicalDate(inv.createdAt)}
-                      </TableCell>
-                      <TableCell>
-                        <button
-                          type="button"
-                          onClick={() => router.push(`/patients/${inv.patientId}`)}
-                          className="text-left group cursor-pointer"
-                        >
-                          <div className="font-semibold text-slate-900 text-xs group-hover:text-blue-700 group-hover:underline">
-                            {inv.patientName}
-                          </div>
-                          {inv.patientPhone && (
-                            <div className="text-[10px] text-slate-500 tabular-nums">{inv.patientPhone}</div>
-                          )}
-                        </button>
-                      </TableCell>
-                      <TableCell className="text-xs font-medium text-slate-600 uppercase">
-                        {inv.paymentMode}
-                      </TableCell>
-                      <TableCell className="text-right font-bold text-slate-900 text-xs tabular-nums">
-                        {formatCurrencyINR(inv.grandTotal)}
-                      </TableCell>
-                      <TableCell className="text-right text-emerald-600 font-bold text-xs tabular-nums">
-                        {formatCurrencyINR(inv.amountPaid)}
-                      </TableCell>
-                      <TableCell className="text-right text-amber-700 font-semibold text-xs tabular-nums">
-                        {formatCurrencyINR(inv.balanceDue)}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={inv.paymentStatus === "paid" ? "success" : "warning"}>
-                          {inv.paymentStatus === "partially_paid"
-                            ? "Partially Paid"
-                            : inv.paymentStatus === "paid"
-                            ? "Paid"
-                            : "Unpaid"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {inv.paymentStatus !== "paid" && inv.balanceDue > 0 && (
+                    </TableRow>
+                  ) : (
+                    filteredInvoices.map((inv) => (
+                      <TableRow key={inv.id} className="hover:bg-slate-50/70">
+                        <TableCell className="font-mono font-semibold text-[#2563EB] text-xs">
+                          <button
+                            type="button"
+                            onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                            className="hover:underline cursor-pointer"
+                          >
+                            {inv.invoiceNumber}
+                          </button>
+                        </TableCell>
+                        <TableCell className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                          {formatClinicalDate(inv.createdAt)}
+                        </TableCell>
+                        <TableCell>
+                          <button
+                            type="button"
+                            onClick={() => router.push(`/patients/${inv.patientId}`)}
+                            className="text-left group cursor-pointer"
+                          >
+                            <div className="font-semibold text-slate-900 text-xs group-hover:text-blue-700 group-hover:underline">
+                              {inv.patientName}
+                            </div>
+                            {inv.patientPhone && (
+                              <div className="text-[11px] text-slate-500 tabular-nums">{inv.patientPhone}</div>
+                            )}
+                          </button>
+                        </TableCell>
+                        <TableCell className="text-[11px] font-medium text-slate-600 uppercase">
+                          {inv.paymentMode}
+                        </TableCell>
+                        <TableCell className="text-right font-semibold text-slate-900 text-xs tabular-nums">
+                          {formatCurrencyINR(inv.grandTotal)}
+                        </TableCell>
+                        <TableCell className="text-right text-emerald-700 font-semibold text-xs tabular-nums">
+                          {formatCurrencyINR(inv.amountPaid)}
+                        </TableCell>
+                        <TableCell className="text-right text-amber-700 font-semibold text-xs tabular-nums">
+                          {formatCurrencyINR(inv.balanceDue)}
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              inv.paymentStatus === "paid"
+                                ? "success"
+                                : inv.paymentStatus === "partially_paid"
+                                ? "warning"
+                                : "outline"
+                            }
+                          >
+                            {inv.paymentStatus === "partially_paid"
+                              ? "Partially Paid"
+                              : inv.paymentStatus === "paid"
+                              ? "Paid"
+                              : "Unpaid"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {inv.paymentStatus !== "paid" && inv.balanceDue > 0 && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openPaymentModal(inv)}
+                                aria-label={`Record payment for ${inv.invoiceNumber}`}
+                                className="h-7 rounded-lg px-2 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                title="Record Payment"
+                              >
+                                <Wallet className="h-3 w-3" />
+                                Pay
+                              </Button>
+                            )}
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => openPaymentModal(inv)}
-                              className="h-7 px-2 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                              title="Update / Collect Payment"
+                              onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                              aria-label={`View and print ${inv.invoiceNumber}`}
+                              className="h-7 rounded-lg px-2 text-[11px] gap-1 border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                              title="View & Print Invoice"
                             >
-                              <Wallet className="h-3 w-3" />
-                              Pay
+                              <Eye className="h-3 w-3" />
+                              <Printer className="h-3 w-3" />
                             </Button>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => router.push(`/billing/invoices/${inv.id}`)}
-                            className="h-7 px-2 text-[11px] gap-1 border-blue-200 text-blue-700 hover:bg-blue-50 cursor-pointer"
-                            title="View & Print Invoice"
-                          >
-                            <Eye className="h-3 w-3" />
-                            <Printer className="h-3 w-3" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => openWaModal(inv)}
-                            className="h-7 px-2 text-[11px] gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
-                            title="Send Invoice / Prescription via WhatsApp"
-                          >
-                            <MessageSquare className="h-3 w-3" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openWaModal(inv)}
+                              aria-label={`Send ${inv.invoiceNumber} via WhatsApp`}
+                              className="h-7 w-7 rounded-lg p-0 border-emerald-200 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                              title="Send via WhatsApp"
+                            >
+                              <MessageSquare className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </div>
       ) : (
         /* TAB 3: LIVE COLLECTIONS LEDGER (100% REAL DB DATA) */
         <div className="space-y-4">
@@ -620,7 +681,7 @@ function BillingPageContent() {
                     <div className="text-2xl font-bold text-emerald-600 mt-1 tabular-nums">
                       {formatCurrencyINR(cashCollected)}
                     </div>
-                    <span className="text-[10px] text-slate-400">PostgreSQL verified</span>
+                    <span className="text-[11px] text-slate-400">Cash payments recorded</span>
                   </CardContent>
                 </Card>
 

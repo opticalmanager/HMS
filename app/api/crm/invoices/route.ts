@@ -168,11 +168,11 @@ export async function POST(request: NextRequest) {
       const notesWithMeta = [
         parsed.data.placeOfSupply ? `Place of Supply: ${parsed.data.placeOfSupply}` : null,
         `GST Mode: ${gstMode.toUpperCase()}`,
-        totalLineDiscount > 0 ? `Item Discounts: â‚¹${totalLineDiscount.toFixed(2)}` : null,
+        totalLineDiscount > 0 ? `Item Discounts: ₹${totalLineDiscount.toFixed(2)}` : null,
         parsed.data.notes || null,
       ]
         .filter(Boolean)
-        .join(" Â· ");
+        .join(" · ");
 
       let invoice = await BillingDomainService.createDraftInvoiceFromGroundedItems({
         organizationId: clinicId,

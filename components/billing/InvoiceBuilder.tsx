@@ -13,16 +13,12 @@ import {
   Loader2,
   CornerDownLeft,
   MapPin,
-  Percent,
-  Sparkles,
   Wallet,
   AlertCircle,
   ChevronDown,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatCurrencyINR } from "@/utils/formatting";
 import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
@@ -320,6 +316,13 @@ export function InvoiceBuilder({
   });
   const [newQtyInput, setNewQtyInput] = React.useState<string | null>(null);
   const [rowQtyInputs, setRowQtyInputs] = React.useState<Record<string, string>>({});
+  const [lineEntryError, setLineEntryError] = React.useState<string | null>(null);
+
+  const entryDescRef = React.useRef<HTMLInputElement>(null);
+  const entryQtyRef = React.useRef<HTMLInputElement>(null);
+  const entryRateRef = React.useRef<HTMLInputElement>(null);
+  const entryDiscRef = React.useRef<HTMLInputElement>(null);
+  const entryGstRef = React.useRef<HTMLInputElement>(null);
 
   const handleSelectServiceFromCatalog = (serviceId: string) => {
     const srv = store.settings.serviceCatalog.find((s) => s.id === serviceId);
@@ -333,6 +336,8 @@ export function InvoiceBuilder({
         gstRate: srv.gstRate,
         discount: 0,
       });
+      setLineEntryError(null);
+      window.setTimeout(() => entryQtyRef.current?.focus(), 0);
     }
   };
 
@@ -398,12 +403,22 @@ export function InvoiceBuilder({
   const [createdInvoice, setCreatedInvoice] = React.useState<Invoice | null>(null);
 
   const addItem = () => {
-    if (!newItem.description.trim() || newItem.unitPrice <= 0) return;
+    if (!newItem.description.trim()) {
+      setLineEntryError("Enter an item or service description before adding.");
+      entryDescRef.current?.focus();
+      return;
+    }
+    if (newItem.unitPrice <= 0) {
+      setLineEntryError("Enter a unit rate greater than ₹0.");
+      entryRateRef.current?.focus();
+      return;
+    }
+    setLineEntryError(null);
     const calc = computeLineItemGst({
       quantity: newItem.quantity,
       unitPrice: newItem.unitPrice,
       discount: newItem.discount,
-      gstRate: newItem.gstRate,
+      gstRate: gstMode === "exempt" ? 0 : newItem.gstRate,
       gstMode,
     });
     setItems((prev) => [
@@ -414,7 +429,7 @@ export function InvoiceBuilder({
         category: newItem.category,
         quantity: newItem.quantity,
         unitPrice: newItem.unitPrice,
-        gstRate: newItem.gstRate,
+        gstRate: gstMode === "exempt" ? 0 : newItem.gstRate,
         discount: newItem.discount,
         amount: calc.lineTotal,
       },
@@ -428,11 +443,17 @@ export function InvoiceBuilder({
       discount: 0,
     });
     setNewQtyInput(null);
+    window.setTimeout(() => entryDescRef.current?.focus(), 0);
   };
 
   const updateLineItem = (
     idx: number,
-    patch: Partial<Pick<BuilderLineItem, "quantity" | "unitPrice" | "discount" | "gstRate">>
+    patch: Partial<
+      Pick<
+        BuilderLineItem,
+        "description" | "category" | "quantity" | "unitPrice" | "discount" | "gstRate"
+      >
+    >
   ) => {
     setItems((prev) =>
       prev.map((item, i) => {
@@ -599,717 +620,878 @@ export function InvoiceBuilder({
     }
   };
 
+  const todayFormatted = React.useMemo(
+    () =>
+      new Date().toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      }),
+    []
+  );
+
+  const cellInputBase =
+    "h-8 w-full rounded-md border border-transparent bg-transparent px-1.5 text-xs text-slate-900 transition-colors duration-150 hover:border-slate-200 hover:bg-white focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15 disabled:cursor-not-allowed disabled:text-slate-400";
+
+  const entryInputBase =
+    "h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 placeholder:text-slate-400 transition-colors duration-150 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-100 disabled:text-slate-400";
+
   return (
-    <div className="space-y-3">
-      {/* Compact Row 1: Billed Patient + Place of Supply + GST Mode + Quick Tariff */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-        {/* Patient Selector */}
-        <div className="lg:col-span-5 p-3 rounded-lg border border-slate-200 bg-white shadow-2xs space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-              Billed Patient Details
-            </span>
-            {currentPatientName && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-6 text-[11px] text-blue-600 hover:text-blue-700 px-2"
-                onClick={() => setShowPatientSearch((v) => !v)}
-              >
-                {showPatientSearch ? "Cancel" : "Switch Patient"}
-              </Button>
+    <div className="space-y-4">
+      {/* Row 1: Bill To (Patient) & Invoice / Tax Settings */}
+      <div className="rounded-xl border border-slate-200 bg-white shadow-2xs">
+        <div className="grid grid-cols-1 divide-y divide-slate-200 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          {/* Bill To (Patient) */}
+          <div className="p-4 lg:col-span-6 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-slate-700">
+                Bill To (Patient)
+              </label>
+              {currentPatientName && (
+                <button
+                  type="button"
+                  onClick={() => setShowPatientSearch((v) => !v)}
+                  className="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                >
+                  {showPatientSearch ? "Cancel" : "Change patient"}
+                </button>
+              )}
+            </div>
+
+            {currentPatientName && !showPatientSearch ? (
+              <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-slate-900 truncate">
+                      {currentPatientName}
+                    </span>
+                    {currentUhid && (
+                      <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600">
+                        {currentUhid}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                    {currentPatientPhone || "No phone recorded"}
+                    {currentGender ? ` · ${currentGender.toUpperCase()}` : ""}
+                    {currentAge ? ` · ${currentAge}Y` : ""}
+                  </p>
+                  {currentAddress && (
+                    <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                      {currentAddress}
+                    </p>
+                  )}
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                  <UserCheck className="h-3 w-3" /> Selected
+                </span>
+              </div>
+            ) : (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <Input
+                  value={patientSearch}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
+                  onChange={(e) => setPatientSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (patientSuggestions.length === 0) return;
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setHighlightedIdx((prev) => (prev + 1) % patientSuggestions.length);
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setHighlightedIdx((prev) =>
+                        prev === 0 ? patientSuggestions.length - 1 : prev - 1
+                      );
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      const picked = patientSuggestions[highlightedIdx];
+                      if (picked) handleSelectPatient(picked);
+                    }
+                  }}
+                  placeholder="Search patient by name, UHID, or mobile number..."
+                  className="h-9 rounded-lg border-slate-200 pl-9 text-xs"
+                />
+                {searchingPatients && (
+                  <Loader2 className="absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-blue-600" />
+                )}
+
+                {(searchFocused || patientSearch.trim().length > 0) &&
+                  patientSuggestions.length > 0 && (
+                    <div className="absolute left-0 right-0 top-10 z-40 max-h-60 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white shadow-lg">
+                      {patientSuggestions.map((p, idx) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onMouseDown={() => handleSelectPatient(p)}
+                          className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors hover:bg-blue-50 cursor-pointer ${
+                            idx === highlightedIdx ? "bg-blue-50/70" : ""
+                          }`}
+                        >
+                          <div>
+                            <div className="font-semibold text-slate-900">{p.fullName}</div>
+                            <div className="font-mono text-[10px] text-slate-500">
+                              {p.uhid || "No UHID"} · {p.phone}
+                            </div>
+                          </div>
+                          <CornerDownLeft className="h-3 w-3 text-slate-400" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+              </div>
             )}
           </div>
 
-          {currentPatientName && !showPatientSearch ? (
+          {/* Invoice & Tax Settings */}
+          <div className="p-4 lg:col-span-6 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <span>{currentPatientName}</span>
-                  {currentUhid && (
-                    <Badge variant="outline" className="text-[10px] font-mono">
-                      {currentUhid}
-                    </Badge>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                  {currentPatientPhone || "No phone"}
-                  {currentGender ? ` · ${currentGender.toUpperCase()}` : ""}
-                  {currentAge ? ` · ${currentAge}Y` : ""}
-                </p>
-              </div>
-              <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px]">
-                <UserCheck className="h-3 w-3 mr-1" /> Selected
-              </Badge>
+              <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                Invoice &amp; Tax Configuration
+              </span>
+              <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                {gstMode === "exempt"
+                  ? "Exempt (0%)"
+                  : totals.isInterState
+                  ? "IGST (Inter-state)"
+                  : "CGST + SGST (Intra-state)"}
+              </span>
             </div>
-          ) : (
-            <div className="relative">
-              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <Input
-                value={patientSearch}
-                onFocus={() => setSearchFocused(true)}
-                onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
-                onChange={(e) => setPatientSearch(e.target.value)}
-                onKeyDown={(e) => {
-                  if (patientSuggestions.length === 0) return;
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setHighlightedIdx((prev) => (prev + 1) % patientSuggestions.length);
-                  } else if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setHighlightedIdx((prev) =>
-                      prev === 0 ? patientSuggestions.length - 1 : prev - 1
-                    );
-                  } else if (e.key === "Enter") {
-                    e.preventDefault();
-                    const picked = patientSuggestions[highlightedIdx];
-                    if (picked) handleSelectPatient(picked);
-                  }
-                }}
-                placeholder="Search patient by name, UHID, or mobile..."
-                className="pl-8 h-8 text-xs"
-              />
-              {searchingPatients && (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600 absolute right-3 top-1/2 -translate-y-1/2" />
-              )}
 
-              {(searchFocused || patientSearch.trim().length > 0) &&
-                patientSuggestions.length > 0 && (
-                  <div className="absolute left-0 right-0 top-9 z-40 rounded-lg border border-slate-200 bg-white shadow-xl max-h-60 overflow-y-auto divide-y divide-slate-100">
-                    {patientSuggestions.map((p, idx) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onMouseDown={() => handleSelectPatient(p)}
-                        className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between hover:bg-blue-50 ${
-                          idx === highlightedIdx ? "bg-blue-50/70" : ""
-                        }`}
-                      >
-                        <div>
-                          <div className="font-semibold text-slate-900">{p.fullName}</div>
-                          <div className="text-[10px] text-slate-500 font-mono">
-                            {p.uhid || "No UHID"} · {p.phone}
-                          </div>
-                        </div>
-                        <CornerDownLeft className="h-3 w-3 text-slate-400" />
-                      </button>
-                    ))}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Invoice Date
+                </label>
+                <div className="flex h-9 items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 tabular-nums">
+                  {todayFormatted}
+                </div>
+              </div>
+
+              {/* Typable State Dropdown */}
+              <div className="relative">
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Place of Supply
+                </label>
+                <div className="relative">
+                  <Input
+                    value={placeOfSupply}
+                    onFocus={() => setStateDropdownOpen(true)}
+                    onBlur={() => window.setTimeout(() => setStateDropdownOpen(false), 180)}
+                    onChange={(e) => {
+                      setPlaceOfSupply(e.target.value);
+                      setStateDropdownOpen(true);
+                    }}
+                    placeholder="Select state..."
+                    className="h-9 rounded-lg border-slate-200 pr-7 text-xs"
+                  />
+                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                </div>
+
+                {stateDropdownOpen && (
+                  <div className="absolute left-0 right-0 top-[62px] z-40 max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white shadow-lg">
+                    {filteredStates.length === 0 ? (
+                      <div className="px-3 py-2 text-[11px] text-slate-500">
+                        Custom state: <strong>{placeOfSupply}</strong>
+                      </div>
+                    ) : (
+                      filteredStates.map((st) => {
+                        const label = `${st.code} - ${st.name}`;
+                        return (
+                          <button
+                            key={st.code}
+                            type="button"
+                            onMouseDown={() => {
+                              setPlaceOfSupply(label);
+                              setStateDropdownOpen(false);
+                              savePreferences({ placeOfSupply: label });
+                            }}
+                            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs hover:bg-blue-50 cursor-pointer"
+                          >
+                            <span className="font-medium text-slate-800">{st.name}</span>
+                            <span className="font-mono text-[10px] text-slate-400">{st.code}</span>
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
                 )}
-            </div>
-          )}
-        </div>
-
-        {/* Place of Supply (Typable + All States Dropdown) & GST Mode */}
-        <div className="lg:col-span-7 p-3 rounded-lg border border-slate-200 bg-white shadow-2xs space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
-              <MapPin className="h-3 w-3 text-blue-600" />
-              Tax, Place of Supply &amp; Quick Tariff
-            </span>
-            {prefsLoaded && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-indigo-600">
-                <Sparkles className="h-2.5 w-2.5" /> Remembered
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            {/* Typable State Dropdown */}
-            <div className="relative">
-              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                Place of Supply (State)
-              </label>
-              <div className="relative">
-                <Input
-                  value={placeOfSupply}
-                  onFocus={() => setStateDropdownOpen(true)}
-                  onBlur={() => window.setTimeout(() => setStateDropdownOpen(false), 180)}
-                  onChange={(e) => {
-                    setPlaceOfSupply(e.target.value);
-                    setStateDropdownOpen(true);
-                  }}
-                  placeholder="Type or select state..."
-                  className="h-8 text-xs pr-7"
-                />
-                <ChevronDown className="h-3.5 w-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
-              {stateDropdownOpen && (
-                <div className="absolute left-0 right-0 top-[58px] z-40 rounded-lg border border-slate-200 bg-white shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100">
-                  {filteredStates.length === 0 ? (
-                    <div className="px-3 py-2 text-[11px] text-slate-500">
-                      Using custom state: <strong>{placeOfSupply}</strong>
-                    </div>
-                  ) : (
-                    filteredStates.map((st) => {
-                      const label = `${st.code} - ${st.name}`;
-                      return (
-                        <button
-                          key={st.code}
-                          type="button"
-                          onMouseDown={() => {
-                            setPlaceOfSupply(label);
-                            setStateDropdownOpen(false);
-                            savePreferences({ placeOfSupply: label });
-                          }}
-                          className="w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 flex items-center justify-between"
-                        >
-                          <span className="font-medium text-slate-800">{st.name}</span>
-                          <span className="font-mono text-[10px] text-slate-400">{st.code}</span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* GST Include / Exclude / Exempt Dropdown */}
-            <div>
-              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                GST Tax Mode
-              </label>
-              <select
-                value={gstMode}
-                onChange={(e) => {
-                  const nextMode = e.target.value as GstMode;
-                  setGstMode(nextMode);
-                  savePreferences({ gstMode: nextMode });
-                }}
-                className="w-full h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
-              >
-                <option value="exclude">Exclude GST (Added on Rate)</option>
-                <option value="include">Include GST (MRP Inclusive)</option>
-                <option value="exempt">Exempt (0% Non-GST)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                Quick Tariff
-              </label>
-              <select
-                onChange={(e) => {
-                  if (e.target.value) handleSelectServiceFromCatalog(e.target.value);
-                }}
-                defaultValue=""
-                className="w-full h-8 rounded-md border border-slate-200 bg-slate-50 px-2 text-xs text-slate-800"
-              >
-                <option value="" disabled>
-                  -- Pick tariff --
-                </option>
-                {store.settings.serviceCatalog.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} — {formatCurrencyINR(s.standardRate)}
-                  </option>
-                ))}
-              </select>
+              {/* GST Include / Exclude / Exempt Dropdown */}
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  GST Pricing Mode
+                </label>
+                <select
+                  value={gstMode}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as GstMode;
+                    setGstMode(nextMode);
+                    savePreferences({ gstMode: nextMode });
+                  }}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+                >
+                  <option value="exclude">GST Exclusive</option>
+                  <option value="include">GST Inclusive</option>
+                  <option value="exempt">Exempt (0%)</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Add Line Item Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50/80">
-        <div className="lg:col-span-4">
-          <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-            Service / Optical Item *
-          </label>
-          <Input
-            value={newItem.description}
-            onChange={(e) => setNewItem({ ...newItem, description: e.target.value })}
-            placeholder="e.g. Consultation, Spectacle Frame, Lens, OCT"
-            className="text-xs h-8 bg-white"
-          />
+      {/* Row 2: Crisp Spreadsheet Line-Item Table */}
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <h2 className="text-xs font-semibold text-slate-800">
+              Services &amp; Line Items
+            </h2>
+            <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
+              {computedLines.length} {computedLines.length === 1 ? "item" : "items"}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              onChange={(e) => {
+                if (e.target.value) {
+                  handleSelectServiceFromCatalog(e.target.value);
+                  e.target.value = "";
+                }
+              }}
+              defaultValue=""
+              aria-label="Quick add from tariff catalog"
+              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+            >
+              <option value="" disabled>
+                + Pick from Tariff Catalog...
+              </option>
+              {store.settings.serviceCatalog.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} — {formatCurrencyINR(s.standardRate)}
+                </option>
+              ))}
+            </select>
+            <span className="hidden text-[11px] text-slate-400 sm:inline">
+              Press <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-500">Enter</kbd> to step &amp; add
+            </span>
+          </div>
         </div>
 
-        <div className="lg:col-span-2">
-          <label className="text-[11px] font-semibold text-slate-600 block mb-1">Category</label>
-          <select
-            value={newItem.category}
-            onChange={(e) =>
-              setNewItem({ ...newItem, category: e.target.value as InvoiceItem["category"] })
-            }
-            className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800"
-          >
-            <option value="consultation">Consultation</option>
-            <option value="procedure">Procedure</option>
-            <option value="lab_test">Diagnostics / Lab</option>
-            <option value="medicine">Optical / Pharmacy</option>
-            <option value="room_rent">Room / Bed</option>
-          </select>
-        </div>
-
-        <div className="lg:col-span-1">
-          <label className="text-[11px] font-semibold text-slate-600 block mb-1">Qty</label>
-          <Input
-            type="text"
-            inputMode="numeric"
-            value={newQtyInput !== null ? newQtyInput : String(newItem.quantity)}
-            onChange={(e) => {
-              const raw = e.target.value.replace(/[^\d]/g, "");
-              setNewQtyInput(raw);
-              const parsed = parseInt(raw, 10);
-              if (Number.isFinite(parsed) && parsed >= 1) {
-                setNewItem({ ...newItem, quantity: parsed });
-              }
-            }}
-            onBlur={() => {
-              const parsed = parseInt(newQtyInput ?? "", 10);
-              if (!Number.isFinite(parsed) || parsed < 1) {
-                setNewItem({ ...newItem, quantity: 1 });
-              }
-              setNewQtyInput(null);
-            }}
-            className="text-xs h-8 bg-white tabular-nums"
-          />
-        </div>
-
-        <div className="lg:col-span-2">
-          <label className="text-[11px] font-semibold text-slate-600 block mb-1">Rate (₹)</label>
-          <Input
-            type="number"
-            min={0}
-            value={newItem.unitPrice || ""}
-            onChange={(e) =>
-              setNewItem({ ...newItem, unitPrice: Math.max(0, parseFloat(e.target.value) || 0) })
-            }
-            placeholder="0.00"
-            className="text-xs h-8 bg-white tabular-nums"
-          />
-        </div>
-
-        <div className="lg:col-span-1">
-          <label className="text-[11px] font-semibold text-slate-600 block mb-1">Disc (₹)</label>
-          <Input
-            type="number"
-            min={0}
-            value={newItem.discount || ""}
-            onChange={(e) =>
-              setNewItem({ ...newItem, discount: Math.max(0, parseFloat(e.target.value) || 0) })
-            }
-            placeholder="0"
-            className="text-xs h-8 bg-white tabular-nums"
-          />
-        </div>
-
-        <div className="lg:col-span-1">
-          <label className="text-[11px] font-semibold text-slate-600 block mb-1">GST %</label>
-          <Input
-            type="number"
-            min={0}
-            max={100}
-            step="0.5"
-            disabled={gstMode === "exempt"}
-            value={gstMode === "exempt" ? 0 : newItem.gstRate}
-            onChange={(e) =>
-              setNewItem({
-                ...newItem,
-                gstRate: Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)),
-              })
-            }
-            placeholder="0"
-            className="text-xs h-8 bg-white tabular-nums"
-          />
-        </div>
-
-        <div className="lg:col-span-1 flex items-end">
-          <Button
-            type="button"
-            onClick={addItem}
-            size="sm"
-            className="w-full h-8 text-xs bg-[#2563EB] hover:bg-blue-700"
-          >
-            <Plus className="h-3.5 w-3.5 mr-1" /> Add
-          </Button>
-        </div>
-      </div>
-
-      {/* Editable Line Items Table */}
-      <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs">
         <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-slate-50/70">
-                <TableHead>Description</TableHead>
-                <TableHead className="w-20 text-right">Qty</TableHead>
-                <TableHead className="w-28 text-right">Unit Rate (₹)</TableHead>
-                <TableHead className="w-24 text-right">Discount (₹)</TableHead>
-                <TableHead className="w-24 text-right">GST %</TableHead>
-                <TableHead className="text-right">Taxable</TableHead>
-                <TableHead className="text-right">Tax (₹)</TableHead>
-                <TableHead className="text-right">Total (₹)</TableHead>
-                <TableHead className="w-12 text-center">Del</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+          <table className="w-full min-w-[920px] border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
+                <th className="w-10 px-3 py-2.5 text-center">#</th>
+                <th className="min-w-[230px] px-3 py-2.5 text-left">Item / Service</th>
+                <th className="w-36 px-2.5 py-2.5 text-left">Category</th>
+                <th className="w-20 px-2.5 py-2.5 text-right">Qty</th>
+                <th className="w-28 px-2.5 py-2.5 text-right">Rate (₹)</th>
+                <th className="w-24 px-2.5 py-2.5 text-right">Disc (₹)</th>
+                <th className="w-20 px-2.5 py-2.5 text-right">GST %</th>
+                <th className="w-24 px-3 py-2.5 text-right">Taxable</th>
+                <th className="w-20 px-3 py-2.5 text-right">Tax (₹)</th>
+                <th className="w-28 px-3 py-2.5 text-right">Line Total</th>
+                <th className="w-12 px-2 py-2.5 text-center">
+                  <span className="sr-only">Action</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
               {computedLines.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={9} className="text-center py-8 text-slate-400 text-xs">
-                    No billable items added yet. Add a service or optical item above.
-                  </TableCell>
-                </TableRow>
+                <tr>
+                  <td colSpan={11} className="px-4 py-8 text-center text-xs text-slate-400">
+                    No line items yet. Use the row below or pick a service from the Tariff Catalog above.
+                  </td>
+                </tr>
               ) : (
                 computedLines.map((row, idx) => {
                   const rowKey = row.id ?? String(idx);
                   return (
-                  <TableRow key={rowKey}>
-                    <TableCell>
-                      <div className="font-semibold text-slate-900 text-xs">{row.description}</div>
-                      <div className="text-[10px] capitalize text-slate-400">{row.category}</div>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Input
-                        type="text"
-                        inputMode="numeric"
-                        value={
-                          rowQtyInputs[rowKey] !== undefined
-                            ? rowQtyInputs[rowKey]
-                            : String(row.quantity)
-                        }
-                        onChange={(e) => {
-                          const raw = e.target.value.replace(/[^\d]/g, "");
-                          setRowQtyInputs((prev) => ({ ...prev, [rowKey]: raw }));
-                          const parsed = parseInt(raw, 10);
-                          if (Number.isFinite(parsed) && parsed >= 1) {
-                            updateLineItem(idx, { quantity: parsed });
+                    <tr
+                      key={rowKey}
+                      className="group transition-colors duration-150 hover:bg-slate-50/70"
+                    >
+                      <td className="px-3 py-1.5 text-center font-mono text-[11px] text-slate-400 tabular-nums">
+                        {idx + 1}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <input
+                          type="text"
+                          value={row.description}
+                          onChange={(e) =>
+                            updateLineItem(idx, { description: e.target.value })
                           }
-                        }}
-                        onBlur={() => {
-                          const raw = rowQtyInputs[rowKey];
-                          const parsed = parseInt(raw ?? "", 10);
-                          if (raw !== undefined && (!Number.isFinite(parsed) || parsed < 1)) {
-                            updateLineItem(idx, { quantity: 1 });
+                          aria-label={`Item ${idx + 1} description`}
+                          className={`${cellInputBase} font-medium text-slate-900`}
+                        />
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <select
+                          value={row.category}
+                          onChange={(e) =>
+                            updateLineItem(idx, {
+                              category: e.target.value as InvoiceItem["category"],
+                            })
                           }
-                          setRowQtyInputs((prev) => {
-                            const next = { ...prev };
-                            delete next[rowKey];
-                            return next;
-                          });
-                        }}
-                        className="h-7 w-16 ml-auto text-right text-xs tabular-nums"
-                      />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Input
-                        type="number"
-                        min={0}
-                        value={row.unitPrice}
-                        onChange={(e) =>
-                          updateLineItem(idx, {
-                            unitPrice: Math.max(0, parseFloat(e.target.value) || 0),
-                          })
-                        }
-                        className="h-7 w-24 ml-auto text-right text-xs tabular-nums"
-                      />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Input
-                        type="number"
-                        min={0}
-                        value={row.discount}
-                        onChange={(e) =>
-                          updateLineItem(idx, {
-                            discount: Math.max(0, parseFloat(e.target.value) || 0),
-                          })
-                        }
-                        className="h-7 w-20 ml-auto text-right text-xs tabular-nums"
-                      />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step="0.5"
-                        disabled={gstMode === "exempt"}
-                        value={gstMode === "exempt" ? 0 : row.gstRate}
-                        onChange={(e) =>
-                          updateLineItem(idx, {
-                            gstRate: Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)),
-                          })
-                        }
-                        className="h-7 w-18 ml-auto text-right text-xs tabular-nums"
-                      />
-                    </TableCell>
-                    <TableCell className="text-right text-xs font-mono text-slate-600 tabular-nums">
-                      {formatCurrencyINR(row.calc.taxableValue)}
-                    </TableCell>
-                    <TableCell className="text-right text-xs font-mono text-slate-600 tabular-nums">
-                      {formatCurrencyINR(row.calc.gstAmount)}
-                    </TableCell>
-                    <TableCell className="text-right font-bold text-slate-900 text-xs tabular-nums">
-                      {formatCurrencyINR(row.calc.lineTotal)}
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <button
-                        type="button"
-                        onClick={() => removeItem(idx)}
-                        className="text-slate-400 hover:text-red-600 transition-colors"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </TableCell>
-                  </TableRow>
+                          aria-label={`Item ${idx + 1} category`}
+                          className={`${cellInputBase} text-slate-600`}
+                        >
+                          <option value="consultation">Consultation</option>
+                          <option value="procedure">Procedure</option>
+                          <option value="lab_test">Diagnostics / Lab</option>
+                          <option value="medicine">Optical / Pharmacy</option>
+                          <option value="room_rent">Room / Bed</option>
+                        </select>
+                      </td>
+                      <td className="px-2 py-1.5 text-right">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={
+                            rowQtyInputs[rowKey] !== undefined
+                              ? rowQtyInputs[rowKey]
+                              : String(row.quantity)
+                          }
+                          onChange={(e) => {
+                            const raw = e.target.value.replace(/[^\d]/g, "");
+                            setRowQtyInputs((prev) => ({ ...prev, [rowKey]: raw }));
+                            const parsed = parseInt(raw, 10);
+                            if (Number.isFinite(parsed) && parsed >= 1) {
+                              updateLineItem(idx, { quantity: parsed });
+                            }
+                          }}
+                          onBlur={() => {
+                            const raw = rowQtyInputs[rowKey];
+                            const parsed = parseInt(raw ?? "", 10);
+                            if (raw !== undefined && (!Number.isFinite(parsed) || parsed < 1)) {
+                              updateLineItem(idx, { quantity: 1 });
+                            }
+                            setRowQtyInputs((prev) => {
+                              const next = { ...prev };
+                              delete next[rowKey];
+                              return next;
+                            });
+                          }}
+                          aria-label={`Item ${idx + 1} quantity`}
+                          className={`${cellInputBase} text-right tabular-nums`}
+                        />
+                      </td>
+                      <td className="px-2 py-1.5 text-right">
+                        <input
+                          type="number"
+                          min={0}
+                          value={row.unitPrice}
+                          onChange={(e) =>
+                            updateLineItem(idx, {
+                              unitPrice: Math.max(0, parseFloat(e.target.value) || 0),
+                            })
+                          }
+                          aria-label={`Item ${idx + 1} unit rate`}
+                          className={`${cellInputBase} text-right tabular-nums`}
+                        />
+                      </td>
+                      <td className="px-2 py-1.5 text-right">
+                        <input
+                          type="number"
+                          min={0}
+                          value={row.discount}
+                          onChange={(e) =>
+                            updateLineItem(idx, {
+                              discount: Math.max(0, parseFloat(e.target.value) || 0),
+                            })
+                          }
+                          aria-label={`Item ${idx + 1} discount`}
+                          className={`${cellInputBase} text-right tabular-nums`}
+                        />
+                      </td>
+                      <td className="px-2 py-1.5 text-right">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.5"
+                          disabled={gstMode === "exempt"}
+                          value={gstMode === "exempt" ? 0 : row.gstRate}
+                          onChange={(e) =>
+                            updateLineItem(idx, {
+                              gstRate: Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)),
+                            })
+                          }
+                          aria-label={`Item ${idx + 1} GST percent`}
+                          className={`${cellInputBase} text-right tabular-nums`}
+                        />
+                      </td>
+                      <td className="px-3 py-1.5 text-right text-slate-600 tabular-nums">
+                        {formatCurrencyINR(row.calc.taxableValue)}
+                      </td>
+                      <td className="px-3 py-1.5 text-right text-slate-600 tabular-nums">
+                        {formatCurrencyINR(row.calc.gstAmount)}
+                      </td>
+                      <td className="px-3 py-1.5 text-right font-semibold text-slate-900 tabular-nums">
+                        {formatCurrencyINR(row.calc.lineTotal)}
+                      </td>
+                      <td className="px-2 py-1.5 text-center">
+                        <button
+                          type="button"
+                          onClick={() => removeItem(idx)}
+                          aria-label={`Remove item ${idx + 1}`}
+                          title="Remove row"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
                   );
                 })
               )}
-            </TableBody>
-          </Table>
-        </div>
+            </tbody>
 
-        {/* Summary, Payment Options & Action */}
-        <div className="p-3 bg-slate-50 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Left: Payment Option + Mode */}
-          <div className="lg:col-span-7 space-y-2.5">
-            {/* Full vs Partial vs Unpaid */}
-            <div className="p-3 rounded-lg border border-slate-200 bg-white space-y-2">
-              <span className="text-[11px] font-bold uppercase text-slate-500 tracking-wider flex items-center gap-1.5">
-                <Wallet className="h-3.5 w-3.5 text-blue-600" />
-                Payment Settlement Type
-              </span>
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    { id: "full", label: "Full Payment" },
-                    { id: "partial", label: "Partial Payment" },
-                    { id: "unpaid", label: "Unpaid / Credit" },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setPaymentOption(opt.id);
-                      savePreferences({ paymentOption: opt.id });
+            {/* Integrated Spreadsheet Entry Row (aligned 1:1 with table columns) */}
+            <tfoot>
+              <tr className="border-t border-slate-200 bg-slate-50/80">
+                <td className="px-3 py-2 text-center">
+                  <Plus className="mx-auto h-3.5 w-3.5 text-blue-600" />
+                </td>
+                <td className="px-2 py-2">
+                  <input
+                    ref={entryDescRef}
+                    type="text"
+                    value={newItem.description}
+                    onChange={(e) => {
+                      setNewItem({ ...newItem, description: e.target.value });
+                      if (lineEntryError) setLineEntryError(null);
                     }}
-                    className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-all border ${
-                      paymentOption === opt.id
-                        ? "bg-blue-600 text-white border-blue-600 shadow-xs"
-                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                    }`}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        entryQtyRef.current?.focus();
+                      }
+                    }}
+                    placeholder="Add service, frame, lens, or test..."
+                    aria-label="New item description"
+                    className={entryInputBase}
+                  />
+                </td>
+                <td className="px-2 py-2">
+                  <select
+                    value={newItem.category}
+                    onChange={(e) =>
+                      setNewItem({ ...newItem, category: e.target.value as InvoiceItem["category"] })
+                    }
+                    aria-label="New item category"
+                    className={entryInputBase}
                   >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+                    <option value="consultation">Consultation</option>
+                    <option value="procedure">Procedure</option>
+                    <option value="lab_test">Diagnostics / Lab</option>
+                    <option value="medicine">Optical / Pharmacy</option>
+                    <option value="room_rent">Room / Bed</option>
+                  </select>
+                </td>
+                <td className="px-2 py-2">
+                  <input
+                    ref={entryQtyRef}
+                    type="text"
+                    inputMode="numeric"
+                    value={newQtyInput !== null ? newQtyInput : String(newItem.quantity)}
+                    onChange={(e) => {
+                      const raw = e.target.value.replace(/[^\d]/g, "");
+                      setNewQtyInput(raw);
+                      const parsed = parseInt(raw, 10);
+                      if (Number.isFinite(parsed) && parsed >= 1) {
+                        setNewItem({ ...newItem, quantity: parsed });
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = parseInt(newQtyInput ?? "", 10);
+                      if (!Number.isFinite(parsed) || parsed < 1) {
+                        setNewItem({ ...newItem, quantity: 1 });
+                      }
+                      setNewQtyInput(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        entryRateRef.current?.focus();
+                      }
+                    }}
+                    aria-label="New item quantity"
+                    className={`${entryInputBase} text-right tabular-nums`}
+                  />
+                </td>
+                <td className="px-2 py-2">
+                  <input
+                    ref={entryRateRef}
+                    type="number"
+                    min={0}
+                    value={newItem.unitPrice || ""}
+                    onChange={(e) => {
+                      setNewItem({ ...newItem, unitPrice: Math.max(0, parseFloat(e.target.value) || 0) });
+                      if (lineEntryError) setLineEntryError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        entryDiscRef.current?.focus();
+                      }
+                    }}
+                    placeholder="0.00"
+                    aria-label="New item unit rate"
+                    className={`${entryInputBase} text-right tabular-nums`}
+                  />
+                </td>
+                <td className="px-2 py-2">
+                  <input
+                    ref={entryDiscRef}
+                    type="number"
+                    min={0}
+                    value={newItem.discount || ""}
+                    onChange={(e) =>
+                      setNewItem({ ...newItem, discount: Math.max(0, parseFloat(e.target.value) || 0) })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        if (gstMode === "exempt") {
+                          addItem();
+                        } else {
+                          entryGstRef.current?.focus();
+                        }
+                      }
+                    }}
+                    placeholder="0"
+                    aria-label="New item discount"
+                    className={`${entryInputBase} text-right tabular-nums`}
+                  />
+                </td>
+                <td className="px-2 py-2">
+                  <input
+                    ref={entryGstRef}
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.5"
+                    disabled={gstMode === "exempt"}
+                    value={gstMode === "exempt" ? 0 : newItem.gstRate || ""}
+                    onChange={(e) =>
+                      setNewItem({
+                        ...newItem,
+                        gstRate: Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)),
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addItem();
+                      }
+                    }}
+                    placeholder="0"
+                    aria-label="New item GST percent"
+                    className={`${entryInputBase} text-right tabular-nums`}
+                  />
+                </td>
+                <td colSpan={3} className="px-3 py-2 text-right text-[11px] text-slate-500">
+                  {lineEntryError ? (
+                    <span className="font-medium text-rose-600">{lineEntryError}</span>
+                  ) : (
+                    <span>Add row to calculate tax</span>
+                  )}
+                </td>
+                <td className="px-2 py-2 text-center">
+                  <Button
+                    type="button"
+                    onClick={addItem}
+                    size="sm"
+                    className="h-8 rounded-lg bg-[#2563EB] px-2.5 text-xs font-semibold hover:bg-blue-700"
+                  >
+                    Add
+                  </Button>
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
 
-              {paymentOption === "partial" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                      Amount Paid Now (₹)
-                    </label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={totals.grandTotal}
-                      value={partialPaidInput}
-                      onChange={(e) => setPartialPaidInput(e.target.value)}
-                      placeholder={`Max ₹${totals.grandTotal}`}
-                      className="h-8 text-xs font-bold tabular-nums"
-                    />
-                  </div>
-                  <div className="flex flex-col justify-center rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5">
-                    <span className="text-[10px] font-semibold text-amber-800 uppercase">
-                      Balance Due
-                    </span>
-                    <span className="text-sm font-bold text-amber-900 tabular-nums">
-                      {formatCurrencyINR(balanceDueAmount)}
-                    </span>
-                  </div>
-                </div>
-              )}
+      {/* Row 3: Settlement & Accounting Summary */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* Left: Payment & Settlement */}
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-2xs lg:col-span-7">
+          <div className="space-y-2">
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+              <Wallet className="h-3.5 w-3.5 text-slate-400" />
+              Payment Settlement
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: "full", label: "Full Payment" },
+                  { id: "partial", label: "Partial Payment" },
+                  { id: "unpaid", label: "Unpaid / Credit" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setPaymentOption(opt.id);
+                    savePreferences({ paymentOption: opt.id });
+                  }}
+                  className={`h-9 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    paymentOption === opt.id
+                      ? "border-[#2563EB] bg-[#2563EB] text-white"
+                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
-            {/* Payment Collection Mode */}
-            {paymentOption !== "unpaid" && (
-              <div className="p-3 rounded-lg border border-slate-200 bg-white space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold uppercase text-slate-500 tracking-wider">
-                    Payment Mode
-                  </span>
-                  <div className="flex gap-1.5">
-                    {(["upi", "cash", "card", "insurance"] as PaymentMode[]).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => {
-                          setPaymentMode(mode);
-                          savePreferences({ paymentMode: mode });
-                        }}
-                        className={`py-1 px-2.5 rounded-md text-[11px] font-bold uppercase tracking-wider transition-all border ${
-                          paymentMode === mode
-                            ? "bg-[#2563EB] text-white border-blue-600 shadow-2xs"
-                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                        }`}
-                      >
-                        {mode}
-                      </button>
-                    ))}
+            {paymentOption === "partial" && (
+              <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-xs font-medium text-slate-600">
+                      Amount Paid Now (₹)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPartialPaidInput(String(round2(totals.grandTotal / 2)))
+                      }
+                      className="text-[11px] font-medium text-blue-600 hover:underline cursor-pointer"
+                    >
+                      50%
+                    </button>
                   </div>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={totals.grandTotal}
+                    value={partialPaidInput}
+                    onChange={(e) => setPartialPaidInput(e.target.value)}
+                    placeholder={`Max ${formatCurrencyINR(totals.grandTotal)}`}
+                    className="h-9 rounded-lg border-slate-200 text-xs font-semibold tabular-nums"
+                  />
                 </div>
-
-                <StaffMentionInput
-                  value={transactionRef}
-                  onChange={(val, mentions) => {
-                    setTransactionRef(val);
-                    setMentionedStaff(mentions);
-                  }}
-                  placeholder="UTR / Card Ref / @tag staff remarks..."
-                  onQuickNotify={async (mentions) => {
-                    const isUuidStr = (v?: string | null) =>
-                      Boolean(
-                        v &&
-                          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
-                      );
-                    const { sentCount } = await dispatchStaffMentions({
-                      recipientUserIds: mentions.map((s) => s.userId),
-                      message:
-                        transactionRef.trim() ||
-                        `Billing remark for ${currentPatientName || "Patient"}`,
-                      sourcePage: "Billing & Invoicing",
-                      sourcePath: isUuidStr(currentPatientId)
-                        ? `/billing?patientId=${currentPatientId}`
-                        : "/billing",
-                      patientId: isUuidStr(currentPatientId) ? currentPatientId : null,
-                      patientName: currentPatientName || null,
-                      patientUhid: currentUhid || null,
-                      patientPhone: currentPatientPhone || null,
-                      appointmentId: isUuidStr(appointmentId) ? appointmentId : null,
-                      branchId: activeBranchId || null,
-                      metadataJson: {
-                        doctorName: doctorName || null,
-                        department: "Billing",
-                      },
-                    });
-                    if (sentCount > 0) {
-                      toast.success(`Notified ${sentCount} staff member${sentCount > 1 ? "s" : ""}`);
-                      setMentionedStaff([]);
-                    }
-                  }}
-                  quickNotifyLabel="Notify"
-                />
+                <div className="flex flex-col justify-center rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2">
+                  <span className="text-[11px] font-medium text-amber-800">Balance Due</span>
+                  <span className="text-sm font-bold text-amber-900 tabular-nums">
+                    {formatCurrencyINR(balanceDueAmount)}
+                  </span>
+                </div>
               </div>
             )}
           </div>
 
-          {/* Right: Grand Totals & Create Invoice Button */}
-          <div className="lg:col-span-5 flex flex-col justify-between space-y-2.5 text-xs">
-            <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5">
-              <div className="flex justify-between text-slate-500">
-                <span>Gross Amount:</span>
-                <span className="font-semibold text-slate-900 tabular-nums">
-                  {formatCurrencyINR(totals.grossSubtotal)}
+          {paymentOption !== "unpaid" && (
+            <div className="space-y-2 border-t border-slate-100 pt-3">
+              <label className="block text-xs font-semibold text-slate-700">
+                Payment Mode
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {(["upi", "cash", "card", "netbanking", "insurance"] as PaymentMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      setPaymentMode(mode);
+                      savePreferences({ paymentMode: mode });
+                    }}
+                    className={`h-8 rounded-lg border px-3 text-[11px] font-semibold uppercase tracking-wide transition-colors cursor-pointer ${
+                      paymentMode === mode
+                        ? "border-[#2563EB] bg-blue-50 text-[#2563EB]"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    {mode === "netbanking" ? "NetBanking" : mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5 border-t border-slate-100 pt-3">
+            <label className="block text-xs font-medium text-slate-600">
+              Payment Reference / Staff Note (optional)
+            </label>
+            <StaffMentionInput
+              value={transactionRef}
+              onChange={(val, mentions) => {
+                setTransactionRef(val);
+                setMentionedStaff(mentions);
+              }}
+              placeholder="UTR / Card Ref / @tag staff remarks..."
+              onQuickNotify={async (mentions) => {
+                const isUuidStr = (v?: string | null) =>
+                  Boolean(
+                    v &&
+                      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+                  );
+                const { sentCount } = await dispatchStaffMentions({
+                  recipientUserIds: mentions.map((s) => s.userId),
+                  message:
+                    transactionRef.trim() ||
+                    `Billing remark for ${currentPatientName || "Patient"}`,
+                  sourcePage: "Billing & Invoicing",
+                  sourcePath: isUuidStr(currentPatientId)
+                    ? `/billing?patientId=${currentPatientId}`
+                    : "/billing",
+                  patientId: isUuidStr(currentPatientId) ? currentPatientId : null,
+                  patientName: currentPatientName || null,
+                  patientUhid: currentUhid || null,
+                  patientPhone: currentPatientPhone || null,
+                  appointmentId: isUuidStr(appointmentId) ? appointmentId : null,
+                  branchId: activeBranchId || null,
+                  metadataJson: {
+                    doctorName: doctorName || null,
+                    department: "Billing",
+                  },
+                });
+                if (sentCount > 0) {
+                  toast.success(`Notified ${sentCount} staff member${sentCount > 1 ? "s" : ""}`);
+                  setMentionedStaff([]);
+                }
+              }}
+              quickNotifyLabel="Notify"
+            />
+          </div>
+        </div>
+
+        {/* Right: Accounting Summary & Actions */}
+        <div className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-2xs lg:col-span-5">
+          <div className="space-y-2 text-xs">
+            <h2 className="text-xs font-semibold text-slate-800 pb-1 border-b border-slate-100">
+              Invoice Summary
+            </h2>
+
+            <div className="flex justify-between text-slate-600">
+              <span>Gross Subtotal</span>
+              <span className="font-medium text-slate-900 tabular-nums">
+                {formatCurrencyINR(totals.grossSubtotal)}
+              </span>
+            </div>
+
+            {totals.discountTotal > 0 && (
+              <div className="flex justify-between text-emerald-700">
+                <span>Item Discounts</span>
+                <span className="font-medium tabular-nums">
+                  - {formatCurrencyINR(totals.discountTotal)}
                 </span>
               </div>
+            )}
 
-              {totals.discountTotal > 0 && (
-                <div className="flex justify-between text-emerald-700 font-medium">
-                  <span>Item Discounts:</span>
-                  <span className="tabular-nums">- {formatCurrencyINR(totals.discountTotal)}</span>
-                </div>
-              )}
+            <div className="flex justify-between text-slate-600">
+              <span>
+                Taxable Value ({gstMode === "include" ? "Inclusive" : gstMode === "exempt" ? "Exempt" : "Exclusive"})
+              </span>
+              <span className="font-medium text-slate-900 tabular-nums">
+                {formatCurrencyINR(totals.taxableTotal)}
+              </span>
+            </div>
 
-              <div className="flex justify-between text-slate-600">
-                <span>Taxable Value ({gstMode.toUpperCase()}):</span>
-                <span className="font-semibold text-slate-900 tabular-nums">
-                  {formatCurrencyINR(totals.taxableTotal)}
-                </span>
-              </div>
-
-              {totals.isInterState ? (
+            {gstMode !== "exempt" &&
+              (totals.isInterState ? (
                 <div className="flex justify-between text-slate-600">
-                  <span>IGST ({placeOfSupply}):</span>
-                  <span className="font-semibold text-slate-900 tabular-nums">
+                  <span>IGST ({placeOfSupply})</span>
+                  <span className="font-medium text-slate-900 tabular-nums">
                     {formatCurrencyINR(totals.taxTotal)}
                   </span>
                 </div>
               ) : (
                 <>
                   <div className="flex justify-between text-slate-600">
-                    <span>CGST:</span>
-                    <span className="font-semibold text-slate-900 tabular-nums">
+                    <span>CGST</span>
+                    <span className="font-medium text-slate-900 tabular-nums">
                       {formatCurrencyINR(totals.taxTotal / 2)}
                     </span>
                   </div>
                   <div className="flex justify-between text-slate-600">
-                    <span>SGST:</span>
-                    <span className="font-semibold text-slate-900 tabular-nums">
+                    <span>SGST</span>
+                    <span className="font-medium text-slate-900 tabular-nums">
                       {formatCurrencyINR(totals.taxTotal / 2)}
                     </span>
                   </div>
                 </>
-              )}
+              ))}
 
-              <div className="flex justify-between text-sm font-extrabold text-slate-900 pt-2 border-t border-slate-200">
-                <span>Net Invoice Total:</span>
-                <span className="text-lg text-[#2563EB] tabular-nums">
-                  {formatCurrencyINR(totals.grandTotal)}
-                </span>
-              </div>
+            <div className="flex items-baseline justify-between border-t border-slate-200 pt-2.5">
+              <span className="text-sm font-semibold text-slate-900">Net Payable</span>
+              <span className="text-xl font-bold text-slate-900 tabular-nums">
+                {formatCurrencyINR(totals.grandTotal)}
+              </span>
+            </div>
 
-              <div className="flex justify-between text-xs font-semibold pt-1">
-                <span className="text-emerald-700">Paid Now:</span>
-                <span className="text-emerald-700 tabular-nums">
+            <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs">
+              <div>
+                <span className="text-slate-500">Paid Now: </span>
+                <span className="font-semibold text-emerald-700 tabular-nums">
                   {formatCurrencyINR(paidNowAmount)}
                 </span>
               </div>
-              {balanceDueAmount > 0 && (
-                <div className="flex justify-between text-xs font-semibold">
-                  <span className="text-amber-700">Balance Due:</span>
-                  <span className="text-amber-700 tabular-nums">
-                    {formatCurrencyINR(balanceDueAmount)}
-                  </span>
-                </div>
-              )}
+              <div>
+                <span className="text-slate-500">Balance: </span>
+                <span
+                  className={`font-semibold tabular-nums ${
+                    balanceDueAmount > 0 ? "text-amber-700" : "text-slate-700"
+                  }`}
+                >
+                  {formatCurrencyINR(balanceDueAmount)}
+                </span>
+              </div>
             </div>
+          </div>
 
+          <div className="space-y-2 pt-1">
             {submitError && (
-              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs font-medium text-rose-700">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{submitError}</span>
               </div>
             )}
 
             {successToast && (
-              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-1.5">
-                <CheckCircle className="h-4 w-4 text-emerald-600 shrink-0" />
+              <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs font-semibold text-emerald-800">
+                <CheckCircle className="h-4 w-4 shrink-0 text-emerald-600" />
                 <span>{successToast}</span>
               </div>
             )}
 
-            <div className="space-y-2">
-              <Button
-                type="button"
-                onClick={handleCreateInvoice}
-                disabled={items.length === 0 || isSubmitting}
-                className="w-full bg-[#2563EB] hover:bg-blue-700 h-10 font-bold text-xs gap-2 shadow-xs"
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Generating Invoice...
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle className="h-4 w-4" />
-                    Create &amp; Generate Invoice
-                  </>
-                )}
-              </Button>
+            <Button
+              type="button"
+              onClick={handleCreateInvoice}
+              disabled={items.length === 0 || isSubmitting}
+              className="h-10 w-full gap-2 rounded-lg bg-[#2563EB] text-xs font-semibold shadow-xs hover:bg-blue-700"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Generating Invoice...
+                </>
+              ) : (
+                <>
+                  <CheckCircle className="h-4 w-4" />
+                  {paidNowAmount > 0 ? "Issue Invoice & Record Payment" : "Issue Invoice"}
+                </>
+              )}
+            </Button>
 
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setTemplatePrintOpen(true)}
-                className="w-full h-9 text-xs font-semibold gap-1.5 border-slate-300 text-slate-700 hover:bg-slate-100"
-              >
-                <Printer className="h-3.5 w-3.5" /> Preview with Clinic Print Template
-              </Button>
-            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setTemplatePrintOpen(true)}
+              className="h-9 w-full gap-1.5 rounded-lg border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Printer className="h-3.5 w-3.5" /> Preview Print Template
+            </Button>
           </div>
         </div>
       </div>

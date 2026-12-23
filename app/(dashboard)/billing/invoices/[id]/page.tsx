@@ -359,8 +359,23 @@ export default function InvoiceDetailPage() {
               <span className="font-mono text-base font-bold text-slate-900">
                 {invoice.invoiceNumber}
               </span>
-              <Badge variant={isPaid ? "success" : "warning"} className="text-[11px] uppercase">
-                {isPaid
+              <Badge
+                variant={
+                  invoice.status === "VOID"
+                    ? "destructive"
+                    : invoice.status === "DRAFT"
+                    ? "outline"
+                    : isPaid
+                    ? "success"
+                    : "warning"
+                }
+                className="text-[11px] uppercase"
+              >
+                {invoice.status === "VOID"
+                  ? "VOID"
+                  : invoice.status === "DRAFT"
+                  ? "DRAFT"
+                  : isPaid
                   ? "PAID"
                   : invoice.paymentStatus === "partially_paid"
                   ? "PARTIALLY PAID"
