@@ -366,6 +366,7 @@ export class BillingDomainService {
     branchId?: string | null;
     billingEntityId?: string | null;
     invoiceType?: "opd" | "ipd" | "pharmacy" | "lab" | "combined";
+    invoiceDate?: string | null;
     discountTotal?: string;
     notes?: string | null;
   }): Promise<InvoiceEntity> {
@@ -423,6 +424,11 @@ export class BillingDomainService {
       );
       const snapshot = entity ? buildBillingEntitySnapshot(entity) : null;
 
+      const invoiceCreatedAt =
+        input.invoiceDate && /^\d{4}-\d{2}-\d{2}$/.test(input.invoiceDate)
+          ? new Date(`${input.invoiceDate}T12:00:00+05:30`)
+          : undefined;
+
       const [row] = await tx
         .insert(invoices)
         .values({
@@ -445,6 +451,9 @@ export class BillingDomainService {
           balanceDue: totals.grandTotal,
           paymentStatus: "pending",
           notes: notes || null,
+          ...(invoiceCreatedAt && !Number.isNaN(invoiceCreatedAt.getTime())
+            ? { createdAt: invoiceCreatedAt }
+            : {}),
         })
         .returning();
 

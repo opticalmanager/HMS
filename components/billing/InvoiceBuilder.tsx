@@ -16,6 +16,9 @@ import {
   Wallet,
   AlertCircle,
   ChevronDown,
+  Calendar,
+  X,
+  User,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -40,6 +43,25 @@ interface BillingPreferences {
   gstMode: GstMode;
   paymentOption: "full" | "partial" | "unpaid";
   paymentMode: PaymentMode;
+}
+
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function getInitials(name: string): string {
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() || "")
+      .join("") || "P"
+  );
 }
 
 const PREFS_STORAGE_KEY = "hms_billing_preferences_v1";
@@ -152,15 +174,21 @@ export function InvoiceBuilder({
 
   // Remembered Preferences (Place of Supply, GST Mode, Payment Option & Mode)
   const [prefsLoaded, setPrefsLoaded] = React.useState(false);
+  const [invoiceDate, setInvoiceDate] = React.useState<string>(() => getLocalTodayIso());
   const [placeOfSupply, setPlaceOfSupply] = React.useState("09 - Uttar Pradesh");
   const [stateDropdownOpen, setStateDropdownOpen] = React.useState(false);
+  const [stateHighlightIdx, setStateHighlightIdx] = React.useState(0);
   const [gstMode, setGstMode] = React.useState<GstMode>("exclude");
-  const [gstOverrideUnlocked, setGstOverrideUnlocked] = React.useState(false);
   const [paymentOption, setPaymentOption] = React.useState<"full" | "partial" | "unpaid">("full");
   const [partialPaidInput, setPartialPaidInput] = React.useState<string>("");
   const [paymentMode, setPaymentMode] = React.useState<PaymentMode>("upi");
   const [transactionRef, setTransactionRef] = React.useState<string>("");
   const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
+
+  const patientSearchRef = React.useRef<HTMLInputElement>(null);
+  const invoiceDateRef = React.useRef<HTMLInputElement>(null);
+  const placeOfSupplyRef = React.useRef<HTMLInputElement>(null);
+  const gstModeRef = React.useRef<HTMLSelectElement>(null);
 
   React.useEffect(() => {
     const prefs = loadBillingPreferences(store.settings.stateCode);
@@ -176,17 +204,12 @@ export function InvoiceBuilder({
   // Sync GST defaults & state whenever the selected billing entity changes
   React.useEffect(() => {
     if (!selectedEntity) return;
-    setGstOverrideUnlocked(false);
     setGstMode(selectedEntity.isGstEnabled ? selectedEntity.defaultGstMode : "exempt");
     const st = INDIAN_STATES.find((s) => s.code === selectedEntity.stateCode);
     if (st) {
       setPlaceOfSupply(`${st.code} - ${st.name}`);
     }
   }, [selectedEntity]);
-
-  const isGstLockedExempt = Boolean(
-    selectedEntity && !selectedEntity.isGstEnabled && !gstOverrideUnlocked
-  );
 
   const savePreferences = React.useCallback(
     (next: Partial<BillingPreferences>) => {
@@ -290,6 +313,7 @@ export function InvoiceBuilder({
     setPatientSearch("");
     setShowPatientSearch(false);
     setSearchFocused(false);
+    window.setTimeout(() => invoiceDateRef.current?.focus(), 0);
   };
 
   React.useEffect(() => {
@@ -549,8 +573,11 @@ export function InvoiceBuilder({
           appointmentId: appointmentId || null,
           branchId: activeBranchId || null,
           billingEntityId: selectedEntity?.id || null,
-          allowGstOverride: gstOverrideUnlocked,
+          allowGstOverride: Boolean(
+            selectedEntity && !selectedEntity.isGstEnabled && gstMode !== "exempt"
+          ),
           invoiceType: "opd",
+          invoiceDate,
           gstMode,
           placeOfSupply,
           items: computedLines.map((row) => ({
@@ -664,15 +691,64 @@ export function InvoiceBuilder({
     }
   };
 
-  const todayFormatted = React.useMemo(
-    () =>
-      new Date().toLocaleDateString("en-IN", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      }),
-    []
-  );
+  const formattedInvoiceDate = React.useMemo(() => {
+    if (!invoiceDate) return "";
+    const parsed = new Date(`${invoiceDate}T00:00:00`);
+    if (Number.isNaN(parsed.getTime())) return invoiceDate;
+    return parsed.toLocaleDateString("en-IN");
+  }, [invoiceDate]);
+
+  const entryPreview = React.useMemo(() => {
+    if (!newItem.unitPrice || newItem.unitPrice <= 0) return null;
+    return computeLineItemGst({
+      quantity: newItem.quantity || 1,
+      unitPrice: newItem.unitPrice,
+      discount: newItem.discount || 0,
+      gstRate: gstMode === "exempt" ? 0 : newItem.gstRate || 0,
+      gstMode,
+    });
+  }, [newItem.quantity, newItem.unitPrice, newItem.discount, newItem.gstRate, gstMode]);
+
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        if (items.length > 0 && !isSubmitting) {
+          void handleCreateInvoice();
+        }
+        return;
+      }
+
+      if (e.altKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        setShowPatientSearch(true);
+        window.setTimeout(() => patientSearchRef.current?.focus(), 0);
+        return;
+      }
+
+      if (e.altKey && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        entryDescRef.current?.focus();
+        return;
+      }
+
+      if (!isTyping && e.key === "/") {
+        e.preventDefault();
+        setShowPatientSearch(true);
+        window.setTimeout(() => patientSearchRef.current?.focus(), 0);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   const cellInputBase =
     "h-8 w-full rounded-md border border-transparent bg-transparent px-1.5 text-xs text-slate-900 transition-colors duration-150 hover:border-slate-200 hover:bg-white focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15 disabled:cursor-not-allowed disabled:text-slate-400";
@@ -686,59 +762,85 @@ export function InvoiceBuilder({
       <div className="rounded-xl border border-slate-200 bg-white shadow-2xs">
         <div className="grid grid-cols-1 divide-y divide-slate-200 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
           {/* Bill To (Patient) */}
-          <div className="p-4 lg:col-span-6 space-y-2.5">
+          <div className="p-4 lg:col-span-5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-semibold text-slate-700">
+              <label className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-blue-50 text-[#2563EB] border border-blue-100">
+                  <User className="h-3 w-3" />
+                </span>
                 Bill To (Patient)
               </label>
-              {currentPatientName && (
-                <button
-                  type="button"
-                  onClick={() => setShowPatientSearch((v) => !v)}
-                  className="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
-                >
-                  {showPatientSearch ? "Cancel" : "Change patient"}
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {!currentPatientName && (
+                  <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-slate-400">
+                    Press <kbd className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[9px] text-slate-500">/</kbd>
+                  </span>
+                )}
+                {currentPatientName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPatientSearch((v) => {
+                        const next = !v;
+                        if (next) window.setTimeout(() => patientSearchRef.current?.focus(), 0);
+                        return next;
+                      });
+                    }}
+                    className="text-xs font-semibold text-[#2563EB] hover:text-blue-700 hover:underline cursor-pointer"
+                  >
+                    {showPatientSearch ? "Cancel" : "Change patient"}
+                  </button>
+                )}
+              </div>
             </div>
 
             {currentPatientName && !showPatientSearch ? (
-              <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-slate-900 truncate">
-                      {currentPatientName}
-                    </span>
-                    {currentUhid && (
-                      <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600">
-                        {currentUhid}
+              <div className="flex items-start justify-between gap-3 rounded-lg border border-blue-100 bg-blue-50/40 px-3 py-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-[11px] font-bold text-white">
+                    {getInitials(currentPatientName)}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-semibold text-slate-900 truncate">
+                        {currentPatientName}
                       </span>
+                      {currentUhid && (
+                        <span className="inline-flex items-center rounded-full border border-blue-200/70 bg-white px-2 py-0.5 font-mono text-[10px] font-medium text-blue-700">
+                          {currentUhid}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-600 tabular-nums">
+                      {currentPatientPhone || "No phone recorded"}
+                      {currentGender ? ` · ${currentGender.toUpperCase()}` : ""}
+                      {currentAge ? ` · ${currentAge}Y` : ""}
+                    </p>
+                    {currentAddress && (
+                      <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                        {currentAddress}
+                      </p>
                     )}
                   </div>
-                  <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                    {currentPatientPhone || "No phone recorded"}
-                    {currentGender ? ` · ${currentGender.toUpperCase()}` : ""}
-                    {currentAge ? ` · ${currentAge}Y` : ""}
-                  </p>
-                  {currentAddress && (
-                    <p className="mt-0.5 truncate text-[11px] text-slate-400">
-                      {currentAddress}
-                    </p>
-                  )}
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                  <UserCheck className="h-3 w-3" /> Selected
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  <UserCheck className="h-3 w-3" /> Linked
                 </span>
               </div>
             ) : (
               <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-500/70" />
                 <Input
+                  ref={patientSearchRef}
                   value={patientSearch}
                   onFocus={() => setSearchFocused(true)}
                   onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
                   onChange={(e) => setPatientSearch(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setSearchFocused(false);
+                      return;
+                    }
                     if (patientSuggestions.length === 0) return;
                     if (e.key === "ArrowDown") {
                       e.preventDefault();
@@ -754,34 +856,70 @@ export function InvoiceBuilder({
                       if (picked) handleSelectPatient(picked);
                     }
                   }}
-                  placeholder="Search patient by name, UHID, or mobile number..."
-                  className="h-9 rounded-lg border-slate-200 pl-9 text-xs"
+                  placeholder="Search patient by name, UHID, or mobile..."
+                  className="h-10 rounded-lg border-slate-200 bg-slate-50/60 pl-9 pr-9 text-xs font-medium transition-colors focus:border-[#2563EB] focus:bg-white focus:ring-2 focus:ring-blue-500/15"
                 />
-                {searchingPatients && (
+                {searchingPatients ? (
                   <Loader2 className="absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-blue-600" />
-                )}
+                ) : patientSearch ? (
+                  <button
+                    type="button"
+                    aria-label="Clear patient search"
+                    onClick={() => {
+                      setPatientSearch("");
+                      patientSearchRef.current?.focus();
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
 
                 {(searchFocused || patientSearch.trim().length > 0) &&
                   patientSuggestions.length > 0 && (
-                    <div className="absolute left-0 right-0 top-10 z-40 max-h-60 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white shadow-lg">
-                      {patientSuggestions.map((p, idx) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onMouseDown={() => handleSelectPatient(p)}
-                          className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors hover:bg-blue-50 cursor-pointer ${
-                            idx === highlightedIdx ? "bg-blue-50/70" : ""
-                          }`}
-                        >
-                          <div>
-                            <div className="font-semibold text-slate-900">{p.fullName}</div>
-                            <div className="font-mono text-[10px] text-slate-500">
-                              {p.uhid || "No UHID"} · {p.phone}
+                    <div className="absolute left-0 right-0 top-11 z-40 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                      <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                        {patientSuggestions.map((p, idx) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onMouseDown={() => handleSelectPatient(p)}
+                            className={`flex w-full items-center justify-between gap-2.5 px-3 py-2 text-left text-xs transition-colors hover:bg-blue-50 cursor-pointer ${
+                              idx === highlightedIdx ? "bg-blue-50/80" : ""
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                                  idx === highlightedIdx
+                                    ? "bg-[#2563EB] text-white"
+                                    : "bg-slate-100 text-slate-600"
+                                }`}
+                              >
+                                {getInitials(p.fullName)}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="truncate font-semibold text-slate-900">
+                                  {p.fullName}
+                                </div>
+                                <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500">
+                                  <span>{p.uhid || "No UHID"}</span>
+                                  {p.phone && <span>· {p.phone}</span>}
+                                </div>
+                              </div>
                             </div>
-                          </div>
-                          <CornerDownLeft className="h-3 w-3 text-slate-400" />
-                        </button>
-                      ))}
+                            <CornerDownLeft
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                idx === highlightedIdx ? "text-[#2563EB]" : "text-slate-300"
+                              }`}
+                            />
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-3 py-1.5 text-[10px] text-slate-500">
+                        <span>Use ↑ ↓ to navigate</span>
+                        <span>Enter to select · Esc to close</span>
+                      </div>
                     </div>
                   )}
               </div>
@@ -789,15 +927,25 @@ export function InvoiceBuilder({
           </div>
 
           {/* Invoice & Tax Settings */}
-          <div className="p-4 lg:col-span-6 space-y-2.5">
+          <div className="p-4 lg:col-span-7 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <MapPin className="h-3.5 w-3.5 text-slate-400" />
+              <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-indigo-50 text-indigo-600 border border-indigo-100">
+                  <MapPin className="h-3 w-3" />
+                </span>
                 Invoice &amp; Tax Configuration
               </span>
-              <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+              <span
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                  gstMode === "exempt"
+                    ? "border-slate-200 bg-slate-100 text-slate-600"
+                    : totals.isInterState
+                    ? "border-amber-200 bg-amber-50 text-amber-700"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                }`}
+              >
                 {gstMode === "exempt"
-                  ? "Exempt (0%)"
+                  ? "Non-GST · Exempt (0%)"
                   : totals.isInterState
                   ? "IGST (Inter-state)"
                   : "CGST + SGST (Intra-state)"}
@@ -805,43 +953,109 @@ export function InvoiceBuilder({
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {/* Editable Invoice Date with Calendar Picker Icon */}
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                   Invoice Date
                 </label>
-                <div className="flex h-9 items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 tabular-nums">
-                  {todayFormatted}
+                <div className="relative">
+                  <input
+                    ref={invoiceDateRef}
+                    type="date"
+                    value={invoiceDate}
+                    onChange={(e) => setInvoiceDate(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        placeOfSupplyRef.current?.focus();
+                      }
+                    }}
+                    aria-label="Invoice date"
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-2.5 pr-8 text-xs font-medium text-slate-800 tabular-nums transition-colors hover:border-slate-300 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+                  />
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="Open calendar"
+                    onClick={() => {
+                      const el = invoiceDateRef.current as (HTMLInputElement & { showPicker?: () => void }) | null;
+                      if (!el) return;
+                      if (typeof el.showPicker === "function") {
+                        try {
+                          el.showPicker();
+                          return;
+                        } catch {
+                          // fallback to focus
+                        }
+                      }
+                      el.focus();
+                    }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 cursor-pointer"
+                  >
+                    <Calendar className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
 
               {/* Typable State Dropdown */}
               <div className="relative">
-                <label className="mb-1 block text-xs font-medium text-slate-600">
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                   Place of Supply
                 </label>
                 <div className="relative">
                   <Input
+                    ref={placeOfSupplyRef}
                     value={placeOfSupply}
-                    onFocus={() => setStateDropdownOpen(true)}
+                    onFocus={() => {
+                      setStateDropdownOpen(true);
+                      setStateHighlightIdx(0);
+                    }}
                     onBlur={() => window.setTimeout(() => setStateDropdownOpen(false), 180)}
                     onChange={(e) => {
                       setPlaceOfSupply(e.target.value);
                       setStateDropdownOpen(true);
+                      setStateHighlightIdx(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setStateDropdownOpen(false);
+                        return;
+                      }
+                      if (e.key === "ArrowDown" && filteredStates.length > 0) {
+                        e.preventDefault();
+                        setStateDropdownOpen(true);
+                        setStateHighlightIdx((prev) => (prev + 1) % filteredStates.length);
+                      } else if (e.key === "ArrowUp" && filteredStates.length > 0) {
+                        e.preventDefault();
+                        setStateHighlightIdx((prev) =>
+                          prev === 0 ? filteredStates.length - 1 : prev - 1
+                        );
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        if (stateDropdownOpen && filteredStates[stateHighlightIdx]) {
+                          const st = filteredStates[stateHighlightIdx];
+                          const label = `${st.code} - ${st.name}`;
+                          setPlaceOfSupply(label);
+                          savePreferences({ placeOfSupply: label });
+                        }
+                        setStateDropdownOpen(false);
+                        gstModeRef.current?.focus();
+                      }
                     }}
                     placeholder="Select state..."
-                    className="h-9 rounded-lg border-slate-200 pr-7 text-xs"
+                    className="h-9 rounded-lg border-slate-200 pr-7 text-xs font-medium"
                   />
                   <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 </div>
 
                 {stateDropdownOpen && (
-                  <div className="absolute left-0 right-0 top-[62px] z-40 max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white shadow-lg">
+                  <div className="absolute left-0 right-0 top-[62px] z-40 max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white shadow-xl">
                     {filteredStates.length === 0 ? (
                       <div className="px-3 py-2 text-[11px] text-slate-500">
                         Custom state: <strong>{placeOfSupply}</strong>
                       </div>
                     ) : (
-                      filteredStates.map((st) => {
+                      filteredStates.map((st, idx) => {
                         const label = `${st.code} - ${st.name}`;
                         return (
                           <button
@@ -851,8 +1065,11 @@ export function InvoiceBuilder({
                               setPlaceOfSupply(label);
                               setStateDropdownOpen(false);
                               savePreferences({ placeOfSupply: label });
+                              window.setTimeout(() => gstModeRef.current?.focus(), 0);
                             }}
-                            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs hover:bg-blue-50 cursor-pointer"
+                            className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-xs hover:bg-blue-50 cursor-pointer ${
+                              idx === stateHighlightIdx ? "bg-blue-50/80" : ""
+                            }`}
                           >
                             <span className="font-medium text-slate-800">{st.name}</span>
                             <span className="font-mono text-[10px] text-slate-400">{st.code}</span>
@@ -864,41 +1081,28 @@ export function InvoiceBuilder({
                 )}
               </div>
 
-              {/* GST Include / Exclude / Exempt Dropdown */}
+              {/* Clean Direct GST Pricing Mode Dropdown (No Override / Lock Button) */}
               <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label className="block text-xs font-medium text-slate-600">
-                    GST Pricing Mode
-                  </label>
-                  {selectedEntity && !selectedEntity.isGstEnabled && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isGstLockedExempt) {
-                          setGstOverrideUnlocked(true);
-                          setGstMode("exclude");
-                        } else {
-                          setGstOverrideUnlocked(false);
-                          setGstMode("exempt");
-                        }
-                      }}
-                      className="text-[10px] font-medium text-blue-600 hover:underline cursor-pointer"
-                    >
-                      {isGstLockedExempt ? "Override" : "Lock Exempt"}
-                    </button>
-                  )}
-                </div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                  GST Pricing Mode
+                </label>
                 <select
-                  value={isGstLockedExempt ? "exempt" : gstMode}
-                  disabled={isGstLockedExempt}
+                  ref={gstModeRef}
+                  value={gstMode}
                   onChange={(e) => {
                     const nextMode = e.target.value as GstMode;
                     setGstMode(nextMode);
                     savePreferences({ gstMode: nextMode });
                   }}
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-100 disabled:text-slate-500"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      entryDescRef.current?.focus();
+                    }
+                  }}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 transition-colors hover:border-slate-300 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
                 >
-                  <option value="exempt">Exempt (0% Non-GST)</option>
+                  <option value="exempt">Exempt (0%)</option>
                   <option value="exclude">GST Exclusive</option>
                   <option value="include">GST Inclusive</option>
                 </select>
@@ -929,11 +1133,11 @@ export function InvoiceBuilder({
                 }
               }}
               defaultValue=""
-              aria-label="Quick add from tariff catalog"
-              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+              aria-label="Quick add from service catalog"
+              className="h-8 max-w-[240px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
             >
               <option value="" disabled>
-                + Pick from Tariff Catalog...
+                + Quick add service...
               </option>
               {store.settings.serviceCatalog.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -941,8 +1145,8 @@ export function InvoiceBuilder({
                 </option>
               ))}
             </select>
-            <span className="hidden text-[11px] text-slate-400 sm:inline">
-              Press <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-500">Enter</kbd> to step &amp; add
+            <span className="hidden text-[11px] text-slate-400 md:inline">
+              <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-500">Enter</kbd> next · <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-500">Alt+A</kbd> add row · <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-500">Ctrl+Enter</kbd> issue
             </span>
           </div>
         </div>
@@ -1261,11 +1465,20 @@ export function InvoiceBuilder({
                     className={`${entryInputBase} text-right tabular-nums`}
                   />
                 </td>
-                <td colSpan={3} className="px-3 py-2 text-right text-[11px] text-slate-500">
+                <td colSpan={3} className="px-3 py-2 text-right text-[11px] text-slate-500 tabular-nums">
                   {lineEntryError ? (
                     <span className="font-medium text-rose-600">{lineEntryError}</span>
+                  ) : entryPreview ? (
+                    <span className="font-semibold text-slate-700">
+                      Est. {formatCurrencyINR(entryPreview.lineTotal)}
+                      {gstMode !== "exempt" && entryPreview.gstAmount > 0 && (
+                        <span className="ml-1 font-normal text-slate-400">
+                          (Tax {formatCurrencyINR(entryPreview.gstAmount)})
+                        </span>
+                      )}
+                    </span>
                   ) : (
-                    <span>Add row to calculate tax</span>
+                    <span>Enter rate to preview</span>
                   )}
                 </td>
                 <td className="px-2 py-2 text-center">
@@ -1296,9 +1509,24 @@ export function InvoiceBuilder({
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { id: "full", label: "Full Payment" },
-                  { id: "partial", label: "Partial Payment" },
-                  { id: "unpaid", label: "Unpaid / Credit" },
+                  {
+                    id: "full",
+                    label: "Full Payment",
+                    activeClass: "border-emerald-600 bg-emerald-600 text-white shadow-xs",
+                    idleClass: "border-slate-200 bg-slate-50 text-slate-700 hover:border-emerald-200 hover:bg-emerald-50/60 hover:text-emerald-700",
+                  },
+                  {
+                    id: "partial",
+                    label: "Partial Payment",
+                    activeClass: "border-amber-500 bg-amber-500 text-white shadow-xs",
+                    idleClass: "border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-200 hover:bg-amber-50/60 hover:text-amber-700",
+                  },
+                  {
+                    id: "unpaid",
+                    label: "Unpaid / Credit",
+                    activeClass: "border-rose-600 bg-rose-600 text-white shadow-xs",
+                    idleClass: "border-slate-200 bg-slate-50 text-slate-700 hover:border-rose-200 hover:bg-rose-50/60 hover:text-rose-700",
+                  },
                 ] as const
               ).map((opt) => (
                 <button
@@ -1309,9 +1537,7 @@ export function InvoiceBuilder({
                     savePreferences({ paymentOption: opt.id });
                   }}
                   className={`h-9 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
-                    paymentOption === opt.id
-                      ? "border-[#2563EB] bg-[#2563EB] text-white"
-                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    paymentOption === opt.id ? opt.activeClass : opt.idleClass
                   }`}
                 >
                   {opt.label}
@@ -1576,7 +1802,7 @@ export function InvoiceBuilder({
           doctorName: doctorName || "",
           billNo: createdInvoice?.invoiceNumber || "",
           invoiceNo: createdInvoice?.invoiceNumber || "",
-          date: new Date().toLocaleDateString("en-IN"),
+          date: formattedInvoiceDate || new Date().toLocaleDateString("en-IN"),
           billingEntity: selectedEntity
             ? {
                 name: selectedEntity.name,
@@ -1595,8 +1821,7 @@ export function InvoiceBuilder({
                 phone: selectedEntity.phone,
                 email: selectedEntity.email,
                 bannerTitle: selectedEntity.bannerTitle,
-                isGstEnabled:
-                  (selectedEntity.isGstEnabled || gstOverrideUnlocked) && gstMode !== "exempt",
+                isGstEnabled: gstMode !== "exempt",
               }
             : undefined,
           billingItems: computedLines.map((row, idx) => ({

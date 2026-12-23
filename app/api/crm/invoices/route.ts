@@ -33,6 +33,11 @@ const createInvoiceApiSchema = z.object({
     .optional()
     .default("opd"),
   gstMode: z.enum(["exclude", "include", "exempt"]).optional().default("exclude"),
+  invoiceDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Invoice date must be YYYY-MM-DD")
+    .optional()
+    .nullable(),
   placeOfSupply: z.string().trim().max(100).optional().nullable(),
   items: z
     .array(z.union([ExtractedBillableItemSchema, directBillItemSchema]))
@@ -222,6 +227,7 @@ export async function POST(request: NextRequest) {
         branchId: parsed.data.branchId,
         billingEntityId: resolvedEntity?.id ?? null,
         invoiceType: parsed.data.invoiceType,
+        invoiceDate: parsed.data.invoiceDate ?? null,
         groundedItems,
         billerUserId: user.id,
         notes: notesWithMeta,
