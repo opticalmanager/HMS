@@ -441,150 +441,149 @@ function BillingPageContent() {
 
   return (
     <div className="space-y-4">
-      {/* Compact Header & Distinct Billing Navigation Bar */}
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-8 w-8 rounded-lg bg-blue-50 border border-blue-100 text-[#2563EB] flex items-center justify-center shrink-0">
+      {/* Single-Row Concise Billing Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3">
+        {/* Left: Title + Prominent Billing Entity Dropdown */}
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="h-8 w-8 rounded-lg bg-blue-50 border border-blue-200/80 text-[#2563EB] flex items-center justify-center shrink-0">
               <Receipt className="h-4 w-4" />
             </div>
-            <div className="min-w-0 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight leading-none">
-                Billing &amp; Invoicing
-              </h1>
-              <span className="hidden sm:inline text-[11px] text-slate-500">
-                Invoices, settlement &amp; collections
-              </span>
-            </div>
+            <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight leading-none whitespace-nowrap">
+              Billing &amp; Invoicing
+            </h1>
           </div>
 
           {!loadingEntities && billingEntities.length >= 2 && activeBillingEntity && (
-            <div ref={entityMenuRef} className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => setEntityMenuOpen((o) => !o)}
-                aria-haspopup="listbox"
-                aria-expanded={entityMenuOpen}
-                aria-label="Select billing entity"
-                className="flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50 cursor-pointer"
-              >
-                {activeBillingEntity.logoUrl ? (
-                  <img
-                    src={activeBillingEntity.logoUrl}
-                    alt=""
-                    className="h-5 w-5 rounded object-contain shrink-0 bg-white"
-                  />
-                ) : (
+            <>
+              <span className="hidden sm:inline-block h-5 w-px bg-slate-200" aria-hidden="true" />
+              <div ref={entityMenuRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setEntityMenuOpen((o) => !o)}
+                  aria-haspopup="listbox"
+                  aria-expanded={entityMenuOpen}
+                  aria-label="Select billing entity"
+                  className="flex h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900 shadow-2xs transition-all hover:border-[#2563EB]/60 hover:bg-blue-50/30 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
+                >
+                  {activeBillingEntity.logoUrl ? (
+                    <img
+                      src={activeBillingEntity.logoUrl}
+                      alt=""
+                      className="h-5 w-5 rounded object-contain shrink-0 bg-white"
+                    />
+                  ) : (
+                    <span
+                      className={`h-5 w-5 rounded text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                        activeBillingEntity.isGstEnabled
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-blue-100 text-blue-700"
+                      }`}
+                    >
+                      {activeBillingEntity.code.slice(0, 2)}
+                    </span>
+                  )}
+                  <span className="whitespace-nowrap">{activeBillingEntity.name}</span>
                   <span
-                    className={`h-5 w-5 rounded text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold leading-none border ${
                       activeBillingEntity.isGstEnabled
-                        ? "bg-emerald-100 text-emerald-700"
-                        : "bg-blue-100 text-blue-700"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-slate-100 text-slate-600 border-slate-200"
                     }`}
                   >
-                    {activeBillingEntity.code.slice(0, 2)}
+                    {activeBillingEntity.isGstEnabled ? "GST" : "Non-GST"}
                   </span>
-                )}
-                <span className="whitespace-nowrap">{activeBillingEntity.name}</span>
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold leading-none border ${
-                    activeBillingEntity.isGstEnabled
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : "bg-slate-100 text-slate-500 border-slate-200"
-                  }`}
-                >
-                  {activeBillingEntity.isGstEnabled ? "GST" : "Non-GST"}
-                </span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-150 ${
-                    entityMenuOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-slate-500 transition-transform duration-150 ${
+                      entityMenuOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
 
-              {entityMenuOpen && (
-                <div
-                  role="listbox"
-                  aria-label="Billing entities"
-                  className="absolute right-0 top-10 z-50 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-lg"
-                >
-                  <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                    Billing Entity
-                  </div>
-                  {billingEntities.map((entity) => {
-                    const isSelected = activeBillingEntity.id === entity.id;
-                    return (
-                      <button
-                        key={entity.id}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        onClick={() => {
-                          handleSelectEntity(entity.code);
-                          setEntityMenuOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
-                          isSelected
-                            ? "bg-blue-50/80 text-slate-900"
-                            : "text-slate-700 hover:bg-slate-50"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          {entity.logoUrl ? (
-                            <img
-                              src={entity.logoUrl}
-                              alt=""
-                              className="h-5 w-5 rounded object-contain shrink-0 bg-white"
-                            />
-                          ) : (
-                            <span
-                              className={`h-5 w-5 rounded text-[10px] font-bold flex items-center justify-center shrink-0 ${
-                                entity.isGstEnabled
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-blue-100 text-blue-700"
-                              }`}
-                            >
-                              {entity.code.slice(0, 2)}
-                            </span>
-                          )}
-                          <div className="min-w-0">
-                            <div className="truncate font-semibold leading-tight">
-                              {entity.name}
-                            </div>
-                            <div className="text-[10px] font-medium text-slate-500">
-                              {entity.isGstEnabled
-                                ? `GST · ${entity.invoicePrefix}-YYYY`
-                                : `Non-GST · ${entity.invoicePrefix}-YYYY`}
+                {entityMenuOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Billing entities"
+                    className="absolute left-0 top-10 z-50 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
+                  >
+                    <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Switch Billing Entity
+                    </div>
+                    {billingEntities.map((entity) => {
+                      const isSelected = activeBillingEntity.id === entity.id;
+                      return (
+                        <button
+                          key={entity.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => {
+                            handleSelectEntity(entity.code);
+                            setEntityMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                            isSelected
+                              ? "bg-blue-50 text-slate-900"
+                              : "text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {entity.logoUrl ? (
+                              <img
+                                src={entity.logoUrl}
+                                alt=""
+                                className="h-5 w-5 rounded object-contain shrink-0 bg-white"
+                              />
+                            ) : (
+                              <span
+                                className={`h-5 w-5 rounded text-[10px] font-bold flex items-center justify-center shrink-0 ${
+                                  entity.isGstEnabled
+                                    ? "bg-emerald-100 text-emerald-700"
+                                    : "bg-blue-100 text-blue-700"
+                                }`}
+                              >
+                                {entity.code.slice(0, 2)}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold leading-tight">
+                                {entity.name}
+                              </div>
+                              <div className="text-[10px] font-medium text-slate-500">
+                                {entity.isGstEnabled
+                                  ? `GST · ${entity.invoicePrefix}-YYYY`
+                                  : `Non-GST · ${entity.invoicePrefix}-YYYY`}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        {isSelected && (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                          {isSelected && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
           )}
         </div>
 
-        {/* Distinct Top-Left Color-Coded Billing Navigation Bar */}
+        {/* Right: 3 Crisp Color-Coded Rectangular Section Buttons */}
         <div
           role="tablist"
           aria-label="Billing sections"
-          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs"
+          className="flex flex-wrap items-center gap-2 shrink-0"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "create"}
             onClick={() => setActiveTab("create")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
               activeTab === "create"
-                ? "bg-[#2563EB] text-white shadow-xs"
-                : "text-blue-700/80 hover:bg-blue-50 hover:text-blue-700"
+                ? "border-[#2563EB] bg-[#2563EB] text-white shadow-sm"
+                : "border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100/80"
             }`}
           >
             <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
@@ -596,19 +595,19 @@ function BillingPageContent() {
             role="tab"
             aria-selected={activeTab === "history"}
             onClick={() => setActiveTab("history")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
               activeTab === "history"
-                ? "bg-indigo-600 text-white shadow-xs"
-                : "text-indigo-700/80 hover:bg-indigo-50 hover:text-indigo-700"
+                ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
+                : "border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100/80"
             }`}
           >
             <FileText className="h-3.5 w-3.5 shrink-0" />
             <span>Invoice Register</span>
             <span
-              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${
+              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${
                 activeTab === "history"
                   ? "bg-white/20 text-white"
-                  : "bg-indigo-100 text-indigo-700"
+                  : "bg-indigo-200/70 text-indigo-800"
               }`}
             >
               {branchFilteredInvoices.length}
@@ -620,10 +619,10 @@ function BillingPageContent() {
             role="tab"
             aria-selected={activeTab === "drawer"}
             onClick={() => setActiveTab("drawer")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
               activeTab === "drawer"
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "text-emerald-700/80 hover:bg-emerald-50 hover:text-emerald-700"
+                ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+                : "border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100/80"
             }`}
           >
             <Landmark className="h-3.5 w-3.5 shrink-0" />

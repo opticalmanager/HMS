@@ -751,10 +751,10 @@ export function InvoiceBuilder({
   });
 
   const cellInputBase =
-    "h-8 w-full rounded-md border border-transparent bg-transparent px-1.5 text-xs text-slate-900 transition-colors duration-150 hover:border-slate-200 hover:bg-white focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15 disabled:cursor-not-allowed disabled:text-slate-400";
+    "h-10 w-full border-0 bg-transparent px-2.5 text-xs text-slate-900 placeholder:text-slate-400 transition-colors duration-100 hover:bg-slate-50/80 focus:bg-blue-50/25 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#2563EB] disabled:cursor-not-allowed disabled:bg-slate-50/70 disabled:text-slate-400";
 
   const entryInputBase =
-    "h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 placeholder:text-slate-400 transition-colors duration-150 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-100 disabled:text-slate-400";
+    "h-10 w-full border-0 bg-white/80 px-2.5 text-xs text-slate-900 placeholder:text-slate-400 transition-colors duration-100 hover:bg-white focus:bg-blue-50/25 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#2563EB] disabled:cursor-not-allowed disabled:bg-slate-100/70 disabled:text-slate-400";
 
   return (
     <div className="space-y-4">
@@ -971,7 +971,7 @@ export function InvoiceBuilder({
                       }
                     }}
                     aria-label="Invoice date"
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-2.5 pr-8 text-xs font-medium text-slate-800 tabular-nums transition-colors hover:border-slate-300 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-2.5 pr-8 text-xs font-medium text-slate-800 tabular-nums transition-colors hover:border-slate-300 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15 [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-inner-spin-button]:hidden [&::-webkit-clear-button]:hidden"
                   />
                   <button
                     type="button"
@@ -1112,19 +1112,19 @@ export function InvoiceBuilder({
         </div>
       </div>
 
-      {/* Row 2: Crisp Spreadsheet Line-Item Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
+      {/* Row 2: Crisp Spreadsheet Grid Line-Item Table */}
+      <div className="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-300 bg-slate-50 px-3.5 py-2">
           <div className="flex items-center gap-2">
-            <h2 className="text-xs font-semibold text-slate-800">
+            <h2 className="text-xs font-bold text-slate-800">
               Services &amp; Line Items
             </h2>
-            <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
-              {computedLines.length} {computedLines.length === 1 ? "item" : "items"}
+            <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 tabular-nums">
+              {computedLines.length} {computedLines.length === 1 ? "ITEM" : "ITEMS"}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <select
               onChange={(e) => {
                 if (e.target.value) {
@@ -1134,7 +1134,7 @@ export function InvoiceBuilder({
               }}
               defaultValue=""
               aria-label="Quick add from service catalog"
-              className="h-8 max-w-[240px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+              className="h-8 max-w-[240px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
             >
               <option value="" disabled>
                 + Quick add service...
@@ -1145,36 +1145,36 @@ export function InvoiceBuilder({
                 </option>
               ))}
             </select>
-            <span className="hidden text-[11px] text-slate-400 md:inline">
-              <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-500">Enter</kbd> next · <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-500">Alt+A</kbd> add row · <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[10px] text-slate-500">Ctrl+Enter</kbd> issue
+            <span className="hidden text-[10px] text-slate-400 md:inline">
+              <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[9px] text-slate-500">Enter</kbd> next · <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[9px] text-slate-500">Alt+A</kbd> add row · <kbd className="rounded border border-slate-200 bg-white px-1 py-0.5 font-mono text-[9px] text-slate-500">Ctrl+Enter</kbd> issue
             </span>
           </div>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[920px] border-collapse text-xs">
+          <table className="w-full min-w-[960px] border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
-                <th className="w-10 px-3 py-2.5 text-center">#</th>
-                <th className="min-w-[230px] px-3 py-2.5 text-left">Item / Service</th>
+              <tr className="divide-x divide-slate-200 border-b border-slate-300 bg-slate-100/95 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                <th className="w-10 px-2 py-2.5 text-center">#</th>
+                <th className="min-w-[240px] px-2.5 py-2.5 text-left">Item / Service</th>
                 <th className="w-36 px-2.5 py-2.5 text-left">Category</th>
-                <th className="w-20 px-2.5 py-2.5 text-right">Qty</th>
+                <th className="w-16 px-2 py-2.5 text-right">Qty</th>
                 <th className="w-28 px-2.5 py-2.5 text-right">Rate (₹)</th>
                 <th className="w-24 px-2.5 py-2.5 text-right">Disc (₹)</th>
-                <th className="w-20 px-2.5 py-2.5 text-right">GST %</th>
-                <th className="w-24 px-3 py-2.5 text-right">Taxable</th>
-                <th className="w-20 px-3 py-2.5 text-right">Tax (₹)</th>
-                <th className="w-28 px-3 py-2.5 text-right">Line Total</th>
-                <th className="w-12 px-2 py-2.5 text-center">
+                <th className="w-20 px-2 py-2.5 text-right">GST %</th>
+                <th className="w-24 px-2.5 py-2.5 text-right">Taxable</th>
+                <th className="w-20 px-2.5 py-2.5 text-right">Tax (₹)</th>
+                <th className="w-28 px-2.5 py-2.5 text-right">Total</th>
+                <th className="w-11 px-1 py-2.5 text-center">
                   <span className="sr-only">Action</span>
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody>
               {computedLines.length === 0 ? (
-                <tr>
+                <tr className="border-b border-slate-200">
                   <td colSpan={11} className="px-4 py-8 text-center text-xs text-slate-400">
-                    No line items yet. Use the row below or pick a service from the Tariff Catalog above.
+                    No line items yet. Enter an item in the row below or use Quick Add above.
                   </td>
                 </tr>
               ) : (
@@ -1183,12 +1183,12 @@ export function InvoiceBuilder({
                   return (
                     <tr
                       key={rowKey}
-                      className="group transition-colors duration-150 hover:bg-slate-50/70"
+                      className="group divide-x divide-slate-200 border-b border-slate-200 bg-white transition-colors duration-100 hover:bg-slate-50/50"
                     >
-                      <td className="px-3 py-1.5 text-center font-mono text-[11px] text-slate-400 tabular-nums">
+                      <td className="px-2 text-center font-mono text-[11px] font-semibold text-slate-400 tabular-nums bg-slate-50/50">
                         {idx + 1}
                       </td>
-                      <td className="px-2 py-1.5">
+                      <td className="p-0">
                         <input
                           type="text"
                           value={row.description}
@@ -1196,10 +1196,10 @@ export function InvoiceBuilder({
                             updateLineItem(idx, { description: e.target.value })
                           }
                           aria-label={`Item ${idx + 1} description`}
-                          className={`${cellInputBase} font-medium text-slate-900`}
+                          className={`${cellInputBase} font-semibold text-slate-900`}
                         />
                       </td>
-                      <td className="px-2 py-1.5">
+                      <td className="p-0">
                         <select
                           value={row.category}
                           onChange={(e) =>
@@ -1208,7 +1208,7 @@ export function InvoiceBuilder({
                             })
                           }
                           aria-label={`Item ${idx + 1} category`}
-                          className={`${cellInputBase} text-slate-600`}
+                          className={`${cellInputBase} font-medium text-slate-700`}
                         >
                           <option value="consultation">Consultation</option>
                           <option value="procedure">Procedure</option>
@@ -1217,7 +1217,7 @@ export function InvoiceBuilder({
                           <option value="room_rent">Room / Bed</option>
                         </select>
                       </td>
-                      <td className="px-2 py-1.5 text-right">
+                      <td className="p-0">
                         <input
                           type="text"
                           inputMode="numeric"
@@ -1247,10 +1247,10 @@ export function InvoiceBuilder({
                             });
                           }}
                           aria-label={`Item ${idx + 1} quantity`}
-                          className={`${cellInputBase} text-right tabular-nums`}
+                          className={`${cellInputBase} text-right font-semibold tabular-nums`}
                         />
                       </td>
-                      <td className="px-2 py-1.5 text-right">
+                      <td className="p-0">
                         <input
                           type="number"
                           min={0}
@@ -1261,10 +1261,10 @@ export function InvoiceBuilder({
                             })
                           }
                           aria-label={`Item ${idx + 1} unit rate`}
-                          className={`${cellInputBase} text-right tabular-nums`}
+                          className={`${cellInputBase} text-right font-semibold tabular-nums`}
                         />
                       </td>
-                      <td className="px-2 py-1.5 text-right">
+                      <td className="p-0">
                         <input
                           type="number"
                           min={0}
@@ -1275,10 +1275,10 @@ export function InvoiceBuilder({
                             })
                           }
                           aria-label={`Item ${idx + 1} discount`}
-                          className={`${cellInputBase} text-right tabular-nums`}
+                          className={`${cellInputBase} text-right text-slate-700 tabular-nums`}
                         />
                       </td>
-                      <td className="px-2 py-1.5 text-right">
+                      <td className="p-0">
                         <input
                           type="number"
                           min={0}
@@ -1295,22 +1295,22 @@ export function InvoiceBuilder({
                           className={`${cellInputBase} text-right tabular-nums`}
                         />
                       </td>
-                      <td className="px-3 py-1.5 text-right text-slate-600 tabular-nums">
+                      <td className="px-2.5 text-right text-slate-600 tabular-nums bg-slate-50/40">
                         {formatCurrencyINR(row.calc.taxableValue)}
                       </td>
-                      <td className="px-3 py-1.5 text-right text-slate-600 tabular-nums">
+                      <td className="px-2.5 text-right text-slate-600 tabular-nums bg-slate-50/40">
                         {formatCurrencyINR(row.calc.gstAmount)}
                       </td>
-                      <td className="px-3 py-1.5 text-right font-semibold text-slate-900 tabular-nums">
+                      <td className="px-2.5 text-right font-bold text-slate-900 tabular-nums bg-slate-50/60">
                         {formatCurrencyINR(row.calc.lineTotal)}
                       </td>
-                      <td className="px-2 py-1.5 text-center">
+                      <td className="p-0 text-center">
                         <button
                           type="button"
                           onClick={() => removeItem(idx)}
                           aria-label={`Remove item ${idx + 1}`}
                           title="Remove row"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                          className="inline-flex h-10 w-full items-center justify-center text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1321,13 +1321,13 @@ export function InvoiceBuilder({
               )}
             </tbody>
 
-            {/* Integrated Spreadsheet Entry Row (aligned 1:1 with table columns) */}
+            {/* Integrated Spreadsheet Entry Row (aligned 1:1 with grid columns) */}
             <tfoot>
-              <tr className="border-t border-slate-200 bg-slate-50/80">
-                <td className="px-3 py-2 text-center">
-                  <Plus className="mx-auto h-3.5 w-3.5 text-blue-600" />
+              <tr className="divide-x divide-slate-200 border-t-2 border-slate-300 bg-slate-50/90">
+                <td className="px-2 text-center bg-blue-50/50">
+                  <Plus className="mx-auto h-3.5 w-3.5 text-[#2563EB]" />
                 </td>
-                <td className="px-2 py-2">
+                <td className="p-0">
                   <input
                     ref={entryDescRef}
                     type="text"
@@ -1347,14 +1347,14 @@ export function InvoiceBuilder({
                     className={entryInputBase}
                   />
                 </td>
-                <td className="px-2 py-2">
+                <td className="p-0">
                   <select
                     value={newItem.category}
                     onChange={(e) =>
                       setNewItem({ ...newItem, category: e.target.value as InvoiceItem["category"] })
                     }
                     aria-label="New item category"
-                    className={entryInputBase}
+                    className={`${entryInputBase} font-medium text-slate-700`}
                   >
                     <option value="consultation">Consultation</option>
                     <option value="procedure">Procedure</option>
@@ -1363,7 +1363,7 @@ export function InvoiceBuilder({
                     <option value="room_rent">Room / Bed</option>
                   </select>
                 </td>
-                <td className="px-2 py-2">
+                <td className="p-0">
                   <input
                     ref={entryQtyRef}
                     type="text"
@@ -1391,10 +1391,10 @@ export function InvoiceBuilder({
                       }
                     }}
                     aria-label="New item quantity"
-                    className={`${entryInputBase} text-right tabular-nums`}
+                    className={`${entryInputBase} text-right font-semibold tabular-nums`}
                   />
                 </td>
-                <td className="px-2 py-2">
+                <td className="p-0">
                   <input
                     ref={entryRateRef}
                     type="number"
@@ -1412,10 +1412,10 @@ export function InvoiceBuilder({
                     }}
                     placeholder="0.00"
                     aria-label="New item unit rate"
-                    className={`${entryInputBase} text-right tabular-nums`}
+                    className={`${entryInputBase} text-right font-semibold tabular-nums`}
                   />
                 </td>
-                <td className="px-2 py-2">
+                <td className="p-0">
                   <input
                     ref={entryDiscRef}
                     type="number"
@@ -1439,7 +1439,7 @@ export function InvoiceBuilder({
                     className={`${entryInputBase} text-right tabular-nums`}
                   />
                 </td>
-                <td className="px-2 py-2">
+                <td className="p-0">
                   <input
                     ref={entryGstRef}
                     type="number"
@@ -1465,11 +1465,11 @@ export function InvoiceBuilder({
                     className={`${entryInputBase} text-right tabular-nums`}
                   />
                 </td>
-                <td colSpan={3} className="px-3 py-2 text-right text-[11px] text-slate-500 tabular-nums">
+                <td colSpan={3} className="px-2.5 text-right text-[11px] text-slate-500 tabular-nums bg-slate-50">
                   {lineEntryError ? (
-                    <span className="font-medium text-rose-600">{lineEntryError}</span>
+                    <span className="font-semibold text-rose-600">{lineEntryError}</span>
                   ) : entryPreview ? (
-                    <span className="font-semibold text-slate-700">
+                    <span className="font-bold text-slate-800">
                       Est. {formatCurrencyINR(entryPreview.lineTotal)}
                       {gstMode !== "exempt" && entryPreview.gstAmount > 0 && (
                         <span className="ml-1 font-normal text-slate-400">
@@ -1478,18 +1478,17 @@ export function InvoiceBuilder({
                       )}
                     </span>
                   ) : (
-                    <span>Enter rate to preview</span>
+                    <span className="text-slate-400">Enter rate to preview</span>
                   )}
                 </td>
-                <td className="px-2 py-2 text-center">
-                  <Button
+                <td className="p-0 text-center">
+                  <button
                     type="button"
                     onClick={addItem}
-                    size="sm"
-                    className="h-8 rounded-lg bg-[#2563EB] px-2.5 text-xs font-semibold hover:bg-blue-700"
+                    className="inline-flex h-10 w-full items-center justify-center bg-[#2563EB] text-[11px] font-bold text-white transition-colors hover:bg-blue-700 cursor-pointer"
                   >
                     Add
-                  </Button>
+                  </button>
                 </td>
               </tr>
             </tfoot>
