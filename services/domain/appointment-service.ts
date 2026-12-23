@@ -3416,7 +3416,10 @@ export class AppointmentDomainService {
             tokenNumber,
             priority: input.priority || "normal",
             chiefComplaints: input.chiefComplaints?.trim() || null,
-            consultationFee: input.consultationFee || "500.00",
+            consultationFee:
+              input.consultationFee && parseFloat(input.consultationFee) > 0
+                ? input.consultationFee
+                : doctorRow.consultationFee || "0.00",
             seriesId: input.seriesId || null,
             sessionNumber: input.sessionNumber ?? null,
             totalSessions: input.totalSessions ?? null,

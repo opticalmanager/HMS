@@ -256,10 +256,19 @@ function resolveBookingFee(
   typeObj: AppointmentTypeOption | null | undefined,
   doc: DoctorOption | null | undefined
 ): number {
-  if (typeObj && typeof typeObj.defaultFee === "number" && Number.isFinite(typeObj.defaultFee)) {
+  const doctorFee = resolveDoctorFee(doc);
+  if (doctorFee > 0) {
+    return doctorFee;
+  }
+  if (
+    typeObj &&
+    typeof typeObj.defaultFee === "number" &&
+    Number.isFinite(typeObj.defaultFee) &&
+    typeObj.defaultFee > 0
+  ) {
     return typeObj.defaultFee;
   }
-  return resolveDoctorFee(doc);
+  return 0;
 }
 
 export function AppointmentBookingModal({
