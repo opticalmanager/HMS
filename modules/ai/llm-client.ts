@@ -9,6 +9,7 @@ import {
   type GenerateFromAudioRequest,
   AiPromptBlockedError,
   AiRateLimitError,
+  AiSchemaValidationError,
   AiTimeoutError,
 } from "./types";
 import { GeminiProvider } from "./providers/gemini-provider";
@@ -49,10 +50,22 @@ export interface LlmAudioCallOptions {
 
 function isEligibleForFallback(err: any): boolean {
   if (!err) return false;
-  if (err instanceof AiRateLimitError || err instanceof AiTimeoutError) return true;
+  if (
+    err instanceof AiRateLimitError ||
+    err instanceof AiTimeoutError ||
+    err instanceof AiSchemaValidationError
+  ) {
+    return true;
+  }
   const status = err?.status || err?.statusCode || err?.code;
   if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) return true;
-  if (err?.code === "AI_RATE_LIMIT_EXCEEDED" || err?.code === "AI_REQUEST_TIMEOUT") return true;
+  if (
+    err?.code === "AI_RATE_LIMIT_EXCEEDED" ||
+    err?.code === "AI_REQUEST_TIMEOUT" ||
+    err?.code === "AI_SCHEMA_VALIDATION_FAILED"
+  ) {
+    return true;
+  }
   const msg = String(err?.message || err).toLowerCase();
   return (
     msg.includes("rate limit") ||

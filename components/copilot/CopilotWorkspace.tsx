@@ -1011,7 +1011,15 @@ export function CopilotWorkspace() {
 
     try {
       const formData = new FormData();
-      formData.append("audio", audioBlob, "dictation.webm");
+      const rawMime = (audioBlob.type || "audio/webm").split(";")[0].trim().toLowerCase();
+      const ext = rawMime.includes("mp4")
+        ? "mp4"
+        : rawMime.includes("ogg")
+        ? "ogg"
+        : rawMime.includes("wav")
+        ? "wav"
+        : "webm";
+      formData.append("audio", audioBlob, `dictation.${ext}`);
       formData.append("doctorId", effectiveDoctorId);
       if (selectedPatient?.id) {
         formData.append("patientId", selectedPatient.id);
@@ -1024,9 +1032,19 @@ export function CopilotWorkspace() {
         body: formData,
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Dictation extraction failed");
+      const contentType = res.headers.get("content-type") || "";
+      const data = contentType.includes("application/json")
+        ? await res.json()
+        : null;
+      if (!res.ok || !data?.success) {
+        throw new Error(
+          data?.error ||
+            (res.status === 504
+              ? "Transcription timed out. Please try a shorter recording or retry."
+              : res.status === 413
+              ? "Audio recording exceeds the 10 MB limit."
+              : `Dictation request failed (HTTP ${res.status}).`)
+        );
       }
 
       applyDictationResponse(data);

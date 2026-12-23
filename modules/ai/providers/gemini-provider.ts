@@ -105,6 +105,31 @@ export class GeminiProvider implements LLMProvider {
     throw new Error("Retry loop exhausted");
   }
 
+  private parseJsonSafely(rawText: string): unknown {
+    const trimmed = (rawText || "").trim();
+    const cleaned = trimmed
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    return JSON.parse(cleaned || "{}");
+  }
+
+  private normalizeNullCollections(parsed: unknown): unknown {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return parsed;
+    }
+    const obj = { ...(parsed as Record<string, unknown>) };
+    for (const key of ["symptoms", "medicines", "therapies", "billableItems", "missingInfoWarnings"]) {
+      if (key in obj && obj[key] === null) {
+        obj[key] = [];
+      }
+    }
+    if (obj.transcript === null || obj.transcript === undefined) {
+      obj.transcript = "";
+    }
+    return obj;
+  }
+
   async generateText(req: GenerateTextRequest): Promise<GenerateTextResponse> {
     const ai = this.ensureClient();
     const model = req.model || env.AI_MODEL_FAST;
@@ -197,7 +222,7 @@ export class GeminiProvider implements LLMProvider {
 
       let parsed: unknown;
       try {
-        parsed = JSON.parse(rawText);
+        parsed = this.normalizeNullCollections(this.parseJsonSafely(rawText));
       } catch (e: any) {
         throw new AiSchemaValidationError(`Invalid JSON returned by Gemini: ${e?.message}`);
       }
@@ -293,7 +318,7 @@ export class GeminiProvider implements LLMProvider {
 
       let parsed: unknown;
       try {
-        parsed = JSON.parse(rawText);
+        parsed = this.normalizeNullCollections(this.parseJsonSafely(rawText));
       } catch (e: any) {
         throw new AiSchemaValidationError(`Invalid JSON returned by Gemini: ${e?.message}`);
       }
@@ -318,6 +343,16 @@ export class GeminiProvider implements LLMProvider {
         latencyMs,
         rawText,
       };
+    } catch (err: any) {
+      console.warn("[GEMINI_AUDIO_EXTRACT_ERROR]", {
+        model,
+        mimeType: req.mimeType,
+        audioBytes: approximateBytes,
+        latencyMs: Date.now() - startTime,
+        status: err?.status ?? err?.code ?? null,
+        name: err?.name ?? null,
+      });
+      throw err;
     } finally {
       clearTimeout(timeoutId);
     }

@@ -462,13 +462,21 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
 
   const stopRecording = () => {
     isRecordingRef.current = false;
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
       try {
-        mediaRecorderRef.current.stop();
-      } catch (err) {}
+        // Flush any buffered audio before stopping; onstop will cut the hardware stream cleanly.
+        if (typeof recorder.requestData === "function") {
+          recorder.requestData();
+        }
+        recorder.stop();
+      } catch {
+        stopHardwareStream();
+      }
+    } else {
+      // No active recorder — cut hardware audio tracks immediately
+      stopHardwareStream();
     }
-    // Cut hardware audio tracks immediately
-    stopHardwareStream();
     setIsRecording(false);
   };
 

@@ -37,3 +37,4 @@
  PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 403 in 2.5s (next.js: 15ms, proxy.ts: 16ms, application-code: 2.5s)
  PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 403 in 1734ms (next.js: 42ms, proxy.ts: 6ms, application-code: 1686ms)
  PATCH /api/crm/staff/f5698dde-6091-4d89-8817-183422fb0ebe 200 in 2.5s (next.js: 37ms, proxy.ts: 6ms, application-code: 2.4s)
+✓ Finished filesystem cache database compaction in 24.2s

@@ -5,6 +5,14 @@ import { db } from "@/lib/drizzle";
 import { doctors } from "@/db/schema/doctors";
 import { requireApiAccess, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
 import { defaultDictationOrchestrator } from "@/modules/ai/copilot/dictation-orchestrator";
+import {
+  AiNotConfiguredError,
+  AiPayloadTooLargeError,
+  AiPromptBlockedError,
+  AiRateLimitError,
+  AiSchemaValidationError,
+  AiTimeoutError,
+} from "@/modules/ai/types";
 
 export const maxDuration = 60;
 
@@ -140,6 +148,19 @@ export async function POST(request: NextRequest) {
       ...result,
     });
   } catch (error) {
+    if (
+      error instanceof AiNotConfiguredError ||
+      error instanceof AiPayloadTooLargeError ||
+      error instanceof AiPromptBlockedError ||
+      error instanceof AiRateLimitError ||
+      error instanceof AiSchemaValidationError ||
+      error instanceof AiTimeoutError
+    ) {
+      return NextResponse.json(
+        { success: false, error: error.message, code: error.code },
+        { status: error.status }
+      );
+    }
     return handleAuthError(error);
   }
 }
