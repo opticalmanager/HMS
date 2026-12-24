@@ -54,6 +54,11 @@ export const appointments = pgTable(
     slotStart: timestamp("slot_start", { withTimezone: true }),
     slotEnd: timestamp("slot_end", { withTimezone: true }),
     source: text("source", { enum: ["WEB", "WHATSAPP", "VOICE_DOGRAH"] }).default("WEB").notNull(),
+    visitType: text("visit_type", {
+      enum: ["ON_CENTRE", "TELECOMMUNICATION"],
+    })
+      .default("ON_CENTRE")
+      .notNull(),
     bookingChannel: text("booking_channel", {
       enum: [
         "WEB",
@@ -178,6 +183,11 @@ export const appointments = pgTable(
       table.organizationId,
       table.status,
       table.slotStart
+    ),
+    index("appointments_org_visit_type_idx").on(
+      table.organizationId,
+      table.visitType,
+      table.appointmentDate
     ),
     uniqueIndex("appointments_doctor_slot_concurrency_idx")
       .on(table.organizationId, table.doctorId, table.slotStart)

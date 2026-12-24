@@ -303,6 +303,7 @@ Outpatient appointments with contiguous duration+buffer occupancy locking, pract
 - `department` (TEXT), `tokenNumber` (INTEGER), `appointmentDate` (TEXT, YYYY-MM-DD), `timeSlot` (TEXT, HH:mm)
 - `slotStart` (TIMESTAMPTZ, nullable), `slotEnd` (TIMESTAMPTZ, nullable; includes `durationMinutes + bufferMinutes` occupancy)
 - `source` (ENUM: `WEB`, `WHATSAPP`, `VOICE_DOGRAH`, default: 'WEB')
+- `visitType` (ENUM: `ON_CENTRE`, `TELECOMMUNICATION`, default: `'ON_CENTRE'`, indexed via `appointments_org_visit_type_idx`)
 - `bookingChannel` (ENUM: `WEB`, `WHATSAPP`, `PHONE_IVR`, `WEBSITE`, `WALK_IN`, `GOOGLE`, `JUSTDIAL`, `SOCIAL_MEDIA`, `VOICE_DOGRAH`, default: `'WEB'`)
 - `enquiryTicketId` (UUID, nullable at column level; automatically populated by `AppointmentDomainService.createAppointment` with a `CONVERTED` `enquiry_tickets` record when omitted), `waitlistEntryId` (UUID, nullable), `idempotencyKey` (TEXT, nullable)
 - `status` (ENUM: `pending_approval`, `scheduled`, `arrived`, `in_consultation`, `completed`, `cancelled`, `no_show`)

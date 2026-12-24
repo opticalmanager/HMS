@@ -78,6 +78,14 @@ export async function POST(request: NextRequest, context: RouteContext) {
         void FormDomainService.dispatchQueuedForAppointment(clinicId, updated.id).catch((err) => {
           console.warn("[CONSENT_FORM_APPROVAL_DISPATCH_DEFERRED]", err);
         });
+      } else if (parsed.data.action === "REJECT") {
+        void FormDomainService.revokeQueuedForAppointment(
+          clinicId,
+          updated.id,
+          parsed.data.reason || "Appointment request rejected"
+        ).catch((err) => {
+          console.warn("[CONSENT_FORM_REVOKE_DEFERRED]", err);
+        });
       }
 
       void NotificationDomainService.dispatchPendingOutboxEvents({

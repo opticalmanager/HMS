@@ -130,7 +130,13 @@ export function AppointmentWeekView({
                               <span className="truncate">{a.patientName}</span>
                             </div>
                             <div className="mt-0.5 flex items-center justify-between gap-1 text-[9px] text-slate-500">
-                              <span className="font-mono">{formatSlot12h(a.timeSlot)}</span>
+                              {a.visitType === "TELECOMMUNICATION" ? (
+                                <span className="font-bold text-violet-700 truncate">
+                                  Telecommunication
+                                </span>
+                              ) : (
+                                <span className="font-mono">{formatSlot12h(a.timeSlot)}</span>
+                              )}
                               {formatSessionLabel(a) && (
                                 <span className="font-semibold text-indigo-700">
                                   {formatSessionLabel(a)}

@@ -212,6 +212,7 @@ export interface CreateAppointmentInput {
   slotStart?: Date | string | null;
   slotEnd?: Date | string | null;
   source?: "WEB" | "WHATSAPP" | "VOICE_DOGRAH";
+  visitType?: "ON_CENTRE" | "TELECOMMUNICATION";
   bookingChannel?: AppointmentEntity["bookingChannel"];
   enquiryTicketId?: string | null;
   waitlistEntryId?: string | null;
@@ -3406,6 +3407,7 @@ export class AppointmentDomainService {
             slotStart: parsedStart,
             slotEnd: parsedEnd,
             source: input.source || "WEB",
+            visitType: input.visitType === "TELECOMMUNICATION" ? "TELECOMMUNICATION" : "ON_CENTRE",
             bookingChannel: resolvedBookingChannel,
             enquiryTicketId:
               input.suppressEnquiryTicket && !providedEnquiryTicketId
@@ -4708,6 +4710,7 @@ export class AppointmentDomainService {
             slotStart: s.slotStart,
             slotEnd: s.slotEnd,
             source: anchor.source,
+            visitType: anchor.visitType || "ON_CENTRE",
             bookingChannel: anchor.bookingChannel,
             enquiryTicketId: seriesTicketId,
             priority: anchor.priority,

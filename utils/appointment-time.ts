@@ -167,6 +167,10 @@ export function mapDbAppointmentToUi(a: Record<string, unknown>): Appointment {
     status: (a.status ? String(a.status) : "scheduled") as AppointmentStatus,
     priority: (a.priority ? String(a.priority) : "normal") as AppointmentPriority,
     source: normalizeUiSource(a.source, a.bookingChannel),
+    visitType:
+      String(a.visitType || "").toUpperCase() === "TELECOMMUNICATION"
+        ? "TELECOMMUNICATION"
+        : "ON_CENTRE",
     bookingChannel: a.bookingChannel ? String(a.bookingChannel) : undefined,
     hasReferral: Boolean(a.hasReferral),
     referralSource: a.referralSource ? String(a.referralSource) : undefined,

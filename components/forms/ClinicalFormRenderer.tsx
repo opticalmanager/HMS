@@ -176,6 +176,23 @@ export function ClinicalFormRenderer({
       return;
     }
 
+    for (const sec of sections) {
+      if (sec.type === "rating_scale_1_5" && sec.required && sec.items) {
+        const missing = sec.items.find((item) => {
+          const val = ratings[`${sec.id}.${item.id}`];
+          return typeof val !== "number" || val < 1 || val > 5;
+        });
+        if (missing) {
+          setLocalError(`Please rate all questions in "${sec.title}" (1 to 5).`);
+          return;
+        }
+      }
+      if (sec.type === "radio_choice" && sec.required && !radios[sec.id]) {
+        setLocalError(`Please select an option for "${sec.title}".`);
+        return;
+      }
+    }
+
     if (mustBeGuardian && signerRelation === "SELF") {
       setLocalError(
         "Because the patient is under 18, a Parent or Legal Guardian must sign this form."
@@ -540,6 +557,25 @@ export function ClinicalFormRenderer({
               </div>
             </div>
           </div>
+
+          {readOnly && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+              <span>
+                Mode: <strong className="text-slate-900">{assistanceMode === "ASSISTED" ? "Assisted" : "Self-Filled"}</strong>
+              </span>
+              {assistanceMode === "ASSISTED" && helperName && (
+                <span>
+                  · Helped by: <strong className="text-slate-900">{helperName}</strong>
+                  {helperRelation ? ` (${helperRelation})` : ""}
+                </span>
+              )}
+              {isMinor && (
+                <Badge variant="warning" className="text-[10px] py-0">
+                  Minor Patient
+                </Badge>
+              )}
+            </div>
+          )}
 
           {readOnly ? (
             <div className="space-y-2">

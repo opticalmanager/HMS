@@ -56,7 +56,11 @@ export function OpdPatientQueueDrawer({
 
   const filteredQueue = React.useMemo(() => {
     const list = queue.filter((a) => {
-      if (consultMode === "teleconsult" && a.source !== "online") {
+      const isTelecom = a.visitType === "TELECOMMUNICATION";
+      if (consultMode === "teleconsult" && !isTelecom) {
+        return false;
+      }
+      if (consultMode === "walk_in" && isTelecom) {
         return false;
       }
 
@@ -101,6 +105,16 @@ export function OpdPatientQueueDrawer({
       (a) => a.appointmentDate === activeDate && a.status !== "cancelled"
     ).length;
   }, [queue, activeDate]);
+
+  const activeTelecomCount = React.useMemo(() => {
+    return queue.filter(
+      (a) =>
+        a.visitType === "TELECOMMUNICATION" &&
+        (a.status === "scheduled" ||
+          a.status === "arrived" ||
+          a.status === "in_consultation")
+    ).length;
+  }, [queue]);
 
   const collapsedRail = (
     <div
@@ -162,20 +176,26 @@ export function OpdPatientQueueDrawer({
             }`}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            <span>In-Clinic</span>
+            <span>On Centre</span>
           </button>
 
           <button
             type="button"
             onClick={() => setConsultMode("teleconsult")}
-            className={`flex-1 py-1 px-2 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+            className={`relative flex-1 py-1 px-2 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 transition-all cursor-pointer ${
               consultMode === "teleconsult"
-                ? "bg-white text-blue-700 border border-blue-200 shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-violet-600 text-white border border-violet-600 shadow-2xs"
+                : "text-violet-700 hover:text-violet-900 hover:bg-violet-50/70"
             }`}
           >
-            <Video className="h-3 w-3" />
-            <span>Online</span>
+            <Video className="h-3 w-3 shrink-0" />
+            <span className="truncate">Telecommunication</span>
+            {activeTelecomCount > 0 && consultMode !== "teleconsult" && (
+              <span
+                title={`${activeTelecomCount} active Telecommunication appointment(s)`}
+                className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white"
+              />
+            )}
           </button>
         </div>
 
@@ -297,10 +317,19 @@ export function OpdPatientQueueDrawer({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between mt-1 text-[11px] text-slate-500">
+                <div className="flex items-center justify-between mt-1 text-[11px] text-slate-500 gap-1">
                   <span className="inline-flex items-center gap-1 font-medium text-slate-600 truncate">
-                    <Clock className="h-3 w-3 text-slate-400 shrink-0" />
-                    {apt.appointmentDate} · {apt.timeSlot}
+                    {apt.visitType === "TELECOMMUNICATION" ? (
+                      <>
+                        <Video className="h-3 w-3 text-violet-600 shrink-0" />
+                        <span className="font-semibold text-violet-700">Telecommunication</span>
+                      </>
+                    ) : (
+                      <>
+                        <Clock className="h-3 w-3 text-slate-400 shrink-0" />
+                        <span>{apt.appointmentDate} · {apt.timeSlot}</span>
+                      </>
+                    )}
                   </span>
                   <span
                     className={`capitalize text-[10px] font-semibold border px-1.5 py-0.2 rounded shrink-0 ${

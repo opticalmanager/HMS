@@ -38,6 +38,8 @@ export function ConsentStatusChip({
   const [sendOpen, setSendOpen] = useState(false);
   const [viewSubmissionId, setViewSubmissionId] = useState<string | null>(null);
 
+  const [submittedCount, setSubmittedCount] = useState(0);
+
   const loadStatus = useCallback(async () => {
     if (!patientId) return;
     try {
@@ -48,7 +50,9 @@ export function ConsentStatusChip({
       if (!res.ok) return;
       const data = await res.json();
       const rows: ConsentChipSubmission[] = data.submissions || [];
-      setLatestSubmitted(rows.find((r) => r.status === "SUBMITTED") ?? null);
+      const submitted = rows.filter((r) => r.status === "SUBMITTED");
+      setSubmittedCount(submitted.length);
+      setLatestSubmitted(submitted[0] ?? null);
       setLatestPending(rows.find((r) => r.status === "PENDING") ?? null);
     } catch {
       // Non-blocking chip
@@ -62,19 +66,26 @@ export function ConsentStatusChip({
   return (
     <>
       {latestSubmitted ? (
-        <button
-          type="button"
-          onClick={() => setViewSubmissionId(latestSubmitted.id)}
-          className={cn(
-            "inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 h-7 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer shrink-0",
-            className
-          )}
-          title={`Signed: ${latestSubmitted.templateShortTitle} — Click to view`}
-        >
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-          <span className="hidden xl:inline">Consent Form:</span>
-          <span>Already Filled</span>
-        </button>
+        <div className={cn("inline-flex items-center gap-0.5 shrink-0", className)}>
+          <button
+            type="button"
+            onClick={() => setViewSubmissionId(latestSubmitted.id)}
+            className="inline-flex items-center gap-1 rounded-l-md border border-emerald-200 bg-emerald-50 px-2 h-7 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer"
+            title={`Signed: ${latestSubmitted.templateShortTitle} — Click to view signed copy`}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+            <span className="hidden xl:inline">Consent Form:</span>
+            <span>Already Filled{submittedCount > 1 ? ` (${submittedCount})` : ""}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSendOpen(true)}
+            className="inline-flex items-center rounded-r-md border border-l-0 border-emerald-200 bg-emerald-50/70 px-1.5 h-7 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer"
+            title="Send another consent or follow-up form"
+          >
+            +
+          </button>
+        </div>
       ) : (
         <button
           type="button"

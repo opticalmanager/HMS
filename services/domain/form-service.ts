@@ -15,6 +15,7 @@ import { appointments } from "@/db/schema/appointments";
 import { organizations } from "@/db/schema/organizations";
 import { branches } from "@/db/schema/branches";
 import { doctors } from "@/db/schema/doctors";
+import { appointmentTypes } from "@/db/schema/appointment-types";
 import { ensureDefaultFormTemplates } from "@/lib/forms/seed-templates";
 import { sanitizeSignatureSvg } from "@/lib/forms/svg-sanitizer";
 import { NotificationDomainService } from "@/services/domain/notification-service";
@@ -157,6 +158,102 @@ export class FormDomainService {
       .returning();
 
     return updated ?? null;
+  }
+
+  /**
+   * Resolves the exact consent template for a booking using patient minor status,
+   * appointment_types.code, and department name. Never sends Adult form to a minor.
+   */
+  static async resolveConsentTemplateForBooking(
+    organizationId: string,
+    options: {
+      patientId: string;
+      appointmentTypeId?: string | null;
+      department?: string | null;
+      explicitTemplateId?: string | null;
+    }
+  ): Promise<ClinicalFormTemplateEntity | null> {
+    if (options.explicitTemplateId) {
+      const [explicit] = await db
+        .select()
+        .from(clinicalFormTemplates)
+        .where(
+          and(
+            eq(clinicalFormTemplates.organizationId, organizationId),
+            eq(clinicalFormTemplates.id, options.explicitTemplateId),
+            eq(clinicalFormTemplates.isActive, true)
+          )
+        )
+        .limit(1);
+      if (explicit) return explicit;
+    }
+
+    const [patientRows, apptTypeRows] = await Promise.all([
+      db
+        .select({
+          age: patients.age,
+          dateOfBirth: patients.dateOfBirth,
+          ageGroup: patients.ageGroup,
+        })
+        .from(patients)
+        .where(
+          and(
+            eq(patients.organizationId, organizationId),
+            eq(patients.id, options.patientId)
+          )
+        )
+        .limit(1),
+      options.appointmentTypeId
+        ? db
+            .select({
+              code: appointmentTypes.code,
+              name: appointmentTypes.name,
+            })
+            .from(appointmentTypes)
+            .where(
+              and(
+                eq(appointmentTypes.organizationId, organizationId),
+                eq(appointmentTypes.id, options.appointmentTypeId)
+              )
+            )
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
+
+    const isMinor = patientRows[0] ? computeIsMinor(patientRows[0]) : undefined;
+    return this.matchConsentTemplate(organizationId, {
+      appointmentTypeCode: apptTypeRows[0]?.code ?? null,
+      appointmentTypeName: apptTypeRows[0]?.name ?? options.department ?? null,
+      isMinor,
+    });
+  }
+
+  /**
+   * Revokes any consent forms queued awaiting approval for a rejected/cancelled appointment.
+   */
+  static async revokeQueuedForAppointment(
+    organizationId: string,
+    appointmentId: string,
+    reason = "Appointment rejected or cancelled"
+  ): Promise<number> {
+    const updated = await db
+      .update(patientFormSubmissions)
+      .set({
+        status: "REVOKED",
+        revokedAt: new Date(),
+        revokedReason: reason,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(patientFormSubmissions.organizationId, organizationId),
+          eq(patientFormSubmissions.appointmentId, appointmentId),
+          eq(patientFormSubmissions.status, "PENDING"),
+          eq(patientFormSubmissions.sendOnApproval, true)
+        )
+      )
+      .returning({ id: patientFormSubmissions.id });
+    return updated.length;
   }
 
   /**
@@ -416,6 +513,53 @@ export class FormDomainService {
 
     if (input.sendWhatsapp !== false && !input.sendOnApproval && targetPhone) {
       try {
+        // Enrich WhatsApp payload with real branch / doctor / appointment details
+        let branchName: string | null = null;
+        let doctorName: string | null = null;
+        let appointmentDate: string | null = null;
+        let timeSlot: string | null = null;
+        let tokenNumber: number | null = null;
+
+        const effectiveBranchId = input.branchId ?? patient.branchId ?? null;
+        const [brRows, aptRows] = await Promise.all([
+          effectiveBranchId
+            ? db
+                .select({ name: branches.name, branchCode: branches.branchCode })
+                .from(branches)
+                .where(
+                  and(
+                    eq(branches.organizationId, organizationId),
+                    eq(branches.id, effectiveBranchId)
+                  )
+                )
+                .limit(1)
+            : Promise.resolve([]),
+          input.appointmentId
+            ? db
+                .select({
+                  appointmentDate: appointments.appointmentDate,
+                  timeSlot: appointments.timeSlot,
+                  tokenNumber: appointments.tokenNumber,
+                  doctorName: doctors.fullName,
+                })
+                .from(appointments)
+                .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+                .where(
+                  and(
+                    eq(appointments.organizationId, organizationId),
+                    eq(appointments.id, input.appointmentId)
+                  )
+                )
+                .limit(1)
+            : Promise.resolve([]),
+        ]);
+
+        branchName = brRows[0]?.name ?? clinicName;
+        doctorName = aptRows[0]?.doctorName ?? null;
+        appointmentDate = aptRows[0]?.appointmentDate ?? null;
+        timeSlot = aptRows[0]?.timeSlot ?? null;
+        tokenNumber = aptRows[0]?.tokenNumber ?? null;
+
         const queued = await NotificationDomainService.enqueueEvent({
           organizationId,
           eventType:
@@ -426,8 +570,14 @@ export class FormDomainService {
             patientId: patient.id,
             patientName: patient.fullName,
             recipientPhone: targetPhone,
-            branchId: input.branchId ?? patient.branchId ?? null,
+            branchId: effectiveBranchId,
+            branchName,
+            branchCode: brRows[0]?.branchCode ?? null,
+            doctorName,
             appointmentId: input.appointmentId ?? null,
+            appointmentDate,
+            timeSlot,
+            tokenNumber,
             formTitle: template.title,
             formCategory: template.category,
             formLink: publicUrl,
@@ -721,7 +871,7 @@ export class FormDomainService {
       );
     }
 
-    // Validate required acknowledgement checkboxes
+    // Validate required acknowledgement checkboxes, rating scales & radio choices
     for (const sec of row.template.sectionsJson) {
       if (sec.type === "acknowledgement_list" && sec.required && sec.items) {
         for (const item of sec.items) {
@@ -735,6 +885,28 @@ export class FormDomainService {
               );
             }
           }
+        }
+      }
+      if (sec.type === "rating_scale_1_5" && sec.required && sec.items) {
+        for (const item of sec.items) {
+          const key = `${sec.id}.${item.id}`;
+          const val = payload.responses.ratings?.[key];
+          if (typeof val !== "number" || val < 1 || val > 5) {
+            throw new FormServiceError(
+              `Please rate every question in "${sec.title}" (1 to 5).`,
+              400,
+              "MISSING_RATINGS"
+            );
+          }
+        }
+      }
+      if (sec.type === "radio_choice" && sec.required) {
+        if (!payload.responses.radios?.[sec.id]) {
+          throw new FormServiceError(
+            `Please select an option for "${sec.title}".`,
+            400,
+            "MISSING_CHOICE"
+          );
         }
       }
     }

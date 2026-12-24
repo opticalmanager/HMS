@@ -397,6 +397,7 @@ export function AppointmentBookingModal({
   const [overrideDurationMins, setOverrideDurationMins] = React.useState<number>(60);
   const [overrideReason, setOverrideReason] = React.useState("");
   const [visitMode, setVisitMode] = React.useState<VisitBookingMode>("CONSULTATION");
+  const [visitType, setVisitType] = React.useState<"ON_CENTRE" | "TELECOMMUNICATION">("ON_CENTRE");
   const [recurringSessions, setRecurringSessions] = React.useState<RecurringSessionDraft[]>([]);
   const [selectedSlotRange, setSelectedSlotRange] = React.useState<LiveSlot[]>([]);
   const [tokenPrintAppointment, setTokenPrintAppointment] = React.useState<Appointment | null>(null);
@@ -449,6 +450,7 @@ export function AppointmentBookingModal({
       setWaitlistOpen(false);
       setWaitlistSavedMsg(null);
       setVisitMode(initialVisitMode || "CONSULTATION");
+      setVisitType("ON_CENTRE");
       bookingIdempotencyKeyRef.current =
         typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
           ? crypto.randomUUID()
@@ -1471,6 +1473,7 @@ export function AppointmentBookingModal({
           enquiryTicketId: initialEnquiryTicket?.id || null,
           idempotencyKey: bookingIdempotencyKeyRef.current || undefined,
           bookingChannel,
+          visitType,
           isWalkIn: isWalkInBooking,
           department: selectedType?.name || selectedDoc.dept,
           appointmentDate: formData.appointmentDate,
@@ -1662,7 +1665,7 @@ export function AppointmentBookingModal({
                   : "Book Branch-Aware Clinic Appointment"}
               </DialogTitle>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Branch &rarr; Visit Mode &rarr; Appointment Type &rarr; Eligible Practitioner &rarr; Verified Live Slots
+                Branch &rarr; Visit Mode &rarr; Medical Type &rarr; Visit Type &rarr; Eligible Practitioner &rarr; Verified Live Slots
               </p>
             </div>
           </div>
@@ -1752,15 +1755,16 @@ export function AppointmentBookingModal({
               </div>
             )}
 
-            {/* Step 1, Step 2 & Step 3: Clinic Branch, Visit Mode (Consultation vs Service), Appointment Type */}
+            {/* Step 1, Step 2, Step 3 & Step 4: Branch, Visit Mode, Medical Type, Visit Type */}
             {!contextLoaded && branches.length === 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 animate-pulse">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 animate-pulse">
+                <div className="h-14 rounded-md bg-slate-200/70" />
                 <div className="h-14 rounded-md bg-slate-200/70" />
                 <div className="h-14 rounded-md bg-slate-200/70" />
                 <div className="h-14 rounded-md bg-slate-200/70" />
               </div>
             ) : branches.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <div>
                   <label className="text-xs font-semibold text-slate-700 flex items-center gap-1 mb-1">
                     <MapPin className="h-3.5 w-3.5 text-blue-600" />
@@ -1849,7 +1853,7 @@ export function AppointmentBookingModal({
                 <div>
                   <label className="text-xs font-semibold text-slate-700 flex items-center gap-1 mb-1">
                     <CalendarClock className="h-3.5 w-3.5 text-indigo-600" />
-                    <span>3. Appointment Type / Service</span>
+                    <span>3. Medical Type</span>
                   </label>
                   <select
                     value={effectiveTypeId}
@@ -1898,6 +1902,31 @@ export function AppointmentBookingModal({
                         </option>
                       ))
                     )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 flex items-center gap-1 mb-1">
+                    <Phone className="h-3.5 w-3.5 text-violet-600" />
+                    <span>4. Visit Type</span>
+                  </label>
+                  <select
+                    value={visitType}
+                    onChange={(e) =>
+                      setVisitType(
+                        e.target.value === "TELECOMMUNICATION"
+                          ? "TELECOMMUNICATION"
+                          : "ON_CENTRE"
+                      )
+                    }
+                    className={`w-full h-9 rounded-md border px-2.5 text-xs font-semibold cursor-pointer ${
+                      visitType === "TELECOMMUNICATION"
+                        ? "border-violet-300 bg-violet-50/70 text-violet-800"
+                        : "border-slate-200 bg-white text-slate-800"
+                    }`}
+                  >
+                    <option value="ON_CENTRE">On Centre</option>
+                    <option value="TELECOMMUNICATION">Telecommunication</option>
                   </select>
                 </div>
 
@@ -2758,22 +2787,44 @@ export function AppointmentBookingModal({
                     <b>Send Consent Form on WhatsApp:</b> Auto-send digital e-sign link after booking
                   </span>
                 </label>
-                {sendConsentForm && consentTemplates.length > 0 && (
-                  <div className="pl-6">
-                    <select
-                      value={selectedConsentTemplateId}
-                      onChange={(e) => setSelectedConsentTemplateId(e.target.value)}
-                      className="h-7 w-full sm:w-auto rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-700 focus:border-blue-500 focus:outline-none"
-                    >
-                      <option value="">Auto-match from appointment type (recommended)</option>
-                      {consentTemplates.map((tpl) => (
-                        <option key={tpl.id} value={tpl.id}>
-                          {tpl.shortTitle}
+                {sendConsentForm && consentTemplates.length > 0 && (() => {
+                  const typeCode = (selectedType?.code || "").toUpperCase();
+                  const autoMatch = typeCode
+                    ? consentTemplates.find((tpl) =>
+                        (tpl.linkedAppointmentTypeCodes || []).some((c) => c.toUpperCase() === typeCode)
+                      )
+                    : null;
+                  return (
+                    <div className="pl-6 flex flex-wrap items-center gap-2">
+                      <select
+                        value={selectedConsentTemplateId}
+                        onChange={(e) => setSelectedConsentTemplateId(e.target.value)}
+                        className="h-7 w-full sm:w-auto rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-700 focus:border-blue-500 focus:outline-none"
+                      >
+                        <option value="">
+                          {autoMatch
+                            ? `Auto-matched: ${autoMatch.shortTitle}`
+                            : "Auto-match (or pick specific consent form)"}
                         </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                        {consentTemplates.map((tpl) => (
+                          <option key={tpl.id} value={tpl.id}>
+                            {tpl.shortTitle}
+                          </option>
+                        ))}
+                      </select>
+                      {!selectedConsentTemplateId && autoMatch && (
+                        <span className="text-[10px] font-semibold text-emerald-700">
+                          Ready to send
+                        </span>
+                      )}
+                      {!selectedConsentTemplateId && !autoMatch && (
+                        <span className="text-[10px] text-amber-700">
+                          Select a form above if needed (won&apos;t block booking)
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </div>

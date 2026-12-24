@@ -82,12 +82,15 @@ export interface DoctorWeeklySchedule {
   maxOverbookingSlots: number;
 }
 
+export type AppointmentVisitType = "ON_CENTRE" | "TELECOMMUNICATION";
+
 export interface Appointment {
   id: string;
   organizationId: string;
   branchId: string;
   branchName?: string;
   branchCode?: string;
+  visitType?: AppointmentVisitType;
   appointmentTypeId?: string;
   appointmentTypeName?: string;
   appointmentTypeCode?: string;

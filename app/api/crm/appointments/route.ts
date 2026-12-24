@@ -45,6 +45,7 @@ const createAppointmentSchema = z
     slotEnd: z.string().datetime({ offset: true }).or(z.date()).optional().nullable(),
     source: z.enum(["WEB", "WHATSAPP", "VOICE_DOGRAH"]).default("WEB"),
     bookingChannel: z.enum(bookingChannels).optional(),
+    visitType: z.enum(["ON_CENTRE", "TELECOMMUNICATION"]).optional().default("ON_CENTRE"),
     enquiryTicketId: z.string().uuid("Invalid enquiry ticket UUID").nullable().optional(),
     waitlistEntryId: z.string().uuid("Invalid waitlist entry UUID").nullable().optional(),
     carePlanId: z.string().uuid("Invalid care plan UUID").nullable().optional(),
@@ -226,16 +227,18 @@ export async function POST(request: NextRequest) {
         // Send only 1 consent form link for the entire recurring therapy series
         if (!seriesResult.isDuplicate && sendConsentForm && firstSeriesAppointment) {
           void (async () => {
-            const tplId =
-              consentFormTemplateId ||
-              (
-                await FormDomainService.matchConsentTemplate(clinicId, {
-                  appointmentTypeName: singleInput.department,
-                })
-              )?.id;
-            if (!tplId) return;
+            const matchedTpl = await FormDomainService.resolveConsentTemplateForBooking(
+              clinicId,
+              {
+                patientId: singleInput.patientId,
+                appointmentTypeId: singleInput.appointmentTypeId ?? null,
+                department: singleInput.department,
+                explicitTemplateId: consentFormTemplateId ?? null,
+              }
+            );
+            if (!matchedTpl) return;
             await FormDomainService.createAndSendSubmission(clinicId, {
-              templateId: tplId,
+              templateId: matchedTpl.id,
               patientId: singleInput.patientId,
               appointmentId: firstSeriesAppointment.id,
               branchId: singleInput.branchId ?? null,
@@ -309,16 +312,18 @@ export async function POST(request: NextRequest) {
       // Non-blocking Consent Form dispatch (queued with sendOnApproval if pending doctor approval)
       if (!result.isDuplicate && sendConsentForm) {
         void (async () => {
-          const tplId =
-            consentFormTemplateId ||
-            (
-              await FormDomainService.matchConsentTemplate(clinicId, {
-                appointmentTypeName: singleInput.department,
-              })
-            )?.id;
-          if (!tplId) return;
+          const matchedTpl = await FormDomainService.resolveConsentTemplateForBooking(
+            clinicId,
+            {
+              patientId: singleInput.patientId,
+              appointmentTypeId: singleInput.appointmentTypeId ?? null,
+              department: singleInput.department,
+              explicitTemplateId: consentFormTemplateId ?? null,
+            }
+          );
+          if (!matchedTpl) return;
           await FormDomainService.createAndSendSubmission(clinicId, {
-            templateId: tplId,
+            templateId: matchedTpl.id,
             patientId: singleInput.patientId,
             appointmentId: result.appointment.id,
             branchId: singleInput.branchId ?? null,

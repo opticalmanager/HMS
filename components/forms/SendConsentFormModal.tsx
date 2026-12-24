@@ -23,6 +23,8 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
 interface FormTemplateItem {
@@ -75,6 +77,7 @@ export function SendConsentFormModal({
   const [submissions, setSubmissions] = useState<SubmissionSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
+  const [recipientPhone, setRecipientPhone] = useState<string>(patientPhone || "");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentResult, setSentResult] = useState<{
@@ -88,11 +91,12 @@ export function SendConsentFormModal({
   useEffect(() => {
     if (open) {
       setCategory(initialCategory);
+      setRecipientPhone(patientPhone || "");
       setSentResult(null);
       setError(null);
       setCopied(false);
     }
-  }, [open, initialCategory]);
+  }, [open, initialCategory, patientPhone]);
 
   const loadData = useCallback(async () => {
     if (!open || !patientId) return;
@@ -154,6 +158,11 @@ export function SendConsentFormModal({
       setError("Please select a form template before sending.");
       return;
     }
+    const cleanPhone = recipientPhone.trim();
+    if (sendWhatsapp && cleanPhone.replace(/[^\d]/g, "").length < 10) {
+      setError("Please enter a valid 10-digit WhatsApp number (or click Generate Link Only).");
+      return;
+    }
     setSending(true);
     setError(null);
     setSentResult(null);
@@ -166,7 +175,7 @@ export function SendConsentFormModal({
           patientId,
           appointmentId: appointmentId || null,
           branchId: branchId || null,
-          recipientPhone: patientPhone || undefined,
+          recipientPhone: cleanPhone || undefined,
           sendWhatsapp,
         }),
       });
@@ -341,6 +350,20 @@ export function SendConsentFormModal({
             </div>
           </div>
         )}
+
+        {/* Recipient WhatsApp Number (editable override for parent/guardian) */}
+        <div className="space-y-1">
+          <Label className="text-[11px] font-medium text-slate-600">
+            Recipient WhatsApp Number
+          </Label>
+          <Input
+            type="tel"
+            value={recipientPhone}
+            onChange={(e) => setRecipientPhone(e.target.value)}
+            placeholder="e.g., +919876543210"
+            className="h-8 text-xs font-mono"
+          />
+        </div>
 
         {/* Primary Action Buttons */}
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">

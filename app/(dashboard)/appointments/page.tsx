@@ -1028,10 +1028,26 @@ export default function AppointmentsPage() {
                       <div className="text-[11px] text-slate-500">{item.department}</div>
                     </TableCell>
                     <TableCell>
-                      <div className="text-xs font-semibold text-slate-900 flex items-center gap-1 tabular-nums">
-                        <Clock className="h-3 w-3 text-slate-400 shrink-0" />
-                        {formatSlot12h(item.timeSlot)}
-                      </div>
+                      {item.visitType === "TELECOMMUNICATION" ? (
+                        <div className="space-y-0.5">
+                          <div className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700">
+                            Telecommunication
+                          </div>
+                          <div className="text-[10px] text-slate-500 font-mono tabular-nums">
+                            {formatSlot12h(item.timeSlot)}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-semibold text-slate-900 flex items-center gap-1 tabular-nums">
+                            <Clock className="h-3 w-3 text-slate-400 shrink-0" />
+                            {formatSlot12h(item.timeSlot)}
+                          </div>
+                          <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.2 text-[9px] font-semibold text-slate-600">
+                            On Centre
+                          </span>
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge

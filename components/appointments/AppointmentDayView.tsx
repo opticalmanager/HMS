@@ -196,6 +196,15 @@ export function AppointmentDayView({
                                 <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
                                 {meta.label}
                               </span>
+                              <span
+                                className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[9px] font-bold leading-none ${
+                                  apt.visitType === "TELECOMMUNICATION"
+                                    ? "border-violet-200 bg-violet-50 text-violet-700"
+                                    : "border-slate-200 bg-white/80 text-slate-600"
+                                }`}
+                              >
+                                {apt.visitType === "TELECOMMUNICATION" ? "Telecommunication" : "On Centre"}
+                              </span>
                               {formatSessionLabel(apt) && (
                                 <span className="text-[9px] font-semibold text-indigo-700">
                                   {formatSessionLabel(apt)}
@@ -203,7 +212,10 @@ export function AppointmentDayView({
                               )}
                             </div>
                             <div className="text-[10px] text-slate-500 font-mono mt-1 truncate">
-                              {formatSlot12h(apt.timeSlot)} • {apt.patientUhid}
+                              {apt.visitType === "TELECOMMUNICATION"
+                                ? "Telecommunication"
+                                : formatSlot12h(apt.timeSlot)}{" "}
+                              • {apt.patientUhid}
                             </div>
                           </button>
                         );
