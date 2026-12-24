@@ -1,3 +1,36 @@
+export const VISUAL_EYEZ_LOGO_URL = "/logos/visual-eyez.png";
+export const RE_VISION_LOGO_URL = "/logos/re-vision.png";
+export const LEGACY_DUMMY_LOGO_URL = "/assets/print/clinic-logo.svg";
+
+export const BILLING_PRINT_TEMPLATE_TYPES = new Set<PrintTemplateType>([
+  "opd_billing",
+  "opd_deposit",
+  "opd_receipt",
+]);
+
+export function resolveTemplateLogoUrl(
+  templateType: PrintTemplateType,
+  rawHeaderImageUrl?: string | null,
+  entityLogoUrl?: string | null
+): string | null {
+  const isBilling = BILLING_PRINT_TEMPLATE_TYPES.has(templateType);
+  const cleanedRaw =
+    rawHeaderImageUrl === LEGACY_DUMMY_LOGO_URL ? VISUAL_EYEZ_LOGO_URL : rawHeaderImageUrl;
+
+  if (isBilling) {
+    if (entityLogoUrl) return entityLogoUrl;
+    if (cleanedRaw === null) return null;
+    return cleanedRaw || VISUAL_EYEZ_LOGO_URL;
+  }
+
+  // Non-billing templates (OPD, Case Paper/Case Study, Consent, IPD, Lab):
+  // always use Visual Eyez logo unless staff explicitly uploaded a custom non-dummy image
+  if (cleanedRaw && cleanedRaw !== LEGACY_DUMMY_LOGO_URL) {
+    return cleanedRaw;
+  }
+  return VISUAL_EYEZ_LOGO_URL;
+}
+
 export const PRINT_TEMPLATE_TYPES = [
   "opd_treatment",
   "opd_case_paper",
@@ -332,7 +365,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayVitals: false,
     displayPatientDetailsInColumns: false,
     headerHeight: "1.25",
-    headerImageUrl: "/assets/print/clinic-logo.svg",
+    headerImageUrl: "/logos/visual-eyez.png",
     footerImageUrl: "/assets/print/clinic-footer-branches.svg",
     footerText: "Kindly correlate clinically. Not for medico-legal purpose.",
     billHeader: "OPD Bill",
@@ -403,7 +436,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayVitals: true,
     displayPatientDetailsInColumns: false,
     headerHeight: "1.25",
-    headerImageUrl: "/assets/print/clinic-logo.svg",
+    headerImageUrl: "/logos/visual-eyez.png",
     footerImageUrl: null,
     footerText: "",
     billHeader: "OPD Bill",
@@ -482,7 +515,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayVitals: false,
     displayPatientDetailsInColumns: false,
     headerHeight: "1.25",
-    headerImageUrl: "/assets/print/clinic-logo.svg",
+    headerImageUrl: "/logos/visual-eyez.png",
     footerImageUrl: null,
     footerText: "",
     billHeader: "OPD Bill",
@@ -566,7 +599,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayVitals: false,
     displayPatientDetailsInColumns: true,
     headerHeight: "1.0",
-    headerImageUrl: "/assets/print/clinic-logo.svg",
+    headerImageUrl: "/logos/visual-eyez.png",
     footerImageUrl: null,
     footerText: "",
     billHeader: "IPD Bill",
@@ -676,7 +709,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayVitals: true,
     displayPatientDetailsInColumns: true,
     headerHeight: "1.25",
-    headerImageUrl: "/assets/print/clinic-logo.svg",
+    headerImageUrl: "/logos/visual-eyez.png",
     footerImageUrl: null,
     footerText: "Visual Eyez",
     billHeader: "IPD Bill",
@@ -767,7 +800,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayVitals: true,
     displayPatientDetailsInColumns: true,
     headerHeight: "1.25",
-    headerImageUrl: "/assets/print/clinic-logo.svg",
+    headerImageUrl: "/logos/visual-eyez.png",
     footerImageUrl: null,
     footerText: "Visual Eyez",
     billHeader: "IPD Bill",
@@ -857,7 +890,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayVitals: false,
     displayPatientDetailsInColumns: true,
     headerHeight: "1.25",
-    headerImageUrl: "/assets/print/clinic-logo.svg",
+    headerImageUrl: "/logos/visual-eyez.png",
     footerImageUrl: null,
     footerText: "",
     billHeader: "Lab Bill",
@@ -937,7 +970,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayVitals: false,
     displayPatientDetailsInColumns: true,
     headerHeight: "1.25",
-    headerImageUrl: "/assets/print/clinic-logo.svg",
+    headerImageUrl: "/logos/visual-eyez.png",
     footerImageUrl: null,
     footerText: "",
     billHeader: "OPD BILL",
@@ -1016,7 +1049,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayVitals: false,
     displayPatientDetailsInColumns: true,
     headerHeight: "1.25",
-    headerImageUrl: "/assets/print/clinic-logo.svg",
+    headerImageUrl: "/logos/visual-eyez.png",
     footerImageUrl: null,
     footerText: "",
     billHeader: "OPD BILL",
@@ -1099,7 +1132,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
     displayVitals: false,
     displayPatientDetailsInColumns: true,
     headerHeight: "1.25",
-    headerImageUrl: "/assets/print/clinic-logo.svg",
+    headerImageUrl: "/logos/visual-eyez.png",
     footerImageUrl: null,
     footerText: "",
     billHeader: "OPD BILL",
@@ -1262,7 +1295,7 @@ export function normalizePrintConfig(
     templateType,
     pageSize: (raw.pageSize as "A4" | "A5" | "3in") || base.pageSize,
     columnType: (raw.columnType as "single" | "double") || base.columnType,
-    headerImageUrl: raw.headerImageUrl !== undefined ? raw.headerImageUrl : base.headerImageUrl,
+    headerImageUrl: resolveTemplateLogoUrl(templateType, raw.headerImageUrl ?? base.headerImageUrl),
     footerImageUrl: raw.footerImageUrl !== undefined ? raw.footerImageUrl : base.footerImageUrl,
     printOrder: (() => {
       const saved =

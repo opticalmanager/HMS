@@ -19,10 +19,8 @@ const cacheStore: Map<string, CacheEntry<unknown>> =
 const inFlightStore: Map<string, Promise<unknown>> =
   globalThis.__hmsServerCacheInFlight ?? new Map<string, Promise<unknown>>();
 
-if (process.env.NODE_ENV !== "production") {
-  globalThis.__hmsServerCache = cacheStore;
-  globalThis.__hmsServerCacheInFlight = inFlightStore;
-}
+globalThis.__hmsServerCache = cacheStore;
+globalThis.__hmsServerCacheInFlight = inFlightStore;
 
 function enforceMaxSize() {
   if (cacheStore.size < MAX_CACHE_ENTRIES) return;

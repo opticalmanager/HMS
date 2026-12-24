@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
+import { getOrSetCache } from "@/lib/server-cache";
 import {
   clinicalFormTemplates,
   type FormCategory,
@@ -924,38 +925,41 @@ export const DEFAULT_FORM_TEMPLATES: DefaultFormTemplateSeed[] = [
  * Existing clinic customizations (linkedAppointmentTypeCodes, isActive) are never overwritten.
  */
 export async function ensureDefaultFormTemplates(organizationId: string): Promise<void> {
-  const existing = await db
-    .select({ slug: clinicalFormTemplates.slug })
-    .from(clinicalFormTemplates)
-    .where(eq(clinicalFormTemplates.organizationId, organizationId));
+  await getOrSetCache(`clinic:${organizationId}:form_templates_seeded`, 10 * 60_000, async () => {
+    const existing = await db
+      .select({ slug: clinicalFormTemplates.slug })
+      .from(clinicalFormTemplates)
+      .where(eq(clinicalFormTemplates.organizationId, organizationId));
 
-  const existingSlugs = new Set(existing.map((e) => e.slug));
-  const missing = DEFAULT_FORM_TEMPLATES.filter((t) => !existingSlugs.has(t.slug));
+    const existingSlugs = new Set(existing.map((e) => e.slug));
+    const missing = DEFAULT_FORM_TEMPLATES.filter((t) => !existingSlugs.has(t.slug));
 
-  if (missing.length === 0) return;
+    if (missing.length === 0) return true;
 
-  await db
-    .insert(clinicalFormTemplates)
-    .values(
-      missing.map((t) => ({
-        organizationId,
-        slug: t.slug,
-        category: t.category,
-        conditionKey: t.conditionKey,
-        title: t.title,
-        shortTitle: t.shortTitle,
-        version: t.version,
-        description: t.description,
-        sectionsJson: t.sections,
-        linkedAppointmentTypeCodes: t.linkedAppointmentTypeCodes,
-        requiresSignature: t.requiresSignature,
-        requiresGuardianIfMinor: t.requiresGuardianIfMinor,
-        isActive: true,
-      }))
-    )
-    .onConflictDoNothing({
-      target: [clinicalFormTemplates.organizationId, clinicalFormTemplates.slug],
-    });
+    await db
+      .insert(clinicalFormTemplates)
+      .values(
+        missing.map((t) => ({
+          organizationId,
+          slug: t.slug,
+          category: t.category,
+          conditionKey: t.conditionKey,
+          title: t.title,
+          shortTitle: t.shortTitle,
+          version: t.version,
+          description: t.description,
+          sectionsJson: t.sections,
+          linkedAppointmentTypeCodes: t.linkedAppointmentTypeCodes,
+          requiresSignature: t.requiresSignature,
+          requiresGuardianIfMinor: t.requiresGuardianIfMinor,
+          isActive: true,
+        }))
+      )
+      .onConflictDoNothing({
+        target: [clinicalFormTemplates.organizationId, clinicalFormTemplates.slug],
+      });
+    return true;
+  });
 }
 
 export async function getClinicTemplateBySlug(organizationId: string, slug: string) {

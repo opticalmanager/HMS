@@ -12,7 +12,7 @@ import {
 } from "./staff-access";
 import type { StaffOperationalControls } from "@/db/schema/staff";
 
-const AUTH_META_TTL_MS = 30_000;
+const AUTH_META_TTL_MS = 5 * 60_000; // 5 min; immediately busted by invalidateStaffAuthCache() on any role/access edit
 
 export function invalidateStaffAuthCache(clinicId: string, userId?: string): void {
   invalidateCachePrefix(`clinic:${clinicId}:staff_access:`);

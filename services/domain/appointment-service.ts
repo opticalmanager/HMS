@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "node:crypto";
 import { eq, and, or, desc, asc, lt, gt, lte, gte, sql, inArray, isNull, isNotNull } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
+import { getOrSetCache } from "@/lib/server-cache";
 import {
   appointments,
   appointmentReschedules,
@@ -431,12 +432,14 @@ export class AppointmentDomainService {
    * Used by API routes to compute clinic-local default calendar dates.
    */
   static async getClinicTimeZone(organizationId: string): Promise<string> {
-    const [row] = await db
-      .select({ timezone: clinicProfiles.timezone })
-      .from(clinicProfiles)
-      .where(eq(clinicProfiles.organizationId, organizationId))
-      .limit(1);
-    return row?.timezone || "Asia/Kolkata";
+    return getOrSetCache(`clinic:${organizationId}:timezone`, 10 * 60_000, async () => {
+      const [row] = await db
+        .select({ timezone: clinicProfiles.timezone })
+        .from(clinicProfiles)
+        .where(eq(clinicProfiles.organizationId, organizationId))
+        .limit(1);
+      return row?.timezone || "Asia/Kolkata";
+    });
   }
 
   /**

@@ -28,12 +28,11 @@ const client =
   postgres(connectionString, {
     prepare: false, // Required for Supabase pgbouncer / Supavisor in transaction mode
     max: maxConnections,
-    idle_timeout: 20,
-    connect_timeout: 10,
+    idle_timeout: 180, // Keep pooled SSL connections warm across user clicks (avoids ~980ms cold reconnects)
+    max_lifetime: 60 * 30,
+    connect_timeout: 15,
   });
 
-if (process.env.NODE_ENV !== "production") {
-  globalThis.__hmsPostgresClient = client;
-}
+globalThis.__hmsPostgresClient = client;
 
 export const db = drizzle(client, { schema });

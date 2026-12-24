@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
+import { getOrSetCache, invalidateCachePrefix } from "@/lib/server-cache";
 import {
   billingEntities,
   type BillingEntityGstMode,
@@ -78,18 +79,29 @@ export class BillingEntityService {
     organizationId: string,
     options: { includeInactive?: boolean } = {}
   ): Promise<BillingEntityRecord[]> {
-    const conditions = [eq(billingEntities.organizationId, organizationId)];
     if (!options.includeInactive) {
-      conditions.push(eq(billingEntities.isActive, true));
+      return getOrSetCache(
+        `clinic:${organizationId}:billing_entities:active`,
+        2 * 60_000,
+        () =>
+          db
+            .select()
+            .from(billingEntities)
+            .where(
+              and(
+                eq(billingEntities.organizationId, organizationId),
+                eq(billingEntities.isActive, true)
+              )
+            )
+            .orderBy(asc(billingEntities.sortOrder), asc(billingEntities.createdAt))
+      );
     }
+
     return db
       .select()
       .from(billingEntities)
-      .where(and(...conditions))
-      .orderBy(
-        asc(billingEntities.sortOrder),
-        asc(billingEntities.createdAt)
-      );
+      .where(eq(billingEntities.organizationId, organizationId))
+      .orderBy(asc(billingEntities.sortOrder), asc(billingEntities.createdAt));
   }
 
   static async getEntityById(
@@ -182,6 +194,9 @@ export class BillingEntityService {
         .returning();
 
       return created;
+    }).then((row) => {
+      invalidateCachePrefix(`clinic:${organizationId}:billing_entities:`);
+      return row;
     });
   }
 
@@ -316,6 +331,9 @@ export class BillingEntityService {
         .returning();
 
       return updated;
+    }).then((row) => {
+      invalidateCachePrefix(`clinic:${organizationId}:billing_entities:`);
+      return row;
     });
   }
 

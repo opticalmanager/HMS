@@ -13,6 +13,7 @@ import { branches } from "@/db/schema/branches";
 import { patients } from "@/db/schema/patients";
 import { profiles } from "@/db/schema/profiles";
 import { env } from "@/lib/env";
+import { getOrSetCache } from "@/lib/server-cache";
 import { fuzzyMatchTariffs } from "@/lib/fuzzy-search";
 import { formatSequenceNumber } from "@/utils/document-series";
 import { enqueueWebhookEvent } from "./notification-service";
@@ -89,86 +90,96 @@ export async function ensureBillingPrerequisites(
   billerUserId?: string | null,
   preferredBranchId?: string | null
 ): Promise<{ branchId: string; billerId: string }> {
-  // 1. Resolve Branch
-  let branchId = preferredBranchId;
-  if (branchId) {
-    const [b] = await db
-      .select({ id: branches.id })
-      .from(branches)
-      .where(and(eq(branches.organizationId, organizationId), eq(branches.id, branchId)))
-      .limit(1);
-    if (!b) branchId = undefined;
-  }
+  const cacheKey = `clinic:${organizationId}:billing_prereq:${billerUserId || "anon"}:${preferredBranchId || "default"}`;
+  return getOrSetCache(cacheKey, 5 * 60_000, async () => {
+    // Resolve preferred branch and preferred biller profile in parallel (1 RTT instead of 2-4)
+    const [prefBranchRows, prefProfileRows] = await Promise.all([
+      preferredBranchId
+        ? db
+            .select({ id: branches.id })
+            .from(branches)
+            .where(and(eq(branches.organizationId, organizationId), eq(branches.id, preferredBranchId)))
+            .limit(1)
+        : Promise.resolve([]),
+      billerUserId
+        ? db
+            .select({ id: profiles.id })
+            .from(profiles)
+            .where(and(eq(profiles.organizationId, organizationId), eq(profiles.id, billerUserId)))
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
 
-  if (!branchId) {
-    let [branch] = await db
-      .select({ id: branches.id })
-      .from(branches)
-      .where(eq(branches.organizationId, organizationId))
-      .limit(1);
+    let branchId: string | undefined = prefBranchRows[0]?.id;
+    let billerProfile: { id: string } | undefined = prefProfileRows[0];
 
-    if (!branch) {
-      const [newBranch] = await db
-        .insert(branches)
-        .values({
-          organizationId,
-          name: "Main Clinic Branch",
-          branchCode: "MAIN",
-          addressLine1: "Clinic Facility Address",
-          city: "Metro City",
-          pincode: "110001",
-          phone: "+919876543210",
-        })
-        .returning({ id: branches.id });
-      branch = newBranch;
+    // Fallback queries in parallel only when needed
+    const [fallbackBranchRows, fallbackProfileRows] = await Promise.all([
+      !branchId
+        ? db
+            .select({ id: branches.id })
+            .from(branches)
+            .where(eq(branches.organizationId, organizationId))
+            .limit(1)
+        : Promise.resolve([]),
+      !billerProfile
+        ? db
+            .select({ id: profiles.id })
+            .from(profiles)
+            .where(eq(profiles.organizationId, organizationId))
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
+
+    if (!branchId) {
+      let branch = fallbackBranchRows[0];
+      if (!branch) {
+        const [newBranch] = await db
+          .insert(branches)
+          .values({
+            organizationId,
+            name: "Main Clinic Branch",
+            branchCode: "MAIN",
+            addressLine1: "Clinic Facility Address",
+            city: "Metro City",
+            pincode: "110001",
+            phone: "+919876543210",
+          })
+          .returning({ id: branches.id });
+        branch = newBranch;
+      }
+      branchId = branch.id;
     }
-    branchId = branch.id;
-  }
 
-  // 2. Resolve Biller Profile
-  let billerProfile: { id: string } | undefined;
-  if (billerUserId) {
-    const [p] = await db
-      .select({ id: profiles.id })
-      .from(profiles)
-      .where(and(eq(profiles.organizationId, organizationId), eq(profiles.id, billerUserId)))
-      .limit(1);
-    billerProfile = p;
-  }
+    if (!billerProfile) {
+      billerProfile = fallbackProfileRows[0];
+    }
 
-  if (!billerProfile) {
-    const [firstProfile] = await db
-      .select({ id: profiles.id })
-      .from(profiles)
-      .where(eq(profiles.organizationId, organizationId))
-      .limit(1);
-    billerProfile = firstProfile;
-  }
+    if (!billerProfile) {
+      const newProfileId =
+        billerUserId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(billerUserId)
+          ? billerUserId
+          : crypto.randomUUID();
 
-  if (!billerProfile) {
-    const newProfileId =
-      billerUserId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(billerUserId)
-        ? billerUserId
-        : crypto.randomUUID();
+      const [newProfile] = await db
+        .insert(profiles)
+        .values({
+          id: newProfileId,
+          organizationId,
+          branchId,
+          email: `billing-${organizationId.slice(0, 8)}@apexclinic.local`,
+          fullName: "Clinic Billing Desk",
+          role: "receptionist",
+        })
+        .returning({ id: profiles.id });
+      billerProfile = newProfile;
+    }
 
-    const [newProfile] = await db
-      .insert(profiles)
-      .values({
-        id: newProfileId,
-        organizationId,
-        branchId,
-        email: `billing-${organizationId.slice(0, 8)}@apexclinic.local`,
-        fullName: "Clinic Billing Desk",
-        role: "receptionist",
-      })
-      .returning({ id: profiles.id });
-    billerProfile = newProfile;
-  }
-
-  return {
-    branchId,
-    billerId: billerProfile.id,
-  };
+    return {
+      branchId,
+      billerId: billerProfile.id,
+    };
+  });
 }
 
 export class BillingDomainService {
@@ -365,6 +376,7 @@ export class BillingDomainService {
     billerUserId?: string | null;
     branchId?: string | null;
     billingEntityId?: string | null;
+    skipEntityCheck?: boolean;
     invoiceType?: "opd" | "ipd" | "pharmacy" | "lab" | "combined";
     invoiceDate?: string | null;
     discountTotal?: string;
@@ -378,6 +390,7 @@ export class BillingDomainService {
       billerUserId,
       branchId: preferredBranchId,
       billingEntityId: requestedEntityId,
+      skipEntityCheck,
       discountTotal,
       notes,
     } = input;
@@ -392,7 +405,7 @@ export class BillingDomainService {
 
     // Resolve billing entity (use default entity for org if none specified)
     let resolvedEntityId: string | null = requestedEntityId || null;
-    if (resolvedEntityId) {
+    if (resolvedEntityId && !skipEntityCheck) {
       const ownedEntity = await BillingEntityService.getEntityById(
         organizationId,
         resolvedEntityId
@@ -411,7 +424,7 @@ export class BillingDomainService {
           "ENTITY_INACTIVE"
         );
       }
-    } else {
+    } else if (!resolvedEntityId) {
       const defaultEntity = await BillingEntityService.getDefaultEntity(organizationId);
       resolvedEntityId = defaultEntity?.id ?? null;
     }
@@ -553,10 +566,11 @@ export class BillingDomainService {
     organizationId: string;
     invoiceId: string;
     issuedByUserId?: string;
+    preloadedInvoice?: InvoiceEntity;
   }): Promise<InvoiceEntity> {
     const { organizationId, invoiceId } = options;
 
-    const existing = await this.getInvoiceById(organizationId, invoiceId);
+    const existing = options.preloadedInvoice ?? (await this.getInvoiceById(organizationId, invoiceId));
     if (!existing) {
       throw new InvoiceNotFoundError();
     }
@@ -601,25 +615,26 @@ export class BillingDomainService {
         throw new InvoiceNotFoundError();
       }
 
-      const [patientRow] = await tx
-        .select({ fullName: patients.fullName, phoneE164: patients.phoneE164 })
-        .from(patients)
-        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, issued.patientId)))
-        .limit(1);
-
-      const [branchRow] = await tx
-        .select({
-          name: branches.name,
-          branchCode: branches.branchCode,
-          phone: branches.phone,
-          addressLine1: branches.addressLine1,
-          addressLine2: branches.addressLine2,
-          city: branches.city,
-          pincode: branches.pincode,
-        })
-        .from(branches)
-        .where(and(eq(branches.organizationId, organizationId), eq(branches.id, issued.branchId)))
-        .limit(1);
+      const [[patientRow], [branchRow]] = await Promise.all([
+        tx
+          .select({ fullName: patients.fullName, phoneE164: patients.phoneE164 })
+          .from(patients)
+          .where(and(eq(patients.organizationId, organizationId), eq(patients.id, issued.patientId)))
+          .limit(1),
+        tx
+          .select({
+            name: branches.name,
+            branchCode: branches.branchCode,
+            phone: branches.phone,
+            addressLine1: branches.addressLine1,
+            addressLine2: branches.addressLine2,
+            city: branches.city,
+            pincode: branches.pincode,
+          })
+          .from(branches)
+          .where(and(eq(branches.organizationId, organizationId), eq(branches.id, issued.branchId)))
+          .limit(1),
+      ]);
 
       const appBaseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
       const receiptUrl = `${appBaseUrl}/billing?invoiceId=${issued.id}&print=1`;
@@ -686,6 +701,7 @@ export class BillingDomainService {
     isAdvance?: boolean;
     paymentDate?: string | null;
     collectedByUserId?: string | null;
+    preloadedInvoice?: InvoiceEntity;
   }): Promise<{ payment: PaymentEntity; invoice: InvoiceEntity }> {
     const { organizationId, invoiceId, amount, paymentMode } = options;
 
@@ -693,7 +709,7 @@ export class BillingDomainService {
       throw new InvalidPaymentError("Payment amount must be greater than zero.", 400, "INVALID_PAYMENT_AMOUNT");
     }
 
-    const existing = await this.getInvoiceById(organizationId, invoiceId);
+    const existing = options.preloadedInvoice ?? (await this.getInvoiceById(organizationId, invoiceId));
     if (!existing) {
       throw new InvoiceNotFoundError();
     }
@@ -816,21 +832,22 @@ export class BillingDomainService {
         .where(and(eq(invoices.organizationId, organizationId), eq(invoices.id, currentInv.id)))
         .returning();
 
-      const [patientRow] = await tx
-        .select({ fullName: patients.fullName, phoneE164: patients.phoneE164 })
-        .from(patients)
-        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, currentInv.patientId)))
-        .limit(1);
-
-      const [branchRow] = await tx
-        .select({
-          name: branches.name,
-          branchCode: branches.branchCode,
-          phone: branches.phone,
-        })
-        .from(branches)
-        .where(and(eq(branches.organizationId, organizationId), eq(branches.id, currentInv.branchId)))
-        .limit(1);
+      const [[patientRow], [branchRow]] = await Promise.all([
+        tx
+          .select({ fullName: patients.fullName, phoneE164: patients.phoneE164 })
+          .from(patients)
+          .where(and(eq(patients.organizationId, organizationId), eq(patients.id, currentInv.patientId)))
+          .limit(1),
+        tx
+          .select({
+            name: branches.name,
+            branchCode: branches.branchCode,
+            phone: branches.phone,
+          })
+          .from(branches)
+          .where(and(eq(branches.organizationId, organizationId), eq(branches.id, currentInv.branchId)))
+          .limit(1),
+      ]);
 
       const appBaseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
       const receiptUrl = `${appBaseUrl}/billing?invoiceId=${updatedInvoice.id}&receipt=${encodeURIComponent(createdPayment.receiptNumber)}&print=1`;

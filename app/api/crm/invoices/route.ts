@@ -146,29 +146,38 @@ export async function POST(request: NextRequest) {
     const isDirectCounterItems = "description" in firstItem;
 
     if (isDirectCounterItems) {
+      // Use cached active entities list to avoid uncached round-trips on every invoice
+      const activeEntities = await BillingEntityService.listEntities(clinicId, {
+        includeInactive: false,
+      });
       let resolvedEntity = null;
       if (parsed.data.billingEntityId) {
-        resolvedEntity = await BillingEntityService.getEntityById(
-          clinicId,
-          parsed.data.billingEntityId
-        );
+        resolvedEntity = activeEntities.find((e) => e.id === parsed.data.billingEntityId) ?? null;
         if (!resolvedEntity) {
-          return NextResponse.json(
-            { success: false, error: "Selected billing entity not found in this clinic." },
-            { status: 404 }
+          // Check DB once to distinguish 404 (missing) vs 400 (inactive)
+          const anyEntity = await BillingEntityService.getEntityById(
+            clinicId,
+            parsed.data.billingEntityId
           );
-        }
-        if (!resolvedEntity.isActive) {
-          return NextResponse.json(
-            {
-              success: false,
-              error: "Selected billing entity is inactive. Please activate it in Settings first.",
-            },
-            { status: 400 }
-          );
+          if (!anyEntity) {
+            return NextResponse.json(
+              { success: false, error: "Selected billing entity not found in this clinic." },
+              { status: 404 }
+            );
+          }
+          if (!anyEntity.isActive) {
+            return NextResponse.json(
+              {
+                success: false,
+                error: "Selected billing entity is inactive. Please activate it in Settings first.",
+              },
+              { status: 400 }
+            );
+          }
+          resolvedEntity = anyEntity;
         }
       } else {
-        resolvedEntity = await BillingEntityService.getDefaultEntity(clinicId);
+        resolvedEntity = activeEntities.find((e) => e.isDefault) ?? activeEntities[0] ?? null;
       }
 
       // Enforce non-GST entity default server-side unless explicitly overridden
@@ -226,6 +235,7 @@ export async function POST(request: NextRequest) {
         appointmentId: parsed.data.appointmentId,
         branchId: parsed.data.branchId,
         billingEntityId: resolvedEntity?.id ?? null,
+        skipEntityCheck: Boolean(resolvedEntity),
         invoiceType: parsed.data.invoiceType,
         invoiceDate: parsed.data.invoiceDate ?? null,
         groundedItems,
@@ -237,6 +247,7 @@ export async function POST(request: NextRequest) {
         invoice = await BillingDomainService.issueInvoice({
           organizationId: clinicId,
           invoiceId: invoice.id,
+          preloadedInvoice: invoice,
         });
       }
 
@@ -249,6 +260,7 @@ export async function POST(request: NextRequest) {
           paymentMode: parsed.data.payment.paymentMode,
           transactionReference: parsed.data.payment.transactionReference ?? null,
           isAdvance: parsed.data.payment.isAdvance ?? false,
+          preloadedInvoice: invoice,
         });
         invoice = payResult.invoice;
       }

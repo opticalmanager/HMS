@@ -3,7 +3,12 @@
 import * as React from "react";
 import type { PrintSettingsConfig, PrintTemplateType } from "@/db/schema/print-settings";
 import type { PrintTemplateCustomConfig } from "@/lib/print-defaults";
-import { DEFAULT_PRINT_CONFIGS, normalizePrintConfig } from "@/lib/print-defaults";
+import {
+  DEFAULT_PRINT_CONFIGS,
+  VISUAL_EYEZ_LOGO_URL,
+  normalizePrintConfig,
+  resolveTemplateLogoUrl,
+} from "@/lib/print-defaults";
 import { EditableSampleVar, EditableText } from "@/components/print/InlineEditable";
 import { cn } from "@/lib/utils";
 
@@ -288,7 +293,8 @@ export function PrintoutEngine({
       (texts.clinicPhone && texts.clinicPhone !== SAMPLE_CLINIC_PHONE ? texts.clinicPhone : "")
     : t("clinicPhone", activeEntity?.phone || mergedData.clinicPhone || SAMPLE_CLINIC_PHONE);
   const activeLogoSrc =
-    activeEntity?.logoUrl || config.headerImageUrl || "/assets/print/clinic-logo.svg";
+    resolveTemplateLogoUrl(templateType, config.headerImageUrl, activeEntity?.logoUrl) ||
+    VISUAL_EYEZ_LOGO_URL;
   const activeGstin = activeEntity?.isGstEnabled ? activeEntity.gstin || null : null;
 
   const marginTop = config.marginTop ? `${config.marginTop}in` : "0.25in";
@@ -457,7 +463,7 @@ export function PrintoutEngine({
       <header className="pb-2.5 mb-2.5 border-b border-slate-400">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
-            {config.includeLogo !== false && (activeEntity?.logoUrl || config.headerImageUrl !== null) && (
+            {config.includeLogo !== false && activeLogoSrc && (
               <img
                 src={activeLogoSrc}
                 alt={clinicNameValue || "Clinic Logo"}
@@ -1277,8 +1283,8 @@ export function PrintoutEngine({
                     {config.includeLogo !== false && (
                       <div className="flex justify-center">
                         <img
-                          src={config.headerImageUrl || "/assets/print/clinic-logo.svg"}
-                          alt="Clinic Logo"
+                          src={activeLogoSrc}
+                          alt={clinicNameValue || "Visual Eyez Logo"}
                           className="h-10 object-contain"
                         />
                       </div>

@@ -25,6 +25,9 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_PRINT_CONFIGS,
+  BILLING_PRINT_TEMPLATE_TYPES,
+  VISUAL_EYEZ_LOGO_URL,
+  RE_VISION_LOGO_URL,
   DEFAULT_LABEL_ORDER,
   DISPLAY_OPTION_FLAGS,
   PRINT_TEMPLATE_TYPES,
@@ -726,6 +729,42 @@ export default function PrintoutsSettingsPage() {
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateCurrentConfig({
+                          headerImageUrl: VISUAL_EYEZ_LOGO_URL,
+                          includeLogo: true,
+                        })
+                      }
+                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer transition-colors ${
+                        currentConfig.headerImageUrl === VISUAL_EYEZ_LOGO_URL
+                          ? "border-blue-600 bg-blue-50 text-blue-700"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                      }`}
+                    >
+                      Visual Eyez Logo
+                    </button>
+                    {BILLING_PRINT_TEMPLATE_TYPES.has(selectedTemplate) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateCurrentConfig({
+                            headerImageUrl: RE_VISION_LOGO_URL,
+                            includeLogo: true,
+                          })
+                        }
+                        className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer transition-colors ${
+                          currentConfig.headerImageUrl === RE_VISION_LOGO_URL
+                            ? "border-blue-600 bg-blue-50 text-blue-700"
+                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        RE-Vision Logo
+                      </button>
                     )}
                   </div>
                 </div>
