@@ -580,8 +580,45 @@ export function OpdConsultationWorkspace({
         billCount={billCount}
       />
 
-      {/* 2. Scrollable Active Workup Form Canvas */}
-      <div className="flex-1 overflow-y-auto rounded-xl border border-slate-300/80 bg-slate-100/65 p-2 sm:p-3 min-h-0">
+      {/* 2. Scrollable Active Workup Form Canvas (Enter moves to next field across all forms) */}
+      <div
+        className="flex-1 overflow-y-auto rounded-xl border border-slate-300/80 bg-slate-100/65 p-2 sm:p-3 min-h-0"
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey) return;
+          const target = e.target as HTMLElement | null;
+          if (!target) return;
+          const tag = target.tagName;
+          // Keep native Enter behavior for multi-line textareas and buttons
+          if (tag === "TEXTAREA" || tag === "BUTTON" || tag === "A") return;
+          if (tag !== "INPUT" && tag !== "SELECT") return;
+          if (tag === "INPUT") {
+            const type = (target as HTMLInputElement).type;
+            if (type === "checkbox" || type === "radio" || type === "submit" || type === "button") {
+              return;
+            }
+          }
+
+          const container = e.currentTarget;
+          const focusables = Array.from(
+            container.querySelectorAll<HTMLElement>(
+              'input:not([disabled]):not([type="hidden"]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"])'
+            )
+          ).filter((el) => el.offsetParent !== null);
+
+          const currentIndex = focusables.indexOf(target);
+          if (currentIndex === -1) return;
+
+          const nextIndex = e.shiftKey ? currentIndex - 1 : currentIndex + 1;
+          const nextEl = focusables[nextIndex];
+          if (nextEl) {
+            e.preventDefault();
+            nextEl.focus();
+            if (nextEl.tagName === "INPUT" && (nextEl as HTMLInputElement).type === "text") {
+              (nextEl as HTMLInputElement).select?.();
+            }
+          }
+        }}
+      >
         {isLoading ? (
           <div className="h-48 flex items-center justify-center gap-2 text-xs text-slate-500 bg-white rounded-xl border border-slate-200">
             <Loader2 className="h-4 w-4 animate-spin text-blue-600" />

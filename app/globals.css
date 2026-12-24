@@ -6,16 +6,16 @@
   --color-primary: #2563EB;
   --color-primary-hover: #1d4ed8;
   --color-primary-light: #eff6ff;
-  --color-surface: #F4F7FB;
+  --color-surface: #EDF1F6;
   --color-card: #FFFFFF;
   --color-text-main: #0F172A;
-  --color-text-muted: #64748B;
-  --color-border: #E2E8F0;
+  --color-text-muted: #475569;
+  --color-border: #C1CCD9;
 
   /* Global Clinical CRM Theme Palette */
-  --color-app-bg: #F4F7FB;
-  --color-table-header: #F8FAFC;
-  --color-table-hover: #F1F5FF;
+  --color-app-bg: #EDF1F6;
+  --color-table-header: #E5ECF4;
+  --color-table-hover: #EFF5FF;
   --color-sidebar: #FFFFFF;
   --color-topbar: #FFFFFF;
 
@@ -40,9 +40,27 @@
   --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
+/* ==============================================================================
+ * INDUSTRIAL CONTRAST TOKENS (3-Tier Border Hierarchy + Surface Separation)
+ * Optimized for budget hospital counter LCD monitors (light mode only)
+ * ============================================================================== */
+:root {
+  --ui-scale: 1;
+  --hms-canvas-bg: #EDF1F6;
+  --hms-surface-card: #FFFFFF;
+  --hms-border-tier-1: #D8E0EA; /* Inner dividers / table row separators */
+  --hms-border-tier-2: #C1CCD9; /* Card, panel, sidebar & header boundaries */
+  --hms-border-tier-3: #9FB0C4; /* Form inputs, selects, textareas, neutral buttons */
+  --hms-table-header-bg: #E5ECF4;
+  --hms-table-header-border: #BAC7D6;
+  --hms-table-header-text: #1E293B;
+  --hms-table-hover-bg: #EFF5FF;
+  --hms-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
 @layer base {
   body {
-    background-color: #F4F7FB;
+    background-color: var(--hms-canvas-bg);
     color: #0F172A;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
@@ -55,12 +73,12 @@
   }
 
   * {
-    border-color: #E2E8F0;
+    border-color: var(--hms-border-tier-2);
   }
 
   html {
     scroll-behavior: smooth;
-    background-color: #F4F7FB;
+    background-color: var(--hms-canvas-bg);
   }
 
   /* Subtle modern scrollbars for clinical tables & side drawers */
@@ -74,43 +92,160 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #CBD5E1;
+    background: #9FB0C4;
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #94A3B8;
+    background: #64748B;
   }
 
   /* Global Clinical Table Styling */
   table {
-    border-color: #E2E8F0;
+    border-color: var(--hms-border-tier-2);
   }
 
   thead,
   thead tr {
-    background-color: #F8FAFC !important;
-    border-color: #E2E8F0 !important;
+    background-color: var(--hms-table-header-bg);
+    border-color: var(--hms-table-header-border);
   }
 
   thead th {
-    background-color: #F8FAFC !important;
-    border-color: #E2E8F0 !important;
-    color: #475569;
+    background-color: var(--hms-table-header-bg);
+    border-color: var(--hms-table-header-border);
+    color: var(--hms-table-header-text);
   }
 
   tbody {
-    background-color: #FFFFFF;
+    background-color: var(--hms-surface-card);
   }
 
   tbody tr {
-    background-color: #FFFFFF;
-    border-color: #F1F5F9;
+    background-color: var(--hms-surface-card);
+    border-color: var(--hms-border-tier-1);
     transition: background-color 140ms ease, box-shadow 140ms ease;
   }
 
   tbody tr:hover {
-    background-color: #F5F9FF !important;
+    background-color: var(--hms-table-hover-bg);
+  }
+}
+
+/* ==============================================================================
+ * SCREEN-ONLY LIGHT-MODE INDUSTRIAL CONTRAST REFINEMENTS
+ * Strictly excludes dark mode (.dark / [data-theme="dark"]) and @media print
+ * ============================================================================== */
+@media screen {
+  /* Root proportional display scaling — < 1680px stays strictly 16px (1.0x) */
+  html {
+    font-size: calc(16px * var(--ui-scale));
+  }
+
+  /* Tier 1: subtle inner dividers / row separators */
+  :is(.border-slate-100, .divide-slate-100 > :not(:first-child)):not(.dark *):not([data-theme="dark"] *) {
+    border-color: var(--hms-border-tier-1);
+  }
+
+  /* Tier 2: card, panel, sidebar & header boundaries */
+  :is(.border-slate-200, .border-slate-200\/90, .border-slate-200\/80, .border-gray-200, .divide-slate-200 > :not(:first-child)):not(.dark *):not([data-theme="dark"] *) {
+    border-color: var(--hms-border-tier-2);
+  }
+
+  /* Subtle elevation for white cards on tinted canvas */
+  .bg-white.border:not(.dark *):not([data-theme="dark"] *):not([data-printout-paper]):not(#printout-paper):not(#printout-paper-print) {
+    box-shadow: var(--hms-card-shadow);
+  }
+
+  /* Tier 3: clearly defined form inputs, selects, textareas & neutral controls */
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]), select, textarea, [data-slot="select-trigger"]):not(.border-0):not(.border-transparent):not(.border-none):not(.dark *):not([data-theme="dark"] *):not([data-printout-paper] *):not(#printout-paper *):not(#printout-paper-print *) {
+    border-color: var(--hms-border-tier-3);
+  }
+
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]), select, textarea, [data-slot="select-trigger"]):focus:not(.dark *):not([data-theme="dark"] *):not([data-printout-paper] *):not(#printout-paper *):not(#printout-paper-print *) {
+    border-color: #2563EB;
+  }
+
+  /* Crisp table headers & hover tint (light mode screen only, excludes print sheets) */
+  :is(thead, thead tr, thead th):not(.dark *):not([data-theme="dark"] *):not([data-printout-paper] *):not(#printout-paper *):not(#printout-paper-print *) {
+    background-color: var(--hms-table-header-bg);
+    border-color: var(--hms-table-header-border);
+    color: var(--hms-table-header-text);
+  }
+
+  tbody tr:hover:not(.dark *):not([data-theme="dark"] *):not([data-printout-paper] *):not(#printout-paper *):not(#printout-paper-print *) {
+    background-color: var(--hms-table-hover-bg);
+  }
+
+  /* Lock physical 1:1 proportions inside on-screen print/receipt/label previews */
+  [data-print-zoom-wrapper],
+  [data-printout-paper],
+  #printout-paper,
+  #printout-paper-print,
+  #crm-print-portal {
+    --ui-scale: 1;
+    font-size: 16px;
+  }
+}
+
+/* ==============================================================================
+ * SMART LARGE-DESKTOP PROPORTIONAL DISPLAY SCALING (--ui-scale)
+ * Screen-only stepped scaling; < 1680px remains pixel-for-pixel identical (1.0x)
+ * ============================================================================== */
+@media screen and (min-width: 1680px) and (max-width: 1919.98px) {
+  :root {
+    --ui-scale: 1.0625; /* 17px root (+6.25%) */
+  }
+}
+
+@media screen and (min-width: 1920px) and (max-width: 2239.98px) {
+  :root {
+    --ui-scale: 1.125; /* 18px root (+12.5%) */
+  }
+}
+
+@media screen and (min-width: 2240px) and (max-width: 2559.98px) {
+  :root {
+    --ui-scale: 1.1875; /* 19px root (+18.75%) */
+  }
+}
+
+@media screen and (min-width: 2560px) {
+  :root {
+    --ui-scale: 1.25; /* 20px root cap (+25%) */
+  }
+}
+
+/* Lockstep scaling for fixed tiny-px text utilities & wide px containers on >= 1680px screens.
+ * Guarded with :not([class*="...:text-"]) so Tailwind responsive overrides stay authoritative. */
+@media screen and (min-width: 1680px) {
+  .text-\[9px\]:not([class*="sm:text-"]):not([class*="md:text-"]):not([class*="lg:text-"]):not([class*="xl:text-"]):not([class*="2xl:text-"]) {
+    font-size: calc(9px * var(--ui-scale));
+  }
+
+  .text-\[10px\]:not([class*="sm:text-"]):not([class*="md:text-"]):not([class*="lg:text-"]):not([class*="xl:text-"]):not([class*="2xl:text-"]) {
+    font-size: calc(10px * var(--ui-scale));
+  }
+
+  .text-\[11px\]:not([class*="sm:text-"]):not([class*="md:text-"]):not([class*="lg:text-"]):not([class*="xl:text-"]):not([class*="2xl:text-"]) {
+    font-size: calc(11px * var(--ui-scale));
+  }
+
+  .text-\[11\.5px\]:not([class*="sm:text-"]):not([class*="md:text-"]):not([class*="lg:text-"]):not([class*="xl:text-"]):not([class*="2xl:text-"]) {
+    font-size: calc(11.5px * var(--ui-scale));
+  }
+
+  .text-\[12px\]:not([class*="sm:text-"]):not([class*="md:text-"]):not([class*="lg:text-"]):not([class*="xl:text-"]):not([class*="2xl:text-"]) {
+    font-size: calc(12px * var(--ui-scale));
+  }
+
+  .text-\[13px\]:not([class*="sm:text-"]):not([class*="md:text-"]):not([class*="lg:text-"]):not([class*="xl:text-"]):not([class*="2xl:text-"]) {
+    font-size: calc(13px * var(--ui-scale));
+  }
+
+  /* Scale large fixed-pixel workspace wrapper proportionally */
+  .max-w-\[1700px\] {
+    max-width: calc(1700px * var(--ui-scale));
   }
 }
 
@@ -191,6 +326,7 @@
 
 /* ==============================================================================
  * GLOBAL PRINT STYLES: Layout unconstraining for A4, A5 & 80mm Thermal Slips
+ * Strictly locks --ui-scale: 1 and pure #FFFFFF canvas
  * ============================================================================== */
 @media print {
   @page {
@@ -198,8 +334,13 @@
     size: A4 portrait;
   }
 
+  :root {
+    --ui-scale: 1 !important;
+  }
+
   html,
   body {
+    font-size: 16px !important;
     height: auto !important;
     min-height: auto !important;
     max-height: none !important;

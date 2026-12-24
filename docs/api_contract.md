@@ -955,3 +955,17 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **`POST /api/crm/settings/billing-entities`** (`{ clinic: ["update"] }`): Creates a new entity with Zod validation, 15-character GSTIN format check, unique `(organizationId, code)`, `invoicePrefix`, `defaultGstMode`, `isGstEnabled`, `bannerTitle`, address, and `isDefault`.
 - **`GET / PATCH / DELETE /api/crm/settings/billing-entities/:id`**: Fetch (`{ clinic: ["read"] }`), update (`{ clinic: ["update"] }`), or soft-deactivate (`{ clinic: ["update"] }`) an entity.
 - **`POST /api/crm/settings/billing-entities/:id/logo`** (`{ clinic: ["update"] }`): Multipart image upload (≤ 2 MB, PNG/JPG/WebP/SVG) saved under `public/uploads/logos/entity-<id>-<ts>.<ext>`, updating `billing_entities.logo_url`.
+
+
+---
+
+## Clinical Consent & Follow-Up Forms API
+
+- `GET /api/crm/forms/templates?category=&activeOnly=` — Lists tenant form templates (auto-seeds 7 Consent + 6 Follow-Up defaults idempotently) with submission counts.
+- `PATCH /api/crm/forms/templates` — Updates `isActive`, `linkedAppointmentTypeCodes`, `title`, or `description` (`requireClinicSession({ clinic: ["update"] })`).
+- `GET /api/crm/forms/submissions?patientId=&appointmentId=&status=&category=` — Lists tenant form submissions (never exposes `tokenHash`).
+- `POST /api/crm/forms/submissions` — Auto-revokes prior `PENDING` link for the same `(patientId, templateId)`, creates a fresh 14-day SHA-256 hashed link, dispatches via WhatsApp outbox when enabled, and returns `publicUrl` + `whatsappFallbackUrl` (`wa.me`).
+- `GET /api/crm/forms/submissions/[id]` — Returns full signed record with immutable `templateSnapshotJson` and sanitized `signatureSvg` for staff viewing/printing.
+- `DELETE /api/crm/forms/submissions/[id]` — Revokes a `PENDING` link.
+- `GET /api/public/forms/[token]` — Unauthenticated token-hash lookup returning minimal non-PII context (`patientFirstName`, `clinicName`, `doctorName`, `appointmentDate`, `isMinor`, template sections).
+- `POST /api/public/forms/[token]` — Validates required acknowledgements, enforces Parent/Guardian signature for minors, sanitizes Kokonut SVG signature, writes immutable snapshot + SHA-256 content hash, and atomically marks `SUBMITTED`.

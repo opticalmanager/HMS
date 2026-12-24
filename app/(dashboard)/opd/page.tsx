@@ -29,6 +29,7 @@ import { ComprehensivePatientReportModal } from "@/components/opd/ComprehensiveP
 import { UploadAttachmentModal } from "@/components/opd/UploadAttachmentModal";
 import { PrescriptionPrintModal } from "@/components/clinical/PrescriptionPrintModal";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
+import { ConsentStatusChip } from "@/components/forms/ConsentStatusChip";
 import {
   formatWorkupKey,
   formatWorkupValue,
@@ -556,6 +557,13 @@ export default function OpdPage() {
         {/* Right: Focused Clinical Actions (compact icon buttons) */}
         {selectedAppointment ? (
           <div className="flex items-center gap-1 shrink-0">
+          <ConsentStatusChip
+            patientId={selectedAppointment.patientId}
+            patientName={selectedAppointment.patientName || "Patient"}
+            patientPhone={selectedAppointment.patientPhone}
+            appointmentId={selectedAppointment.id}
+            branchId={selectedAppointment.branchId}
+          />
           <button
             type="button"
             onClick={() => setAllergyModalOpen(true)}

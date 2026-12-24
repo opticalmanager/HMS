@@ -17,6 +17,7 @@ import {
   ArrowLeft,
   Bell,
   Layers,
+  FileSignature,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -93,6 +94,14 @@ export const SETTINGS_TABS: SettingsTabItem[] = [
     icon: Printer,
     description: "OPD, IPD, Billing & Thermal print layouts & page setup",
     badge: "Engine",
+  },
+  {
+    id: "forms",
+    label: "Consent & Follow-Up Forms",
+    href: "/settings/forms",
+    icon: FileSignature,
+    description: "Digital consent & follow-up templates sent via WhatsApp with e-signature",
+    badge: "Forms",
   },
   {
     id: "notifications",

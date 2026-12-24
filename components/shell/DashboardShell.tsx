@@ -66,7 +66,7 @@ export function DashboardShell({
   }, [initialAccess]);
 
   return (
-    <div className="flex min-h-screen bg-[#F4F7FB] w-full overflow-x-clip min-w-0">
+    <div className="flex min-h-screen bg-[#EDF1F6] w-full overflow-x-clip min-w-0">
       <React.Suspense fallback={null}>
         <RouteProgressBar />
       </React.Suspense>

@@ -138,7 +138,7 @@ export function AppSidebar({
       <>
         <div
           className={cn(
-            "h-14 flex items-center border-b border-slate-200 px-3",
+            "h-14 flex items-center border-b border-[#C1CCD9] px-3",
             isCollapsed ? "justify-center" : "justify-between"
           )}
         >
@@ -278,7 +278,7 @@ export function AppSidebar({
           )}
         </nav>
 
-        <div className="p-2 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between">
+        <div className="p-2 border-t border-[#C1CCD9] bg-slate-50/70 flex items-center justify-between">
           {isCollapsed ? (
             <button
               onClick={onToggleCollapse}
@@ -304,7 +304,7 @@ export function AppSidebar({
     <>
       <aside
         className={cn(
-          "hidden md:flex md:sticky md:top-0 md:self-start md:h-dvh border-r border-slate-200 bg-white flex-col shrink-0 transition-all duration-200 print:hidden select-none z-20",
+          "hidden md:flex md:sticky md:top-0 md:self-start md:h-dvh border-r border-[#C1CCD9] bg-white flex-col shrink-0 transition-all duration-200 print:hidden select-none z-20",
           collapsed ? "w-16" : "w-64"
         )}
         data-sidebar
@@ -318,7 +318,7 @@ export function AppSidebar({
             className="fixed inset-0 bg-slate-900/40 backdrop-blur-[1px]"
             onClick={onCloseMobile}
           />
-          <aside className="relative z-10 w-64 max-w-[82vw] h-full bg-white border-r border-slate-200 flex flex-col shadow-2xl select-none">
+          <aside className="relative z-10 w-64 max-w-[82vw] h-full bg-white border-r border-[#C1CCD9] flex flex-col shadow-2xl select-none">
             {renderSidebarBody(true)}
           </aside>
         </div>

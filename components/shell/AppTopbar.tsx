@@ -189,7 +189,7 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
 
   return (
     <header
-      className="h-13 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 print:hidden select-none shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+      className="h-13 border-b border-[#C1CCD9] bg-white/95 backdrop-blur-md px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 print:hidden select-none shadow-[0_1px_2px_rgba(15,23,42,0.05)]"
       data-topbar
     >
       <div className="flex items-center gap-2 sm:gap-3.5 flex-1 min-w-0">

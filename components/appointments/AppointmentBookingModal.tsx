@@ -353,6 +353,23 @@ export function AppointmentBookingModal({
   const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
   const [specialRequirements, setSpecialRequirements] = React.useState("");
   const [communicationConsent, setCommunicationConsent] = React.useState(true);
+  const [sendConsentForm, setSendConsentForm] = React.useState(true);
+  const [consentTemplates, setConsentTemplates] = React.useState<
+    Array<{ id: string; shortTitle: string; conditionKey: string; linkedAppointmentTypeCodes: string[] }>
+  >([]);
+  const [selectedConsentTemplateId, setSelectedConsentTemplateId] = React.useState<string>("");
+
+  React.useEffect(() => {
+    if (!open || consentTemplates.length > 0) return;
+    fetch("/api/crm/forms/templates?category=CONSENT&activeOnly=1", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.success && Array.isArray(d.templates)) {
+          setConsentTemplates(d.templates);
+        }
+      })
+      .catch(() => {});
+  }, [open, consentTemplates.length]);
   const [patientLookupInfo, setPatientLookupInfo] = React.useState<{
     isReturning: boolean;
     ageGroup: string | null;
@@ -1465,6 +1482,10 @@ export function AppointmentBookingModal({
           consultationFee: String(
             formData.fee || resolveBookingFee(selectedType, realDoctors.find((d) => d.id === selectedDoc.id))
           ),
+          sendConsentForm,
+          ...(sendConsentForm && selectedConsentTemplateId
+            ? { consentFormTemplateId: selectedConsentTemplateId }
+            : {}),
           ...(visitMode === "CARE_PLAN"
             ? {
                 sessions: recurringSessions.map((s) => ({
@@ -2724,6 +2745,36 @@ export function AppointmentBookingModal({
                   <b>Communication Consent (Required):</b> WhatsApp / SMS / Email confirmations &amp; reminders opt-in
                 </span>
               </label>
+
+              <div className="space-y-1.5 pt-0.5">
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sendConsentForm}
+                    onChange={(e) => setSendConsentForm(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                  />
+                  <span>
+                    <b>Send Consent Form on WhatsApp:</b> Auto-send digital e-sign link after booking
+                  </span>
+                </label>
+                {sendConsentForm && consentTemplates.length > 0 && (
+                  <div className="pl-6">
+                    <select
+                      value={selectedConsentTemplateId}
+                      onChange={(e) => setSelectedConsentTemplateId(e.target.value)}
+                      className="h-7 w-full sm:w-auto rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-700 focus:border-blue-500 focus:outline-none"
+                    >
+                      <option value="">Auto-match from appointment type (recommended)</option>
+                      {consentTemplates.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.shortTitle}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

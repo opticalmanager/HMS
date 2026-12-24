@@ -15,6 +15,7 @@ import {
   Search,
   LayoutDashboard,
   Bell,
+  FileSignature,
 } from "lucide-react";
 import { SettingsNav } from "@/components/shell/SettingsNav";
 import { Input } from "@/components/ui/input";
@@ -94,6 +95,25 @@ const SETTING_CARDS: SettingCardItem[] = [
       titleHover: "group-hover:text-indigo-600",
       ctaText: "text-indigo-600",
       borderHover: "hover:border-indigo-300",
+    },
+  },
+  {
+    id: "forms",
+    title: "Consent & Follow-Up Forms",
+    description:
+      "Manage 7 informed consent forms and 6 follow-up survey templates sent to patients via WhatsApp with digital signatures.",
+    href: "/settings/forms",
+    category: "Clinic & Infrastructure",
+    tag: "Digital Signatures",
+    cta: "Manage Forms",
+    icon: FileSignature,
+    badge: "e-Sign",
+    accent: {
+      iconBg: "bg-blue-50 text-blue-600",
+      iconHoverBg: "group-hover:bg-blue-600 group-hover:text-white",
+      titleHover: "group-hover:text-blue-600",
+      ctaText: "text-blue-600",
+      borderHover: "hover:border-blue-300",
     },
   },
   {

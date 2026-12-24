@@ -38,6 +38,7 @@ import {
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
+import { PatientFormsTab } from "@/components/forms/PatientFormsTab";
 import { getLocalDateStr } from "@/utils/appointment-time";
 import type { MockPrintData } from "@/components/print/PrintoutEngine";
 import type { PrintTemplateType } from "@/lib/print-defaults";
@@ -94,7 +95,7 @@ export default function PatientDetailPage() {
   const [prescriptions, setPrescriptions] = useState<PatientPrescriptionRecord[]>([]);
   const [invoices, setInvoices] = useState<PatientInvoiceRecord[]>([]);
 
-  const [activeTab, setActiveTab] = useState<"workups" | "prescriptions" | "invoices" | "appointments">("workups");
+  const [activeTab, setActiveTab] = useState<"workups" | "prescriptions" | "invoices" | "appointments" | "forms">("workups");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -745,6 +746,7 @@ export default function PatientDetailPage() {
             { id: "prescriptions", label: `Prescriptions (${prescriptions.length})`, icon: Pill },
             { id: "invoices", label: `Bills & Invoices (${invoices.length})`, icon: Receipt },
             { id: "appointments", label: `Appointments (${appointments.length})`, icon: Calendar },
+            { id: "forms", label: "Forms & Consents", icon: FileText },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -1214,6 +1216,15 @@ export default function PatientDetailPage() {
             ))
           )}
         </div>
+      )}
+
+      {activeTab === "forms" && (
+        <PatientFormsTab
+          patientId={patient.id}
+          patientName={patient.fullName}
+          patientPhone={patient.phoneE164 || patient.phone}
+          branchId={patient.branchId}
+        />
       )}
 
       {/* Document Viewer & Editor Modal */}

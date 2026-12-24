@@ -89,3 +89,15 @@ flowchart LR
   - **WhatsApp Templates:** Customize all 21+ clinic WhatsApp templates with `{{variable}}` insertion chips, active/paused toggle, live WhatsApp chat bubble preview, Reset to Default, and Send Test WhatsApp.
   - **Smart Triggers:** Toggle event triggers (`Appointment Booked` Core ON by default, `Appointment Rescheduled`, `Appointment Cancelled`, `Checked In`, `Doctor Alerts`, `Prescription Approved`, `Invoice Issued`, `Payment Received`, `24h/48h & 2h Reminders`, `Pre-Visit Form`, `Post-Visit Thank You`, `Waitlist Slot Offered`), configure delay minutes, quiet hours, and bulk presets.
   - **Patient Document WhatsApp Share (`/patients` & `/patients/[id]`):** Opens `SendPatientWhatsAppModal`, which inspects the patient's real PostgreSQL records (`prescriptions`, `invoices`, `opd_consultations`, `appointments`), marks missing documents as **Not Created** (disabled), lets staff select a specific available record, previews the live WhatsApp message rendered from the clinic's saved Notification Settings template, and dispatches via `POST /api/crm/whatsapp/outbox` (`action: "send_patient_document"`).
+
+
+---
+
+## Digital Consent & Follow-Up Forms Workflow
+
+1. **Template Management (`Settings → Consent & Follow-Up Forms`)**: Browse 7 Consent + 6 Follow-Up templates, preview forms live, toggle active status, and edit comma-separated `Appointment Type` codes used for auto-matching.
+2. **Appointment Booking**: Below **Communication Consent**, **Send Consent Form on WhatsApp** is checked by default. Auto-matches from appointment type (or allows inline selection without blocking booking). Recurring therapy series send **1** consent link only; pending-approval appointments queue and dispatch automatically upon doctor approval.
+3. **Public Mobile Signing (`/forms/[token]`)**: Zero-login mobile-first form with clinic header, assisted-filling toggle, minor/guardian enforcement, 1–5 rating buttons (for Follow-Up surveys), **Kokonut UI `SignaturePad`**, and optional clinic Guide/Facilitator acknowledgement (`?kiosk=1` for tablet counter signing).
+4. **OPD & Patient Profile**:
+   - **OPD** displays inline **`Consent Form: Already Filled`** (green, opens signed viewer) or **`Consent Form: Send`** / **`Pending (Resend)`**.
+   - **Patient Profile → Forms & Consents** tab tracks all sent, pending, signed, and revoked forms with View/Print (sandboxed SVG signature), Resend, and Revoke actions.
