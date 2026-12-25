@@ -446,7 +446,7 @@ export const STAFF_API_PAGE_KEYS: StaffApiPageMapping[] = [
   },
   {
     prefix: "/api/crm/catalog",
-    pages: ["inventory", "settings", "opd", "copilot"],
+    pages: ["billing", "inventory", "settings", "opd", "copilot"],
   },
   {
     prefix: "/api/crm/schedules",

@@ -1,13 +1,13 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import {
   Plus,
   Trash2,
   Printer,
   CheckCircle,
-  QrCode,
   Search,
   UserCheck,
   Loader2,
@@ -19,6 +19,8 @@ import {
   Calendar,
   X,
   User,
+  Glasses,
+  Sparkles,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -33,7 +35,7 @@ import {
   type GstMode,
 } from "@/lib/indian-states";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
-import type { InvoiceItem, Invoice, PaymentMode, Patient } from "@/types/hms";
+import type { InvoiceItem, Invoice, PaymentMode, Patient, InventoryItem } from "@/types/hms";
 import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
 import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
 import { toast } from "sonner";
@@ -65,8 +67,33 @@ function getInitials(name: string): string {
 }
 
 const PREFS_STORAGE_KEY = "hms_billing_preferences_v1";
+const PREFS_EVENT = "hms-billing-prefs-changed";
 
-function loadBillingPreferences(defaultStateCode?: string): BillingPreferences {
+function subscribeBillingPreferences(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handler = () => callback();
+  window.addEventListener("storage", handler);
+  window.addEventListener(PREFS_EVENT, handler);
+  return () => {
+    window.removeEventListener("storage", handler);
+    window.removeEventListener(PREFS_EVENT, handler);
+  };
+}
+
+function getBillingPreferencesSnapshot(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(PREFS_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function getBillingPreferencesServerSnapshot(): string {
+  return "";
+}
+
+function parseBillingPreferences(raw: string, defaultStateCode?: string): BillingPreferences {
   const defaultState =
     INDIAN_STATES.find((s) => s.code === (defaultStateCode || "09")) || INDIAN_STATES[0];
   const fallback: BillingPreferences = {
@@ -75,10 +102,8 @@ function loadBillingPreferences(defaultStateCode?: string): BillingPreferences {
     paymentOption: "full",
     paymentMode: "upi",
   };
-  if (typeof window === "undefined") return fallback;
+  if (!raw) return fallback;
   try {
-    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
-    if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<BillingPreferences>;
     return {
       placeOfSupply: parsed.placeOfSupply || fallback.placeOfSupply,
@@ -101,6 +126,34 @@ function loadBillingPreferences(defaultStateCode?: string): BillingPreferences {
 
 interface BuilderLineItem extends InvoiceItem {
   discount: number;
+}
+
+interface BillingRecommendation {
+  key: string;
+  source: "inventory" | "service";
+  title: string;
+  description: string;
+  category: InvoiceItem["category"];
+  unitPrice: number;
+  gstRate: number;
+  subtitle: string;
+  badgeLabel: string;
+  stockQty?: number;
+  sku?: string;
+  batchNumber?: string;
+  branchCode?: string;
+  searchText: string;
+}
+
+function mapCatalogCategoryToInvoiceCategory(rawCategory: string): InvoiceItem["category"] {
+  const c = rawCategory.trim().toLowerCase();
+  if (c === "consultation") return "consultation";
+  if (c === "lab" || c === "diagnostic" || c === "lab_test" || c === "radiology") {
+    return "lab_test";
+  }
+  if (c === "bed" || c === "room_rent") return "room_rent";
+  if (c === "medicine") return "medicine";
+  return "procedure";
 }
 
 export interface InvoiceBillingEntity {
@@ -157,31 +210,132 @@ export function InvoiceBuilder({
   const store = useClinicalStore();
   const { activeBranchId } = useActiveBranch();
 
-  const [currentPatientId, setCurrentPatientId] = React.useState(patientId);
-  const [currentPatientName, setCurrentPatientName] = React.useState(patientName);
-  const [currentPatientPhone, setCurrentPatientPhone] = React.useState(patientPhone);
-  const [currentUhid, setCurrentUhid] = React.useState(uhid);
-  const [currentAge, setCurrentAge] = React.useState<number | string>(patientAge);
-  const [currentGender, setCurrentGender] = React.useState(patientGender);
-  const [currentAddress, setCurrentAddress] = React.useState(patientAddress);
+  const [selectedPatient, setSelectedPatient] = React.useState<{
+    forPropPatientId: string;
+    patient: Patient;
+  } | null>(null);
+  const [showPatientSearchOverride, setShowPatientSearchOverride] = React.useState<{
+    key: string;
+    open: boolean;
+  } | null>(null);
   const [patientSearch, setPatientSearch] = React.useState("");
-  const [showPatientSearch, setShowPatientSearch] = React.useState(!patientName);
   const [dbPatientResults, setDbPatientResults] = React.useState<Patient[]>([]);
   const [searchingPatients, setSearchingPatients] = React.useState(false);
   const [highlightedIdx, setHighlightedIdx] = React.useState(0);
   const [searchFocused, setSearchFocused] = React.useState(false);
   const [templatePrintOpen, setTemplatePrintOpen] = React.useState(false);
 
+  const activePickedPatient =
+    selectedPatient && selectedPatient.forPropPatientId === patientId
+      ? selectedPatient.patient
+      : null;
+  const currentPatientId = activePickedPatient?.id ?? patientId;
+  const currentPatientName = activePickedPatient?.fullName ?? patientName;
+  const currentPatientPhone = activePickedPatient?.phone ?? patientPhone;
+  const currentUhid = activePickedPatient?.uhid ?? uhid;
+  const currentAge = activePickedPatient?.age ?? patientAge;
+  const currentGender = activePickedPatient?.gender ?? patientGender;
+  const currentAddress = activePickedPatient?.address ?? patientAddress;
+
+  const patientSearchKey = `${patientId}|${activePickedPatient?.id ?? ""}`;
+  const showPatientSearch =
+    showPatientSearchOverride && showPatientSearchOverride.key === patientSearchKey
+      ? showPatientSearchOverride.open
+      : !currentPatientName;
+
+  const setShowPatientSearch = React.useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setShowPatientSearchOverride((prev) => {
+        const baseOpen =
+          prev && prev.key === patientSearchKey ? prev.open : !currentPatientName;
+        const resolved = typeof next === "function" ? next(baseOpen) : next;
+        return { key: patientSearchKey, open: resolved };
+      });
+    },
+    [patientSearchKey, currentPatientName]
+  );
+
   // Remembered Preferences (Place of Supply, GST Mode, Payment Option & Mode)
-  const [prefsLoaded, setPrefsLoaded] = React.useState(false);
+  const rawStoredPrefs = React.useSyncExternalStore(
+    subscribeBillingPreferences,
+    getBillingPreferencesSnapshot,
+    getBillingPreferencesServerSnapshot
+  );
+  const parsedPrefs = React.useMemo(
+    () => parseBillingPreferences(rawStoredPrefs, store.settings.stateCode),
+    [rawStoredPrefs, store.settings.stateCode]
+  );
+
+  const entityKey = selectedEntity?.id ?? "default";
+  const [prefOverrides, setPrefOverrides] = React.useState<{
+    entityKey: string;
+    placeOfSupply?: string;
+    gstMode?: GstMode;
+    paymentOption?: "full" | "partial" | "unpaid";
+    paymentMode?: PaymentMode;
+  }>({ entityKey: "" });
+
+  const entityPlaceOfSupply = React.useMemo(() => {
+    if (!selectedEntity) return undefined;
+    const st = INDIAN_STATES.find((s) => s.code === selectedEntity.stateCode);
+    return st ? `${st.code} - ${st.name}` : undefined;
+  }, [selectedEntity]);
+
+  const entityGstMode: GstMode | undefined = selectedEntity
+    ? selectedEntity.isGstEnabled
+      ? selectedEntity.defaultGstMode
+      : "exempt"
+    : undefined;
+
+  const placeOfSupply =
+    (prefOverrides.entityKey === entityKey ? prefOverrides.placeOfSupply : undefined) ??
+    entityPlaceOfSupply ??
+    parsedPrefs.placeOfSupply;
+
+  const gstMode =
+    (prefOverrides.entityKey === entityKey ? prefOverrides.gstMode : undefined) ??
+    entityGstMode ??
+    parsedPrefs.gstMode;
+
+  const paymentOption = prefOverrides.paymentOption ?? parsedPrefs.paymentOption;
+  const paymentMode = prefOverrides.paymentMode ?? parsedPrefs.paymentMode;
+
+  const setPlaceOfSupply = React.useCallback(
+    (value: string) => {
+      setPrefOverrides((prev) => ({
+        ...prev,
+        entityKey,
+        placeOfSupply: value,
+        gstMode: prev.entityKey === entityKey ? prev.gstMode : undefined,
+      }));
+    },
+    [entityKey]
+  );
+
+  const setGstMode = React.useCallback(
+    (value: GstMode) => {
+      setPrefOverrides((prev) => ({
+        ...prev,
+        entityKey,
+        gstMode: value,
+        placeOfSupply: prev.entityKey === entityKey ? prev.placeOfSupply : undefined,
+      }));
+    },
+    [entityKey]
+  );
+
+  const setPaymentOption = React.useCallback((value: "full" | "partial" | "unpaid") => {
+    setPrefOverrides((prev) => ({ ...prev, paymentOption: value }));
+  }, []);
+
+  const setPaymentMode = React.useCallback((value: PaymentMode) => {
+    setPrefOverrides((prev) => ({ ...prev, paymentMode: value }));
+  }, []);
+
   const [invoiceDate, setInvoiceDate] = React.useState<string>(() => getLocalTodayIso());
-  const [placeOfSupply, setPlaceOfSupply] = React.useState("09 - Uttar Pradesh");
   const [stateDropdownOpen, setStateDropdownOpen] = React.useState(false);
   const [stateHighlightIdx, setStateHighlightIdx] = React.useState(0);
-  const [gstMode, setGstMode] = React.useState<GstMode>("exclude");
-  const [paymentOption, setPaymentOption] = React.useState<"full" | "partial" | "unpaid">("full");
   const [partialPaidInput, setPartialPaidInput] = React.useState<string>("");
-  const [paymentMode, setPaymentMode] = React.useState<PaymentMode>("upi");
   const [transactionRef, setTransactionRef] = React.useState<string>("");
   const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
 
@@ -190,40 +344,19 @@ export function InvoiceBuilder({
   const placeOfSupplyRef = React.useRef<HTMLInputElement>(null);
   const gstModeRef = React.useRef<HTMLSelectElement>(null);
 
-  React.useEffect(() => {
-    const prefs = loadBillingPreferences(store.settings.stateCode);
-    if (!selectedEntity) {
-      setPlaceOfSupply(prefs.placeOfSupply);
-      setGstMode(prefs.gstMode);
-    }
-    setPaymentOption(prefs.paymentOption);
-    setPaymentMode(prefs.paymentMode);
-    setPrefsLoaded(true);
-  }, [store.settings.stateCode, selectedEntity]);
-
-  // Sync GST defaults & state whenever the selected billing entity changes
-  React.useEffect(() => {
-    if (!selectedEntity) return;
-    setGstMode(selectedEntity.isGstEnabled ? selectedEntity.defaultGstMode : "exempt");
-    const st = INDIAN_STATES.find((s) => s.code === selectedEntity.stateCode);
-    if (st) {
-      setPlaceOfSupply(`${st.code} - ${st.name}`);
-    }
-  }, [selectedEntity]);
-
   const savePreferences = React.useCallback(
     (next: Partial<BillingPreferences>) => {
       if (typeof window === "undefined") return;
-      const existing = loadBillingPreferences(store.settings.stateCode);
       const merged: BillingPreferences = {
-        placeOfSupply: selectedEntity ? existing.placeOfSupply : (next.placeOfSupply ?? placeOfSupply),
-        gstMode: selectedEntity ? existing.gstMode : (next.gstMode ?? gstMode),
+        placeOfSupply: selectedEntity ? parsedPrefs.placeOfSupply : (next.placeOfSupply ?? placeOfSupply),
+        gstMode: selectedEntity ? parsedPrefs.gstMode : (next.gstMode ?? gstMode),
         paymentOption: next.paymentOption ?? paymentOption,
         paymentMode: next.paymentMode ?? paymentMode,
       };
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(merged));
+      window.dispatchEvent(new Event(PREFS_EVENT));
     },
-    [selectedEntity, store.settings.stateCode, placeOfSupply, gstMode, paymentOption, paymentMode]
+    [selectedEntity, parsedPrefs, placeOfSupply, gstMode, paymentOption, paymentMode]
   );
 
   // Filtered Indian states for searchable Place of Supply dropdown
@@ -298,72 +431,50 @@ export function InvoiceBuilder({
       .slice(0, 10);
   }, [patientSearch, dbPatientResults, searchFocused]);
 
-  React.useEffect(() => {
-    setHighlightedIdx(0);
-  }, [patientSuggestions.length, patientSearch]);
+  const activePatientHighlightIdx =
+    patientSuggestions.length === 0
+      ? 0
+      : Math.min(highlightedIdx, patientSuggestions.length - 1);
 
   const handleSelectPatient = (p: Patient) => {
-    setCurrentPatientId(p.id);
-    setCurrentPatientName(p.fullName);
-    setCurrentPatientPhone(p.phone || "");
-    setCurrentUhid(p.uhid || "");
-    setCurrentAge(p.age ?? "");
-    setCurrentGender(p.gender || "");
-    setCurrentAddress(p.address || "");
+    setSelectedPatient({ forPropPatientId: patientId, patient: p });
     setPatientSearch("");
-    setShowPatientSearch(false);
+    setShowPatientSearchOverride({
+      key: `${patientId}|${p.id}`,
+      open: false,
+    });
     setSearchFocused(false);
     window.setTimeout(() => invoiceDateRef.current?.focus(), 0);
   };
 
-  React.useEffect(() => {
-    if (patientId) {
-      setCurrentPatientId(patientId);
-      setCurrentPatientName(patientName);
-      setCurrentPatientPhone(patientPhone);
-      setCurrentUhid(uhid);
-      setCurrentAge(patientAge);
-      setCurrentGender(patientGender);
-      setCurrentAddress(patientAddress);
-      setShowPatientSearch(false);
-    }
-  }, [patientId, patientName, patientPhone, uhid, patientAge, patientGender, patientAddress]);
-
-  const [items, setItems] = React.useState<BuilderLineItem[]>([
-    {
-      id: "init-1",
-      description: doctorName ? `OPD Consultation — ${doctorName}` : "OPD Consultation Fee",
-      category: "consultation",
-      quantity: 1,
-      unitPrice: initialConsultationFee || 500,
-      gstRate: 0,
-      discount: 0,
-      amount: initialConsultationFee || 500,
-    },
-  ]);
-
-  React.useEffect(() => {
-    if (!patientId || !initialConsultationFee) return;
-    setItems((prev) => {
-      if (prev.length === 1 && prev[0].id === "init-1") {
-        return [
-          {
-            id: `consult-${patientId}`,
-            description: doctorName
-              ? `OPD Consultation — ${doctorName}`
-              : "OPD Consultation Fee",
-            category: "consultation",
-            quantity: 1,
-            unitPrice: initialConsultationFee,
-            gstRate: 0,
-            discount: 0,
-            amount: initialConsultationFee,
-          },
-        ];
-      }
-      return prev;
-    });
+  const defaultInitialItems = React.useMemo<BuilderLineItem[]>(() => {
+    const fee = initialConsultationFee || 500;
+    return [
+      {
+        id: patientId && initialConsultationFee ? `consult-${patientId}` : "init-1",
+        description: doctorName ? `OPD Consultation — ${doctorName}` : "OPD Consultation Fee",
+        category: "consultation",
+        quantity: 1,
+        unitPrice: fee,
+        gstRate: 0,
+        discount: 0,
+        amount: fee,
+      },
+    ];
   }, [patientId, doctorName, initialConsultationFee]);
+
+  const [editedItems, setEditedItems] = React.useState<BuilderLineItem[] | null>(null);
+  const items = editedItems ?? defaultInitialItems;
+
+  const setItems = React.useCallback(
+    (updater: React.SetStateAction<BuilderLineItem[]>) => {
+      setEditedItems((prev) => {
+        const base = prev ?? defaultInitialItems;
+        return typeof updater === "function" ? updater(base) : updater;
+      });
+    },
+    [defaultInitialItems]
+  );
 
   const [newItem, setNewItem] = React.useState<{
     description: string;
@@ -389,21 +500,259 @@ export function InvoiceBuilder({
   const entryRateRef = React.useRef<HTMLInputElement>(null);
   const entryDiscRef = React.useRef<HTMLInputElement>(null);
   const entryGstRef = React.useRef<HTMLInputElement>(null);
+  const itemDropdownRef = React.useRef<HTMLDivElement>(null);
 
-  const handleSelectServiceFromCatalog = (serviceId: string) => {
-    const srv = store.settings.serviceCatalog.find((s) => s.id === serviceId);
-    if (srv) {
-      const cat = (srv.category === "bed" ? "room_rent" : srv.category) as InvoiceItem["category"];
-      setNewItem({
+  const [inventoryCatalog, setInventoryCatalog] = React.useState<InventoryItem[]>([]);
+  const [tariffCatalog, setTariffCatalog] = React.useState<
+    Array<{
+      id: string;
+      name: string;
+      category: string;
+      price: string | number;
+      taxRate: string | number;
+      hsnSacCode?: string | null;
+      isActive?: boolean;
+    }>
+  >([]);
+  const [itemSuggestOpen, setItemSuggestOpen] = React.useState(false);
+  const [itemHighlightIdx, setItemHighlightIdx] = React.useState(0);
+  const [selectedRecommendationMeta, setSelectedRecommendationMeta] = React.useState<string | null>(
+    null
+  );
+  const [dropdownRect, setDropdownRect] = React.useState<{
+    left: number;
+    top: number;
+    width: number;
+    openUp: boolean;
+  } | null>(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const branchParam = activeBranchId ?? "ALL";
+
+    Promise.allSettled([
+      fetch(`/api/crm/inventory?branchId=${encodeURIComponent(branchParam)}`, {
+        cache: "no-store",
+      }).then((r) => (r.ok ? r.json() : null)),
+      fetch(`/api/crm/catalog/tariffs?limit=200`, {
+        cache: "no-store",
+      }).then((r) => (r.ok ? r.json() : null)),
+    ]).then(([invRes, tariffRes]) => {
+      if (cancelled) return;
+      if (invRes.status === "fulfilled" && invRes.value?.success) {
+        setInventoryCatalog((invRes.value.items as InventoryItem[]) ?? []);
+      }
+      if (tariffRes.status === "fulfilled" && tariffRes.value?.success) {
+        setTariffCatalog(tariffRes.value.tariffs ?? []);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBranchId]);
+
+  const serviceRecommendations = React.useMemo<BillingRecommendation[]>(() => {
+    const out: BillingRecommendation[] = [];
+    const seenNames = new Set<string>();
+
+    for (const tariff of tariffCatalog) {
+      if (tariff.isActive === false) continue;
+      const keyName = tariff.name.trim().toLowerCase();
+      if (!keyName || seenNames.has(keyName)) continue;
+      seenNames.add(keyName);
+
+      const price = Number(tariff.price) || 0;
+      const gst = Number(tariff.taxRate) || 0;
+      const cat = mapCatalogCategoryToInvoiceCategory(tariff.category);
+      out.push({
+        key: `tariff-${tariff.id}`,
+        source: "service",
+        title: tariff.name,
+        description: tariff.name,
+        category: cat,
+        unitPrice: price,
+        gstRate: gst,
+        subtitle: [tariff.category, tariff.hsnSacCode ? `HSN/SAC ${tariff.hsnSacCode}` : null]
+          .filter(Boolean)
+          .join(" · "),
+        badgeLabel: "Service",
+        searchText: `${tariff.name} ${tariff.category} ${tariff.hsnSacCode ?? ""}`.toLowerCase(),
+      });
+    }
+
+    for (const srv of store.settings.serviceCatalog) {
+      const keyName = srv.name.trim().toLowerCase();
+      if (!keyName || seenNames.has(keyName)) continue;
+      seenNames.add(keyName);
+
+      const cat = mapCatalogCategoryToInvoiceCategory(srv.category);
+      out.push({
+        key: `srv-${srv.id}`,
+        source: "service",
+        title: srv.name,
         description: srv.name,
         category: cat,
-        quantity: 1,
         unitPrice: srv.standardRate,
         gstRate: srv.gstRate,
-        discount: 0,
+        subtitle: [srv.serviceCode, srv.category].filter(Boolean).join(" · "),
+        badgeLabel: "Service",
+        searchText: `${srv.name} ${srv.serviceCode} ${srv.category}`.toLowerCase(),
       });
-      setLineEntryError(null);
-      window.setTimeout(() => entryQtyRef.current?.focus(), 0);
+    }
+
+    return out;
+  }, [tariffCatalog, store.settings.serviceCatalog]);
+
+  const allRecommendations = React.useMemo<BillingRecommendation[]>(() => {
+    const inventoryRecs: BillingRecommendation[] = inventoryCatalog.map((item) => {
+      const hasBatch = Boolean(item.batchNumber && item.batchNumber !== "N/A");
+      const formattedDesc = hasBatch ? `${item.name} (${item.batchNumber})` : item.name;
+      const catLabel =
+        item.category === "sunglass"
+          ? "Sunglass"
+          : item.category === "frame"
+            ? "Frame"
+            : item.category === "lens"
+              ? "Lens"
+              : item.category === "contact_lens"
+                ? "Contact Lens"
+                : item.category === "accessory"
+                  ? "Accessory"
+                  : "Optical";
+
+      return {
+        key: `inv-${item.id}`,
+        source: "inventory",
+        title: item.name,
+        description: formattedDesc,
+        category: "medicine",
+        unitPrice: item.sellingPrice,
+        gstRate: item.gstRate,
+        subtitle: [
+          hasBatch ? item.batchNumber : null,
+          item.sku,
+          item.manufacturer,
+          item.genericName,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        badgeLabel: catLabel,
+        stockQty: item.quantityInStock,
+        sku: item.sku,
+        batchNumber: item.batchNumber,
+        branchCode: item.branchCode,
+        searchText: [
+          item.name,
+          item.batchNumber,
+          item.sku,
+          item.manufacturer ?? "",
+          item.genericName ?? "",
+          item.rackLocation ?? "",
+          item.category,
+          item.branchCode ?? "",
+        ]
+          .join(" ")
+          .toLowerCase(),
+      };
+    });
+
+    return [...serviceRecommendations, ...inventoryRecs];
+  }, [serviceRecommendations, inventoryCatalog]);
+
+  const itemSuggestions = React.useMemo<BillingRecommendation[]>(() => {
+    const q = newItem.description.trim().toLowerCase();
+    if (!q) {
+      return allRecommendations.slice(0, 20);
+    }
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const scored: Array<{ rec: BillingRecommendation; score: number }> = [];
+
+    for (const rec of allRecommendations) {
+      const matchesAll = tokens.every((t) => rec.searchText.includes(t));
+      if (!matchesAll) continue;
+
+      let score = 0;
+      const titleLower = rec.title.toLowerCase();
+      const batchLower = (rec.batchNumber ?? "").toLowerCase();
+      const skuLower = (rec.sku ?? "").toLowerCase();
+
+      if (titleLower === q || batchLower === q || skuLower === q) score += 100;
+      else if (titleLower.startsWith(q) || batchLower.startsWith(q) || skuLower.startsWith(q)) {
+        score += 60;
+      } else {
+        score += 20;
+      }
+
+      if (rec.source === "inventory") {
+        score += (rec.stockQty ?? 0) > 0 ? 15 : -10;
+      } else {
+        score += 10;
+      }
+
+      scored.push({ rec, score });
+    }
+
+    scored.sort((a, b) => b.score - a.score || a.rec.title.localeCompare(b.rec.title));
+    return scored.slice(0, 25).map((s) => s.rec);
+  }, [allRecommendations, newItem.description]);
+
+  const clampedItemHighlightIdx =
+    itemSuggestions.length === 0 ? 0 : Math.min(itemHighlightIdx, itemSuggestions.length - 1);
+
+  const updateDropdownPosition = React.useCallback(() => {
+    const el = entryDescRef.current;
+    if (!el || typeof window === "undefined") return;
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < 290 && rect.top > 290;
+    setDropdownRect({
+      left: rect.left,
+      top: openUp ? rect.top - 4 : rect.bottom + 4,
+      width: Math.max(rect.width, 430),
+      openUp,
+    });
+  }, []);
+
+  React.useEffect(() => {
+    if (!itemSuggestOpen) return;
+    updateDropdownPosition();
+    const onViewportChange = () => updateDropdownPosition();
+    window.addEventListener("scroll", onViewportChange, true);
+    window.addEventListener("resize", onViewportChange);
+    return () => {
+      window.removeEventListener("scroll", onViewportChange, true);
+      window.removeEventListener("resize", onViewportChange);
+    };
+  }, [itemSuggestOpen, updateDropdownPosition, itemSuggestions.length]);
+
+  const handlePickRecommendation = (rec: BillingRecommendation) => {
+    setNewItem({
+      description: rec.description,
+      category: rec.category,
+      quantity: 1,
+      unitPrice: rec.unitPrice,
+      gstRate: rec.gstRate,
+      discount: 0,
+    });
+    setNewQtyInput("1");
+    setSelectedRecommendationMeta(
+      rec.source === "inventory"
+        ? `${rec.badgeLabel} (${rec.sku ?? rec.batchNumber ?? "Optical"}) · Stock: ${
+            rec.stockQty ?? 0
+          } · Rate ${formatCurrencyINR(rec.unitPrice)} · GST ${rec.gstRate}%`
+        : `Service · Rate ${formatCurrencyINR(rec.unitPrice)} · GST ${rec.gstRate}%`
+    );
+    setItemSuggestOpen(false);
+    setItemHighlightIdx(0);
+    setLineEntryError(null);
+    window.setTimeout(() => entryQtyRef.current?.focus(), 0);
+  };
+
+  const handleSelectServiceFromCatalog = (serviceKey: string) => {
+    const rec = serviceRecommendations.find((s) => s.key === serviceKey);
+    if (rec) {
+      handlePickRecommendation(rec);
     }
   };
 
@@ -509,6 +858,8 @@ export function InvoiceBuilder({
       discount: 0,
     });
     setNewQtyInput(null);
+    setSelectedRecommendationMeta(null);
+    setItemSuggestOpen(false);
     window.setTimeout(() => entryDescRef.current?.focus(), 0);
   };
 
@@ -835,7 +1186,10 @@ export function InvoiceBuilder({
                   value={patientSearch}
                   onFocus={() => setSearchFocused(true)}
                   onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
-                  onChange={(e) => setPatientSearch(e.target.value)}
+                  onChange={(e) => {
+                    setPatientSearch(e.target.value);
+                    setHighlightedIdx(0);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") {
                       setSearchFocused(false);
@@ -844,15 +1198,19 @@ export function InvoiceBuilder({
                     if (patientSuggestions.length === 0) return;
                     if (e.key === "ArrowDown") {
                       e.preventDefault();
-                      setHighlightedIdx((prev) => (prev + 1) % patientSuggestions.length);
+                      setHighlightedIdx(
+                        (activePatientHighlightIdx + 1) % patientSuggestions.length
+                      );
                     } else if (e.key === "ArrowUp") {
                       e.preventDefault();
-                      setHighlightedIdx((prev) =>
-                        prev === 0 ? patientSuggestions.length - 1 : prev - 1
+                      setHighlightedIdx(
+                        activePatientHighlightIdx === 0
+                          ? patientSuggestions.length - 1
+                          : activePatientHighlightIdx - 1
                       );
                     } else if (e.key === "Enter") {
                       e.preventDefault();
-                      const picked = patientSuggestions[highlightedIdx];
+                      const picked = patientSuggestions[activePatientHighlightIdx];
                       if (picked) handleSelectPatient(picked);
                     }
                   }}
@@ -885,13 +1243,13 @@ export function InvoiceBuilder({
                             type="button"
                             onMouseDown={() => handleSelectPatient(p)}
                             className={`flex w-full items-center justify-between gap-2.5 px-3 py-2 text-left text-xs transition-colors hover:bg-blue-50 cursor-pointer ${
-                              idx === highlightedIdx ? "bg-blue-50/80" : ""
+                              idx === activePatientHighlightIdx ? "bg-blue-50/80" : ""
                             }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <span
                                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
-                                  idx === highlightedIdx
+                                  idx === activePatientHighlightIdx
                                     ? "bg-[#2563EB] text-white"
                                     : "bg-slate-100 text-slate-600"
                                 }`}
@@ -910,7 +1268,7 @@ export function InvoiceBuilder({
                             </div>
                             <CornerDownLeft
                               className={`h-3.5 w-3.5 shrink-0 ${
-                                idx === highlightedIdx ? "text-[#2563EB]" : "text-slate-300"
+                                idx === activePatientHighlightIdx ? "text-[#2563EB]" : "text-slate-300"
                               }`}
                             />
                           </button>
@@ -1139,9 +1497,9 @@ export function InvoiceBuilder({
               <option value="" disabled>
                 + Quick add service...
               </option>
-              {store.settings.serviceCatalog.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} — {formatCurrencyINR(s.standardRate)}
+              {serviceRecommendations.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.title} — {formatCurrencyINR(s.unitPrice)}
                 </option>
               ))}
             </select>
@@ -1327,23 +1685,76 @@ export function InvoiceBuilder({
                 <td className="px-2 text-center bg-blue-50/50">
                   <Plus className="mx-auto h-3.5 w-3.5 text-[#2563EB]" />
                 </td>
-                <td className="p-0">
+                <td className="p-0 relative">
                   <input
                     ref={entryDescRef}
                     type="text"
                     value={newItem.description}
+                    onFocus={() => {
+                      setItemHighlightIdx(0);
+                      setItemSuggestOpen(true);
+                      updateDropdownPosition();
+                    }}
+                    onBlur={() => {
+                      window.setTimeout(() => setItemSuggestOpen(false), 160);
+                    }}
                     onChange={(e) => {
                       setNewItem({ ...newItem, description: e.target.value });
+                      setSelectedRecommendationMeta(null);
+                      setItemHighlightIdx(0);
+                      setItemSuggestOpen(true);
+                      updateDropdownPosition();
                       if (lineEntryError) setLineEntryError(null);
                     }}
                     onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        if (itemSuggestOpen) {
+                          e.preventDefault();
+                          setItemSuggestOpen(false);
+                        }
+                        return;
+                      }
+                      if (itemSuggestOpen && itemSuggestions.length > 0) {
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          const next = (clampedItemHighlightIdx + 1) % itemSuggestions.length;
+                          setItemHighlightIdx(next);
+                          const child = itemDropdownRef.current?.children[next] as
+                            | HTMLElement
+                            | undefined;
+                          child?.scrollIntoView({ block: "nearest" });
+                          return;
+                        }
+                        if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          const prev =
+                            clampedItemHighlightIdx === 0
+                              ? itemSuggestions.length - 1
+                              : clampedItemHighlightIdx - 1;
+                          setItemHighlightIdx(prev);
+                          const child = itemDropdownRef.current?.children[prev] as
+                            | HTMLElement
+                            | undefined;
+                          child?.scrollIntoView({ block: "nearest" });
+                          return;
+                        }
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const picked = itemSuggestions[clampedItemHighlightIdx];
+                          if (picked) {
+                            handlePickRecommendation(picked);
+                            return;
+                          }
+                        }
+                      }
                       if (e.key === "Enter") {
                         e.preventDefault();
                         entryQtyRef.current?.focus();
                       }
                     }}
-                    placeholder="Add service, frame, lens, or test..."
+                    placeholder="Type service, optical brand, frame code, or SKU..."
                     aria-label="New item description"
+                    autoComplete="off"
                     className={entryInputBase}
                   />
                 </td>
@@ -1494,7 +1905,131 @@ export function InvoiceBuilder({
             </tfoot>
           </table>
         </div>
+        {selectedRecommendationMeta ? (
+          <div className="flex items-center justify-between border-t border-blue-100 bg-blue-50/60 px-3.5 py-1.5 text-[11px] text-blue-900">
+            <span className="flex items-center gap-1.5 font-medium">
+              <Sparkles className="h-3.5 w-3.5 text-[#2563EB]" />
+              Fetched details: {selectedRecommendationMeta}
+            </span>
+            <span className="text-[10px] text-blue-700">
+              Press Enter across Qty / Rate / Disc / GST to add row
+            </span>
+          </div>
+        ) : null}
       </div>
+
+      {typeof document !== "undefined" &&
+        itemSuggestOpen &&
+        dropdownRect &&
+        itemSuggestions.length > 0 &&
+        createPortal(
+          <div
+            style={{
+              position: "fixed",
+              left: dropdownRect.left,
+              top: dropdownRect.openUp ? undefined : dropdownRect.top,
+              bottom: dropdownRect.openUp ? window.innerHeight - dropdownRect.top : undefined,
+              width: Math.min(dropdownRect.width, window.innerWidth - dropdownRect.left - 16),
+              zIndex: 60,
+            }}
+            className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl"
+          >
+            <div
+              ref={itemDropdownRef}
+              className="max-h-64 overflow-y-auto divide-y divide-slate-100"
+            >
+              {itemSuggestions.map((rec, idx) => {
+                const isActive = idx === clampedItemHighlightIdx;
+                const isOutOfStock = rec.source === "inventory" && (rec.stockQty ?? 0) <= 0;
+                return (
+                  <button
+                    key={rec.key}
+                    type="button"
+                    onMouseEnter={() => setItemHighlightIdx(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      handlePickRecommendation(rec);
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
+                      isActive ? "bg-blue-50" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold ${
+                          isActive
+                            ? "bg-[#2563EB] text-white"
+                            : rec.source === "inventory"
+                              ? "bg-amber-50 text-amber-700 border border-amber-200"
+                              : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {rec.source === "inventory" ? (
+                          <Glasses className="h-3.5 w-3.5" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-semibold text-slate-900">
+                            {rec.title}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                              rec.source === "inventory"
+                                ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                : "bg-blue-50 text-blue-700 border border-blue-200"
+                            }`}
+                          >
+                            {rec.badgeLabel}
+                          </span>
+                          {rec.source === "inventory" ? (
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                                isOutOfStock
+                                  ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                  : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              }`}
+                            >
+                              {isOutOfStock ? "Out (0)" : `${rec.stockQty} in stock`}
+                            </span>
+                          ) : null}
+                        </div>
+                        {rec.subtitle ? (
+                          <div className="truncate text-[10px] font-mono text-slate-500 mt-0.5">
+                            {rec.subtitle}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 text-right">
+                      <div>
+                        <div className="font-bold text-slate-900 tabular-nums">
+                          {formatCurrencyINR(rec.unitPrice)}
+                        </div>
+                        <div className="text-[10px] text-slate-500 tabular-nums">
+                          GST {gstMode === "exempt" ? 0 : rec.gstRate}%
+                        </div>
+                      </div>
+                      <CornerDownLeft
+                        className={`h-3.5 w-3.5 ${
+                          isActive ? "text-[#2563EB]" : "text-slate-300"
+                        }`}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-3 py-1.5 text-[10px] text-slate-500">
+              <span>↑ ↓ move · Enter picks highlighted</span>
+              <span>Click any item to fetch saved price &amp; GST</span>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Row 3: Settlement & Accounting Summary */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
