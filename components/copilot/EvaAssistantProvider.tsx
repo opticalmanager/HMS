@@ -41,7 +41,7 @@ export interface EvaPageBridge {
     patch: Record<string, unknown>,
     workupReason?: OpdWorkupReason,
     summary?: string
-  ) => boolean | void;
+  ) => boolean | { ok: boolean; error?: string } | void;
   onOpenModal?: (modal: "rx" | "billing" | "print") => boolean | void;
 }
 
@@ -174,11 +174,15 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
         }
         case "OPD_PATCH_WORKUP": {
           if (current.onPatchWorkup) {
-            const ok = current.onPatchWorkup(action.patch, action.workupReason, action.summary);
-            if (ok !== false) {
+            const res = current.onPatchWorkup(action.patch, action.workupReason, action.summary);
+            if (res && typeof res === "object" && res.ok === false) {
+              return res.error ? `LOCKED:${res.error}` : null;
+            }
+            if (res !== false) {
               toast.success(`Eva AI: ${action.summary}`);
               return action.summary;
             }
+            return "LOCKED:This workup form is finalized and locked. Add a new form tab to make edits.";
           }
           toast.info("Open an OPD workup form to auto-fill fields.");
           return null;

@@ -1,5 +1,5 @@
 import "server-only";
-import { eq, and, desc, ilike, or, inArray } from "drizzle-orm";
+import { eq, and, desc, ilike, or, inArray, gte, lte } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { appointments } from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
@@ -238,8 +238,10 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   },
   {
     name: "list_appointments",
-    description: "List appointments for any date (YYYY-MM-DD), status, or doctor.",
-    argsHint: '{"date"?: "YYYY-MM-DD", "doctorId"?: string, "status"?: string, "limit"?: number}',
+    description:
+      "List appointments for a specific date, a date range (fromDate..toDate), or ALL dates (allDates: true). Returns grouped counts by date and appointment details.",
+    argsHint:
+      '{"date"?: "YYYY-MM-DD", "fromDate"?: "YYYY-MM-DD", "toDate"?: "YYYY-MM-DD", "allDates"?: boolean, "doctorId"?: string, "status"?: string, "limit"?: number}',
     isAllowed: (role) => hasRolePermission(role, "appointment", "read"),
   },
   {
@@ -472,18 +474,38 @@ export async function executeCopilotTool(
     }
 
     case "list_appointments": {
-      const date = typeof args.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.date)
-        ? args.date
-        : ctx.todayDateStr;
-      const targetDocId = typeof args.doctorId === "string" && args.doctorId ? args.doctorId : undefined;
+      const allDates = Boolean(args.allDates);
+      const exactDate =
+        typeof args.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.date)
+          ? args.date
+          : undefined;
+      const fromDate =
+        typeof args.fromDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.fromDate)
+          ? args.fromDate
+          : undefined;
+      const toDate =
+        typeof args.toDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.toDate)
+          ? args.toDate
+          : undefined;
+      const effectiveDate = !allDates && !fromDate && !toDate ? (exactDate || ctx.todayDateStr) : undefined;
+
+      const requestedDocId = typeof args.doctorId === "string" && args.doctorId ? args.doctorId : undefined;
+      // Default to logged-in doctor's own appointments for doctor role unless they explicitly query another
+      const targetDocId =
+        requestedDocId || (actorRole === "doctor" && ctx.linkedDoctorId ? ctx.linkedDoctorId : undefined);
       const status = typeof args.status === "string" && args.status ? args.status : undefined;
-      const limit = Math.max(1, Math.min(25, Number(args.limit) || 15));
+      const limit = Math.max(1, Math.min(60, Number(args.limit) || (allDates ? 50 : 25)));
 
       const conditions = [
         eq(appointments.organizationId, organizationId),
-        eq(appointments.appointmentDate, date),
         ...effectiveBranchFilter(appointments.branchId),
       ];
+      if (effectiveDate) {
+        conditions.push(eq(appointments.appointmentDate, effectiveDate));
+      } else {
+        if (fromDate) conditions.push(gte(appointments.appointmentDate, fromDate));
+        if (toDate) conditions.push(lte(appointments.appointmentDate, toDate));
+      }
       if (targetDocId) conditions.push(eq(appointments.doctorId, targetDocId));
       if (status) {
         conditions.push(
@@ -501,6 +523,7 @@ export async function executeCopilotTool(
           appointmentDate: appointments.appointmentDate,
           timeSlot: appointments.timeSlot,
           status: appointments.status,
+          visitType: appointments.visitType,
           chiefComplaints: appointments.chiefComplaints,
           patientId: appointments.patientId,
           patientName: patients.fullName,
@@ -511,10 +534,25 @@ export async function executeCopilotTool(
         .leftJoin(patients, eq(appointments.patientId, patients.id))
         .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
         .where(and(...conditions))
-        .orderBy(appointments.tokenNumber)
+        .orderBy(desc(appointments.appointmentDate), appointments.tokenNumber)
         .limit(limit);
 
-      return { result: { date, count: rows.length, appointments: rows } };
+      const byDateCounts: Record<string, number> = {};
+      for (const r of rows) {
+        byDateCounts[r.appointmentDate] = (byDateCounts[r.appointmentDate] || 0) + 1;
+      }
+
+      return {
+        result: {
+          scope: allDates
+            ? "all_dates"
+            : effectiveDate || `${fromDate || "any"}..${toDate || "any"}`,
+          doctorFiltered: Boolean(targetDocId),
+          count: rows.length,
+          byDateCounts,
+          appointments: rows,
+        },
+      };
     }
 
     case "search_patients": {

@@ -254,15 +254,28 @@ export class ChatOrchestrator {
       doctorRecord = doc || null;
     }
 
-    // Linked Doctor (for logged-in doctor ownership enforcement)
+    // Active Doctor (auto-fall back to logged-in doctor's profile if none explicitly selected)
     let linkedDoctorId: string | null = null;
     if (actorUserId) {
       const [linkedDoc] = await db
-        .select({ id: doctors.id })
+        .select({
+          id: doctors.id,
+          fullName: doctors.fullName,
+          specialty: doctors.specialty,
+          consultationFee: doctors.consultationFee,
+        })
         .from(doctors)
         .where(and(eq(doctors.organizationId, organizationId), eq(doctors.userId, actorUserId)))
         .limit(1);
       linkedDoctorId = linkedDoc?.id || null;
+      if (!doctorId && linkedDoc) {
+        doctorRecord = {
+          id: linkedDoc.id,
+          fullName: linkedDoc.fullName,
+          specialty: linkedDoc.specialty,
+          consultationFee: linkedDoc.consultationFee,
+        };
+      }
     }
 
     // Active Clinic Staff Directory
@@ -443,7 +456,8 @@ ${authorizedTools.join("\n")}
 
 TOOL INVOCATION PROTOCOL:
 - Answer questions about today's queue, active patient basics, or active draft directly from the context above when sufficient.
-- Use read tools whenever the user asks for full patient history/past workups/past prescriptions/invoices (get_patient_full_record), appointments on other dates (list_appointments), open slots (get_available_slots), catalog/tariffs (search_catalog), enquiries (list_enquiries), waitlist (list_waitlist), clinic summary (get_clinic_summary), or unlisted patients (search_patients).
+- Use read tools whenever the user asks for full patient history/past workups/past prescriptions/invoices (get_patient_full_record), appointments on other dates or across ALL dates (list_appointments — pass {"allDates": true} when user asks for "all dates", "all appointments", or "upcoming appointments"!), open slots (get_available_slots), catalog/tariffs (search_catalog), enquiries (list_enquiries), waitlist (list_waitlist), clinic summary (get_clinic_summary), or unlisted patients (search_patients).
+- When answering about appointments across dates, present a clear date-grouped summary with counts, times, patient names, status, and doctor name. Never mention unrelated pending bills unless the user asks about billing.
 - Use patch_active_draft when the user asks to edit, add, or remove items on the currently open Draft Prescription, Draft Bill, or Patient Details form (only when isApproved is not true).
 - When on /opd (or asked to control the page), use select_opd_patient, switch_or_add_opd_workup, patch_opd_workup (ONLY with explicitly stated clinical values — never invent measurements!), open_opd_modal, or navigate_to_page.
 - Use prepare_* / preview_* tools for all CRM writes (booking, updating appointment status, blocking slots, registering/updating patients, logging enquiries, notifying staff). These show an interactive confirmation card — never claim the write is already executed before user confirmation.
@@ -470,6 +484,7 @@ When receiving a tool observation, summarize the findings concisely and clearly 
     const MAX_TOOL_ITERATIONS = 5;
     let iteration = 0;
     let currentPrompt = promptWithHistory;
+    let emittedFinalText = false;
 
     try {
       while (iteration < MAX_TOOL_ITERATIONS) {
@@ -519,13 +534,39 @@ When receiving a tool observation, summarize the findings concisely and clearly 
           continue;
         }
 
-        const tokens = rawText.split(/(\s+)/);
-        for (const token of tokens) {
-          if (token) {
-            yield { type: "token", text: token };
+        if (rawText.trim()) {
+          emittedFinalText = true;
+          const tokens = rawText.split(/(\s+)/);
+          for (const token of tokens) {
+            if (token) {
+              yield { type: "token", text: token };
+            }
           }
         }
         break;
+      }
+
+      // Guarantee a clear text synthesis if max tool iterations completed without a final message
+      if (!emittedFinalText) {
+        yield { type: "status", status: "Preparing summary..." };
+        const finalRes = await this.llmClient.generateText({
+          organizationId,
+          channel: "WEB_COPILOT",
+          actorRole,
+          actorId: actorUserId,
+          task: "copilot_chat",
+          systemPrompt: `${systemInstruction}\n\nIMPORTANT: Do NOT output JSON tool calls now. Summarize the exact data from the tool observations above clearly for the user.`,
+          userPrompt: currentPrompt,
+          temperature: 0.1,
+          signal: options.signal,
+        });
+        const finalText = (finalRes.text || "").trim();
+        if (finalText) {
+          const tokens = finalText.split(/(\s+)/);
+          for (const token of tokens) {
+            if (token) yield { type: "token", text: token };
+          }
+        }
       }
     } catch (err: unknown) {
       yield {

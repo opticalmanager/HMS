@@ -113,7 +113,16 @@ export function EvaFloatingChatCard() {
             );
           } else if (event.type === "page_action") {
             const appliedLabel = await executePageAction(event.action);
-            if (appliedLabel) {
+            if (appliedLabel?.startsWith("LOCKED:")) {
+              const reason = appliedLabel.slice(7).trim();
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? { ...m, content: m.content ? `${m.content}\n\n${reason}` : reason }
+                    : m
+                )
+              );
+            } else if (appliedLabel) {
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantMsgId

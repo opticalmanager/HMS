@@ -170,10 +170,15 @@ export function EvaVoiceDock() {
         }
 
         const chips: string[] = [];
+        const actionErrors: string[] = [];
         if (Array.isArray(data.pageActions)) {
           for (const action of data.pageActions) {
             const label = await executePageAction(action);
-            if (label) chips.push(label);
+            if (label?.startsWith("LOCKED:")) {
+              actionErrors.push(label.slice(7).trim());
+            } else if (label) {
+              chips.push(label);
+            }
           }
         }
 
@@ -204,12 +209,16 @@ export function EvaVoiceDock() {
         if (data.errors?.length) {
           setStatusText(data.errors[0]);
           setPhase("error");
+        } else if (actionErrors.length > 0 && chips.length === 0) {
+          setStatusText(actionErrors[0]);
+          setPhase("error");
         } else if (chips.length > 0) {
           setStatusText(data.summary || "Applied successfully.");
           setPhase("done");
         } else if (Array.isArray(data.pageActions) && data.pageActions.length > 0) {
           setStatusText(
-            "Open a patient workup on OPD so Eva AI can apply those form updates."
+            actionErrors[0] ||
+              "Open a patient workup on OPD so Eva AI can apply those form updates."
           );
           setPhase("error");
         } else {

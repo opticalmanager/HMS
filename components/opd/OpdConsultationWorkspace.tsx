@@ -378,8 +378,9 @@ export function OpdConsultationWorkspace({
           ? workupReason
           : selectedReasonRef.current;
       if (statusByReason[targetReason] === "FINALIZED") {
-        toast.error(`${OPD_WORKUP_META[targetReason].shortLabel} is finalized and locked.`);
-        return false;
+        const msg = `${OPD_WORKUP_META[targetReason].shortLabel} is finalized and locked. Add a new form tab to record more findings.`;
+        toast.error(msg);
+        return { ok: false, error: msg };
       }
       const curAdded = addedPagesRef.current;
       const nextAddedPages = curAdded.includes(targetReason)
