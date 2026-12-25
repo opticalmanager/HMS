@@ -44,7 +44,7 @@ const parsedPlanSchema = z.object({
         args: z.record(z.string(), z.unknown()).default({}),
       })
     )
-    .max(5)
+    .max(10)
     .default([]),
 });
 
@@ -210,6 +210,8 @@ ${authorizedTools.join("\n")}`;
       const checked = parsedPlanSchema.safeParse(parsedJson);
       if (checked.success) {
         plan = checked.data;
+      } else {
+        console.warn("[Eva page-command] Plan schema mismatch:", checked.error.issues.length);
       }
     } catch {
       plan.summary = rawText.slice(0, 220) || plan.summary;

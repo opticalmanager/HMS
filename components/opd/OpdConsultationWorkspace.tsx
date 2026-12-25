@@ -386,6 +386,33 @@ export function OpdConsultationWorkspace({
         ? curAdded
         : [...curAdded, targetReason];
       const mergedData = deepMergeWorkupPatch(workupsRef.current[targetReason], patch);
+      if (targetReason === "GENERAL_OPD" && "clinicalHistoryTags" in patch) {
+        const canonicalTags = [
+          "No prior ocular surgery",
+          "Spectacle wearer",
+          "Contact lens wearer",
+          "Family history of glaucoma",
+          "Hypertensive",
+          "Diabetic",
+          "No known drug allergies",
+        ];
+        const rawTags = patch.clinicalHistoryTags;
+        const incoming = Array.isArray(rawTags)
+          ? rawTags.map((t) => String(t).trim()).filter(Boolean)
+          : typeof rawTags === "string" && rawTags.trim()
+          ? rawTags.split(",").map((t) => t.trim()).filter(Boolean)
+          : [];
+        const normalizedIncoming = incoming.map((tag) => {
+          const lower = tag.toLowerCase();
+          return canonicalTags.find((c) => c.toLowerCase() === lower) || tag;
+        });
+        const existing = Array.isArray((workupsRef.current.GENERAL_OPD as GeneralOpdData).clinicalHistoryTags)
+          ? (workupsRef.current.GENERAL_OPD as GeneralOpdData).clinicalHistoryTags
+          : [];
+        (mergedData as GeneralOpdData).clinicalHistoryTags = Array.from(
+          new Set([...existing, ...normalizedIncoming])
+        );
+      }
       const nextWorkups = {
         ...workupsRef.current,
         [targetReason]: mergedData,
