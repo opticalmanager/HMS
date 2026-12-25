@@ -93,6 +93,63 @@ export function EvaFloatingChatCard() {
       const decoder = new TextDecoder();
       let buffer = "";
 
+      const processLine = async (rawLine: string) => {
+        const trimmed = rawLine.trim();
+        if (!trimmed) return;
+        const payloadStr = trimmed.startsWith("data:")
+          ? trimmed.slice(5).trim()
+          : trimmed;
+        if (!payloadStr || payloadStr === "[DONE]") return;
+
+        try {
+          const event = JSON.parse(payloadStr) as CopilotStreamEvent;
+          if (event.type === "status") {
+            setStatusLabel(event.status);
+          } else if (event.type === "token") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId ? { ...m, content: m.content + event.text } : m
+              )
+            );
+          } else if (event.type === "page_action") {
+            const appliedLabel = await executePageAction(event.action);
+            if (appliedLabel) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? { ...m, appliedActions: [...(m.appliedActions || []), appliedLabel] }
+                    : m
+                )
+              );
+            }
+          } else if (event.type === "action_card") {
+            const newCard: EvaChatActionCard = {
+              id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              cardType: event.cardType,
+              payload: event.payload,
+              status: "pending",
+            };
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? { ...m, actionCards: [...(m.actionCards || []), newCard] }
+                  : m
+              )
+            );
+          } else if (event.type === "error") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? { ...m, content: event.message || "An error occurred." }
+                  : m
+              )
+            );
+          }
+        } catch {
+          // ignore malformed partial JSON chunks
+        }
+      };
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -101,60 +158,27 @@ export function EvaFloatingChatCard() {
         buffer = lines.pop() || "";
 
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const payloadStr = trimmed.slice(5).trim();
-          if (!payloadStr || payloadStr === "[DONE]") continue;
-
-          try {
-            const event = JSON.parse(payloadStr) as CopilotStreamEvent;
-            if (event.type === "status") {
-              setStatusLabel(event.status);
-            } else if (event.type === "token") {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantMsgId ? { ...m, content: m.content + event.text } : m
-                )
-              );
-            } else if (event.type === "page_action") {
-              const appliedLabel = await executePageAction(event.action);
-              if (appliedLabel) {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMsgId
-                      ? { ...m, appliedActions: [...(m.appliedActions || []), appliedLabel] }
-                      : m
-                  )
-                );
-              }
-            } else if (event.type === "action_card") {
-              const newCard: EvaChatActionCard = {
-                id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                cardType: event.cardType,
-                payload: event.payload,
-                status: "pending",
-              };
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantMsgId
-                    ? { ...m, actionCards: [...(m.actionCards || []), newCard] }
-                    : m
-                )
-              );
-            } else if (event.type === "error") {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantMsgId
-                    ? { ...m, content: event.message || "An error occurred." }
-                    : m
-                )
-              );
-            }
-          } catch {
-            // ignore partial SSE JSON
-          }
+          await processLine(line);
         }
       }
+
+      if (buffer.trim()) {
+        await processLine(buffer);
+      }
+
+      // Ensure empty assistant bubbles never sit silently on screen
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== assistantMsgId) return m;
+          const hasAnyOutput =
+            Boolean(m.content?.trim()) ||
+            Boolean(m.appliedActions?.length) ||
+            Boolean(m.actionCards?.length);
+          return hasAnyOutput
+            ? m
+            : { ...m, content: "Done — let me know if you need anything else." };
+        })
+      );
     } catch (err) {
       setMessages((prev) =>
         prev.map((m) =>
