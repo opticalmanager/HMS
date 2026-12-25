@@ -5,6 +5,8 @@ import Link from "next/link";
 import {
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Plus,
   Settings,
   Clock,
@@ -17,6 +19,9 @@ import {
   XCircle,
   UserCheck,
   Repeat,
+  Building2,
+  ExternalLink,
+  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,12 +37,15 @@ import { formatTime12h } from "@/lib/validations/therapy-slots";
 import { getLocalDateStr } from "@/utils/appointment-time";
 import { cn } from "@/lib/utils";
 import type {
+  TherapyBranchMatrix,
   TherapyDayMatrix,
   TherapyMatrixBooking,
 } from "@/services/domain/therapy-slot-service";
 
 interface TherapySlotsBoardProps {
   branchId: string | null;
+  /** Opens the full Therapy Plans progress view focused on the clicked patient's Care Plan */
+  onOpenPlanProgress?: (seriesId: string) => void;
 }
 
 interface PatientSearchRow {
@@ -53,54 +61,83 @@ interface DoctorOption {
   specialty?: string;
 }
 
+interface BranchSummary {
+  id: string;
+  name: string;
+  branchCode: string;
+}
+
 function shiftDate(dateStr: string, days: number): string {
   const [y, m, d] = dateStr.split("-").map(Number);
   const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + days));
   return dt.toISOString().slice(0, 10);
 }
 
-const STATUS_STYLE: Record<string, { border: string; bg: string; badge: string; label: string }> = {
+function formatCompactTime(hhmm: string): string {
+  const [rawH, rawM] = hhmm.split(":").map(Number);
+  const h = Number.isFinite(rawH) ? rawH : 0;
+  const m = Number.isFinite(rawM) ? rawM : 0;
+  const suffix = h >= 12 ? "p" : "a";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, "0")}${suffix}`;
+}
+
+const STATUS_STYLE: Record<string, { border: string; bg: string; dot: string; label: string }> = {
   scheduled: {
     border: "border-l-blue-500",
-    bg: "bg-blue-50/55 hover:bg-blue-50",
-    badge: "bg-blue-100 text-blue-700",
+    bg: "bg-blue-50/55 hover:bg-blue-100/70",
+    dot: "bg-blue-500",
     label: "Scheduled",
   },
   pending_approval: {
     border: "border-l-amber-500",
-    bg: "bg-amber-50/55 hover:bg-amber-50",
-    badge: "bg-amber-100 text-amber-800",
+    bg: "bg-amber-50/55 hover:bg-amber-100/70",
+    dot: "bg-amber-500",
     label: "Pending",
   },
   arrived: {
     border: "border-l-amber-500",
-    bg: "bg-amber-50/75 hover:bg-amber-50",
-    badge: "bg-amber-100 text-amber-800",
+    bg: "bg-amber-50/80 hover:bg-amber-100/80",
+    dot: "bg-amber-500",
     label: "Arrived",
   },
   in_consultation: {
     border: "border-l-violet-500",
-    bg: "bg-violet-50/70 hover:bg-violet-50",
-    badge: "bg-violet-100 text-violet-700",
+    bg: "bg-violet-50/70 hover:bg-violet-100/70",
+    dot: "bg-violet-500",
     label: "In Session",
   },
   completed: {
     border: "border-l-emerald-500",
-    bg: "bg-emerald-50/60 hover:bg-emerald-50",
-    badge: "bg-emerald-100 text-emerald-700",
-    label: "Completed",
+    bg: "bg-emerald-50/60 hover:bg-emerald-100/70",
+    dot: "bg-emerald-500",
+    label: "Done",
   },
 };
 
-export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
+export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlotsBoardProps) {
   const [dateStr, setDateStr] = React.useState<string>(() => getLocalDateStr());
-  const [matrix, setMatrix] = React.useState<TherapyDayMatrix | null>(null);
+  const [localBranchFilter, setLocalBranchFilter] = React.useState<string>(
+    branchId && branchId !== "all" ? branchId : "all"
+  );
+  const [branchList, setBranchList] = React.useState<BranchSummary[]>([]);
+  const [branchMatrices, setBranchMatrices] = React.useState<TherapyBranchMatrix[]>([]);
+  const [collapsedBranches, setCollapsedBranches] = React.useState<Record<string, boolean>>({});
   const [gridFilter, setGridFilter] = React.useState("");
   const [loading, setLoading] = React.useState(true);
-  const [expanding, setExpanding] = React.useState(false);
+  const [expandingBranchId, setExpandingBranchId] = React.useState<string | null>(null);
+
+  // Sync local filter when global topbar branch changes
+  React.useEffect(() => {
+    const next = branchId && branchId !== "all" ? branchId : "all";
+    const t = window.setTimeout(() => setLocalBranchFilter(next), 0);
+    return () => window.clearTimeout(t);
+  }, [branchId]);
 
   // Quick Book Modal state
   const [bookOpen, setBookOpen] = React.useState(false);
+  const [bookBranchId, setBookBranchId] = React.useState<string>("");
+  const [bookMatrixRef, setBookMatrixRef] = React.useState<TherapyDayMatrix | null>(null);
   const [bookTimeSlot, setBookTimeSlot] = React.useState("09:40");
   const [bookStation, setBookStation] = React.useState<number | "">("");
   const [bookFollowUp, setBookFollowUp] = React.useState("");
@@ -112,24 +149,46 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
   const [doctorsList, setDoctorsList] = React.useState<DoctorOption[]>([]);
   const [submitting, setSubmitting] = React.useState(false);
 
-  // Detail modal state
+  // Single-day booking detail modal state
   const [activeBooking, setActiveBooking] = React.useState<TherapyMatrixBooking | null>(null);
   const [updatingStatus, setUpdatingStatus] = React.useState(false);
 
-  const effectiveBranchId =
-    branchId && branchId !== "all" ? branchId : matrix?.config.branchId || null;
+  // Load clinic branches for quick centre switcher pills
+  React.useEffect(() => {
+    fetch("/api/crm/branches")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && Array.isArray(d.branches)) {
+          setBranchList(d.branches);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
-  const loadMatrix = React.useCallback(async () => {
+  const loadGrids = React.useCallback(async () => {
     setLoading(true);
     try {
       const qs = new URLSearchParams({ date: dateStr });
-      if (branchId && branchId !== "all") qs.set("branchId", branchId);
+      if (localBranchFilter && localBranchFilter !== "all") {
+        qs.set("branchId", localBranchFilter);
+      }
       const res = await fetch(`/api/crm/therapy-slots/grid?${qs.toString()}`, {
         cache: "no-store",
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.success && data.matrix) {
-        setMatrix(data.matrix);
+      if (res.ok && data?.success) {
+        if (Array.isArray(data.branches)) {
+          setBranchMatrices(data.branches);
+        } else if (data.matrix) {
+          setBranchMatrices([
+            {
+              branchId: data.matrix.branchId || "default",
+              branchName: "Clinic",
+              branchCode: "",
+              matrix: data.matrix,
+            },
+          ]);
+        }
       } else {
         toast.error(data?.error || "Could not load therapy slots.");
       }
@@ -138,22 +197,19 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
     } finally {
       setLoading(false);
     }
-  }, [branchId, dateStr]);
+  }, [localBranchFilter, dateStr]);
 
   React.useEffect(() => {
-    const t = window.setTimeout(() => {
-      void loadMatrix();
-    }, 0);
+    const t = window.setTimeout(() => void loadGrids(), 0);
     return () => window.clearTimeout(t);
-  }, [loadMatrix]);
+  }, [loadGrids]);
 
   React.useEffect(() => {
-    const onUpdated = () => void loadMatrix();
+    const onUpdated = () => void loadGrids();
     window.addEventListener("hms-appointments-updated", onUpdated);
     return () => window.removeEventListener("hms-appointments-updated", onUpdated);
-  }, [loadMatrix]);
+  }, [loadGrids]);
 
-  // Load doctors for supervising practitioner dropdown
   React.useEffect(() => {
     let active = true;
     fetch("/api/crm/doctors?activeOnly=true")
@@ -171,7 +227,6 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
     };
   }, []);
 
-  // Debounced patient lookup inside quick book modal
   React.useEffect(() => {
     if (!bookOpen) return;
     const q = patientQuery.trim();
@@ -195,17 +250,14 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
     return () => window.clearTimeout(timer);
   }, [bookOpen, patientQuery]);
 
-  const handleExpandStation = async () => {
-    if (expanding) return;
-    setExpanding(true);
+  const handleExpandStation = async (targetBranchId: string) => {
+    if (expandingBranchId) return;
+    setExpandingBranchId(targetBranchId);
     try {
       const res = await fetch("/api/crm/therapy-slots/expand", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          branchId: branchId && branchId !== "all" ? branchId : null,
-          delta: 1,
-        }),
+        body: JSON.stringify({ branchId: targetBranchId, delta: 1 }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.success) {
@@ -213,16 +265,22 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
         return;
       }
       toast.success(`Added Station S${data.config.stationCount}`);
-      await loadMatrix();
+      await loadGrids();
     } catch {
       toast.error("Failed to expand stations.");
     } finally {
-      setExpanding(false);
+      setExpandingBranchId(null);
     }
   };
 
-  const openQuickBook = (timeSlot?: string, stationNumber?: number) => {
-    setBookTimeSlot(timeSlot || matrix?.slots[0]?.startTime || "09:40");
+  const openQuickBook = (
+    targetBranch: TherapyBranchMatrix,
+    timeSlot?: string,
+    stationNumber?: number
+  ) => {
+    setBookBranchId(targetBranch.branchId);
+    setBookMatrixRef(targetBranch.matrix);
+    setBookTimeSlot(timeSlot || targetBranch.matrix.slots[0]?.startTime || "09:40");
     setBookStation(stationNumber ?? "");
     setSelectedPatient(null);
     setPatientQuery("");
@@ -232,14 +290,22 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
     setBookOpen(true);
   };
 
+  const handleBookingClick = (b: TherapyMatrixBooking) => {
+    if (b.seriesId && onOpenPlanProgress) {
+      onOpenPlanProgress(b.seriesId);
+      return;
+    }
+    setActiveBooking(b);
+  };
+
   const handleBookSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPatient) {
       toast.error("Please select a patient.");
       return;
     }
-    if (!effectiveBranchId) {
-      toast.error("Please select a specific clinic branch from the top bar first.");
+    if (!bookBranchId) {
+      toast.error("Please choose a branch.");
       return;
     }
     setSubmitting(true);
@@ -248,7 +314,7 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          branchId: effectiveBranchId,
+          branchId: bookBranchId,
           patientId: selectedPatient.id,
           doctorId: bookDoctorId || null,
           sessions: [
@@ -273,7 +339,7 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
       );
       setBookOpen(false);
       window.dispatchEvent(new Event("hms-appointments-updated"));
-      await loadMatrix();
+      await loadGrids();
     } catch {
       toast.error("Booking request failed.");
     } finally {
@@ -300,7 +366,7 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
       toast.success(`Updated status to ${status.replace("_", " ")}`);
       setActiveBooking(null);
       window.dispatchEvent(new Event("hms-appointments-updated"));
-      await loadMatrix();
+      await loadGrids();
     } catch {
       toast.error("Status update failed.");
     } finally {
@@ -308,303 +374,371 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
     }
   };
 
+  const totalBookedAll = branchMatrices.reduce((acc, bm) => acc + bm.matrix.stats.totalBooked, 0);
+  const totalCapAll = branchMatrices.reduce((acc, bm) => acc + bm.matrix.stats.totalCapacity, 0);
+
   return (
-    <div className="space-y-3">
-      {/* Control Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-2xs">
+    <div className="space-y-2.5">
+      {/* Compact Unified Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2">
+          {/* Date Stepper */}
           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
             <button
               type="button"
               onClick={() => setDateStr((d) => shiftDate(d, -1))}
-              className="rounded-md p-1.5 text-slate-600 hover:bg-white hover:text-slate-900 cursor-pointer"
+              className="rounded p-1 text-slate-600 hover:bg-white hover:text-slate-900 cursor-pointer"
               aria-label="Previous day"
             >
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft className="h-3.5 w-3.5" />
             </button>
             <input
               type="date"
               value={dateStr}
               onChange={(e) => setDateStr(e.target.value)}
-              className="bg-transparent px-2 text-xs font-semibold text-slate-800 focus:outline-none"
+              className="bg-transparent px-1.5 text-[11px] font-semibold text-slate-800 focus:outline-none"
             />
             <button
               type="button"
               onClick={() => setDateStr((d) => shiftDate(d, 1))}
-              className="rounded-md p-1.5 text-slate-600 hover:bg-white hover:text-slate-900 cursor-pointer"
+              className="rounded p-1 text-slate-600 hover:bg-white hover:text-slate-900 cursor-pointer"
               aria-label="Next day"
             >
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </div>
+
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setDateStr(getLocalDateStr())}
-            className="h-8 text-xs"
+            className="h-7 px-2.5 text-[11px]"
           >
             Today
           </Button>
-          {matrix && (
-            <div className="hidden md:flex items-center gap-1.5 pl-1">
-              <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
-                <Clock className="h-3 w-3" />
-                {formatTime12h(matrix.config.startTime)} – {formatTime12h(matrix.config.closingTime)} · {matrix.config.slotDurationMinutes}m
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                <Users className="h-3 w-3" />
-                {matrix.stats.totalBooked} Booked · {matrix.stats.totalAvailable} Open
-              </span>
+
+          {/* Centre-wise vs All Centres Switcher Pills */}
+          {branchList.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1 border-l border-slate-200 pl-2">
+              <button
+                type="button"
+                onClick={() => setLocalBranchFilter("all")}
+                className={cn(
+                  "rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer",
+                  localBranchFilter === "all"
+                    ? "border-[#2563EB] bg-blue-50 text-[#2563EB]"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                )}
+              >
+                All Centres ({branchList.length})
+              </button>
+              {branchList.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setLocalBranchFilter(b.id)}
+                  className={cn(
+                    "rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer",
+                    localBranchFilter === b.id
+                      ? "border-[#2563EB] bg-blue-50 text-[#2563EB]"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  )}
+                >
+                  {b.name}
+                </button>
+              ))}
             </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="relative">
-            <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+            <Search className="absolute left-2 top-1.5 h-3.5 w-3.5 text-slate-400" />
             <input
               type="text"
               value={gridFilter}
               onChange={(e) => setGridFilter(e.target.value)}
-              placeholder="Filter patient / token..."
-              className="h-8 w-40 sm:w-44 rounded-lg border border-slate-200 bg-slate-50 pl-7 pr-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#2563EB] focus:bg-white focus:outline-none"
+              placeholder="Filter patient..."
+              className="h-7 w-36 rounded-lg border border-slate-200 bg-slate-50 pl-6.5 pr-2 text-[11px] text-slate-800 placeholder:text-slate-400 focus:border-[#2563EB] focus:bg-white focus:outline-none"
             />
           </div>
+          {totalCapAll > 0 && (
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
+              <Users className="h-3 w-3" />
+              {totalBookedAll}/{totalCapAll}
+            </span>
+          )}
           <Link
             href="/settings/therapy-slots"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <Settings className="h-3.5 w-3.5 text-slate-500" />
-            Slot Settings
+            <Settings className="h-3 w-3 text-slate-500" />
+            Settings
           </Link>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => openQuickBook()}
-            className="h-8 gap-1.5 bg-[#2563EB] hover:bg-blue-700 text-xs text-white"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Book Therapy
-          </Button>
+          {branchMatrices[0] && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => openQuickBook(branchMatrices[0])}
+              className="h-7 gap-1 bg-[#2563EB] px-2.5 hover:bg-blue-700 text-[11px] text-white"
+            >
+              <Plus className="h-3 w-3" />
+              Book
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* Live Occupancy Bar */}
-      {matrix && matrix.isDayActive && matrix.stats.totalCapacity > 0 && (
-        <div className="flex items-center gap-3 rounded-lg border border-slate-200/80 bg-white px-3.5 py-2 text-[11px]">
-          <span className="font-semibold text-slate-700 whitespace-nowrap">
-            Occupancy: {matrix.stats.totalBooked} / {matrix.stats.totalCapacity} (
-            {Math.min(
-              100,
-              Math.round((matrix.stats.totalBooked / matrix.stats.totalCapacity) * 100)
-            )}
-            %)
-          </span>
-          <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-emerald-500 transition-all duration-300"
-              style={{
-                width: `${Math.min(
-                  100,
-                  Math.round((matrix.stats.totalBooked / matrix.stats.totalCapacity) * 100)
-                )}%`,
-              }}
-            />
-          </div>
-          <span className="text-slate-500 whitespace-nowrap">
-            {matrix.stats.totalAvailable} open
-          </span>
+      {/* Per-Branch Compact Matrices */}
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-14 text-xs text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" />
+          Loading therapy grids...
         </div>
-      )}
-
-      {/* Warning if "All Centres" is selected */}
-      {(!branchId || branchId === "all") && (
-        <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-800">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-          <span>
-            Showing org-wide therapy grid. Select a specific clinic branch from the top bar to book station slots cleanly for that centre.
-          </span>
+      ) : branchMatrices.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white py-12 text-center text-xs text-slate-500">
+          No active clinic branches found.
         </div>
-      )}
+      ) : (
+        <div className="space-y-3">
+          {branchMatrices.map((bm) => {
+            const { matrix } = bm;
+            const isMulti = branchMatrices.length > 1;
+            const isCollapsed = Boolean(collapsedBranches[bm.branchId]);
+            const pct =
+              matrix.stats.totalCapacity > 0
+                ? Math.min(
+                    100,
+                    Math.round((matrix.stats.totalBooked / matrix.stats.totalCapacity) * 100)
+                  )
+                : 0;
 
-      {/* Time × Station (S1..S6+) Matrix */}
-      <div className="overflow-x-auto rounded-xl border border-slate-300/80 bg-white shadow-xs">
-        {loading ? (
-          <div className="flex items-center justify-center gap-2 py-16 text-xs text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" />
-            Loading therapy slots...
-          </div>
-        ) : !matrix || !matrix.isDayActive ? (
-          <div className="py-16 text-center text-xs text-slate-500 space-y-2">
-            <Calendar className="mx-auto h-8 w-8 text-slate-300" />
-            <p className="font-semibold text-slate-700">Therapy centre is closed on this day</p>
-            <p>
-              Enable this weekday in{" "}
-              <Link href="/settings/therapy-slots" className="text-[#2563EB] underline font-medium">
-                Therapy Slot Settings
-              </Link>{" "}
-              to open slots.
-            </p>
-          </div>
-        ) : matrix.slots.length === 0 ? (
-          <div className="py-16 text-center text-xs text-slate-500 space-y-2">
-            <Calendar className="mx-auto h-8 w-8 text-slate-300" />
-            <p className="font-semibold text-slate-700">No therapy slots generated</p>
-            <p>Check start time, closing time, and duration in Therapy Slot Settings.</p>
-          </div>
-        ) : (
-          <table className="w-full min-w-[780px] border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-100/90 text-slate-700">
-                <th className="sticky left-0 z-10 w-[132px] border-b border-r border-slate-300/80 bg-slate-100 px-3 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider">
-                  Time
-                </th>
-                {matrix.stations.map((st) => (
-                  <th
-                    key={st.stationNumber}
-                    className="min-w-[128px] border-b border-r border-slate-300/70 px-2.5 py-2.5 text-center text-[11px] font-bold uppercase tracking-wider"
-                  >
-                    <div className="inline-flex items-center gap-1">
-                      <span>{st.label}</span>
-                      {st.stationNumber > matrix.config.stationCount && (
-                        <span className="rounded bg-amber-100 px-1 text-[9px] font-semibold text-amber-800">
-                          Overflow
-                        </span>
-                      )}
-                    </div>
-                  </th>
-                ))}
-                <th className="w-12 border-b border-slate-300/80 px-1.5 py-2 text-center">
-                  <button
-                    type="button"
-                    disabled={expanding || matrix.config.stationCount >= 24}
-                    onClick={() => void handleExpandStation()}
-                    title="Add another therapy station column (S+1)"
-                    aria-label="Add another therapy station column"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-[#2563EB] hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
-                  >
-                    {expanding ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Plus className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {matrix.slots.map((slot) => (
-                <tr key={slot.startTime} className="group/row">
-                  <td className="sticky left-0 z-10 border-b border-r border-slate-300/80 bg-slate-50/95 px-3 py-2 align-middle">
-                    <div className="font-mono text-[11px] font-bold text-slate-900">
-                      {formatTime12h(slot.startTime)}
-                    </div>
-                    <div className="text-[10px] text-slate-500">
-                      to {formatTime12h(slot.endTime)} · {slot.bookedCount}/{matrix.config.stationCount}
-                    </div>
-                  </td>
-                  {slot.cells.map((cell) => {
-                    const b = cell.booking;
-                    if (!b) {
-                      return (
-                        <td
-                          key={cell.stationNumber}
-                          className="border-b border-r border-slate-200 p-1 align-middle"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => openQuickBook(slot.startTime, cell.stationNumber)}
-                            className="flex h-[54px] w-full items-center justify-center rounded-lg border border-dashed border-transparent text-[10px] font-semibold text-transparent transition-all hover:border-blue-300 hover:bg-blue-50/60 hover:text-[#2563EB] cursor-pointer"
-                          >
-                            + Book S{cell.stationNumber}
-                          </button>
-                        </td>
-                      );
-                    }
-                    const style = STATUS_STYLE[b.status] || STATUS_STYLE.scheduled;
-                    const q = gridFilter.trim().toLowerCase();
-                    const isMatch =
-                      !q ||
-                      b.patientName.toLowerCase().includes(q) ||
-                      b.patientPhone.includes(q) ||
-                      String(b.tokenNumber).includes(q);
-                    return (
-                      <td
-                        key={cell.stationNumber}
-                        className="border-b border-r border-slate-200 p-1 align-middle"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setActiveBooking(b)}
-                          className={cn(
-                            "flex h-[54px] w-full flex-col justify-between rounded-lg border border-slate-200/80 border-l-[3px] px-2 py-1.5 text-left transition-all cursor-pointer",
-                            style.border,
-                            style.bg,
-                            !isMatch && "opacity-25 grayscale"
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-bold text-slate-900 truncate text-[11px]">
-                              {b.patientName}
-                            </span>
-                            {b.sameDayBookingCount > 1 && (
-                              <span
-                                title={`${b.sameDayBookingCount} therapy slots today`}
-                                className="inline-flex items-center rounded bg-indigo-100 px-1 text-[9px] font-bold text-indigo-700 shrink-0"
-                              >
-                                <Repeat className="h-2.5 w-2.5 mr-0.5" />
-                                {b.sameDayBookingCount}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-mono text-[9.5px] text-slate-500">
-                              #{b.tokenNumber}
-                            </span>
-                            <span
-                              className={cn(
-                                "rounded px-1 py-0.2 text-[9px] font-semibold",
-                                style.badge
-                              )}
-                            >
-                              {style.label}
-                            </span>
-                          </div>
-                        </button>
-                      </td>
-                    );
-                  })}
-                  <td className="border-b border-slate-200 bg-slate-50/40" />
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {/* Unaligned / Overflow bookings tray (when config changed after bookings existed) */}
-      {matrix && matrix.unalignedBookings.length > 0 && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-            <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-            Bookings outside current slot timings ({matrix.unalignedBookings.length})
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {matrix.unalignedBookings.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => setActiveBooking(b)}
-                className="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 hover:bg-amber-50 cursor-pointer"
+            return (
+              <div
+                key={bm.branchId}
+                className="overflow-hidden rounded-xl border border-slate-300/80 bg-white shadow-2xs"
               >
-                <span className="font-bold">{b.patientName}</span>
-                <span className="font-mono text-[10px] text-slate-500">
-                  {formatTime12h(b.timeSlot)} · S{b.stationNumber ?? "?"}
-                </span>
-              </button>
-            ))}
-          </div>
+                {/* Compact Branch Header */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-3 py-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {isMulti && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedBranches((prev) => ({
+                            ...prev,
+                            [bm.branchId]: !prev[bm.branchId],
+                          }))
+                        }
+                        className="rounded p-0.5 text-slate-500 hover:bg-white hover:text-slate-800 cursor-pointer"
+                        aria-label={isCollapsed ? "Expand branch grid" : "Collapse branch grid"}
+                      >
+                        {isCollapsed ? (
+                          <ChevronDown className="h-4 w-4" />
+                        ) : (
+                          <ChevronUp className="h-4 w-4" />
+                        )}
+                      </button>
+                    )}
+                    <Building2 className="h-3.5 w-3.5 text-[#2563EB] shrink-0" />
+                    <span className="text-xs font-bold text-slate-900 truncate">
+                      {bm.branchName}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white border border-slate-200 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600">
+                      <Clock className="h-2.5 w-2.5 text-slate-400" />
+                      {formatCompactTime(matrix.config.startTime)}–
+                      {formatCompactTime(matrix.config.closingTime)} ·{" "}
+                      {matrix.config.slotDurationMinutes}m
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="hidden sm:flex items-center gap-1.5">
+                      <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-emerald-500 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <span className="font-mono text-[10px] font-semibold text-slate-600">
+                        {matrix.stats.totalBooked}/{matrix.stats.totalCapacity} ({pct}%)
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={expandingBranchId === bm.branchId || matrix.config.stationCount >= 24}
+                      onClick={() => void handleExpandStation(bm.branchId)}
+                      className="h-6 px-2 text-[10px] font-semibold gap-0.5 border-blue-200 bg-blue-50 text-[#2563EB] hover:bg-blue-100"
+                    >
+                      {expandingBranchId === bm.branchId ? (
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      ) : (
+                        <Plus className="h-2.5 w-2.5" />
+                      )}
+                      Station
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Compact Fit-to-Screen Table (table-fixed, no wide horizontal scroll for S1–S6) */}
+                {!isCollapsed && (
+                  <>
+                    {!matrix.isDayActive ? (
+                      <div className="py-8 text-center text-xs text-slate-500 space-y-1">
+                        <Calendar className="mx-auto h-6 w-6 text-slate-300" />
+                        <p className="font-semibold text-slate-700">Closed on this weekday</p>
+                      </div>
+                    ) : (
+                      <div className={cn(matrix.stations.length > 8 && "overflow-x-auto")}>
+                        <table className="w-full table-fixed border-collapse text-[11px]">
+                          <thead>
+                            <tr className="bg-slate-100/70 text-slate-600">
+                              <th className="w-[84px] border-b border-r border-slate-200 px-2 py-1.5 text-left text-[10px] font-bold uppercase tracking-wider">
+                                Time
+                              </th>
+                              {matrix.stations.map((st) => (
+                                <th
+                                  key={st.stationNumber}
+                                  className="border-b border-r border-slate-200 px-1 py-1.5 text-center text-[10px] font-bold uppercase tracking-wider truncate"
+                                  title={st.label}
+                                >
+                                  {st.label}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {matrix.slots.map((slot) => (
+                              <tr key={slot.startTime}>
+                                <td className="border-b border-r border-slate-200 bg-slate-50/70 px-2 py-1 align-middle">
+                                  <div className="font-mono text-[10.5px] font-bold text-slate-900 leading-tight">
+                                    {formatCompactTime(slot.startTime)}
+                                  </div>
+                                  <div className="font-mono text-[9px] text-slate-400 leading-tight">
+                                    {formatCompactTime(slot.endTime)} · {slot.bookedCount}/
+                                    {matrix.config.stationCount}
+                                  </div>
+                                </td>
+                                {slot.cells.map((cell) => {
+                                  const b = cell.booking;
+                                  if (!b) {
+                                    return (
+                                      <td
+                                        key={cell.stationNumber}
+                                        className="border-b border-r border-slate-200/80 p-0.5 align-middle"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openQuickBook(bm, slot.startTime, cell.stationNumber)
+                                          }
+                                          className="flex h-[46px] w-full items-center justify-center rounded-md border border-dashed border-transparent text-[9.5px] font-semibold text-transparent transition-colors hover:border-blue-300 hover:bg-blue-50/60 hover:text-[#2563EB] cursor-pointer"
+                                        >
+                                          + S{cell.stationNumber}
+                                        </button>
+                                      </td>
+                                    );
+                                  }
+
+                                  const style = STATUS_STYLE[b.status] || STATUS_STYLE.scheduled;
+                                  const q = gridFilter.trim().toLowerCase();
+                                  const isMatch =
+                                    !q ||
+                                    b.patientName.toLowerCase().includes(q) ||
+                                    b.patientPhone.includes(q) ||
+                                    String(b.tokenNumber).includes(q);
+
+                                  return (
+                                    <td
+                                      key={cell.stationNumber}
+                                      className="border-b border-r border-slate-200/80 p-0.5 align-middle"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => handleBookingClick(b)}
+                                        title={
+                                          b.seriesId
+                                            ? `${b.patientName} — Click to open Therapy Plan progress`
+                                            : `${b.patientName} — Click for details`
+                                        }
+                                        className={cn(
+                                          "flex h-[46px] w-full flex-col justify-between rounded-md border border-slate-200/70 border-l-[3px] px-1.5 py-1 text-left transition-all cursor-pointer",
+                                          style.border,
+                                          style.bg,
+                                          !isMatch && "opacity-25 grayscale"
+                                        )}
+                                      >
+                                        <div className="flex items-center justify-between gap-0.5 min-w-0">
+                                          <span className="font-bold text-slate-900 truncate text-[10.5px] leading-tight">
+                                            {b.patientName}
+                                          </span>
+                                          {b.sameDayBookingCount > 1 && (
+                                            <span
+                                              title={`${b.sameDayBookingCount} slots today`}
+                                              className="inline-flex items-center rounded bg-indigo-100 px-0.5 text-[8.5px] font-bold text-indigo-700 shrink-0"
+                                            >
+                                              <Repeat className="h-2 w-2" />
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="flex items-center justify-between gap-1 text-[9px] text-slate-500">
+                                          <span className="inline-flex items-center gap-1 font-mono truncate">
+                                            <span
+                                              className={cn("h-1.5 w-1.5 rounded-full shrink-0", style.dot)}
+                                            />
+                                            #{b.tokenNumber}
+                                          </span>
+                                          {b.seriesId && b.sessionNumber && b.totalSessions ? (
+                                            <span className="inline-flex items-center gap-0.5 rounded bg-blue-100/80 px-1 font-semibold text-blue-700 shrink-0">
+                                              <Layers className="h-2 w-2" />
+                                              {b.sessionNumber}/{b.totalSessions}
+                                            </span>
+                                          ) : (
+                                            <span className="truncate font-medium text-slate-500">
+                                              {style.label}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </button>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {matrix.unalignedBookings.length > 0 && (
+                      <div className="border-t border-amber-200 bg-amber-50/70 px-3 py-2 flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                        <span className="inline-flex items-center gap-1 font-bold text-amber-900 mr-1">
+                          <AlertTriangle className="h-3 w-3 text-amber-600" />
+                          Outside current grid ({matrix.unalignedBookings.length}):
+                        </span>
+                        {matrix.unalignedBookings.map((b) => (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => handleBookingClick(b)}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-white px-2 py-0.5 text-slate-800 hover:bg-amber-50 cursor-pointer"
+                          >
+                            <span className="font-semibold">{b.patientName}</span>
+                            <span className="font-mono text-[9.5px] text-slate-500">
+                              {formatCompactTime(b.timeSlot)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -627,16 +761,16 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                   onChange={(e) => setBookTimeSlot(e.target.value)}
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
                 >
-                  {(matrix?.slots || []).map((s) => (
+                  {(bookMatrixRef?.slots || []).map((s) => (
                     <option key={s.startTime} value={s.startTime}>
-                      {formatTime12h(s.startTime)} – {formatTime12h(s.endTime)} ({s.openCount} open)
+                      {formatTime12h(s.startTime)} ({s.openCount} open)
                     </option>
                   ))}
                 </select>
               </div>
               <div>
                 <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                  Station (S1–S{matrix?.config.stationCount || 6})
+                  Station (S1–S{bookMatrixRef?.config.stationCount || 6})
                 </label>
                 <select
                   value={bookStation}
@@ -646,19 +780,21 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
                 >
                   <option value="">Auto-assign first open</option>
-                  {(matrix?.stations || []).map((s) => {
-                    const activeSlotRow = matrix?.slots.find((sl) => sl.startTime === bookTimeSlot);
-                    const cellBooking = activeSlotRow?.cells.find(
+                  {(bookMatrixRef?.stations || []).map((s) => {
+                    const activeRow = bookMatrixRef?.slots.find(
+                      (sl) => sl.startTime === bookTimeSlot
+                    );
+                    const occupiedBy = activeRow?.cells.find(
                       (c) => c.stationNumber === s.stationNumber
                     )?.booking;
                     return (
                       <option
                         key={s.stationNumber}
                         value={s.stationNumber}
-                        disabled={Boolean(cellBooking)}
+                        disabled={Boolean(occupiedBy)}
                       >
-                        {cellBooking
-                          ? `${s.label} — Booked (${cellBooking.patientName})`
+                        {occupiedBy
+                          ? `${s.label} — Booked (${occupiedBy.patientName})`
                           : `${s.label} — Open`}
                       </option>
                     );
@@ -760,12 +896,7 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
             </div>
 
             <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setBookOpen(false)}
-              >
+              <Button type="button" variant="outline" size="sm" onClick={() => setBookOpen(false)}>
                 Cancel
               </Button>
               <Button
@@ -782,9 +913,9 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
         </DialogContent>
       </Dialog>
 
-      {/* Booked Slot Detail Modal */}
+      {/* Single-Day Session Detail Modal */}
       <Dialog open={Boolean(activeBooking)} onOpenChange={(o) => !o && setActiveBooking(null)}>
-        <DialogContent className="sm:max-w-[420px]">
+        <DialogContent className="sm:max-w-[430px]">
           {activeBooking && (
             <>
               <DialogHeader>
@@ -800,19 +931,24 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                   <div>
                     <div className="text-[10px] font-semibold uppercase text-slate-400">Time</div>
                     <div className="font-mono font-bold text-slate-900">
-                      {formatTime12h(activeBooking.timeSlot)} – {formatTime12h(activeBooking.endTime)}
+                      {formatTime12h(activeBooking.timeSlot)} –{" "}
+                      {formatTime12h(activeBooking.endTime)}
                     </div>
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold uppercase text-slate-400">Phone</div>
-                    <div className="font-mono font-semibold">{activeBooking.patientPhone || "—"}</div>
+                    <div className="font-mono font-semibold">
+                      {activeBooking.patientPhone || "—"}
+                    </div>
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold uppercase text-slate-400">Doctor</div>
                     <div className="font-semibold">{activeBooking.doctorName}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] font-semibold uppercase text-slate-400">Follow-up</div>
+                    <div className="text-[10px] font-semibold uppercase text-slate-400">
+                      Follow-up
+                    </div>
                     <div className="font-mono">{activeBooking.followUpDate || "—"}</div>
                   </div>
                 </div>
@@ -824,6 +960,15 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                     <p className="text-slate-700">{activeBooking.remarks}</p>
                   </div>
                 )}
+                <div className="flex justify-end">
+                  <Link
+                    href={`/patients/${activeBooking.patientId}`}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:underline"
+                  >
+                    Open Patient Profile
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
+                </div>
               </div>
               <DialogFooter className="flex-wrap gap-1.5 sm:justify-between">
                 <Button
@@ -847,7 +992,7 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                       className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
                     >
                       <UserCheck className="mr-1 h-3.5 w-3.5" />
-                      Mark Arrived
+                      Arrived
                     </Button>
                   )}
                   {(activeBooking.status === "scheduled" || activeBooking.status === "arrived") && (
@@ -858,7 +1003,7 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                       onClick={() => void handleStatusUpdate(activeBooking.id, "in_consultation")}
                       className="bg-violet-600 hover:bg-violet-700 text-white text-xs"
                     >
-                      Start Session
+                      Start
                     </Button>
                   )}
                   {activeBooking.status !== "completed" && (

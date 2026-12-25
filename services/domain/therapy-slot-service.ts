@@ -1,7 +1,8 @@
 import "server-only";
-import { and, asc, eq, gte, inArray, isNotNull, isNull, gt, sql } from "drizzle-orm";
+import { eq, and, asc, gte, inArray, isNotNull, isNull, gt, or, ilike, sql } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { therapySlotConfigs } from "@/db/schema/therapy";
+import { branches } from "@/db/schema/branches";
 import { appointments } from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
 import { doctors } from "@/db/schema/doctors";
@@ -115,6 +116,13 @@ function buildStations(stationCount: number, labels: string[]): TherapyStationMe
 }
 
 const ACTIVE_STATUSES = ["pending_approval", "scheduled", "arrived", "in_consultation"] as const;
+
+export interface TherapyBranchMatrix {
+  branchId: string;
+  branchName: string;
+  branchCode: string;
+  matrix: TherapyDayMatrix;
+}
 
 export class TherapySlotService {
   static async getEffectiveConfig(
@@ -333,7 +341,12 @@ export class TherapySlotService {
       eq(appointments.organizationId, organizationId),
       eq(appointments.appointmentDate, dateStr),
       sql`${appointments.status} != 'cancelled'`,
-      isNotNull(appointments.therapyStationNumber),
+      or(
+        isNotNull(appointments.therapyStationNumber),
+        isNotNull(appointments.seriesId),
+        ilike(appointments.department, "%therapy%"),
+        inArray(appointmentTypes.category, ["THERAPY", "REHABILITATION"])
+      ),
     ];
     if (branchId) {
       conditions.push(eq(appointments.branchId, branchId));
@@ -413,6 +426,7 @@ export class TherapySlotService {
     const slotSet = new Set(generatedSlots.map((s) => s.startTime));
     const placedIds = new Set<string>();
 
+    // First pass: place bookings with explicit stationNumber on their exact slot
     const slots = generatedSlots.map((slot) => {
       const cells = stations.map((st) => {
         const booking =
@@ -428,16 +442,37 @@ export class TherapySlotService {
           booking,
         };
       });
-      const bookedCount = cells.filter((c) => Boolean(c.booking)).length;
       return {
         ...slot,
         cells,
-        bookedCount,
-        openCount: Math.max(0, config.stationCount - bookedCount),
+        bookedCount: 0,
+        openCount: 0,
       };
     });
 
-    const unalignedBookings = bookings.filter((b) => !placedIds.has(b.id) || !slotSet.has(b.timeSlot));
+    // Second pass: auto-place legacy Therapy Plan bookings (without explicit stationNumber)
+    // into their matching time slot's (or closest slot's) first open station
+    for (const slot of slots) {
+      const slotStartMin = timeToMinutes(slot.startTime);
+      const slotEndMin = timeToMinutes(slot.endTime);
+      for (const cell of slot.cells) {
+        if (cell.booking) continue;
+        const legacy = bookings.find((b) => {
+          if (placedIds.has(b.id) || b.stationNumber !== null) return false;
+          const bMin = timeToMinutes(b.timeSlot);
+          return b.timeSlot === slot.startTime || (bMin >= slotStartMin && bMin < slotEndMin);
+        });
+        if (legacy) {
+          placedIds.add(legacy.id);
+          cell.booking = { ...legacy, stationNumber: cell.stationNumber };
+        }
+      }
+      const bookedCount = slot.cells.filter((c) => Boolean(c.booking)).length;
+      slot.bookedCount = bookedCount;
+      slot.openCount = Math.max(0, config.stationCount - bookedCount);
+    }
+
+    const unalignedBookings = bookings.filter((b) => !placedIds.has(b.id) || (!slotSet.has(b.timeSlot) && !placedIds.has(b.id)));
 
     const totalCapacity = generatedSlots.length * config.stationCount;
     const totalBooked = bookings.length;
@@ -459,6 +494,44 @@ export class TherapySlotService {
         unalignedCount: unalignedBookings.length,
       },
     };
+  }
+
+  /**
+   * Returns separate per-branch matrices when "All Centres" view is active.
+   */
+  static async getMultiBranchMatrices(
+    organizationId: string,
+    allowedBranchIds: string[] | undefined,
+    dateStr: string
+  ): Promise<TherapyBranchMatrix[]> {
+    const conds = [
+      eq(branches.organizationId, organizationId),
+      eq(branches.isActive, true),
+    ];
+    if (allowedBranchIds && allowedBranchIds.length > 0) {
+      conds.push(inArray(branches.id, allowedBranchIds));
+    }
+
+    const branchRows = await db
+      .select({
+        id: branches.id,
+        name: branches.name,
+        branchCode: branches.branchCode,
+      })
+      .from(branches)
+      .where(and(...conds))
+      .orderBy(asc(branches.createdAt));
+
+    const results = await Promise.all(
+      branchRows.map(async (b) => ({
+        branchId: b.id,
+        branchName: b.name,
+        branchCode: b.branchCode,
+        matrix: await this.getDayMatrix(organizationId, b.id, dateStr),
+      }))
+    );
+
+    return results;
   }
 
   /**

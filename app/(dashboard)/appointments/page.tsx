@@ -76,14 +76,13 @@ const VIEW_MODES: Array<{
 ];
 
 const WORKSPACE_TABS: Array<{
-  key: "calendar" | "therapy_slots" | "enquiries" | "waitlist" | "therapy";
+  key: "calendar" | "enquiries" | "waitlist" | "therapy";
   label: string;
 }> = [
   { key: "calendar", label: "Calendar & Slot Matrix" },
-  { key: "therapy_slots", label: "Therapy Slots (S1–S6+)" },
+  { key: "therapy", label: "Therapy" },
   { key: "enquiries", label: "Enquiries & Intake SLAs" },
   { key: "waitlist", label: "Waitlist Auto-Cascade & Lifecycle" },
-  { key: "therapy", label: "Therapy Plans" },
 ];
 
 export default function AppointmentsPage() {
@@ -102,8 +101,9 @@ export default function AppointmentsPage() {
   const [currentMonth, setCurrentMonth] = React.useState<number>(new Date().getMonth()); // 0-indexed
   const [viewMode, setViewMode] = React.useState<CalendarViewType>("matrix");
   const [workspaceTab, setWorkspaceTab] = React.useState<
-    "calendar" | "therapy_slots" | "enquiries" | "waitlist" | "therapy"
+    "calendar" | "enquiries" | "waitlist" | "therapy"
   >("calendar");
+  const [therapySubView, setTherapySubView] = React.useState<"grid" | "plans">("grid");
   const [selectedDoctorId, setSelectedDoctorId] = React.useState<string>("all");
   const [drawerCollapsed, setDrawerCollapsed] = React.useState<boolean>(false);
   const [showTableView, setShowTableView] = React.useState<boolean>(false);
@@ -127,7 +127,6 @@ export default function AppointmentsPage() {
       tabParam === "enquiries" ||
       tabParam === "waitlist" ||
       tabParam === "calendar" ||
-      tabParam === "therapy_slots" ||
       tabParam === "therapy"
     ) {
       timers.push(window.setTimeout(() => setWorkspaceTab(tabParam), 0));
@@ -864,19 +863,54 @@ export default function AppointmentsPage() {
         </div>
       )}
 
-      {workspaceTab === "therapy_slots" ? (
-        <TherapySlotsBoard branchId={activeBranchId || null} />
-      ) : workspaceTab === "therapy" ? (
-        <TherapySeriesPanel
-          activeBranchId={activeBranchId}
-          focusSeriesId={focusSeriesId}
-          onFocusHandled={() => setFocusSeriesId(null)}
-          onOpenBooking={handleOpenTherapyPlanBooking}
-          onAppointmentsChanged={() => {
-            invalidateSwrCache("appts:list:");
-            void loadAppointments({ skipSwrHydrate: true });
-          }}
-        />
+      {workspaceTab === "therapy" ? (
+        <div className="space-y-3">
+          <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setTherapySubView("grid")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                therapySubView === "grid"
+                  ? "bg-[#2563EB] text-white shadow-xs"
+                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              }`}
+            >
+              Slot Grid (S1–S6+)
+            </button>
+            <button
+              type="button"
+              onClick={() => setTherapySubView("plans")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                therapySubView === "plans"
+                  ? "bg-[#2563EB] text-white shadow-xs"
+                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+              }`}
+            >
+              Therapy Plans &amp; Progress
+            </button>
+          </div>
+
+          {therapySubView === "grid" ? (
+            <TherapySlotsBoard
+              branchId={activeBranchId || null}
+              onOpenPlanProgress={(seriesId) => {
+                setFocusSeriesId(seriesId);
+                setTherapySubView("plans");
+              }}
+            />
+          ) : (
+            <TherapySeriesPanel
+              activeBranchId={activeBranchId}
+              focusSeriesId={focusSeriesId}
+              onFocusHandled={() => setFocusSeriesId(null)}
+              onOpenBooking={handleOpenTherapyPlanBooking}
+              onAppointmentsChanged={() => {
+                invalidateSwrCache("appts:list:");
+                void loadAppointments({ skipSwrHydrate: true });
+              }}
+            />
+          )}
+        </div>
       ) : workspaceTab === "enquiries" || workspaceTab === "waitlist" ? (
         <EnquiriesWaitlistPanel
           mode={workspaceTab}
