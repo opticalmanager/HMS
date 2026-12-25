@@ -55,12 +55,6 @@ interface PatientSearchRow {
   uhid: string;
 }
 
-interface DoctorOption {
-  id: string;
-  fullName: string;
-  specialty?: string;
-}
-
 interface BranchSummary {
   id: string;
   name: string;
@@ -142,11 +136,9 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
   const [bookStation, setBookStation] = React.useState<number | "">("");
   const [bookFollowUp, setBookFollowUp] = React.useState("");
   const [bookRemarks, setBookRemarks] = React.useState("");
-  const [bookDoctorId, setBookDoctorId] = React.useState("");
   const [patientQuery, setPatientQuery] = React.useState("");
   const [patientResults, setPatientResults] = React.useState<PatientSearchRow[]>([]);
   const [selectedPatient, setSelectedPatient] = React.useState<PatientSearchRow | null>(null);
-  const [doctorsList, setDoctorsList] = React.useState<DoctorOption[]>([]);
   const [submitting, setSubmitting] = React.useState(false);
 
   // Single-day booking detail modal state
@@ -209,23 +201,6 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
     window.addEventListener("hms-appointments-updated", onUpdated);
     return () => window.removeEventListener("hms-appointments-updated", onUpdated);
   }, [loadGrids]);
-
-  React.useEffect(() => {
-    let active = true;
-    fetch("/api/crm/doctors?activeOnly=true")
-      .then((r) => r.json())
-      .then((d) => {
-        if (!active || !d?.success || !Array.isArray(d.doctors)) return;
-        setDoctorsList(d.doctors);
-        if (d.doctors[0]?.id) {
-          setBookDoctorId((prev) => prev || d.doctors[0].id);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
 
   React.useEffect(() => {
     if (!bookOpen) return;
@@ -316,7 +291,6 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
         body: JSON.stringify({
           branchId: bookBranchId,
           patientId: selectedPatient.id,
-          doctorId: bookDoctorId || null,
           sessions: [
             {
               appointmentDate: dateStr,
@@ -853,26 +827,10 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                  Supervising Doctor
-                </label>
-                <select
-                  value={bookDoctorId}
-                  onChange={(e) => setBookDoctorId(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
-                >
-                  {doctorsList.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.fullName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                  Follow-up Date
+                  Follow-up Date (Optional)
                 </label>
                 <Input
                   type="date"
@@ -881,18 +839,17 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                   className="h-9 text-xs"
                 />
               </div>
-            </div>
-
-            <div>
-              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                Remarks
-              </label>
-              <Input
-                value={bookRemarks}
-                onChange={(e) => setBookRemarks(e.target.value)}
-                placeholder="Therapy protocol, notes, eye preference..."
-                className="h-9 text-xs"
-              />
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  Remarks (Optional)
+                </label>
+                <Input
+                  value={bookRemarks}
+                  onChange={(e) => setBookRemarks(e.target.value)}
+                  placeholder="Protocol, eye preference..."
+                  className="h-9 text-xs"
+                />
+              </div>
             </div>
 
             <DialogFooter>
@@ -942,8 +899,10 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] font-semibold uppercase text-slate-400">Doctor</div>
-                    <div className="font-semibold">{activeBooking.doctorName}</div>
+                    <div className="text-[10px] font-semibold uppercase text-slate-400">Station</div>
+                    <div className="font-mono font-bold text-slate-900">
+                      S{activeBooking.stationNumber ?? "?"}
+                    </div>
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold uppercase text-slate-400">

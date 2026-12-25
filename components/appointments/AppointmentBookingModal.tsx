@@ -31,6 +31,10 @@ import {
   type RecurringSessionDraft,
   type MatrixSlotOption,
 } from "@/components/appointments/RecurringSessionScheduler";
+import {
+  TherapyStationSlotPicker,
+  type SelectedTherapySession,
+} from "@/components/therapy/TherapyStationSlotPicker";
 import type { Appointment, Patient } from "@/types/hms";
 import {
   Clock,
@@ -382,6 +386,9 @@ export function AppointmentBookingModal({
   const [visitMode, setVisitMode] = React.useState<VisitBookingMode>("CONSULTATION");
   const [visitType, setVisitType] = React.useState<"ON_CENTRE" | "TELECOMMUNICATION">("ON_CENTRE");
   const [recurringSessions, setRecurringSessions] = React.useState<RecurringSessionDraft[]>([]);
+  const [therapySessions, setTherapySessions] = React.useState<SelectedTherapySession[]>([]);
+  const [therapyFollowUpDate, setTherapyFollowUpDate] = React.useState("");
+  const [therapyRemarks, setTherapyRemarks] = React.useState("");
   const [selectedSlotRange, setSelectedSlotRange] = React.useState<LiveSlot[]>([]);
   const [tokenPrintAppointment, setTokenPrintAppointment] = React.useState<Appointment | null>(null);
   const scrollBodyRef = React.useRef<HTMLDivElement>(null);
@@ -439,6 +446,9 @@ export function AppointmentBookingModal({
           ? crypto.randomUUID()
           : `book-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       setRecurringSessions([]);
+      setTherapySessions([]);
+      setTherapyFollowUpDate("");
+      setTherapyRemarks("");
       setSelectedSlotRange([]);
       setEnableDurationOverride(false);
       setOverrideReason("");
@@ -1306,35 +1316,22 @@ export function AppointmentBookingModal({
       showValidationError("Please enter a valid 10-digit mobile number.");
       return;
     }
-    if (doctors.length === 0 || !effectiveDoctorId) {
+    if (visitMode !== "CARE_PLAN" && (doctors.length === 0 || !effectiveDoctorId)) {
       showValidationError("No eligible practitioner is available for this branch and appointment type.");
       return;
     }
 
     if (visitMode === "CARE_PLAN") {
-      if (recurringSessions.length < 2) {
-        showValidationError("A Therapy Plan must have at least 2 scheduled sessions.");
+      if (!selectedBranchId) {
+        showValidationError("Please select a clinic branch for the therapy slot.");
         return;
       }
-      if (recurringSessions.length > 30) {
-        showValidationError("A Therapy Plan can include at most 30 sessions.");
+      if (therapySessions.length === 0) {
+        showValidationError("Please pick at least one available therapy slot.");
         return;
       }
-      const missingSlot = recurringSessions.find((s) => !s.appointmentDate || !s.timeSlot);
-      if (missingSlot) {
-        showValidationError("Please ensure every session in the Therapy Plan has a valid date and time slot.");
-        return;
-      }
-      const hasConflict = recurringSessions.some((s) => s.availabilityStatus === "conflict");
-      if (hasConflict) {
-        showValidationError("Please resolve conflicting session slots in the Therapy Plan preview before booking.");
-        return;
-      }
-      const hasUnchecked = recurringSessions.some(
-        (s) => s.availabilityStatus === "checking" || s.availabilityStatus === "unchecked"
-      );
-      if (hasUnchecked) {
-        showValidationError("Please wait for all session dates to finish checking availability.");
+      if (therapySessions.length > 30) {
+        showValidationError("You can book at most 30 therapy sessions at once.");
         return;
       }
     } else if (!formData.timeSlot) {
@@ -1439,6 +1436,41 @@ export function AppointmentBookingModal({
             }
           : {};
 
+      if (visitMode === "CARE_PLAN") {
+        const thRes = await fetch("/api/crm/therapy-slots/book", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            branchId: selectedBranchId,
+            patientId,
+            appointmentTypeId: effectiveTypeId || null,
+            visitType,
+            chiefComplaints: formData.chiefComplaints || null,
+            followUpDate: therapyFollowUpDate || null,
+            remarks: therapyRemarks || null,
+            planName: selectedType?.name || "Therapy Station Plan",
+            sessions: therapySessions.map((s) => ({
+              appointmentDate: s.appointmentDate,
+              timeSlot: s.timeSlot,
+              stationNumber: s.stationNumber,
+            })),
+          }),
+        });
+        const thData = await thRes.json().catch(() => ({}));
+        if (!thRes.ok || !thData?.success) {
+          throw new Error(thData?.error || "Failed to book therapy station slot(s).");
+        }
+        const bookedCount = Array.isArray(thData.appointments) ? thData.appointments.length : 1;
+        toast.success(
+          bookedCount > 1
+            ? `Booked ${bookedCount} therapy station sessions.`
+            : `Therapy slot booked on Station S${thData.appointments?.[0]?.therapyStationNumber ?? "?"}.`
+        );
+        window.dispatchEvent(new Event("hms-appointments-updated"));
+        onOpenChange(false);
+        return;
+      }
+
       const apptRes = await fetch("/api/crm/appointments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1468,28 +1500,6 @@ export function AppointmentBookingModal({
           consultationFee: String(
             formData.fee || resolveBookingFee(selectedType, realDoctors.find((d) => d.id === selectedDoc.id))
           ),
-          ...(visitMode === "CARE_PLAN"
-            ? {
-                sessions: recurringSessions.map((s) => ({
-                  appointmentDate: s.appointmentDate,
-                  timeSlot: s.timeSlot,
-                  ...(s.slotStart ? { slotStart: s.slotStart } : {}),
-                  ...(s.slotEnd ? { slotEnd: s.slotEnd } : {}),
-                  ...(s.doctorId ? { doctorId: s.doctorId } : {}),
-                  ...(s.appointmentTypeId !== undefined
-                    ? { appointmentTypeId: s.appointmentTypeId }
-                    : {}),
-                  ...(s.durationMinutes !== undefined
-                    ? { durationMinutes: s.durationMinutes }
-                    : {}),
-                  ...(s.durationOverrideReason
-                    ? { durationOverrideReason: s.durationOverrideReason }
-                    : {}),
-                  ...(s.department ? { department: s.department } : {}),
-                  ...(s.sessionNotes?.trim() ? { sessionNotes: s.sessionNotes.trim() } : {}),
-                })),
-              }
-            : {}),
           source:
             bookingChannel === "WHATSAPP"
               ? "WHATSAPP"
@@ -2212,7 +2222,8 @@ export function AppointmentBookingModal({
               </div>
             )}
 
-            {/* Step 4: Eligible Practitioner Selection */}
+            {/* Step 4: Eligible Practitioner Selection (Hidden for Therapy — station-based & not doctor-dependent) */}
+            {visitMode !== "CARE_PLAN" && (
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-semibold text-slate-700">
@@ -2268,44 +2279,22 @@ export function AppointmentBookingModal({
                 </div>
               )}
             </div>
+            )}
 
-            {/* Multi-Day Service (Follow-ups) Scheduler when CARE_PLAN is selected */}
+            {/* Live Station-Based Therapy Slot Picker (No Doctor Required) */}
             {visitMode === "CARE_PLAN" && (
-              <RecurringSessionScheduler
-                startDate={formData.appointmentDate}
-                onStartDateChange={(d) =>
+              <TherapyStationSlotPicker
+                branchId={selectedBranchId}
+                selectedDate={formData.appointmentDate}
+                onDateChange={(d) =>
                   setFormData((prev) => ({ ...prev, appointmentDate: d }))
                 }
-                liveSlotsOnStartDate={liveSlots}
-                matrixSlotsOnStartDate={matrixSlots}
-                selectedTimeSlot={formData.timeSlot}
-                selectedTimeRangeLabel={selectedTimeRangeLabel}
-                onSelectPreferredTimeSlot={(slot) => {
-                  setSelectedSlotRange([slot]);
-                  setFormData((prev) => ({
-                    ...prev,
-                    timeSlot: slot.timeSlot,
-                    selectedSlotStart: slot.slotStart,
-                    selectedSlotEnd: slot.slotEnd,
-                  }));
-                }}
-                sessions={recurringSessions}
-                onChangeSessions={setRecurringSessions}
-                doctorId={effectiveDoctorId}
-                branchId={selectedBranchId}
-                appointmentTypeId={effectiveTypeId}
-                durationOverrideMinutes={
-                  needsDurationOverride && canOverrideDuration && effectiveDurationMins != null
-                    ? effectiveDurationMins
-                    : undefined
-                }
-                doctors={doctors.map((d) => ({ id: d.id, name: d.name }))}
-                appointmentTypes={appointmentTypes.map((t) => ({
-                  id: t.id,
-                  name: t.name,
-                  durationMinutes: t.durationMinutes,
-                }))}
-                allowPerSessionOverride
+                sessions={therapySessions}
+                onChangeSessions={setTherapySessions}
+                followUpDate={therapyFollowUpDate}
+                onFollowUpDateChange={setTherapyFollowUpDate}
+                remarks={therapyRemarks}
+                onRemarksChange={setTherapyRemarks}
               />
             )}
 
@@ -2797,7 +2786,10 @@ export function AppointmentBookingModal({
                 ) : visitMode === "CARE_PLAN" ? (
                   <>
                     <Check className="h-3.5 w-3.5" />
-                    <span>Book {recurringSessions.length} Sessions</span>
+                    <span>
+                      Book {therapySessions.length || ""} Therapy{" "}
+                      {therapySessions.length === 1 ? "Slot" : "Slots"}
+                    </span>
                   </>
                 ) : isQuickWalkIn ? (
                   <>
