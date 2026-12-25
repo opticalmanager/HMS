@@ -1,0 +1,639 @@
+import "server-only";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, gt, sql } from "drizzle-orm";
+import { db } from "@/lib/drizzle";
+import { therapySlotConfigs } from "@/db/schema/therapy";
+import { appointments } from "@/db/schema/appointments";
+import { patients } from "@/db/schema/patients";
+import { doctors } from "@/db/schema/doctors";
+import { appointmentTypes } from "@/db/schema/appointment-types";
+import { carePlans } from "@/db/schema/care-plans";
+import {
+  DEFAULT_THERAPY_SLOT_CONFIG,
+  generateTherapyTimeSlots,
+  minutesToTime,
+  timeToMinutes,
+  type GeneratedTherapySlot,
+} from "@/lib/validations/therapy-slots";
+
+export class TherapySlotError extends Error {
+  status: number;
+  code: string;
+  details?: Record<string, unknown>;
+
+  constructor(message: string, status = 400, code = "THERAPY_SLOT_ERROR", details?: Record<string, unknown>) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface EffectiveTherapyConfig {
+  id: string | null;
+  organizationId: string;
+  branchId: string | null;
+  source: "BRANCH" | "ORG_DEFAULT" | "SYSTEM_DEFAULT";
+  startTime: string;
+  closingTime: string;
+  slotDurationMinutes: number;
+  stationCount: number;
+  stationLabelsJson: string[];
+  activeDaysJson: number[];
+  isActive: boolean;
+}
+
+export interface TherapyStationMeta {
+  stationNumber: number;
+  code: string; // "S1"
+  label: string; // custom label or "S1"
+}
+
+export interface TherapyMatrixBooking {
+  id: string;
+  tokenNumber: number;
+  appointmentDate: string;
+  timeSlot: string;
+  endTime: string;
+  stationNumber: number | null;
+  status: string;
+  visitType: string;
+  patientId: string;
+  patientName: string;
+  patientUhid: string;
+  patientPhone: string;
+  doctorId: string;
+  doctorName: string;
+  appointmentTypeName: string | null;
+  chiefComplaints: string | null;
+  followUpDate: string | null;
+  remarks: string | null;
+  seriesId: string | null;
+  sessionNumber: number | null;
+  totalSessions: number | null;
+  sameDayBookingCount: number;
+}
+
+export interface TherapyDayMatrix {
+  date: string;
+  branchId: string | null;
+  config: EffectiveTherapyConfig;
+  stations: TherapyStationMeta[];
+  slots: Array<
+    GeneratedTherapySlot & {
+      cells: Array<{
+        stationNumber: number;
+        booking: TherapyMatrixBooking | null;
+      }>;
+      bookedCount: number;
+      openCount: number;
+    }
+  >;
+  unalignedBookings: TherapyMatrixBooking[];
+  stats: {
+    totalSlots: number;
+    stationCount: number;
+    totalCapacity: number;
+    totalBooked: number;
+    totalAvailable: number;
+    unalignedCount: number;
+  };
+}
+
+function buildStations(stationCount: number, labels: string[]): TherapyStationMeta[] {
+  const result: TherapyStationMeta[] = [];
+  for (let i = 1; i <= stationCount; i++) {
+    const code = `S${i}`;
+    const custom = labels[i - 1]?.trim();
+    result.push({
+      stationNumber: i,
+      code,
+      label: custom || code,
+    });
+  }
+  return result;
+}
+
+const ACTIVE_STATUSES = ["pending_approval", "scheduled", "arrived", "in_consultation"] as const;
+
+export class TherapySlotService {
+  static async getEffectiveConfig(
+    organizationId: string,
+    branchId?: string | null
+  ): Promise<EffectiveTherapyConfig> {
+    if (branchId) {
+      const [branchCfg] = await db
+        .select()
+        .from(therapySlotConfigs)
+        .where(
+          and(
+            eq(therapySlotConfigs.organizationId, organizationId),
+            eq(therapySlotConfigs.branchId, branchId)
+          )
+        )
+        .limit(1);
+
+      if (branchCfg) {
+        return {
+          id: branchCfg.id,
+          organizationId,
+          branchId: branchCfg.branchId,
+          source: "BRANCH",
+          startTime: branchCfg.startTime,
+          closingTime: branchCfg.closingTime,
+          slotDurationMinutes: branchCfg.slotDurationMinutes,
+          stationCount: branchCfg.stationCount,
+          stationLabelsJson: branchCfg.stationLabelsJson ?? [],
+          activeDaysJson: branchCfg.activeDaysJson ?? DEFAULT_THERAPY_SLOT_CONFIG.activeDaysJson,
+          isActive: branchCfg.isActive,
+        };
+      }
+    }
+
+    const [orgCfg] = await db
+      .select()
+      .from(therapySlotConfigs)
+      .where(
+        and(
+          eq(therapySlotConfigs.organizationId, organizationId),
+          isNull(therapySlotConfigs.branchId)
+        )
+      )
+      .limit(1);
+
+    if (orgCfg) {
+      return {
+        id: orgCfg.id,
+        organizationId,
+        branchId: branchId ?? null,
+        source: "ORG_DEFAULT",
+        startTime: orgCfg.startTime,
+        closingTime: orgCfg.closingTime,
+        slotDurationMinutes: orgCfg.slotDurationMinutes,
+        stationCount: orgCfg.stationCount,
+        stationLabelsJson: orgCfg.stationLabelsJson ?? [],
+        activeDaysJson: orgCfg.activeDaysJson ?? DEFAULT_THERAPY_SLOT_CONFIG.activeDaysJson,
+        isActive: orgCfg.isActive,
+      };
+    }
+
+    return {
+      id: null,
+      organizationId,
+      branchId: branchId ?? null,
+      source: "SYSTEM_DEFAULT",
+      ...DEFAULT_THERAPY_SLOT_CONFIG,
+    };
+  }
+
+  static async upsertConfig(
+    organizationId: string,
+    input: {
+      branchId?: string | null;
+      startTime: string;
+      closingTime: string;
+      slotDurationMinutes: number;
+      stationCount: number;
+      stationLabelsJson?: string[];
+      activeDaysJson?: number[];
+      isActive?: boolean;
+      force?: boolean;
+    }
+  ): Promise<EffectiveTherapyConfig> {
+    const branchId = input.branchId || null;
+    const todayStr = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    // Warn before reducing stationCount below active future bookings
+    if (!input.force) {
+      const conds = [
+        eq(appointments.organizationId, organizationId),
+        gte(appointments.appointmentDate, todayStr),
+        inArray(appointments.status, [...ACTIVE_STATUSES]),
+        gt(appointments.therapyStationNumber, input.stationCount),
+      ];
+      if (branchId) conds.push(eq(appointments.branchId, branchId));
+
+      const [conflict] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(appointments)
+        .where(and(...conds));
+
+      if (conflict && conflict.count > 0) {
+        throw new TherapySlotError(
+          `There are ${conflict.count} upcoming therapy booking(s) assigned above station S${input.stationCount}. Existing bookings will stay visible in the overflow tray — confirm to proceed.`,
+          409,
+          "STATION_SHRINK_WARNING",
+          { affectedBookings: conflict.count }
+        );
+      }
+    }
+
+    const existingRows = await db
+      .select({ id: therapySlotConfigs.id })
+      .from(therapySlotConfigs)
+      .where(
+        and(
+          eq(therapySlotConfigs.organizationId, organizationId),
+          branchId ? eq(therapySlotConfigs.branchId, branchId) : isNull(therapySlotConfigs.branchId)
+        )
+      )
+      .limit(1);
+
+    const payload = {
+      startTime: input.startTime,
+      closingTime: input.closingTime,
+      slotDurationMinutes: input.slotDurationMinutes,
+      stationCount: input.stationCount,
+      stationLabelsJson: input.stationLabelsJson ?? [],
+      activeDaysJson: input.activeDaysJson ?? DEFAULT_THERAPY_SLOT_CONFIG.activeDaysJson,
+      isActive: input.isActive ?? true,
+      updatedAt: new Date(),
+    };
+
+    let savedId: string;
+    if (existingRows[0]) {
+      const [updated] = await db
+        .update(therapySlotConfigs)
+        .set(payload)
+        .where(
+          and(
+            eq(therapySlotConfigs.organizationId, organizationId),
+            eq(therapySlotConfigs.id, existingRows[0].id)
+          )
+        )
+        .returning({ id: therapySlotConfigs.id });
+      savedId = updated.id;
+    } else {
+      const [inserted] = await db
+        .insert(therapySlotConfigs)
+        .values({
+          organizationId,
+          branchId,
+          ...payload,
+        })
+        .returning({ id: therapySlotConfigs.id });
+      savedId = inserted.id;
+    }
+
+    return {
+      id: savedId,
+      organizationId,
+      branchId,
+      source: branchId ? "BRANCH" : "ORG_DEFAULT",
+      ...payload,
+    };
+  }
+
+  static async expandStations(
+    organizationId: string,
+    branchId: string | null | undefined,
+    delta = 1
+  ): Promise<EffectiveTherapyConfig> {
+    const current = await this.getEffectiveConfig(organizationId, branchId);
+    const nextCount = Math.min(24, current.stationCount + Math.max(1, delta));
+    if (nextCount === current.stationCount) {
+      throw new TherapySlotError("Maximum limit of 24 therapy stations reached.", 400, "MAX_STATIONS_REACHED");
+    }
+    return this.upsertConfig(organizationId, {
+      branchId: branchId || null,
+      startTime: current.startTime,
+      closingTime: current.closingTime,
+      slotDurationMinutes: current.slotDurationMinutes,
+      stationCount: nextCount,
+      stationLabelsJson: current.stationLabelsJson,
+      activeDaysJson: current.activeDaysJson,
+      isActive: current.isActive,
+      force: true,
+    });
+  }
+
+  static async getDayMatrix(
+    organizationId: string,
+    branchId: string | null | undefined,
+    dateStr: string
+  ): Promise<TherapyDayMatrix> {
+    const config = await this.getEffectiveConfig(organizationId, branchId);
+    const generatedSlots = generateTherapyTimeSlots(
+      config.startTime,
+      config.closingTime,
+      config.slotDurationMinutes
+    );
+
+    const conditions = [
+      eq(appointments.organizationId, organizationId),
+      eq(appointments.appointmentDate, dateStr),
+      sql`${appointments.status} != 'cancelled'`,
+      isNotNull(appointments.therapyStationNumber),
+    ];
+    if (branchId) {
+      conditions.push(eq(appointments.branchId, branchId));
+    }
+
+    const rows = await db
+      .select({
+        id: appointments.id,
+        tokenNumber: appointments.tokenNumber,
+        appointmentDate: appointments.appointmentDate,
+        timeSlot: appointments.timeSlot,
+        therapySlotEndTime: appointments.therapySlotEndTime,
+        therapyStationNumber: appointments.therapyStationNumber,
+        therapyFollowUpDate: appointments.therapyFollowUpDate,
+        therapyRemarks: appointments.therapyRemarks,
+        status: appointments.status,
+        visitType: appointments.visitType,
+        patientId: appointments.patientId,
+        patientName: patients.fullName,
+        patientUhid: patients.uhid,
+        patientPhone: patients.phone,
+        doctorId: appointments.doctorId,
+        doctorName: doctors.fullName,
+        appointmentTypeName: appointmentTypes.name,
+        chiefComplaints: appointments.chiefComplaints,
+        seriesId: appointments.seriesId,
+        sessionNumber: appointments.sessionNumber,
+        totalSessions: appointments.totalSessions,
+      })
+      .from(appointments)
+      .leftJoin(patients, eq(appointments.patientId, patients.id))
+      .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+      .leftJoin(appointmentTypes, eq(appointments.appointmentTypeId, appointmentTypes.id))
+      .where(and(...conditions))
+      .orderBy(asc(appointments.timeSlot), asc(appointments.therapyStationNumber));
+
+    // Count same-day therapy sessions per patient (e.g. Patient A at 9:40 and 5:30)
+    const patientDayCounts = new Map<string, number>();
+    for (const r of rows) {
+      patientDayCounts.set(r.patientId, (patientDayCounts.get(r.patientId) || 0) + 1);
+    }
+
+    const bookings: TherapyMatrixBooking[] = rows.map((r) => ({
+      id: r.id,
+      tokenNumber: r.tokenNumber,
+      appointmentDate: r.appointmentDate,
+      timeSlot: r.timeSlot,
+      endTime:
+        r.therapySlotEndTime ||
+        minutesToTime(timeToMinutes(r.timeSlot) + config.slotDurationMinutes),
+      stationNumber: r.therapyStationNumber,
+      status: r.status,
+      visitType: r.visitType,
+      patientId: r.patientId,
+      patientName: r.patientName || "Patient",
+      patientUhid: r.patientUhid || "",
+      patientPhone: r.patientPhone || "",
+      doctorId: r.doctorId,
+      doctorName: r.doctorName || "Staff",
+      appointmentTypeName: r.appointmentTypeName || null,
+      chiefComplaints: r.chiefComplaints || null,
+      followUpDate: r.therapyFollowUpDate || null,
+      remarks: r.therapyRemarks || null,
+      seriesId: r.seriesId || null,
+      sessionNumber: r.sessionNumber ?? null,
+      totalSessions: r.totalSessions ?? null,
+      sameDayBookingCount: patientDayCounts.get(r.patientId) || 1,
+    }));
+
+    const maxBookedStation = bookings.reduce(
+      (max, b) => (b.stationNumber && b.stationNumber > max ? b.stationNumber : max),
+      0
+    );
+    const displayStationCount = Math.max(config.stationCount, maxBookedStation);
+    const stations = buildStations(displayStationCount, config.stationLabelsJson);
+
+    const slotSet = new Set(generatedSlots.map((s) => s.startTime));
+    const placedIds = new Set<string>();
+
+    const slots = generatedSlots.map((slot) => {
+      const cells = stations.map((st) => {
+        const booking =
+          bookings.find(
+            (b) =>
+              b.timeSlot === slot.startTime &&
+              b.stationNumber === st.stationNumber &&
+              !placedIds.has(b.id)
+          ) || null;
+        if (booking) placedIds.add(booking.id);
+        return {
+          stationNumber: st.stationNumber,
+          booking,
+        };
+      });
+      const bookedCount = cells.filter((c) => Boolean(c.booking)).length;
+      return {
+        ...slot,
+        cells,
+        bookedCount,
+        openCount: Math.max(0, config.stationCount - bookedCount),
+      };
+    });
+
+    const unalignedBookings = bookings.filter((b) => !placedIds.has(b.id) || !slotSet.has(b.timeSlot));
+
+    const totalCapacity = generatedSlots.length * config.stationCount;
+    const totalBooked = bookings.length;
+
+    return {
+      date: dateStr,
+      branchId: branchId || null,
+      config,
+      stations,
+      slots,
+      unalignedBookings,
+      stats: {
+        totalSlots: generatedSlots.length,
+        stationCount: config.stationCount,
+        totalCapacity,
+        totalBooked,
+        totalAvailable: Math.max(0, totalCapacity - (totalBooked - unalignedBookings.length)),
+        unalignedCount: unalignedBookings.length,
+      },
+    };
+  }
+
+  /**
+   * Atomically books 1 (single-day) or 2..30 (multi-day Care Plan) therapy station sessions.
+   * Uses a Postgres advisory lock scoped to org + branch so parallel station assignment never collides.
+   */
+  static async bookTherapySessions(
+    organizationId: string,
+    actorUserId: string,
+    input: {
+      branchId: string;
+      patientId: string;
+      doctorId?: string | null;
+      appointmentTypeId?: string | null;
+      sessions: Array<{
+        appointmentDate: string;
+        timeSlot: string;
+        stationNumber?: number | null;
+      }>;
+      visitType?: "ON_CENTRE" | "TELECOMMUNICATION";
+      chiefComplaints?: string | null;
+      followUpDate?: string | null;
+      remarks?: string | null;
+      planName?: string | null;
+      feePerSession?: number;
+    }
+  ) {
+    const config = await this.getEffectiveConfig(organizationId, input.branchId);
+
+    // Resolve supervising doctor (optional from UI; auto-pick first active doctor in clinic if omitted)
+    let resolvedDoctorId = input.doctorId || null;
+    if (!resolvedDoctorId) {
+      const [fallbackDoc] = await db
+        .select({ id: doctors.id })
+        .from(doctors)
+        .where(and(eq(doctors.organizationId, organizationId), eq(doctors.isActive, true)))
+        .limit(1);
+      if (!fallbackDoc) {
+        throw new TherapySlotError("No active supervising practitioner found for this clinic.", 400, "DOCTOR_REQUIRED");
+      }
+      resolvedDoctorId = fallbackDoc.id;
+    }
+
+    return db.transaction(async (tx) => {
+      // Lock per org+branch to make station auto-assignment & token numbering race-free
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`therapy:${organizationId}:${input.branchId}`}))`
+      );
+
+      // Verify patient belongs to org
+      const [pat] = await tx
+        .select({ id: patients.id })
+        .from(patients)
+        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, input.patientId)))
+        .limit(1);
+      if (!pat) {
+        throw new TherapySlotError("Patient not found in this clinic.", 404, "PATIENT_NOT_FOUND");
+      }
+
+      // Create Care Plan automatically when booking >= 2 sessions
+      let seriesId: string | null = null;
+      const isMultiDay = input.sessions.length > 1;
+      if (isMultiDay) {
+        const sortedDates = input.sessions.map((s) => s.appointmentDate).sort();
+        const [plan] = await tx
+          .insert(carePlans)
+          .values({
+            organizationId,
+            branchId: input.branchId,
+            patientId: input.patientId,
+            doctorId: resolvedDoctorId!,
+            appointmentTypeId: input.appointmentTypeId || null,
+            department: "Vision Therapy",
+            planName: input.planName?.trim() || "Therapy Station Plan",
+            notes: input.remarks?.trim() || null,
+            status: "ACTIVE",
+            totalSessions: input.sessions.length,
+            startDate: sortedDates[0],
+            endDate: sortedDates[sortedDates.length - 1],
+            recurrencePattern: "CUSTOM_DATES",
+            packagePrice: String((input.feePerSession || 0) * input.sessions.length),
+            source: "DIRECT",
+            createdByUserId: actorUserId,
+          })
+          .returning({ id: carePlans.id });
+        seriesId = plan.id;
+      }
+
+      const created: Array<typeof appointments.$inferSelect> = [];
+
+      for (let idx = 0; idx < input.sessions.length; idx++) {
+        const sess = input.sessions[idx];
+        const slotEnd = minutesToTime(timeToMinutes(sess.timeSlot) + config.slotDurationMinutes);
+
+        // Fetch already-occupied stations for (org, branch, date, timeSlot)
+        const occupiedRows = await tx
+          .select({ station: appointments.therapyStationNumber })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, organizationId),
+              eq(appointments.branchId, input.branchId),
+              eq(appointments.appointmentDate, sess.appointmentDate),
+              eq(appointments.timeSlot, sess.timeSlot),
+              inArray(appointments.status, [...ACTIVE_STATUSES]),
+              isNotNull(appointments.therapyStationNumber)
+            )
+          );
+        const occupied = new Set(occupiedRows.map((r) => r.station).filter((n): n is number => n !== null));
+
+        let stationNumber = sess.stationNumber ?? null;
+        if (stationNumber) {
+          if (occupied.has(stationNumber)) {
+            throw new TherapySlotError(
+              `Station S${stationNumber} on ${sess.appointmentDate} at ${sess.timeSlot} is already booked.`,
+              409,
+              "STATION_OCCUPIED"
+            );
+          }
+        } else {
+          // Auto-assign lowest open station from 1..stationCount
+          for (let s = 1; s <= config.stationCount; s++) {
+            if (!occupied.has(s)) {
+              stationNumber = s;
+              break;
+            }
+          }
+          if (!stationNumber) {
+            throw new TherapySlotError(
+              `All ${config.stationCount} therapy stations on ${sess.appointmentDate} at ${sess.timeSlot} are full. Expand stations (+) or pick another time.`,
+              409,
+              "STATION_FULL"
+            );
+          }
+        }
+
+        // Next token number for (org, date)
+        const [maxTok] = await tx
+          .select({ maxToken: sql<number>`COALESCE(MAX(${appointments.tokenNumber}), 0)::int` })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, organizationId),
+              eq(appointments.appointmentDate, sess.appointmentDate)
+            )
+          );
+        const nextToken = (maxTok?.maxToken || 0) + 1;
+
+        const [appt] = await tx
+          .insert(appointments)
+          .values({
+            organizationId,
+            branchId: input.branchId,
+            appointmentTypeId: input.appointmentTypeId || null,
+            patientId: input.patientId,
+            doctorId: resolvedDoctorId!,
+            department: "Vision Therapy",
+            tokenNumber: nextToken,
+            appointmentDate: sess.appointmentDate,
+            timeSlot: sess.timeSlot,
+            durationMinutes: config.slotDurationMinutes,
+            therapyStationNumber: stationNumber,
+            therapySlotEndTime: slotEnd,
+            therapyFollowUpDate: input.followUpDate?.trim() || null,
+            therapyRemarks: input.remarks?.trim() || null,
+            source: "WEB",
+            visitType: input.visitType || "ON_CENTRE",
+            bookingChannel: "WEB",
+            status: "scheduled",
+            approvalStatus: "NOT_REQUIRED",
+            chiefComplaints: input.chiefComplaints?.trim() || null,
+            seriesId,
+            sessionNumber: isMultiDay ? idx + 1 : null,
+            totalSessions: isMultiDay ? input.sessions.length : null,
+            consultationFee: String(input.feePerSession ?? 0),
+          })
+          .returning();
+
+        created.push(appt);
+      }
+
+      return { appointments: created, carePlanId: seriesId };
+    });
+  }
+}

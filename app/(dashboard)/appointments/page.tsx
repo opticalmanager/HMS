@@ -56,6 +56,7 @@ import {
 } from "@/components/appointments/EnquiriesWaitlistPanel";
 import { PatientMergeModal } from "@/components/appointments/PatientMergeModal";
 import { TherapySeriesPanel } from "@/components/appointments/TherapySeriesPanel";
+import { TherapySlotsBoard } from "@/components/therapy/TherapySlotsBoard";
 import type { VisitBookingMode } from "@/components/appointments/RecurringSessionScheduler";
 
 /**
@@ -75,10 +76,11 @@ const VIEW_MODES: Array<{
 ];
 
 const WORKSPACE_TABS: Array<{
-  key: "calendar" | "enquiries" | "waitlist" | "therapy";
+  key: "calendar" | "therapy_slots" | "enquiries" | "waitlist" | "therapy";
   label: string;
 }> = [
   { key: "calendar", label: "Calendar & Slot Matrix" },
+  { key: "therapy_slots", label: "Therapy Slots (S1–S6+)" },
   { key: "enquiries", label: "Enquiries & Intake SLAs" },
   { key: "waitlist", label: "Waitlist Auto-Cascade & Lifecycle" },
   { key: "therapy", label: "Therapy Plans" },
@@ -100,7 +102,7 @@ export default function AppointmentsPage() {
   const [currentMonth, setCurrentMonth] = React.useState<number>(new Date().getMonth()); // 0-indexed
   const [viewMode, setViewMode] = React.useState<CalendarViewType>("matrix");
   const [workspaceTab, setWorkspaceTab] = React.useState<
-    "calendar" | "enquiries" | "waitlist" | "therapy"
+    "calendar" | "therapy_slots" | "enquiries" | "waitlist" | "therapy"
   >("calendar");
   const [selectedDoctorId, setSelectedDoctorId] = React.useState<string>("all");
   const [drawerCollapsed, setDrawerCollapsed] = React.useState<boolean>(false);
@@ -125,6 +127,7 @@ export default function AppointmentsPage() {
       tabParam === "enquiries" ||
       tabParam === "waitlist" ||
       tabParam === "calendar" ||
+      tabParam === "therapy_slots" ||
       tabParam === "therapy"
     ) {
       timers.push(window.setTimeout(() => setWorkspaceTab(tabParam), 0));
@@ -861,7 +864,9 @@ export default function AppointmentsPage() {
         </div>
       )}
 
-      {workspaceTab === "therapy" ? (
+      {workspaceTab === "therapy_slots" ? (
+        <TherapySlotsBoard branchId={activeBranchId || null} />
+      ) : workspaceTab === "therapy" ? (
         <TherapySeriesPanel
           activeBranchId={activeBranchId}
           focusSeriesId={focusSeriesId}

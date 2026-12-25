@@ -965,11 +965,11 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - `GET /api/crm/forms/templates?category=&activeOnly=` — Lists tenant form templates (auto-seeds 7 Consent + 6 Follow-Up defaults idempotently) with submission counts.
 - `PATCH /api/crm/forms/templates` — Updates `isActive`, `linkedAppointmentTypeCodes`, `title`, or `description` (`requireClinicSession({ clinic: ["update"] })`).
 - `GET /api/crm/forms/submissions?patientId=&appointmentId=&status=&category=` — Lists tenant form submissions (never exposes `tokenHash`).
-- `POST /api/crm/forms/submissions` — Auto-revokes prior `PENDING` link for the same `(patientId, templateId)`, creates a fresh 14-day SHA-256 hashed link, dispatches via WhatsApp outbox when enabled, and returns `publicUrl` + `whatsappFallbackUrl` (`wa.me`).
+- `POST /api/crm/forms/submissions` — Creates a 14-day SHA-256 hashed link for `FOLLOW_UP` surveys only (rejects `CONSENT` templates with `403 CONSENT_IN_CLINIC_ONLY`), auto-revokes prior `PENDING` link for the same `(patientId, templateId)`, dispatches via WhatsApp outbox when enabled, and returns `publicUrl` + `whatsappFallbackUrl` (`wa.me`).
 - `GET /api/crm/forms/submissions/[id]` — Returns full signed record with immutable `templateSnapshotJson` and sanitized `signatureSvg` for staff viewing/printing.
 - `DELETE /api/crm/forms/submissions/[id]` — Revokes a `PENDING` link.
-- `GET /api/public/forms/[token]` — Unauthenticated token-hash lookup returning minimal non-PII context (`patientFirstName`, `clinicName`, `doctorName`, `appointmentDate`, `isMinor`, template sections).
-- `POST /api/public/forms/[token]` — Validates required acknowledgements, enforces Parent/Guardian signature for minors, sanitizes Kokonut SVG signature, writes immutable snapshot + SHA-256 content hash, and atomically marks `SUBMITTED`.
+- `GET /api/public/forms/[token]` — Unauthenticated token-hash lookup returning minimal non-PII context for `FOLLOW_UP` forms (blocks `CONSENT` templates with `403 CONSENT_IN_CLINIC_ONLY`).
+- `POST /api/public/forms/[token]` — Validates required responses, enforces Parent/Guardian signature for minors, sanitizes Kokonut SVG signature, writes immutable snapshot + SHA-256 content hash, and atomically marks `SUBMITTED` (blocks `CONSENT` templates with `403 CONSENT_IN_CLINIC_ONLY`).
 
 
 ---
@@ -995,3 +995,13 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
   - `open_opd_modal`: Emits `OPD_OPEN_MODAL` (`rx`, `billing`, or `print`).
   - `prefill_opd_prescription`: Emits `OPD_PREFILL_RX` (`prescription:draft`) to open `OpdPrescriptionModal` and merge only explicitly spoken medicines, therapies, diagnosis, symptoms, advice, and follow-up days without overwriting existing draft rows.
   - `prefill_opd_billing`: Emits `OPD_PREFILL_BILLING` (`billing:issue` or `billing:read`) to open `OpdBillingModal` and pre-fill only explicitly stated billable items, discount %, and payment mode.
+
+---
+
+## Therapy Slots & Stations API (`S1–S6+`)
+
+- **`GET /api/crm/therapy-slots/config?branchId=`** (`appointment: ["read"]`): Returns effective per-branch (or org-default) therapy slot window (`09:40`–`18:45`), duration (`45`–`60m` default, `30`–`120m` supported), station count (`S1–S6+`), custom station labels, and active days.
+- **`PUT /api/crm/therapy-slots/config`** (`clinic: ["update"]`): Upserts branch or org-default config; returns `409 STATION_SHRINK_WARNING` when shrinking stations below active future bookings unless `force: true`.
+- **`GET /api/crm/therapy-slots/grid?branchId=&date=YYYY-MM-DD`** (`appointment: ["read"]`): Returns the live `Time × S1..S6+` matrix, slot occupancy counts, same-day multi-slot patient counts, and any unaligned bookings preserved after config changes.
+- **`POST /api/crm/therapy-slots/expand`** (`appointment: ["create"]`): Atomically increments `stationCount` by `delta` (powers the `+` column header button, capped at 24).
+- **`POST /api/crm/therapy-slots/book`** (`appointment: ["create"]`): Advisory-locked transaction booking 1 (single-day) or 2–30 (multi-day Care Plan) therapy station sessions with auto-assigned or manual `S1..S6+`, `followUpDate`, and `remarks`.

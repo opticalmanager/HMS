@@ -105,6 +105,11 @@ export const appointments = pgTable(
       onDelete: "set null",
     }),
     durationOverrideReason: text("duration_override_reason"),
+    // Phase 4: Therapy Stations (S1..S6+) & Follow-up/Remarks
+    therapyStationNumber: integer("therapy_station_number"),
+    therapySlotEndTime: text("therapy_slot_end_time"), // HH:mm snapshot
+    therapyFollowUpDate: text("therapy_follow_up_date"), // YYYY-MM-DD
+    therapyRemarks: text("therapy_remarks"),
     // Phase 3: Referral & Consent Snapshot
     hasReferral: boolean("has_referral").default(false).notNull(),
     referralSource: text("referral_source"),
@@ -192,8 +197,28 @@ export const appointments = pgTable(
     uniqueIndex("appointments_doctor_slot_concurrency_idx")
       .on(table.organizationId, table.doctorId, table.slotStart)
       .where(
-        sql`status IN ('pending_approval', 'scheduled', 'arrived', 'in_consultation') AND slot_start IS NOT NULL`
+        sql`status IN ('pending_approval', 'scheduled', 'arrived', 'in_consultation') AND slot_start IS NOT NULL AND therapy_station_number IS NULL`
       ),
+    uniqueIndex("appointments_therapy_station_concurrency_uidx")
+      .on(
+        table.organizationId,
+        table.branchId,
+        table.appointmentDate,
+        table.timeSlot,
+        table.therapyStationNumber
+      )
+      .where(
+        sql`status IN ('pending_approval', 'scheduled', 'arrived', 'in_consultation') AND therapy_station_number IS NOT NULL AND branch_id IS NOT NULL`
+      ),
+    index("appointments_org_branch_therapy_slot_idx")
+      .on(
+        table.organizationId,
+        table.branchId,
+        table.appointmentDate,
+        table.timeSlot,
+        table.therapyStationNumber
+      )
+      .where(sql`therapy_station_number IS NOT NULL`),
     uniqueIndex("appointments_idempotency_key_idx")
       .on(table.organizationId, table.idempotencyKey)
       .where(sql`idempotency_key IS NOT NULL`),

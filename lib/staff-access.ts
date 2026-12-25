@@ -412,6 +412,7 @@ export const STAFF_API_PAGE_KEYS: StaffApiPageMapping[] = [
   { prefix: "/api/crm/enquiries", pages: ["appointments"] },
   { prefix: "/api/crm/waitlist", pages: ["appointments"] },
   { prefix: "/api/crm/care-plans", pages: ["appointments"] },
+  { prefix: "/api/crm/therapy-slots", pages: ["appointments", "settings"] },
   { prefix: "/api/crm/appointment-types", pages: ["settings"] },
 
   // --- Staff module (the @mention picker is shared by every page) ------------------

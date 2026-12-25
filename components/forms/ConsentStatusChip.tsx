@@ -1,8 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, FileSignature, Clock } from "lucide-react";
-import { SendConsentFormModal } from "@/components/forms/SendConsentFormModal";
+import { CheckCircle2, FileSignature } from "lucide-react";
 import { ViewSignedFormModal } from "@/components/forms/ViewSignedFormModal";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +15,7 @@ interface ConsentChipSubmission {
 
 interface ConsentStatusChipProps {
   patientId: string;
-  patientName: string;
+  patientName?: string;
   patientPhone?: string | null;
   appointmentId?: string | null;
   branchId?: string | null;
@@ -24,21 +23,18 @@ interface ConsentStatusChipProps {
   className?: string;
 }
 
+/**
+ * Read-only OPD consent status indicator:
+ * - Already Filled (green, opens signed record viewer)
+ * - Not Filled (neutral badge; consent forms are filled in-clinic only)
+ */
 export function ConsentStatusChip({
   patientId,
-  patientName,
-  patientPhone,
-  appointmentId,
-  branchId,
-  appointmentTypeCode,
   className,
 }: ConsentStatusChipProps) {
   const [latestSubmitted, setLatestSubmitted] = useState<ConsentChipSubmission | null>(null);
-  const [latestPending, setLatestPending] = useState<ConsentChipSubmission | null>(null);
-  const [sendOpen, setSendOpen] = useState(false);
-  const [viewSubmissionId, setViewSubmissionId] = useState<string | null>(null);
-
   const [submittedCount, setSubmittedCount] = useState(0);
+  const [viewSubmissionId, setViewSubmissionId] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
     if (!patientId) return;
@@ -53,7 +49,6 @@ export function ConsentStatusChip({
       const submitted = rows.filter((r) => r.status === "SUBMITTED");
       setSubmittedCount(submitted.length);
       setLatestSubmitted(submitted[0] ?? null);
-      setLatestPending(rows.find((r) => r.status === "PENDING") ?? null);
     } catch {
       // Non-blocking chip
     }
@@ -66,65 +61,32 @@ export function ConsentStatusChip({
   return (
     <>
       {latestSubmitted ? (
-        <div className={cn("inline-flex items-center gap-0.5 shrink-0", className)}>
-          <button
-            type="button"
-            onClick={() => setViewSubmissionId(latestSubmitted.id)}
-            className="inline-flex items-center gap-1 rounded-l-md border border-emerald-200 bg-emerald-50 px-2 h-7 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer"
-            title={`Signed: ${latestSubmitted.templateShortTitle} — Click to view signed copy`}
-          >
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-            <span className="hidden xl:inline">Consent Form:</span>
-            <span>Already Filled{submittedCount > 1 ? ` (${submittedCount})` : ""}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSendOpen(true)}
-            className="inline-flex items-center rounded-r-md border border-l-0 border-emerald-200 bg-emerald-50/70 px-1.5 h-7 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer"
-            title="Send another consent or follow-up form"
-          >
-            +
-          </button>
-        </div>
-      ) : (
         <button
           type="button"
-          onClick={() => setSendOpen(true)}
+          onClick={() => setViewSubmissionId(latestSubmitted.id)}
           className={cn(
-            "inline-flex items-center gap-1 rounded-md border px-2 h-7 text-[11px] font-semibold transition-colors cursor-pointer shrink-0",
-            latestPending
-              ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-              : "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100",
+            "inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 h-7 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer shrink-0",
             className
           )}
-          title={
-            latestPending
-              ? `Pending: ${latestPending.templateShortTitle} — Click to resend or choose another form`
-              : "Send Consent Form on WhatsApp"
-          }
+          title={`Signed: ${latestSubmitted.templateShortTitle} — Click to view signed copy`}
         >
-          {latestPending ? (
-            <Clock className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-          ) : (
-            <FileSignature className="h-3.5 w-3.5 text-blue-600 shrink-0" />
-          )}
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
           <span className="hidden xl:inline">Consent Form:</span>
-          <span>{latestPending ? "Pending (Resend)" : "Send"}</span>
+          <span>Already Filled{submittedCount > 1 ? ` (${submittedCount})` : ""}</span>
         </button>
+      ) : (
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 h-7 text-[11px] font-medium text-slate-600 shrink-0",
+            className
+          )}
+          title="Consent forms are completed at the clinic on a clinic device"
+        >
+          <FileSignature className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+          <span className="hidden xl:inline">Consent Form:</span>
+          <span>Not Filled</span>
+        </span>
       )}
-
-      <SendConsentFormModal
-        open={sendOpen}
-        onOpenChange={setSendOpen}
-        patientId={patientId}
-        patientName={patientName}
-        patientPhone={patientPhone}
-        appointmentId={appointmentId}
-        branchId={branchId}
-        appointmentTypeCode={appointmentTypeCode}
-        initialCategory="CONSENT"
-        onSent={() => void loadStatus()}
-      />
 
       <ViewSignedFormModal
         open={Boolean(viewSubmissionId)}

@@ -116,7 +116,11 @@ export default function PublicClinicalFormPage() {
         <Card className="w-full max-w-md border-slate-200 text-center">
           <CardContent className="p-8 space-y-3">
             <AlertCircle className="h-10 w-10 text-rose-500 mx-auto" />
-            <h1 className="text-base font-semibold text-slate-900">Link Unavailable</h1>
+            <h1 className="text-base font-semibold text-slate-900">
+              {error?.toLowerCase().includes("in-clinic")
+                ? "In-Clinic Form Only"
+                : "Link Unavailable"}
+            </h1>
             <p className="text-xs text-slate-600">
               {error || "This link is invalid or has been replaced by a newer link."}
             </p>

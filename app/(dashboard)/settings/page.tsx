@@ -16,6 +16,7 @@ import {
   LayoutDashboard,
   Bell,
   FileSignature,
+  LayoutGrid,
 } from "lucide-react";
 import { SettingsNav } from "@/components/shell/SettingsNav";
 import { Input } from "@/components/ui/input";
@@ -101,7 +102,7 @@ const SETTING_CARDS: SettingCardItem[] = [
     id: "forms",
     title: "Consent & Follow-Up Forms",
     description:
-      "Manage 7 informed consent forms and 6 follow-up survey templates sent to patients via WhatsApp with digital signatures.",
+      "Manage 7 in-clinic informed consent forms and 6 post-visit follow-up survey templates (WhatsApp e-sign).",
     href: "/settings/forms",
     category: "Clinic & Infrastructure",
     tag: "Digital Signatures",
@@ -187,6 +188,24 @@ const SETTING_CARDS: SettingCardItem[] = [
       titleHover: "group-hover:text-emerald-600",
       ctaText: "text-emerald-600",
       borderHover: "hover:border-emerald-300",
+    },
+  },
+  {
+    id: "therapy-slots",
+    title: "Therapy Slots & Stations",
+    description:
+      "Daily therapy window (9:40 AM – 6:45 PM), adjustable 45–60 min slots, and parallel S1–S6+ stations per branch.",
+    href: "/settings/therapy-slots",
+    category: "Clinical Operations",
+    tag: "Stations S1–S6+",
+    cta: "Configure",
+    icon: LayoutGrid,
+    accent: {
+      iconBg: "bg-cyan-50 text-cyan-600",
+      iconHoverBg: "group-hover:bg-cyan-600 group-hover:text-white",
+      titleHover: "group-hover:text-cyan-600",
+      ctaText: "text-cyan-600",
+      borderHover: "hover:border-cyan-300",
     },
   },
   {

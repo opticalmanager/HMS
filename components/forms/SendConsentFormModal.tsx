@@ -6,7 +6,7 @@ import {
   Copy,
   Check,
   ExternalLink,
-  FileSignature,
+  ClipboardCheck,
   Loader2,
   Send,
   Tablet,
@@ -60,6 +60,10 @@ interface SendConsentFormModalProps {
   onSent?: () => void;
 }
 
+/**
+ * External WhatsApp / public link sender for post-visit Follow-Up Surveys only.
+ * Consent Forms are strictly in-clinic only and are never exposed for external sharing.
+ */
 export function SendConsentFormModal({
   open,
   onOpenChange,
@@ -69,10 +73,8 @@ export function SendConsentFormModal({
   appointmentId,
   branchId,
   appointmentTypeCode,
-  initialCategory = "CONSENT",
   onSent,
 }: SendConsentFormModalProps) {
-  const [category, setCategory] = useState<"CONSENT" | "FOLLOW_UP">(initialCategory);
   const [templates, setTemplates] = useState<FormTemplateItem[]>([]);
   const [submissions, setSubmissions] = useState<SubmissionSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -90,13 +92,12 @@ export function SendConsentFormModal({
 
   useEffect(() => {
     if (open) {
-      setCategory(initialCategory);
       setRecipientPhone(patientPhone || "");
       setSentResult(null);
       setError(null);
       setCopied(false);
     }
-  }, [open, initialCategory, patientPhone]);
+  }, [open, patientPhone]);
 
   const loadData = useCallback(async () => {
     if (!open || !patientId) return;
@@ -104,8 +105,10 @@ export function SendConsentFormModal({
     setError(null);
     try {
       const [tplRes, subRes] = await Promise.all([
-        fetch("/api/crm/forms/templates?activeOnly=1", { cache: "no-store" }),
-        fetch(`/api/crm/forms/submissions?patientId=${patientId}`, { cache: "no-store" }),
+        fetch("/api/crm/forms/templates?category=FOLLOW_UP&activeOnly=1", { cache: "no-store" }),
+        fetch(`/api/crm/forms/submissions?patientId=${patientId}&category=FOLLOW_UP`, {
+          cache: "no-store",
+        }),
       ]);
       const tplData = await tplRes.json();
       const subData = await subRes.json();
@@ -113,37 +116,28 @@ export function SendConsentFormModal({
       setTemplates(tplList);
       setSubmissions(subData.submissions || []);
 
-      // Auto-select matching consent template if appointment type is known
       if (appointmentTypeCode) {
         const codeUpper = appointmentTypeCode.toUpperCase();
-        const match = tplList.find(
-          (t) =>
-            t.category === initialCategory &&
-            (t.linkedAppointmentTypeCodes || []).some((c) => c.toUpperCase() === codeUpper)
+        const match = tplList.find((t) =>
+          (t.linkedAppointmentTypeCodes || []).some((c) => c.toUpperCase() === codeUpper)
         );
         if (match) setSelectedTemplateId(match.id);
       }
     } catch {
-      setError("Failed to load form templates.");
+      setError("Failed to load follow-up templates.");
     } finally {
       setLoading(false);
     }
-  }, [open, patientId, appointmentTypeCode, initialCategory]);
+  }, [open, patientId, appointmentTypeCode]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
-  const filteredTemplates = useMemo(
-    () => templates.filter((t) => t.category === category),
-    [templates, category]
-  );
-
   const statusByTemplate = useMemo(() => {
     const map = new Map<string, SubmissionSummary>();
     for (const s of submissions) {
       const existing = map.get(s.templateId);
-      // SUBMITTED takes precedence over PENDING
       if (!existing || s.status === "SUBMITTED") {
         if (existing?.status !== "SUBMITTED") {
           map.set(s.templateId, s);
@@ -155,7 +149,7 @@ export function SendConsentFormModal({
 
   const handleSend = async (sendWhatsapp: boolean) => {
     if (!selectedTemplateId) {
-      setError("Please select a form template before sending.");
+      setError("Please select a follow-up survey template before sending.");
       return;
     }
     const cleanPhone = recipientPhone.trim();
@@ -181,7 +175,7 @@ export function SendConsentFormModal({
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to generate form link");
+        throw new Error(data.error || "Failed to generate follow-up link");
       }
       setSentResult({
         publicUrl: data.publicUrl,
@@ -192,7 +186,7 @@ export function SendConsentFormModal({
       onSent?.();
       void loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send form");
+      setError(err instanceof Error ? err.message : "Failed to send follow-up survey");
     } finally {
       setSending(false);
     }
@@ -210,60 +204,23 @@ export function SendConsentFormModal({
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <FileSignature className="h-4 w-4 text-blue-600" />
-            Send Form to {patientName}
+            <ClipboardCheck className="h-4 w-4 text-emerald-600" />
+            Send Follow-Up Survey to {patientName}
           </DialogTitle>
           <DialogDescription className="text-xs">
-            Choose the right consent or follow-up form. Patient opens a mobile-friendly link on
-            WhatsApp and signs digitally.
+            Select a post-visit Follow-Up &amp; Satisfaction Survey to send on WhatsApp. (Consent
+            forms are completed in-clinic only.)
           </DialogDescription>
         </DialogHeader>
 
-        {/* Category Switch */}
-        <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setCategory("CONSENT");
-              setSelectedTemplateId("");
-              setSentResult(null);
-            }}
-            className={cn(
-              "rounded-md py-1.5 text-xs font-semibold transition-all cursor-pointer",
-              category === "CONSENT"
-                ? "bg-white text-slate-900 shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
-            )}
-          >
-            Consent Forms
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setCategory("FOLLOW_UP");
-              setSelectedTemplateId("");
-              setSentResult(null);
-            }}
-            className={cn(
-              "rounded-md py-1.5 text-xs font-semibold transition-all cursor-pointer",
-              category === "FOLLOW_UP"
-                ? "bg-white text-slate-900 shadow-2xs"
-                : "text-slate-600 hover:text-slate-900"
-            )}
-          >
-            Follow-Up Forms
-          </button>
-        </div>
-
-        {/* Template Selector List */}
         {loading ? (
           <div className="flex items-center justify-center py-8 text-xs text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin mr-2" />
-            Loading templates…
+            Loading follow-up templates…
           </div>
         ) : (
           <div className="max-h-64 overflow-y-auto space-y-2 pr-0.5">
-            {filteredTemplates.map((tpl) => {
+            {templates.map((tpl) => {
               const sub = statusByTemplate.get(tpl.id);
               const isSelected = selectedTemplateId === tpl.id;
               return (
@@ -315,14 +272,13 @@ export function SendConsentFormModal({
           </div>
         )}
 
-        {/* Result & Fallback Actions */}
         {sentResult && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 space-y-2.5">
             <p className="text-xs font-semibold text-emerald-900 flex items-center gap-1.5">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               {sentResult.whatsappDelivered
-                ? "Form link sent via WhatsApp!"
-                : "Signing link ready (14-day expiry)"}
+                ? "Follow-up survey sent via WhatsApp!"
+                : "Follow-up link ready (14-day expiry)"}
             </p>
             {sentResult.whatsappWarning && (
               <p className="text-[11px] text-amber-800">{sentResult.whatsappWarning}</p>
@@ -339,7 +295,12 @@ export function SendConsentFormModal({
                 </a>
               </Button>
               {sentResult.whatsappFallbackUrl && (
-                <Button asChild size="xs" variant="outline" className="text-emerald-700 border-emerald-300">
+                <Button
+                  asChild
+                  size="xs"
+                  variant="outline"
+                  className="text-emerald-700 border-emerald-300"
+                >
                   <a href={sentResult.whatsappFallbackUrl} target="_blank" rel="noreferrer">
                     <MessageCircle className="h-3 w-3" />
                     WhatsApp Web
@@ -351,7 +312,6 @@ export function SendConsentFormModal({
           </div>
         )}
 
-        {/* Recipient WhatsApp Number (editable override for parent/guardian) */}
         <div className="space-y-1">
           <Label className="text-[11px] font-medium text-slate-600">
             Recipient WhatsApp Number
@@ -365,7 +325,6 @@ export function SendConsentFormModal({
           />
         </div>
 
-        {/* Primary Action Buttons */}
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
           <Button
             type="button"
@@ -383,7 +342,11 @@ export function SendConsentFormModal({
             disabled={sending || !selectedTemplateId}
             onClick={() => void handleSend(true)}
           >
-            {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+            {sending ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Send className="h-3.5 w-3.5" />
+            )}
             Send via WhatsApp
           </Button>
         </div>

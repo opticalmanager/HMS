@@ -95,9 +95,14 @@ flowchart LR
 
 ## Digital Consent & Follow-Up Forms Workflow
 
-1. **Template Management (`Settings → Consent & Follow-Up Forms`)**: Browse 7 Consent + 6 Follow-Up templates, preview forms live, toggle active status, and edit comma-separated `Appointment Type` codes used for auto-matching.
-2. **Appointment Booking**: Below **Communication Consent**, **Send Consent Form on WhatsApp** is checked by default. Auto-matches from appointment type (or allows inline selection without blocking booking). Recurring therapy series send **1** consent link only; pending-approval appointments queue and dispatch automatically upon doctor approval.
-3. **Public Mobile Signing (`/forms/[token]`)**: Zero-login mobile-first form with clinic header, assisted-filling toggle, minor/guardian enforcement, 1–5 rating buttons (for Follow-Up surveys), **Kokonut UI `SignaturePad`**, and optional clinic Guide/Facilitator acknowledgement (`?kiosk=1` for tablet counter signing).
+1. **Template Management (`Settings → Consent & Follow-Up Forms`)**: Browse 7 Consent (In-Clinic Only) + 6 Follow-Up templates, preview forms live, toggle active status, and edit `Appointment Type` codes.
+2. **In-Clinic Only Consent Policy**: Consent forms are **never** sent on WhatsApp or via public links during appointment booking or from OPD/Patient Profile; patients complete consent forms at the clinic.
+3. **Follow-Up Surveys (`/forms/[token]`)**: Post-visit Follow-Up & Satisfaction Surveys can be sent via WhatsApp (`Send Follow-Up Survey` from Patient Profile) with mobile-first ratings and **Kokonut UI `SignaturePad`**.
 4. **OPD & Patient Profile**:
-   - **OPD** displays inline **`Consent Form: Already Filled`** (green, opens signed viewer) or **`Consent Form: Send`** / **`Pending (Resend)`**.
-   - **Patient Profile → Forms & Consents** tab tracks all sent, pending, signed, and revoked forms with View/Print (sandboxed SVG signature), Resend, and Revoke actions.
+   - **OPD** displays a read-only **`Consent Form: Already Filled`** (green, opens signed viewer) or **`Consent Form: Not Filled`** indicator.
+   - **Patient Profile → Forms & Consents** tab tracks signed consents and follow-up surveys with View/Print (sandboxed SVG signature), Send Follow-Up Survey, and Revoke actions.
+
+### Therapy Slots & Stations Workflow (`S1–S6+`)
+1. **Configure (`/settings/therapy-slots`):** Choose Org Default or a specific branch, set start time (`09:40 AM`), closing time (`06:45 PM`), slot duration (`45`–`60` min default, `30`–`120` supported), active days, and parallel stations (`S1..S6+`) with optional custom room labels.
+2. **View & Manage (`/appointments` → `Therapy Slots (S1–S6+)` tab):** Browse the live `Time × Station` grid for the selected branch and date. Click `+` on the table header to expand station capacity (`S7`, `S8`, ...). Same-day multi-slot patients display a repeat indicator badge.
+3. **Book & Track:** Click any empty cell (or **Book Therapy**) to assign a patient (auto-assign first open station or pick `S1..Sn`), supervising doctor, optional Follow-up Date, and Remarks. Click any filled cell to mark Arrived, Complete, or Cancel. Any bookings outside updated slot boundaries appear safely in the overflow tray.

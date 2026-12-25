@@ -33,6 +33,7 @@ export * from "./staff";
 export * from "./notifications";
 export * from "./care-plans";
 export * from "./forms";
+export * from "./therapy";
 
 import { relations } from "drizzle-orm";
 import { organizations } from "./organizations";

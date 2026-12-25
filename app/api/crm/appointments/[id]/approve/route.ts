@@ -6,7 +6,6 @@ import {
   SchedulingRuleError,
 } from "@/services/domain/appointment-service";
 import { NotificationDomainService } from "@/services/domain/notification-service";
-import { FormDomainService } from "@/services/domain/form-service";
 
 const reviewApprovalSchema = z.object({
   action: z.enum(["APPROVE", "REJECT"]),
@@ -74,17 +73,6 @@ export async function POST(request: NextRequest, context: RouteContext) {
           appointmentId: updated.id,
         }).catch((err) => {
           console.warn("[WHATSAPP_APPROVAL_NOTIFY_DEFERRED]", err);
-        });
-        void FormDomainService.dispatchQueuedForAppointment(clinicId, updated.id).catch((err) => {
-          console.warn("[CONSENT_FORM_APPROVAL_DISPATCH_DEFERRED]", err);
-        });
-      } else if (parsed.data.action === "REJECT") {
-        void FormDomainService.revokeQueuedForAppointment(
-          clinicId,
-          updated.id,
-          parsed.data.reason || "Appointment request rejected"
-        ).catch((err) => {
-          console.warn("[CONSENT_FORM_REVOKE_DEFERRED]", err);
         });
       }
 

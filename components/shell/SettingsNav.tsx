@@ -100,7 +100,7 @@ export const SETTINGS_TABS: SettingsTabItem[] = [
     label: "Consent & Follow-Up Forms",
     href: "/settings/forms",
     icon: FileSignature,
-    description: "Digital consent & follow-up templates sent via WhatsApp with e-signature",
+    description: "In-clinic consent templates & WhatsApp follow-up surveys with e-signature",
     badge: "Forms",
   },
   {

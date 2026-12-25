@@ -13,7 +13,6 @@ import {
   SchedulingRuleError,
 } from "@/services/domain/appointment-service";
 import { NotificationDomainService } from "@/services/domain/notification-service";
-import { FormDomainService } from "@/services/domain/form-service";
 
 import { bookingChannels, referralSources } from "@/lib/validations/intake-waitlist";
 
@@ -31,8 +30,6 @@ const createAppointmentSchema = z
     referringClinicName: z.string().trim().nullable().optional(),
     referralNotes: z.string().trim().nullable().optional(),
     communicationConsent: z.boolean().optional(),
-    sendConsentForm: z.boolean().optional(),
-    consentFormTemplateId: z.string().uuid("Invalid consent template UUID").nullable().optional(),
     approveImmediately: z.boolean().optional(),
     isWalkIn: z.boolean().optional(),
     department: z.string().min(1, "Department is required"),
@@ -196,7 +193,7 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-      const { sessions, sendConsentForm, consentFormTemplateId, ...singleInput } = parsed.data;
+      const { sessions, ...singleInput } = parsed.data;
 
       if (sessions && sessions.length > 0) {
         const seriesResult = await AppointmentDomainService.createRecurringAppointments(
@@ -221,34 +218,6 @@ export async function POST(request: NextRequest) {
             appointmentId: firstSeriesAppointment.id,
           }).catch((err) => {
             console.warn("[WHATSAPP_APPROVAL_NOTIFY_DEFERRED]", err);
-          });
-        }
-
-        // Send only 1 consent form link for the entire recurring therapy series
-        if (!seriesResult.isDuplicate && sendConsentForm && firstSeriesAppointment) {
-          void (async () => {
-            const matchedTpl = await FormDomainService.resolveConsentTemplateForBooking(
-              clinicId,
-              {
-                patientId: singleInput.patientId,
-                appointmentTypeId: singleInput.appointmentTypeId ?? null,
-                department: singleInput.department,
-                explicitTemplateId: consentFormTemplateId ?? null,
-              }
-            );
-            if (!matchedTpl) return;
-            await FormDomainService.createAndSendSubmission(clinicId, {
-              templateId: matchedTpl.id,
-              patientId: singleInput.patientId,
-              appointmentId: firstSeriesAppointment.id,
-              branchId: singleInput.branchId ?? null,
-              seriesId: seriesResult.seriesId ?? null,
-              sentByUserId: user.id,
-              sendWhatsapp: true,
-              sendOnApproval: firstSeriesAppointment.approvalStatus !== "APPROVED",
-            });
-          })().catch((err) => {
-            console.warn("[CONSENT_FORM_DISPATCH_DEFERRED]", err);
           });
         }
 
@@ -306,33 +275,6 @@ export async function POST(request: NextRequest) {
           appointmentId: result.appointment.id,
         }).catch((err) => {
           console.warn("[WHATSAPP_APPROVAL_NOTIFY_DEFERRED]", err);
-        });
-      }
-
-      // Non-blocking Consent Form dispatch (queued with sendOnApproval if pending doctor approval)
-      if (!result.isDuplicate && sendConsentForm) {
-        void (async () => {
-          const matchedTpl = await FormDomainService.resolveConsentTemplateForBooking(
-            clinicId,
-            {
-              patientId: singleInput.patientId,
-              appointmentTypeId: singleInput.appointmentTypeId ?? null,
-              department: singleInput.department,
-              explicitTemplateId: consentFormTemplateId ?? null,
-            }
-          );
-          if (!matchedTpl) return;
-          await FormDomainService.createAndSendSubmission(clinicId, {
-            templateId: matchedTpl.id,
-            patientId: singleInput.patientId,
-            appointmentId: result.appointment.id,
-            branchId: singleInput.branchId ?? null,
-            sentByUserId: user.id,
-            sendWhatsapp: true,
-            sendOnApproval: result.appointment.approvalStatus !== "APPROVED",
-          });
-        })().catch((err) => {
-          console.warn("[CONSENT_FORM_DISPATCH_DEFERRED]", err);
         });
       }
 
