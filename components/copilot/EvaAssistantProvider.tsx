@@ -1,0 +1,247 @@
+"use client";
+
+import * as React from "react";
+import { useRouter, usePathname } from "next/navigation";
+import { toast } from "sonner";
+import type { EvaPageAction, EvaPageContext } from "@/modules/ai/copilot/tool-registry";
+import type { OpdWorkupReason } from "@/lib/validations/opd-workup";
+
+export type EvaAssistantMode = "closed" | "menu" | "dictate" | "chat";
+
+export interface EvaChatActionCard {
+  id: string;
+  cardType: string;
+  payload: Record<string, unknown>;
+  status: "pending" | "confirming" | "confirmed" | "cancelled";
+}
+
+export interface EvaChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  actionCards?: EvaChatActionCard[];
+  appliedActions?: string[];
+}
+
+export interface EvaPageBridge {
+  pageLabel?: string;
+  activeAppointmentId?: string | null;
+  activePatientId?: string | null;
+  activePatientName?: string | null;
+  activeWorkupReason?: OpdWorkupReason | null;
+  availableWorkupReasons?: OpdWorkupReason[];
+  onSelectPatient?: (args: {
+    appointmentId?: string;
+    patientId?: string;
+    query?: string;
+    patientName?: string;
+  }) => boolean | Promise<boolean>;
+  onSwitchOrAddWorkup?: (reason: OpdWorkupReason) => boolean | void;
+  onPatchWorkup?: (
+    patch: Record<string, unknown>,
+    workupReason?: OpdWorkupReason,
+    summary?: string
+  ) => boolean | void;
+  onOpenModal?: (modal: "rx" | "billing" | "print") => boolean | void;
+}
+
+interface EvaAssistantContextValue {
+  mode: EvaAssistantMode;
+  setMode: (mode: EvaAssistantMode) => void;
+  messages: EvaChatMessage[];
+  setMessages: React.Dispatch<React.SetStateAction<EvaChatMessage[]>>;
+  isStreaming: boolean;
+  setIsStreaming: React.Dispatch<React.SetStateAction<boolean>>;
+  pageContext: EvaPageContext;
+  registerPageBridge: (id: string, bridge: EvaPageBridge) => () => void;
+  executePageAction: (action: EvaPageAction) => Promise<string | null>;
+  clearChat: () => void;
+}
+
+const EvaAssistantContext = React.createContext<EvaAssistantContextValue | null>(null);
+
+export function EvaAssistantProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname() || "/dashboard";
+  const [mode, setMode] = React.useState<EvaAssistantMode>("closed");
+  const [messages, setMessages] = React.useState<EvaChatMessage[]>([]);
+  const [isStreaming, setIsStreaming] = React.useState(false);
+
+  const bridgesRef = React.useRef<Map<string, EvaPageBridge>>(new Map());
+  const [bridgeVersion, setBridgeVersion] = React.useState(0);
+
+  const registerPageBridge = React.useCallback((id: string, bridge: EvaPageBridge) => {
+    bridgesRef.current.set(id, bridge);
+    setBridgeVersion((v) => v + 1);
+    return () => {
+      bridgesRef.current.delete(id);
+      setBridgeVersion((v) => v + 1);
+    };
+  }, []);
+
+  const mergedBridge = React.useMemo<EvaPageBridge>(() => {
+    // Use bridgeVersion to recompute whenever a page or child registers/updates
+    void bridgeVersion;
+    const merged: EvaPageBridge = {};
+    for (const b of bridgesRef.current.values()) {
+      Object.assign(merged, b);
+    }
+    return merged;
+  }, [bridgeVersion]);
+
+  const pageContext = React.useMemo<EvaPageContext>(
+    () => ({
+      pathname,
+      pageLabel: mergedBridge.pageLabel,
+      activeAppointmentId: mergedBridge.activeAppointmentId ?? null,
+      activePatientId: mergedBridge.activePatientId ?? null,
+      activePatientName: mergedBridge.activePatientName ?? null,
+      activeWorkupReason: mergedBridge.activeWorkupReason ?? null,
+      availableWorkupReasons: mergedBridge.availableWorkupReasons,
+    }),
+    [pathname, mergedBridge]
+  );
+
+  const executePageAction = React.useCallback(
+    async (action: EvaPageAction): Promise<string | null> => {
+      const current: EvaPageBridge = {};
+      for (const b of bridgesRef.current.values()) {
+        Object.assign(current, b);
+      }
+
+      switch (action.type) {
+        case "NAVIGATE": {
+          router.push(action.href);
+          toast.success(`Eva AI opened ${action.label}`);
+          return `Opened ${action.label}`;
+        }
+        case "OPD_SELECT_PATIENT": {
+          if (current.onSelectPatient) {
+            const ok = await current.onSelectPatient({
+              appointmentId: action.appointmentId,
+              patientId: action.patientId,
+              query: action.query,
+              patientName: action.patientName,
+            });
+            if (ok) {
+              toast.success(`Eva AI selected ${action.patientName || action.query || "patient"}`);
+              return `Selected ${action.patientName || action.query || "patient"}`;
+            }
+          }
+          toast.info("Open OPD Console to select a patient from the queue.");
+          return null;
+        }
+        case "OPD_SWITCH_WORKUP": {
+          if (current.onSwitchOrAddWorkup) {
+            const ok = current.onSwitchOrAddWorkup(action.workupReason);
+            if (ok !== false) {
+              toast.success(`Eva AI opened ${action.label} form`);
+              return `Opened ${action.label} form`;
+            }
+          }
+          toast.info("Open a patient in OPD to add or switch workup forms.");
+          return null;
+        }
+        case "OPD_PATCH_WORKUP": {
+          if (current.onPatchWorkup) {
+            const ok = current.onPatchWorkup(action.patch, action.workupReason, action.summary);
+            if (ok !== false) {
+              toast.success(`Eva AI: ${action.summary}`);
+              return action.summary;
+            }
+          }
+          toast.info("Open an OPD workup form to auto-fill fields.");
+          return null;
+        }
+        case "OPD_OPEN_MODAL": {
+          if (current.onOpenModal) {
+            const ok = current.onOpenModal(action.modal);
+            if (ok !== false) {
+              const label =
+                action.modal === "rx"
+                  ? "Prescription"
+                  : action.modal === "billing"
+                  ? "Billing"
+                  : "Print Preview";
+              toast.success(`Eva AI opened ${label}`);
+              return `Opened ${label}`;
+            }
+          }
+          return null;
+        }
+        default:
+          return null;
+      }
+    },
+    [router]
+  );
+
+  const clearChat = React.useCallback(() => {
+    setMessages([]);
+  }, []);
+
+  const value = React.useMemo<EvaAssistantContextValue>(
+    () => ({
+      mode,
+      setMode,
+      messages,
+      setMessages,
+      isStreaming,
+      setIsStreaming,
+      pageContext,
+      registerPageBridge,
+      executePageAction,
+      clearChat,
+    }),
+    [mode, messages, isStreaming, pageContext, registerPageBridge, executePageAction, clearChat]
+  );
+
+  return (
+    <EvaAssistantContext.Provider value={value}>{children}</EvaAssistantContext.Provider>
+  );
+}
+
+export function useEvaAssistant() {
+  const ctx = React.useContext(EvaAssistantContext);
+  if (!ctx) {
+    throw new Error("useEvaAssistant must be used within EvaAssistantProvider");
+  }
+  return ctx;
+}
+
+/**
+ * Allows any CRM page or workspace component to expose live context & reversible UI actions
+ * to the floating Eva AI voice dock and chat card.
+ */
+export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
+  const ctx = React.useContext(EvaAssistantContext);
+  const latestRef = React.useRef<EvaPageBridge | null>(bridge);
+  React.useEffect(() => {
+    latestRef.current = bridge;
+  }, [bridge]);
+
+  React.useEffect(() => {
+    if (!ctx || !bridge) return;
+    return ctx.registerPageBridge(id, {
+      pageLabel: bridge.pageLabel,
+      activeAppointmentId: bridge.activeAppointmentId,
+      activePatientId: bridge.activePatientId,
+      activePatientName: bridge.activePatientName,
+      activeWorkupReason: bridge.activeWorkupReason,
+      availableWorkupReasons: bridge.availableWorkupReasons,
+      onSelectPatient: (...args) => latestRef.current?.onSelectPatient?.(...args) ?? false,
+      onSwitchOrAddWorkup: (...args) => latestRef.current?.onSwitchOrAddWorkup?.(...args) ?? false,
+      onPatchWorkup: (...args) => latestRef.current?.onPatchWorkup?.(...args) ?? false,
+      onOpenModal: (...args) => latestRef.current?.onOpenModal?.(...args) ?? false,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    ctx,
+    id,
+    bridge?.pageLabel,
+    bridge?.activeAppointmentId,
+    bridge?.activePatientId,
+    bridge?.activePatientName,
+    bridge?.activeWorkupReason,
+  ]);
+}

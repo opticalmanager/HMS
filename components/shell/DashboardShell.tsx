@@ -9,6 +9,9 @@ import { AppTopbar } from "@/components/shell/AppTopbar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { RouteProgressBar } from "@/components/shell/RouteProgressBar";
 import { EvaFloatingLauncher } from "@/components/copilot/EvaFloatingLauncher";
+import { EvaAssistantProvider } from "@/components/copilot/EvaAssistantProvider";
+import { EvaVoiceDock } from "@/components/copilot/EvaVoiceDock";
+import { EvaFloatingChatCard } from "@/components/copilot/EvaFloatingChatCard";
 import { cn } from "@/lib/utils";
 import { getPageKeyForPath, STAFF_PAGE_CATALOG } from "@/lib/staff-access";
 import type { InitialStaffAccess } from "@/hooks/useStaffAccess";
@@ -67,6 +70,7 @@ export function DashboardShell({
   }, [initialAccess]);
 
   return (
+    <EvaAssistantProvider>
     <div className="flex min-h-screen bg-[#EDF1F6] w-full overflow-x-clip min-w-0">
       <React.Suspense fallback={null}>
         <RouteProgressBar />
@@ -123,7 +127,10 @@ export function DashboardShell({
         </main>
       </div>
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
+      <EvaVoiceDock />
+      <EvaFloatingChatCard />
       <EvaFloatingLauncher />
     </div>
+    </EvaAssistantProvider>
   );
 }

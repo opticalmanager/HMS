@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { Mic, MessageSquare, Maximize2, X, EyeOff } from "lucide-react";
 import { EvaAvatar } from "./EvaAvatar";
+import { useEvaAssistant } from "./EvaAssistantProvider";
 import { cn } from "@/lib/utils";
 
 type Corner = "bottom-right" | "bottom-left" | "top-right" | "top-left";
@@ -74,6 +75,7 @@ function isInteractiveObstacle(el: Element | null): boolean {
 export function EvaFloatingLauncher() {
   const router = useRouter();
   const pathname = usePathname();
+  const { mode, setMode } = useEvaAssistant();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [corner, setCorner] = React.useState<Corner>("bottom-right");
   const [hiddenOverride, setHiddenOverride] = React.useState<boolean | null>(null);
@@ -172,11 +174,16 @@ export function EvaFloatingLauncher() {
     };
   }, [menuOpen]);
 
-  if (isCopilotPage || hidden) return null;
+  if (isCopilotPage || hidden || mode === "dictate" || mode === "chat") return null;
 
   const navigate = (href: string) => {
     setMenuOpen(false);
     router.push(href);
+  };
+
+  const openMode = (next: "dictate" | "chat") => {
+    setMenuOpen(false);
+    setMode(next);
   };
 
   const handleHide = () => {
@@ -229,7 +236,7 @@ export function EvaFloatingLauncher() {
           <button
             type="button"
             role="menuitem"
-            onClick={() => navigate("/dashboard/copilot?mode=dictate")}
+            onClick={() => openMode("dictate")}
             className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-slate-800 transition-colors hover:bg-sky-50 hover:text-blue-700 cursor-pointer"
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-[#2563EB]">
@@ -237,14 +244,14 @@ export function EvaFloatingLauncher() {
             </span>
             <div>
               <div>Dictate Note</div>
-              <div className="text-[10px] font-normal text-slate-500">Voice to Rx, bill &amp; summary</div>
+              <div className="text-[10px] font-normal text-slate-500">Live voice control &amp; fill</div>
             </div>
           </button>
 
           <button
             type="button"
             role="menuitem"
-            onClick={() => navigate("/dashboard/copilot?mode=chat")}
+            onClick={() => openMode("chat")}
             className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-slate-800 transition-colors hover:bg-violet-50 hover:text-violet-700 cursor-pointer"
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
@@ -252,7 +259,7 @@ export function EvaFloatingLauncher() {
             </span>
             <div>
               <div>Ask Eva AI</div>
-              <div className="text-[10px] font-normal text-slate-500">Queue, slots &amp; patient help</div>
+              <div className="text-[10px] font-normal text-slate-500">In-page assistant chat</div>
             </div>
           </button>
 

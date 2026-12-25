@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope, getStaffAccessContext } from "@/lib/auth-guard";
 import { validateAiInput } from "@/modules/ai/guardrails";
 import { defaultChatOrchestrator, type CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
+import { OPD_WORKUP_REASONS } from "@/lib/validations/opd-workup";
 
 export const maxDuration = 60;
 
@@ -52,6 +53,19 @@ const chatSchema = z.object({
     })
     .optional()
     .nullable(),
+  pageContext: z
+    .object({
+      pathname: z.string().max(200),
+      pageLabel: z.string().max(80).optional(),
+      activeAppointmentId: z.string().uuid().optional().nullable(),
+      activePatientId: z.string().uuid().optional().nullable(),
+      activePatientName: z.string().max(160).optional().nullable(),
+      activeWorkupReason: z.enum(OPD_WORKUP_REASONS).optional().nullable(),
+      availableWorkupReasons: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
+      activeWorkupSummary: z.record(z.string(), z.unknown()).optional().nullable(),
+    })
+    .optional()
+    .nullable(),
   history: z
     .array(
       z.object({
@@ -68,7 +82,10 @@ export async function POST(request: NextRequest) {
       { appointment: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canUseAiCopilot" }
     );
-    const branchScope = await getEffectiveBranchScope(clinicId, user.id, role);
+    const [branchScope, staffAccess] = await Promise.all([
+      getEffectiveBranchScope(clinicId, user.id, role),
+      getStaffAccessContext(clinicId, user.id, role),
+    ]);
 
     let body: unknown;
     try {
@@ -108,6 +125,8 @@ export async function POST(request: NextRequest) {
       allowedBranchIds: branchScope.isRestricted ? branchScope.allowedBranchIds : undefined,
       actorUserId: user.id,
       actorRole: role,
+      allowedPages: staffAccess.allowedPages,
+      pageContext: parsed.data.pageContext ?? null,
       userMessage: parsed.data.message,
       patientId: parsed.data.patientId,
       appointmentId: parsed.data.appointmentId,

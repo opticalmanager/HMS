@@ -979,3 +979,16 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - `GET /api/crm/inventory?branchId=&category=&search=&stockStatus=` — Lists branch-scoped optical inventory (`inventory_items` joined with `inventory_batches` and `branches`) for the authenticated clinic (`{ branch: ["read"] }`), enforced via `requireApiAccess` + `getEffectiveBranchScope`. Passing a specific `branchId` returns only that store's stock; `"ALL"` returns all permitted centres.
 - `POST /api/crm/inventory` — Processes an inward Goods Received Note (GRN) into a specific `branchId` (`{ billing: ["issue"] }`), creating/updating `inventory_items`, `inventory_batches`, and appending `purchase_grn` rows to `stock_movements`.
 - `POST /api/crm/inventory/adjust` — Atomically adjusts batch stock quantity (`delta != 0`, clamped at `>= 0`) for a `(branchId, sku, batchNumber)` inside the caller's branch scope (`{ billing: ["issue"] }`) and records an `adjustment` audit entry in `stock_movements`.
+
+---
+
+## Eva AI — In-Page Voice & Chat Assistant API
+
+- **`POST /api/crm/copilot/page-command`**: Single-turn command endpoint used by the floating bottom `EvaVoiceDock` after transcribing voice audio via `/api/crm/copilot/dictate` (or direct typed fallback). Enforces `requireApiAccess` (`control: "canUseAiCopilot"`), `validateAiInput`, server-side `getStaffAccessContext` (`allowedPages`), and Zod-validated optional `pageContext`. Returns `{ success, transcript, summary, pageActions, actionCards, errors }`.
+- **`POST /api/crm/copilot/chat` (`pageContext` extension)**: Accepts an optional Zod-validated `pageContext` (`pathname`, `pageLabel`, `activeAppointmentId`, `activePatientId`, `activePatientName`, `activeWorkupReason`, `availableWorkupReasons`) and derives `allowedPages` server-side via `getStaffAccessContext`. Streams `page_action` NDJSON events alongside `status`, `token`, `action_card`, and `done`.
+- **RBAC-Gated `page_action` Tools (`modules/ai/copilot/tool-registry.ts`)**:
+  - `navigate_to_page`: Checks server-derived `allowedPages` against `EVA_ROUTE_MAP` before emitting a `NAVIGATE` event.
+  - `select_opd_patient`: Emits `OPD_SELECT_PATIENT` for reversible in-page patient selection on `/opd`.
+  - `switch_or_add_opd_workup`: Emits `OPD_SWITCH_WORKUP` to switch or add an OPD workup form tab (`GENERAL_OPD`, `ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`).
+  - `patch_opd_workup`: Emits `OPD_PATCH_WORKUP` containing only explicitly stated fields; deep-merged non-destructively in `OpdConsultationWorkspace` without clobbering unmentioned fields or bypassing finalized lock guards.
+  - `open_opd_modal`: Emits `OPD_OPEN_MODAL` (`rx`, `billing`, or `print`).

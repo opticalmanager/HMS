@@ -26,6 +26,7 @@ import {
 import { OpdReasonSelector } from "@/components/opd/OpdReasonSelector";
 import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
 import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
+import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { toast } from "sonner";
 import { OrthopticsBvForm } from "@/components/opd/workups/OrthopticsBvForm";
 import { MyopiaCaseSheetForm } from "@/components/opd/workups/MyopiaCaseSheetForm";
@@ -68,6 +69,24 @@ interface OpdConsultationWorkspaceProps {
   onAppointmentUpdated?: () => void;
   rxCount?: number;
   billCount?: number;
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+function deepMergeWorkupPatch<T>(base: T, patch: Record<string, unknown>): T {
+  const result: Record<string, unknown> = isPlainRecord(base) ? { ...base } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    const prevVal = result[key];
+    if (isPlainRecord(prevVal) && isPlainRecord(value)) {
+      result[key] = deepMergeWorkupPatch(prevVal, value);
+    } else {
+      result[key] = value;
+    }
+  }
+  return result as T;
 }
 
 export function OpdConsultationWorkspace({
@@ -315,6 +334,56 @@ export function OpdConsultationWorkspace({
       nextDirtyReasons,
     });
   };
+
+  // Expose live workup tabs & non-destructive deep-patch capability to Eva AI
+  useEvaPageBridge("opd-workspace", {
+    pageLabel: "OPD Console",
+    activeAppointmentId: appointment.id,
+    activePatientId: patient?.id || appointment.patientId,
+    activePatientName: patient?.fullName || appointment.patientName || null,
+    activeWorkupReason: selectedReason,
+    availableWorkupReasons: [...OPD_WORKUP_REASONS],
+    onSwitchOrAddWorkup: (reason) => {
+      if (!OPD_WORKUP_REASONS.includes(reason)) return false;
+      handleAddPage(reason);
+      return true;
+    },
+    onPatchWorkup: (patch, workupReason) => {
+      const targetReason: OpdWorkupReason =
+        workupReason && OPD_WORKUP_REASONS.includes(workupReason)
+          ? workupReason
+          : selectedReason;
+      if (statusByReason[targetReason] === "FINALIZED") {
+        toast.error(`${OPD_WORKUP_META[targetReason].shortLabel} is finalized and locked.`);
+        return false;
+      }
+      const nextAddedPages = addedPages.includes(targetReason)
+        ? addedPages
+        : [...addedPages, targetReason];
+      const mergedData = deepMergeWorkupPatch(workupsByReason[targetReason], patch);
+      const nextWorkups = {
+        ...workupsByReason,
+        [targetReason]: mergedData,
+      };
+      const nextDirtyReasons = dirtyReasons.includes(targetReason)
+        ? dirtyReasons
+        : [...dirtyReasons, targetReason];
+
+      setAddedPages(nextAddedPages);
+      setSelectedReason(targetReason);
+      setWorkupsByReason(nextWorkups);
+      setDirtyReasons(nextDirtyReasons);
+      setFeedback(null);
+
+      persistSnapshot({
+        nextAddedPages,
+        nextSelectedReason: targetReason,
+        nextWorkups,
+        nextDirtyReasons,
+      });
+      return true;
+    },
+  });
 
   const handleSave = async (): Promise<string | null> => {
     if (!isUuid) {

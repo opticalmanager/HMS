@@ -41,6 +41,7 @@ import type { PrintTemplateType } from "@/db/schema/print-settings";
 
 import { useClinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { readSwrCache, fetchWithSwr, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
 import { getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/utils/appointment-time";
 import type { Appointment, Patient, VitalRecord, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
@@ -242,6 +243,60 @@ export default function OpdPage() {
     setManualSelectedAppointment(apt);
     setDrawerCollapsed(true);
   }, []);
+
+  // Register live OPD page context & reversible UI actions for Eva AI
+  useEvaPageBridge("opd-page", {
+    pageLabel: "OPD Console",
+    activeAppointmentId: selectedAppointment?.id ?? null,
+    activePatientId: selectedAppointment?.patientId ?? null,
+    activePatientName: selectedAppointment?.patientName ?? null,
+    onSelectPatient: ({ appointmentId, patientId, query, patientName }) => {
+      let match: Appointment | undefined;
+      if (appointmentId) {
+        match = mergedAppointments.find((a) => a.id === appointmentId);
+      }
+      if (!match && patientId) {
+        match = mergedAppointments.find((a) => a.patientId === patientId);
+      }
+      const q = (query || patientName || "").trim().toLowerCase();
+      if (!match && q) {
+        match =
+          mergedAppointments.find(
+            (a) =>
+              String(a.tokenNumber || "").toLowerCase() === q ||
+              (a.patientPhone || "").replace(/\D/g, "").endsWith(q.replace(/\D/g, "") || "___") ||
+              (a.patientUhid || "").toLowerCase() === q
+          ) ||
+          mergedAppointments.find((a) =>
+            (a.patientName || "").toLowerCase().includes(q)
+          );
+      }
+      if (match) {
+        handleSelectPatientFromQueue(match);
+        if (match.appointmentDate) setSelectedDate(match.appointmentDate);
+        return true;
+      }
+      return false;
+    },
+    onOpenModal: (modal) => {
+      if (!selectedAppointment) return false;
+      if (modal === "rx") {
+        setRxModalOpen(true);
+        return true;
+      }
+      if (modal === "billing") {
+        setBillingModalOpen(true);
+        return true;
+      }
+      if (modal === "print") {
+        setPrintOpdTemplate("opd_treatment");
+        setPrintWorkupReason(activeWorkupReason);
+        setPrintUniversalModalOpen(true);
+        return true;
+      }
+      return false;
+    },
+  });
 
   const router = useRouter();
 

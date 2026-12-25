@@ -13,6 +13,68 @@ import { AppointmentDomainService } from "@/services/domain/appointment-service"
 import { ScheduleService } from "@/services/domain/schedule-service";
 import { fuzzyMatchMedicines, fuzzyMatchTariffs } from "@/lib/fuzzy-search";
 import { clinicRoles, type ClinicRole, type ClinicPermissionStatement } from "@/lib/auth-permissions";
+import { OPD_WORKUP_REASONS, type OpdWorkupReason } from "@/lib/validations/opd-workup";
+
+export type EvaPageAction =
+  | {
+      type: "NAVIGATE";
+      href: string;
+      pageKey: string;
+      label: string;
+    }
+  | {
+      type: "OPD_SELECT_PATIENT";
+      appointmentId?: string;
+      patientId?: string;
+      query?: string;
+      patientName?: string;
+    }
+  | {
+      type: "OPD_SWITCH_WORKUP";
+      workupReason: OpdWorkupReason;
+      label: string;
+    }
+  | {
+      type: "OPD_PATCH_WORKUP";
+      workupReason?: OpdWorkupReason;
+      patch: Record<string, unknown>;
+      summary: string;
+    }
+  | {
+      type: "OPD_OPEN_MODAL";
+      modal: "rx" | "billing" | "print";
+    };
+
+export interface EvaPageContext {
+  pathname: string;
+  pageLabel?: string;
+  activeAppointmentId?: string | null;
+  activePatientId?: string | null;
+  activePatientName?: string | null;
+  activeWorkupReason?: OpdWorkupReason | null;
+  availableWorkupReasons?: OpdWorkupReason[];
+  activeWorkupSummary?: Record<string, unknown> | null;
+}
+
+const EVA_ROUTE_MAP: Array<{ key: string; label: string; href: string; aliases: string[] }> = [
+  { key: "dashboard", label: "Dashboard", href: "/dashboard", aliases: ["dashboard", "home", "overview"] },
+  { key: "copilot", label: "Eva AI Workspace", href: "/dashboard/copilot", aliases: ["copilot", "eva", "eva ai", "ai"] },
+  { key: "notifications", label: "Notifications", href: "/notifications", aliases: ["notifications", "alerts", "inbox"] },
+  { key: "appointments", label: "Appointments", href: "/appointments", aliases: ["appointments", "schedule", "queue", "bookings"] },
+  { key: "patients", label: "Patients", href: "/patients", aliases: ["patients", "directory", "records"] },
+  { key: "opd", label: "OPD Clinical", href: "/opd", aliases: ["opd", "consultation", "clinical", "workup"] },
+  { key: "billing", label: "Billing & Invoicing", href: "/billing", aliases: ["billing", "invoice", "invoices", "bill", "payments"] },
+  { key: "inventory", label: "Optical Stock", href: "/inventory", aliases: ["inventory", "stock", "optical", "frames", "lenses"] },
+  { key: "reports", label: "Reports & Analytics", href: "/reports", aliases: ["reports", "analytics", "revenue"] },
+  { key: "whatsapp", label: "WhatsApp Alerts", href: "/whatsapp", aliases: ["whatsapp", "messages", "outbox"] },
+  { key: "staff", label: "Staff & Doctors", href: "/staff", aliases: ["staff", "doctors", "team"] },
+  { key: "audit_logs", label: "Audit Logs", href: "/audit-logs", aliases: ["audit", "logs"] },
+  { key: "settings", label: "Settings", href: "/settings", aliases: ["settings", "config", "preferences"] },
+];
+
+function isValidWorkupReason(val: unknown): val is OpdWorkupReason {
+  return typeof val === "string" && (OPD_WORKUP_REASONS as readonly string[]).includes(val);
+}
 
 export type CopilotActionCardType =
   | "BLOCK_SLOT"
@@ -74,6 +136,10 @@ export type CopilotToolStreamEvent =
       type: "draft_patch";
       patch: CopilotDraftPatch;
       summary: string;
+    }
+  | {
+      type: "page_action";
+      action: EvaPageAction;
     };
 
 export interface CopilotStaffMember {
@@ -130,6 +196,8 @@ export interface ToolExecutionContext {
   allowedBranchIds?: string[];
   actorUserId: string;
   actorRole: ClinicRole;
+  allowedPages?: string[];
+  pageContext?: EvaPageContext | null;
   ctx: CopilotContextData;
   patientId?: string | null;
   appointmentId?: string | null;
@@ -287,6 +355,42 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     argsHint:
       '{"recipientNames"?: string[], "recipientQuery"?: string, "recipientUserIds"?: string[], "message": string, "targetModule"?: "copilot"|"opd"|"patient"|"billing", "includePatientContext"?: boolean}',
     isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
+  },
+  {
+    name: "navigate_to_page",
+    description:
+      "Navigate the user directly to another permitted CRM page (dashboard, opd, appointments, patients, billing, inventory, reports, whatsapp, staff, notifications, settings, audit_logs, copilot).",
+    argsHint: '{"page": string}',
+    isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
+  },
+  {
+    name: "select_opd_patient",
+    description:
+      "Select a patient/appointment from the OPD queue on the current /opd page by name, phone, token number, or UHID.",
+    argsHint: '{"query": string, "appointmentId"?: string, "patientId"?: string}',
+    isAllowed: (role) =>
+      hasRolePermission(role, "appointment", "read") && hasRolePermission(role, "patient", "read"),
+  },
+  {
+    name: "switch_or_add_opd_workup",
+    description:
+      "Switch to or add a medical workup form tab on the /opd page (ORTHOPTICS_BV, MYOPIA_CASE_SHEET, RGP_LENS, SCLERAL_LENS, SOFT_CONTACT_LENS, GENERAL_OPD).",
+    argsHint: '{"workupReason": "ORTHOPTICS_BV"|"MYOPIA_CASE_SHEET"|"RGP_LENS"|"SCLERAL_LENS"|"SOFT_CONTACT_LENS"|"GENERAL_OPD"}',
+    isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
+  },
+  {
+    name: "patch_opd_workup",
+    description:
+      "Fill or update ONLY explicitly stated fields inside the active (or specified) OPD medical workup form on /opd. Use nested JSON objects matching the form schema. Never invent clinical values.",
+    argsHint: '{"workupReason"?: string, "summary": string, "patch": object}',
+    isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
+  },
+  {
+    name: "open_opd_modal",
+    description: "Open a modal directly on the /opd console: 'rx' (prescription), 'billing', or 'print'.",
+    argsHint: '{"modal": "rx"|"billing"|"print"}',
+    isAllowed: (role) =>
+      hasRolePermission(role, "prescription", "read") || hasRolePermission(role, "billing", "read"),
   },
 ];
 
@@ -1323,6 +1427,174 @@ export async function executeCopilotTool(
           type: "action_card",
           cardType: "NOTIFY_STAFF",
           payload: cardPayload,
+        },
+      };
+    }
+
+    case "navigate_to_page": {
+      const requested = String(args.page || "").trim().toLowerCase();
+      if (!requested) {
+        return { result: { error: "Target page name is required." } };
+      }
+      const target = EVA_ROUTE_MAP.find(
+        (r) =>
+          r.key === requested ||
+          r.href === requested ||
+          r.aliases.some((a) => requested.includes(a))
+      );
+      if (!target) {
+        return {
+          result: {
+            error: `Unknown page '${requested}'. Available: ${EVA_ROUTE_MAP.map((r) => r.key).join(", ")}.`,
+          },
+        };
+      }
+      if (
+        actorRole !== "owner" &&
+        target.key !== "notifications" &&
+        Array.isArray(options.allowedPages) &&
+        !options.allowedPages.includes(target.key)
+      ) {
+        return {
+          result: {
+            error: `Forbidden: Your account does not have access to the '${target.label}' page.`,
+          },
+        };
+      }
+      return {
+        result: { navigated: true, page: target.label, href: target.href },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "NAVIGATE",
+            href: target.href,
+            pageKey: target.key,
+            label: target.label,
+          },
+        },
+      };
+    }
+
+    case "select_opd_patient": {
+      if (
+        !hasRolePermission(actorRole, "appointment", "read") ||
+        !hasRolePermission(actorRole, "patient", "read")
+      ) {
+        return { result: { error: "Forbidden: Missing appointment/patient read permission." } };
+      }
+      const q = String(args.query || "").trim();
+      const reqApptId = typeof args.appointmentId === "string" ? args.appointmentId : undefined;
+      const reqPatId = typeof args.patientId === "string" ? args.patientId : undefined;
+
+      // First try matching from today's queue for instant accuracy
+      const queueMatch = ctx.queue.find((item) => {
+        if (reqApptId && item.id === reqApptId) return true;
+        if (reqPatId && item.patientId === reqPatId) return true;
+        if (!q) return false;
+        const ql = q.toLowerCase();
+        return (
+          item.patientName.toLowerCase().includes(ql) ||
+          (item.patientUhid || "").toLowerCase().includes(ql) ||
+          (item.patientPhone || "").includes(q) ||
+          String(item.tokenNumber) === q.replace(/^#/, "")
+        );
+      });
+
+      return {
+        result: {
+          selected: true,
+          patientName: queueMatch?.patientName || q || "Patient",
+          appointmentId: queueMatch?.id || reqApptId || null,
+          patientId: queueMatch?.patientId || reqPatId || null,
+        },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "OPD_SELECT_PATIENT",
+            appointmentId: queueMatch?.id || reqApptId,
+            patientId: queueMatch?.patientId || reqPatId,
+            query: q || undefined,
+            patientName: queueMatch?.patientName || q || undefined,
+          },
+        },
+      };
+    }
+
+    case "switch_or_add_opd_workup": {
+      if (!hasRolePermission(actorRole, "prescription", "draft")) {
+        return { result: { error: "Forbidden: Your role cannot add or edit OPD workup forms." } };
+      }
+      const reason = String(args.workupReason || "").trim().toUpperCase();
+      if (!isValidWorkupReason(reason)) {
+        return {
+          result: {
+            error: `Invalid workupReason '${reason}'. Valid options: ${OPD_WORKUP_REASONS.join(", ")}.`,
+          },
+        };
+      }
+      const label = reason.replace(/_/g, " ");
+      return {
+        result: { switched: true, workupReason: reason, label },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "OPD_SWITCH_WORKUP",
+            workupReason: reason,
+            label,
+          },
+        },
+      };
+    }
+
+    case "patch_opd_workup": {
+      if (!hasRolePermission(actorRole, "prescription", "draft")) {
+        return { result: { error: "Forbidden: Your role cannot edit OPD workup forms." } };
+      }
+      const patch = args.patch && typeof args.patch === "object" && !Array.isArray(args.patch)
+        ? (args.patch as Record<string, unknown>)
+        : null;
+      if (!patch || Object.keys(patch).length === 0) {
+        return { result: { error: "Non-empty patch object is required." } };
+      }
+      const rawReason = typeof args.workupReason === "string"
+        ? args.workupReason.trim().toUpperCase()
+        : undefined;
+      const workupReason = rawReason && isValidWorkupReason(rawReason) ? rawReason : undefined;
+      const summary = String(args.summary || "Updated OPD workup fields").trim();
+
+      return {
+        result: { patched: true, workupReason: workupReason || options.pageContext?.activeWorkupReason || "ACTIVE", summary },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "OPD_PATCH_WORKUP",
+            workupReason,
+            patch,
+            summary,
+          },
+        },
+      };
+    }
+
+    case "open_opd_modal": {
+      const modal = String(args.modal || "").trim().toLowerCase();
+      if (modal !== "rx" && modal !== "billing" && modal !== "print") {
+        return { result: { error: "modal must be 'rx', 'billing', or 'print'." } };
+      }
+      if (modal === "billing" && !hasRolePermission(actorRole, "billing", "read")) {
+        return { result: { error: "Forbidden: Your role does not have billing access." } };
+      }
+      if ((modal === "rx" || modal === "print") && !hasRolePermission(actorRole, "prescription", "read")) {
+        return { result: { error: "Forbidden: Your role does not have prescription access." } };
+      }
+      return {
+        result: { opened: true, modal },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "OPD_OPEN_MODAL",
+            modal,
+          },
         },
       };
     }

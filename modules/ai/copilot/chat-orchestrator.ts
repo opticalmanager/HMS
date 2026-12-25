@@ -16,9 +16,11 @@ import {
   type CopilotActionCardType,
   type CopilotContextData,
   type CopilotDraftPatch,
+  type EvaPageAction,
+  type EvaPageContext,
 } from "./tool-registry";
 
-export type { CopilotActionCardType, CopilotDraftPatch };
+export type { CopilotActionCardType, CopilotDraftPatch, EvaPageAction, EvaPageContext };
 
 export type CopilotStreamEvent =
   | { type: "status"; status: string }
@@ -32,6 +34,10 @@ export type CopilotStreamEvent =
       type: "draft_patch";
       patch: CopilotDraftPatch;
       summary: string;
+    }
+  | {
+      type: "page_action";
+      action: EvaPageAction;
     }
   | { type: "error"; message: string }
   | { type: "done" };
@@ -73,6 +79,8 @@ export interface RunChatOptions {
   allowedBranchIds?: string[];
   actorUserId: string;
   actorRole: ClinicRole;
+  allowedPages?: string[];
+  pageContext?: EvaPageContext | null;
   userMessage: string;
   patientId?: string | null;
   appointmentId?: string | null;
@@ -334,6 +342,8 @@ export class ChatOrchestrator {
       allowedBranchIds,
       actorUserId,
       actorRole,
+      allowedPages,
+      pageContext,
       userMessage,
       patientId,
       appointmentId,
@@ -394,11 +404,24 @@ Chronic Conditions: ${JSON.stringify(ctx.selectedPatient.chronicConditions || []
 
     const authorizedTools = getAuthorizedToolPromptList(actorRole);
 
+    const activePageSummary = pageContext
+      ? `Route: ${pageContext.pathname}${pageContext.pageLabel ? ` (${pageContext.pageLabel})` : ""}${
+          pageContext.activePatientName ? ` | Active Patient: ${pageContext.activePatientName}` : ""
+        }${
+          pageContext.activeWorkupReason ? ` | Active OPD Form: ${pageContext.activeWorkupReason}` : ""
+        }${
+          pageContext.availableWorkupReasons?.length
+            ? ` | Available Workup Forms: ${pageContext.availableWorkupReasons.join(", ")}`
+            : ""
+        }`
+      : "Unknown / Full Eva AI Workspace";
+
     const systemInstruction = `${DOCTOR_COPILOT_CHAT_PROMPT_V1}
 
 CURRENT CLINIC CONTEXT:
 Clinic Date: ${ctx.todayDateStr} (${ctx.timezone})
 User Role: ${actorRole.toUpperCase()}
+ACTIVE SCREEN: ${activePageSummary}
 
 ACTIVE DOCTOR:
 ${doctorSummary}
@@ -422,6 +445,7 @@ TOOL INVOCATION PROTOCOL:
 - Answer questions about today's queue, active patient basics, or active draft directly from the context above when sufficient.
 - Use read tools whenever the user asks for full patient history/past workups/past prescriptions/invoices (get_patient_full_record), appointments on other dates (list_appointments), open slots (get_available_slots), catalog/tariffs (search_catalog), enquiries (list_enquiries), waitlist (list_waitlist), clinic summary (get_clinic_summary), or unlisted patients (search_patients).
 - Use patch_active_draft when the user asks to edit, add, or remove items on the currently open Draft Prescription, Draft Bill, or Patient Details form (only when isApproved is not true).
+- When on /opd (or asked to control the page), use select_opd_patient, switch_or_add_opd_workup, patch_opd_workup (ONLY with explicitly stated clinical values — never invent measurements!), open_opd_modal, or navigate_to_page.
 - Use prepare_* / preview_* tools for all CRM writes (booking, updating appointment status, blocking slots, registering/updating patients, logging enquiries, notifying staff). These show an interactive confirmation card — never claim the write is already executed before user confirmation.
 - If the user asks for an action not in your AUTHORIZED CRM TOOLS list, politely inform them their role (${actorRole}) does not have permission for that operation.
 
@@ -479,6 +503,8 @@ When receiving a tool observation, summarize the findings concisely and clearly 
             allowedBranchIds,
             actorUserId,
             actorRole,
+            allowedPages,
+            pageContext,
             ctx,
             patientId,
             appointmentId,
