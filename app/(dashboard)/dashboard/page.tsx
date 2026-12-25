@@ -3,33 +3,38 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  Users,
-  Stethoscope,
-  Receipt,
   CalendarDays,
-  Plus,
-  ArrowUpRight,
-  Clock,
+  Stethoscope,
+  Wallet,
+  FileText,
   Sparkles,
-  TrendingUp,
-  Activity,
-  Award,
   Filter,
+  ChevronRight,
+  ChevronLeft,
+  Users,
+  Check,
+  Clock,
+  Hourglass,
+  Search,
+  TrendingUp,
+  ArrowRight,
+  ArrowUp,
+  ArrowDown,
 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatCurrencyINR } from "@/utils/formatting";
-import { mapDbAppointmentToUi, formatSlot12h, getLocalDateStr } from "@/utils/appointment-time";
+import {
+  mapDbAppointmentToUi,
+  formatSlot12h,
+  getLocalDateStr,
+  parseSlotMinutes,
+} from "@/utils/appointment-time";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { readSwrCache, fetchWithSwr, invalidateSwrCache } from "@/lib/client-swr";
-import type { Appointment } from "@/types/hms";
+import type { Appointment, AppointmentStatus } from "@/types/hms";
 import {
   ResponsiveContainer,
-  AreaChart,
-  Area,
   BarChart,
   Bar,
   XAxis,
@@ -41,30 +46,138 @@ import {
 interface DbInvoiceRow {
   id: string;
   invoiceNumber: string;
+  patientId?: string | null;
   patientName?: string | null;
   grandTotal: string | number;
   status: string;
-  createdAt?: string;
+  invoiceType?: string | null;
+  createdAt?: string | null;
+}
+
+type KpiFilter = "all" | "appointments" | "opd" | "billing" | "invoices";
+type StatusFilter =
+  | "all"
+  | "in_consultation"
+  | "waiting"
+  | "checked_in"
+  | "scheduled"
+  | "completed"
+  | "cancelled";
+
+const PAGE_SIZE = 5;
+
+function addDays(dateStr: string, delta: number): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
+    return getLocalDateStr();
+  }
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + delta);
+  return getLocalDateStr(dt);
+}
+
+function formatReadableDate(dateStr: string): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
+    return dateStr;
+  }
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString("en-IN", {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function getInvoiceLocalDate(createdAt?: string | null): string {
+  if (!createdAt) return "";
+  const parsed = new Date(createdAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return createdAt.slice(0, 10);
+  }
+  return getLocalDateStr(parsed);
+}
+
+function getAppointmentTypeLabel(apt: Appointment): string {
+  if (apt.appointmentTypeName?.trim()) return apt.appointmentTypeName.trim();
+  if (apt.appointmentType === "follow_up") return "Follow-up";
+  return apt.department || "Consultation";
+}
+
+function getStatusPillMeta(status: AppointmentStatus): {
+  label: string;
+  className: string;
+  dotColor: string;
+} {
+  switch (status) {
+    case "in_consultation":
+      return {
+        label: "In Consultation",
+        className: "bg-sky-50 text-sky-700 border-sky-200/80",
+        dotColor: "text-sky-500",
+      };
+    case "pending_approval":
+      return {
+        label: "Waiting",
+        className: "bg-amber-50 text-amber-700 border-amber-200/80",
+        dotColor: "text-amber-500",
+      };
+    case "arrived":
+      return {
+        label: "Checked In",
+        className: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
+        dotColor: "text-emerald-500",
+      };
+    case "scheduled":
+      return {
+        label: "Scheduled",
+        className: "bg-violet-50 text-violet-700 border-violet-200/80",
+        dotColor: "text-violet-500",
+      };
+    case "completed":
+      return {
+        label: "Completed",
+        className: "bg-green-50 text-green-700 border-green-200/80",
+        dotColor: "text-green-600",
+      };
+    case "cancelled":
+    case "no_show":
+      return {
+        label: status === "no_show" ? "No Show" : "Cancelled",
+        className: "bg-rose-50 text-rose-700 border-rose-200/80",
+        dotColor: "text-rose-500",
+      };
+    default:
+      return {
+        label: String(status),
+        className: "bg-slate-50 text-slate-700 border-slate-200",
+        dotColor: "text-slate-400",
+      };
+  }
 }
 
 export default function DashboardPage() {
   const { activeBranchId, activeBranch, isAllBranches } = useActiveBranch();
-  const [selectedKpi, setSelectedKpi] = React.useState<string>("all");
+
+  const [selectedDate, setSelectedDate] = React.useState<string>(() => getLocalDateStr());
+  const [selectedKpi, setSelectedKpi] = React.useState<KpiFilter>("all");
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [typeFilter, setTypeFilter] = React.useState("all");
+  const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all");
+  const [currentPage, setCurrentPage] = React.useState(1);
+
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
   const [dbInvoices, setDbInvoices] = React.useState<DbInvoiceRow[]>([]);
-  const [clinicDoctors, setClinicDoctors] = React.useState<
-    Array<{ id: string; name: string; department: string }>
-  >([]);
   const [isInitialLoading, setIsInitialLoading] = React.useState<boolean>(true);
+  const dateInputRef = React.useRef<HTMLInputElement>(null);
 
   const loadDashboardData = React.useCallback(
     async (skipCache = false) => {
       const branchKey = activeBranchId || "all";
       const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
-      const docQs = activeBranchId ? `?branchId=${encodeURIComponent(activeBranchId)}` : "";
 
       const apptKey = `dashboard:appts:${branchKey}`;
-      const docKey = `doctors:${branchKey}`;
       const invKey = `dashboard:invoices:${branchKey}`;
 
       let hadCached = false;
@@ -74,45 +187,31 @@ export default function DashboardPage() {
           setDbAppointments(cAppts);
           hadCached = true;
         }
-        const cDocs = readSwrCache<Array<{ id: string; name: string; department: string }>>(docKey);
-        if (cDocs) setClinicDoctors(cDocs);
         const cInvs = readSwrCache<DbInvoiceRow[]>(invKey);
         if (cInvs) setDbInvoices(cInvs);
         if (hadCached) setIsInitialLoading(false);
       } else {
         invalidateSwrCache("dashboard:appts:");
+        invalidateSwrCache("dashboard:invoices:");
       }
 
-      const [rows, docs, invs] = await Promise.all([
+      const [rows, invs] = await Promise.all([
         fetchWithSwr<Appointment[]>(apptKey, async () => {
-          const r = await fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`);
+          const r = await fetch(`/api/crm/appointments?limit=250&sort=recent${branchQs}`);
           const d = await r.json().catch(() => ({}));
           if (d?.success && Array.isArray(d.appointments)) {
             return d.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a));
           }
           return null;
         }),
-        fetchWithSwr<Array<{ id: string; name: string; department: string }>>(docKey, async () => {
-          const r = await fetch(`/api/crm/doctors${docQs}`);
-          const d = await r.json().catch(() => ({}));
-          if (d?.success && Array.isArray(d.doctors)) {
-            return d.doctors.map((doc: Record<string, unknown>) => ({
-              id: String(doc.id),
-              name: String(doc.fullName || "Doctor"),
-              department: String(doc.specialty || "General"),
-            }));
-          }
-          return null;
-        }),
         fetchWithSwr<DbInvoiceRow[]>(invKey, async () => {
-          const r = await fetch(`/api/crm/invoices?limit=100${branchQs}`);
+          const r = await fetch(`/api/crm/invoices?limit=200${branchQs}`);
           const d = await r.json().catch(() => ({}));
-          return d?.success && Array.isArray(d.invoices) ? d.invoices : null;
+          return d?.success && Array.isArray(d.invoices) ? (d.invoices as DbInvoiceRow[]) : null;
         }),
       ]);
 
       if (rows) setDbAppointments(rows);
-      if (docs) setClinicDoctors(docs);
       if (invs) setDbInvoices(invs);
       setIsInitialLoading(false);
     },
@@ -130,136 +229,224 @@ export default function DashboardPage() {
     };
   }, [loadDashboardData]);
 
-  const allAppointments = dbAppointments;
+  const yesterdayStr = React.useMemo(() => addDays(selectedDate, -1), [selectedDate]);
+  const isTodaySelected = selectedDate === getLocalDateStr();
 
-  const todayAppointments = React.useMemo(() => {
-    const todayStr = getLocalDateStr();
-    const todayMatches = allAppointments.filter((a) => a.appointmentDate === todayStr);
-    return todayMatches.length > 0 ? todayMatches : allAppointments;
-  }, [allAppointments]);
-
-  const activeConsults = React.useMemo(
-    () => allAppointments.filter((a) => a.status === "in_consultation"),
-    [allAppointments]
-  );
-  const totalBilling = dbInvoices.reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
-
-  // Dynamic 7-day revenue & footfall calculation from DB
-  const revenueData = React.useMemo(() => {
-    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const allDates = [
-      ...dbInvoices.map((inv) => inv.createdAt?.slice(0, 10)),
-      ...allAppointments.map((apt) => apt.appointmentDate || apt.createdAt?.slice(0, 10)),
-    ].filter(Boolean) as string[];
-
-    const todayStr = getLocalDateStr();
-    const anchorStr =
-      allDates.length > 0
-        ? allDates.includes(todayStr)
-          ? todayStr
-          : allDates.sort().slice(-1)[0]
-        : todayStr;
-
-    const [yP, mP, dP] = anchorStr.split("-").map(Number);
-    const anchor =
-      Number.isFinite(yP) && Number.isFinite(mP) && Number.isFinite(dP)
-        ? new Date(yP, mP - 1, dP)
-        : new Date();
-    const result: Array<{ day: string; revenue: number; footfall: number }> = [];
-
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(anchor);
-      d.setDate(anchor.getDate() - i);
-      const dateStr = getLocalDateStr(d);
-      const dayLabel = days[d.getDay()];
-
-      const dayRevenue = dbInvoices
-        .filter((inv) => inv.createdAt?.startsWith(dateStr))
-        .reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
-
-      const dayFootfall = allAppointments
-        .filter((apt) => (apt.appointmentDate || apt.createdAt?.slice(0, 10)) === dateStr)
-        .length;
-
-      result.push({
-        day: dayLabel,
-        revenue: dayRevenue,
-        footfall: dayFootfall,
+  const dateAppointments = React.useMemo(() => {
+    return dbAppointments
+      .filter((a) => (a.appointmentDate || a.createdAt?.slice(0, 10)) === selectedDate)
+      .sort((a, b) => {
+        const am = parseSlotMinutes(a.timeSlot) ?? 9999;
+        const bm = parseSlotMinutes(b.timeSlot) ?? 9999;
+        return am - bm || a.tokenNumber - b.tokenNumber;
       });
+  }, [dbAppointments, selectedDate]);
+
+  const yesterdayAppointmentsCount = React.useMemo(() => {
+    return dbAppointments.filter(
+      (a) => (a.appointmentDate || a.createdAt?.slice(0, 10)) === yesterdayStr
+    ).length;
+  }, [dbAppointments, yesterdayStr]);
+
+  const dateInvoices = React.useMemo(() => {
+    return dbInvoices.filter(
+      (inv) => inv.status !== "VOID" && getInvoiceLocalDate(inv.createdAt) === selectedDate
+    );
+  }, [dbInvoices, selectedDate]);
+
+  const yesterdayInvoices = React.useMemo(() => {
+    return dbInvoices.filter(
+      (inv) => inv.status !== "VOID" && getInvoiceLocalDate(inv.createdAt) === yesterdayStr
+    );
+  }, [dbInvoices, yesterdayStr]);
+
+  const dailyBillingVolume = React.useMemo(
+    () => dateInvoices.reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0),
+    [dateInvoices]
+  );
+
+  const yesterdayBillingVolume = React.useMemo(
+    () => yesterdayInvoices.reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0),
+    [yesterdayInvoices]
+  );
+
+  const activeConsultsCount = React.useMemo(
+    () => dateAppointments.filter((a) => a.status === "in_consultation").length,
+    [dateAppointments]
+  );
+
+  const checkedInCount = React.useMemo(
+    () =>
+      dateAppointments.filter(
+        (a) => a.status === "arrived" || a.status === "completed" || a.status === "in_consultation"
+      ).length,
+    [dateAppointments]
+  );
+
+  const waitingCount = React.useMemo(
+    () =>
+      dateAppointments.filter(
+        (a) => a.status === "scheduled" || a.status === "pending_approval"
+      ).length,
+    [dateAppointments]
+  );
+
+  const inConsultationCount = activeConsultsCount;
+
+  const appointmentDelta = dateAppointments.length - yesterdayAppointmentsCount;
+  const billingPctDelta = React.useMemo(() => {
+    if (yesterdayBillingVolume <= 0) return null;
+    return Math.round(
+      ((dailyBillingVolume - yesterdayBillingVolume) / yesterdayBillingVolume) * 100
+    );
+  }, [dailyBillingVolume, yesterdayBillingVolume]);
+
+  const availableTypes = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const apt of dateAppointments) {
+      set.add(getAppointmentTypeLabel(apt));
     }
-    return result;
-  }, [dbInvoices, allAppointments]);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [dateAppointments]);
 
-  // Dynamic doctor productivity aggregation from live DB
-  const doctorsProductivity = React.useMemo(() => {
-    return clinicDoctors.map((doc) => {
-      const docAppointments = allAppointments.filter(
-        (a) => a.doctorId === doc.id || a.doctorName?.toLowerCase() === doc.name.toLowerCase()
-      );
-      const consultCount = docAppointments.length;
-      const revenue = docAppointments.reduce((sum, a) => sum + (a.consultationFee || 0), 0);
+  const filteredAppointments = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return dateAppointments.filter((apt) => {
+      if (selectedKpi === "opd" && apt.status !== "in_consultation") {
+        return false;
+      }
 
+      if (statusFilter === "in_consultation" && apt.status !== "in_consultation") return false;
+      if (
+        statusFilter === "waiting" &&
+        apt.status !== "scheduled" &&
+        apt.status !== "pending_approval"
+      ) {
+        return false;
+      }
+      if (statusFilter === "checked_in" && apt.status !== "arrived") return false;
+      if (statusFilter === "scheduled" && apt.status !== "scheduled") return false;
+      if (statusFilter === "completed" && apt.status !== "completed") return false;
+      if (
+        statusFilter === "cancelled" &&
+        apt.status !== "cancelled" &&
+        apt.status !== "no_show"
+      ) {
+        return false;
+      }
+
+      if (typeFilter !== "all" && getAppointmentTypeLabel(apt) !== typeFilter) {
+        return false;
+      }
+
+      if (q) {
+        const hay = [
+          apt.patientName ?? "",
+          apt.patientUhid ?? "",
+          apt.patientPhone ?? "",
+          apt.doctorName ?? "",
+          getAppointmentTypeLabel(apt),
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      return true;
+    });
+  }, [dateAppointments, selectedKpi, statusFilter, typeFilter, searchQuery]);
+
+  const showInvoicesView = selectedKpi === "billing" || selectedKpi === "invoices";
+
+  const filteredInvoices = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return dateInvoices.filter((inv) => {
+      if (!q) return true;
+      const hay = `${inv.invoiceNumber} ${inv.patientName ?? ""} ${inv.status}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [dateInvoices, searchQuery]);
+
+  const totalRows = showInvoicesView ? filteredInvoices.length : filteredAppointments.length;
+  const totalPages = Math.max(1, Math.ceil(totalRows / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const pagedAppointments = React.useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredAppointments.slice(start, start + PAGE_SIZE);
+  }, [filteredAppointments, safePage]);
+
+  const pagedInvoices = React.useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredInvoices.slice(start, start + PAGE_SIZE);
+  }, [filteredInvoices, safePage]);
+
+  // Weekly Appointment Trend (Mon -> Sun for the week containing selectedDate)
+  const weeklyTrendData = React.useMemo(() => {
+    const [y, m, d] = selectedDate.split("-").map(Number);
+    const anchor =
+      Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d)
+        ? new Date(y, m - 1, d)
+        : new Date();
+    const jsDay = anchor.getDay(); // 0 Sun .. 6 Sat
+    const mondayOffset = jsDay === 0 ? -6 : 1 - jsDay;
+    const monday = new Date(anchor);
+    monday.setDate(anchor.getDate() + mondayOffset);
+
+    const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    return labels.map((label, idx) => {
+      const dt = new Date(monday);
+      dt.setDate(monday.getDate() + idx);
+      const dateStr = getLocalDateStr(dt);
+      const count = dbAppointments.filter(
+        (a) =>
+          (a.appointmentDate || a.createdAt?.slice(0, 10)) === dateStr &&
+          a.status !== "cancelled"
+      ).length;
       return {
-        id: doc.id,
-        name: doc.name,
-        dept: doc.department || "General",
-        todayConsults: consultCount,
-        avgConsultMins: consultCount > 0 ? "10.5m" : "0m",
-        revenueGenerated: revenue,
-        rating: "4.9 ★",
+        day: label,
+        dateStr,
+        appointments: count,
       };
     });
-  }, [clinicDoctors, allAppointments]);
+  }, [dbAppointments, selectedDate]);
 
-  const KPIS = [
-    {
-      id: "appointments",
-      title: "Today's Appointments",
-      value: String(todayAppointments.length),
-      sub: `${todayAppointments.filter((a) => a.priority === "urgent" || a.priority === "emergency").length} urgent/emergency`,
-      icon: CalendarDays,
-      color: "text-blue-600 bg-blue-50 border border-blue-100",
-      accentBar: "from-blue-500 to-sky-400",
-      activeRing: "border-blue-500 ring-blue-100",
-      pillColor: "bg-blue-50 text-blue-700",
-    },
-    {
-      id: "opd",
-      title: "Active OPD Consults",
-      value: String(activeConsults.length),
-      sub: "Live consultations in progress",
-      icon: Stethoscope,
-      color: "text-teal-600 bg-teal-50 border border-teal-100",
-      accentBar: "from-teal-500 to-emerald-400",
-      activeRing: "border-teal-500 ring-teal-100",
-      pillColor: "bg-teal-50 text-teal-700",
-    },
-    {
-      id: "billing",
-      title: "Daily Billing Volume",
-      value: formatCurrencyINR(totalBilling),
-      sub: `${dbInvoices.length} invoices generated`,
-      icon: Receipt,
-      color: "text-indigo-600 bg-indigo-50 border border-indigo-100",
-      accentBar: "from-indigo-500 to-violet-400",
-      activeRing: "border-indigo-500 ring-indigo-100",
-      pillColor: "bg-indigo-50 text-indigo-700",
-    },
-  ];
+  // Next upcoming appointment for selected date
+  const nextAppointment = React.useMemo(() => {
+    const upcoming = dateAppointments.filter(
+      (a) =>
+        a.status === "scheduled" ||
+        a.status === "arrived" ||
+        a.status === "pending_approval"
+    );
+    if (upcoming.length === 0) return null;
+    if (!isTodaySelected) return upcoming[0];
 
-  const displayedAppointments = React.useMemo(() => {
-    if (selectedKpi === "opd") {
-      return allAppointments.filter((a) => a.status === "in_consultation");
-    }
-    if (selectedKpi === "appointments") {
-      return todayAppointments;
-    }
-    return allAppointments;
-  }, [selectedKpi, allAppointments, todayAppointments]);
+    const now = new Date();
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+    const futureMatch = upcoming.find(
+      (a) => (parseSlotMinutes(a.timeSlot) ?? -1) >= nowMins - 15
+    );
+    return futureMatch ?? upcoming[0];
+  }, [dateAppointments, isTodaySelected]);
+
+  const hasAnyFilter =
+    selectedKpi !== "all" ||
+    searchQuery.trim() !== "" ||
+    typeFilter !== "all" ||
+    statusFilter !== "all";
+
+  const clearAllFilters = () => {
+    setSelectedKpi("all");
+    setSearchQuery("");
+    setTypeFilter("all");
+    setStatusFilter("all");
+    setCurrentPage(1);
+  };
 
   return (
     <div className="space-y-5">
-      {/* Top Header & Quick Action Row */}
+      {/* Top Executive Header & Quick Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -270,394 +457,786 @@ export default function DashboardPage() {
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
               Live Census
             </span>
-            {!isAllBranches && activeBranch?.name && (
-              <Badge variant="info" className="text-[11px] font-semibold">
-                {activeBranch.name}
-              </Badge>
-            )}
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[#2563EB] text-[11px] font-semibold">
+              {isAllBranches ? "All Centres" : activeBranch?.name ?? "Store Scope"}
+            </span>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-500 mt-1">
             Real-time OPD triage queue, doctor throughput, and clinical billing overview
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {selectedKpi !== "all" && (
+          {hasAnyFilter ? (
             <Button
+              type="button"
               size="sm"
               variant="ghost"
-              onClick={() => setSelectedKpi("all")}
-              className="text-xs text-slate-500 hover:text-slate-800"
+              onClick={clearAllFilters}
+              className="h-9 text-xs text-slate-600 hover:text-slate-900 gap-1.5"
             >
               <Filter className="h-3.5 w-3.5" /> Clear Filter
             </Button>
-          )}
+          ) : null}
           <Link href="/dashboard/copilot">
             <Button
               size="sm"
               variant="outline"
-              className="text-xs gap-1.5 border-violet-200 bg-violet-50/70 text-violet-700 hover:bg-violet-100/80 hover:border-violet-300"
+              className="h-9 rounded-xl text-xs font-semibold gap-1.5 border-violet-200 bg-violet-50/70 text-violet-700 hover:bg-violet-100/80 hover:border-violet-300"
             >
               <Sparkles className="h-3.5 w-3.5" /> AI Copilot
             </Button>
           </Link>
           <Link href="/appointments">
-            <Button size="sm" variant="outline" className="text-xs gap-1.5">
-              <CalendarDays className="h-3.5 w-3.5 text-blue-600" /> Book Slot
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9 rounded-xl text-xs font-semibold gap-1.5 border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            >
+              <CalendarDays className="h-3.5 w-3.5 text-slate-600" /> Book Slot
             </Button>
           </Link>
           <Link href="/opd">
-            <Button size="sm" variant="clinical" className="text-xs gap-1.5">
+            <Button
+              size="sm"
+              className="h-9 rounded-xl text-xs font-semibold gap-1.5 bg-[#0D9488] hover:bg-[#0F766E] text-white shadow-xs"
+            >
               <Stethoscope className="h-3.5 w-3.5" /> Start OPD Session
             </Button>
           </Link>
         </div>
       </div>
 
-      {/* KPI Cards Grid with Interactive Outline Filter State */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {isInitialLoading
-          ? Array.from({ length: 3 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="rounded-xl border border-slate-200/85 bg-white p-4 space-y-3 shadow-2xs"
-              >
-                <div className="flex items-center justify-between">
-                  <Skeleton className="h-3.5 w-32" />
-                  <Skeleton className="h-9 w-9 rounded-xl" />
+      {/* 4 Pastel Executive KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {isInitialLoading ? (
+          Array.from({ length: 4 }).map((_, i) => (
+            <div
+              key={i}
+              className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
+            >
+              <div className="flex items-center gap-3">
+                <Skeleton className="h-11 w-11 rounded-xl" />
+                <div className="space-y-2 flex-1">
+                  <Skeleton className="h-3.5 w-28" />
+                  <Skeleton className="h-7 w-16" />
                 </div>
-                <Skeleton className="h-8 w-24" />
-                <Skeleton className="h-3.5 w-40" />
               </div>
-            ))
-          : KPIS.map((kpi) => {
-              const Icon = kpi.icon;
-              const isSelected = selectedKpi === kpi.id;
-              return (
-                <button
-                  key={kpi.id}
-                  type="button"
-                  onClick={() => setSelectedKpi(isSelected ? "all" : kpi.id)}
-                  className={`group relative overflow-hidden text-left p-4 rounded-xl border bg-white transition-all duration-200 cursor-pointer ${
-                    isSelected
-                      ? `border-2 ${kpi.activeRing} shadow-md ring-4 -translate-y-0.5`
-                      : "border-slate-200/85 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 hover:shadow-[0_6px_16px_rgba(15,23,42,0.06)] hover:-translate-y-0.5"
-                  }`}
-                >
-                  <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${kpi.accentBar}`} />
-                  <div className="flex items-center justify-between pb-2.5 pt-0.5">
-                    <span className="text-xs font-semibold text-slate-500">{kpi.title}</span>
-                    <div className={`p-2 rounded-xl transition-transform duration-200 group-hover:scale-105 ${kpi.color}`}>
-                      <Icon className="h-4 w-4" />
+              <Skeleton className="h-3 w-24" />
+            </div>
+          ))
+        ) : (
+          <>
+            {/* Card 1: Today's Appointments */}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedKpi((prev) => (prev === "appointments" ? "all" : "appointments"));
+                setCurrentPage(1);
+              }}
+              className={`group text-left rounded-2xl p-4 transition-all duration-150 cursor-pointer border bg-gradient-to-br from-[#F3F7FF] to-[#EBF2FF] ${
+                selectedKpi === "appointments" || selectedKpi === "all"
+                  ? "border-[#4F8DF9] shadow-sm"
+                  : "border-blue-100 hover:border-blue-300"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-3">
+                  <div className="h-11 w-11 rounded-xl bg-white/90 border border-blue-100 flex items-center justify-center shrink-0 shadow-2xs">
+                    <CalendarDays className="h-5 w-5 text-[#2563EB]" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-600">
+                      {isTodaySelected ? "Today's Appointments" : "Day Appointments"}
+                    </div>
+                    <div className="text-2xl font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                      {dateAppointments.length}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                      {appointmentDelta >= 0 ? (
+                        <>
+                          <ArrowUp className="h-3 w-3 text-emerald-600" />
+                          <span>
+                            {appointmentDelta} vs yesterday ({yesterdayAppointmentsCount})
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <ArrowDown className="h-3 w-3 text-rose-500" />
+                          <span>
+                            {Math.abs(appointmentDelta)} less than yesterday ({yesterdayAppointmentsCount})
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
-                  <div className="text-2xl font-extrabold text-slate-900 tracking-tight tabular-nums">
-                    {kpi.value}
-                  </div>
-                  <div className="flex items-center justify-between mt-2">
-                    <p className="text-[11px] text-slate-500 font-medium">{kpi.sub}</p>
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${kpi.pillColor}`}>
-                      {isSelected ? "Filtered" : "Click to filter"}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-      </div>
-
-      {/* Revenue & Footfall Throughput Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="lg:col-span-2 border-slate-200">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <div>
-              <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-[#2563EB]" />
-                Weekly Hospital Revenue & Patient Footfall Trends
-              </CardTitle>
-              <p className="text-xs text-slate-500">Net billed revenue (₹) across departments with daily footfall</p>
-            </div>
-            <Badge variant="outline" className="text-xs font-mono">Past 7 Days</Badge>
-          </CardHeader>
-          <CardContent>
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={revenueData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="revenueGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#2563EB" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#2563EB" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                  <XAxis dataKey="day" tick={{ fontSize: 11, fill: "#64748b" }} />
-                  <YAxis tick={{ fontSize: 11, fill: "#64748b" }} tickFormatter={(v) => `₹${v / 1000}k`} />
-                  <Tooltip
-                    formatter={(value: any, name: any) => [
-                      name === "revenue" ? formatCurrencyINR(Number(value)) : `${value} Patients`,
-                      name === "revenue" ? "Daily Revenue" : "Footfall",
-                    ]}
-                    contentStyle={{ backgroundColor: "#ffffff", borderColor: "#e2e8f0", borderRadius: 8, fontSize: 12 }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="revenue"
-                    stroke="#2563EB"
-                    strokeWidth={2}
-                    fillOpacity={1}
-                    fill="url(#revenueGrad)"
-                    name="revenue"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Patient Footfall Distribution Bar Chart */}
-        <Card className="border-slate-200">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Activity className="h-4 w-4 text-emerald-600" />
-              Daily Patient Check-ins
-            </CardTitle>
-            <p className="text-xs text-slate-500">Triage volume by day</p>
-          </CardHeader>
-          <CardContent>
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={revenueData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                  <XAxis dataKey="day" tick={{ fontSize: 11, fill: "#64748b" }} />
-                  <YAxis tick={{ fontSize: 11, fill: "#64748b" }} />
-                  <Tooltip
-                    formatter={(val: any) => [`${val} Patients`, "Footfall"]}
-                    contentStyle={{ backgroundColor: "#ffffff", borderColor: "#e2e8f0", borderRadius: 8, fontSize: 12 }}
-                  />
-                  <Bar dataKey="footfall" fill="#10B981" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Two Column Split: Filtered Live Queue & Doctor Productivity */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Live Queue / Invoices Table (2 cols) */}
-        <div className="lg:col-span-2 space-y-4">
-          <Card className="border-slate-200">
-            <CardHeader className="flex flex-row items-center justify-between pb-3">
-              <div>
-                <CardTitle className="text-sm font-bold text-slate-900">
-                  {selectedKpi === "billing"
-                    ? "Today's Hospital Invoices"
-                    : "Today's Active OPD Triage Queue"}
-                </CardTitle>
-                <p className="text-xs text-slate-500">
-                  {selectedKpi === "all" ? "Showing all real-time patient queue records" : `Filtered by: ${selectedKpi.toUpperCase()}`}
-                </p>
+                </div>
+                <span className="h-7 w-7 rounded-full bg-white/90 border border-blue-100 flex items-center justify-center text-slate-500 group-hover:text-[#2563EB] shrink-0">
+                  <ChevronRight className="h-4 w-4" />
+                </span>
               </div>
-              <Link href={selectedKpi === "billing" ? "/billing" : "/opd"} className="text-xs text-[#2563EB] font-semibold flex items-center hover:underline">
-                View Full Module <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
-              </Link>
-            </CardHeader>
-            <CardContent className="p-0">
-              {selectedKpi === "billing" ? (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Invoice #</TableHead>
-                      <TableHead>Patient</TableHead>
-                      <TableHead>Mode</TableHead>
-                      <TableHead className="text-right">Grand Total</TableHead>
-                      <TableHead>Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {dbInvoices.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={5} className="text-center text-xs text-slate-400 py-6">
-                          No invoices generated yet.
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      dbInvoices.map((inv) => (
-                        <TableRow key={inv.id}>
-                          <TableCell className="font-mono text-xs font-bold text-[#2563EB]">{inv.invoiceNumber}</TableCell>
-                          <TableCell className="font-semibold text-slate-900 text-xs">{inv.patientName || "Patient"}</TableCell>
-                          <TableCell className="text-xs uppercase font-medium text-slate-600">OPD</TableCell>
-                          <TableCell className="text-right font-bold text-slate-900 text-xs">{formatCurrencyINR(Number(inv.grandTotal) || 0)}</TableCell>
-                          <TableCell>
-                            <Badge variant={inv.status === "PAID" ? "success" : "warning"}>{inv.status}</Badge>
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
+            </button>
+
+            {/* Card 2: Active OPD Consults */}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedKpi((prev) => (prev === "opd" ? "all" : "opd"));
+                setCurrentPage(1);
+              }}
+              className={`group text-left rounded-2xl p-4 transition-all duration-150 cursor-pointer border bg-gradient-to-br from-[#F0FBF6] to-[#E6F8EF] ${
+                selectedKpi === "opd"
+                  ? "border-emerald-500 ring-2 ring-emerald-100 shadow-sm"
+                  : "border-emerald-100 hover:border-emerald-300"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-3">
+                  <div className="h-11 w-11 rounded-xl bg-white/90 border border-emerald-100 flex items-center justify-center shrink-0 shadow-2xs">
+                    <Stethoscope className="h-5 w-5 text-emerald-600" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-600">
+                      Active OPD Consults
+                    </div>
+                    <div className="text-2xl font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                      {activeConsultsCount}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                      <span>Live now</span>
+                    </div>
+                  </div>
+                </div>
+                <span className="h-7 w-7 rounded-full bg-white/90 border border-emerald-100 flex items-center justify-center text-slate-500 group-hover:text-emerald-700 shrink-0">
+                  <ChevronRight className="h-4 w-4" />
+                </span>
+              </div>
+            </button>
+
+            {/* Card 3: Daily Billing Volume */}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedKpi((prev) => (prev === "billing" ? "all" : "billing"));
+                setCurrentPage(1);
+              }}
+              className={`group text-left rounded-2xl p-4 transition-all duration-150 cursor-pointer border bg-gradient-to-br from-[#F7F3FF] to-[#F0E9FF] ${
+                selectedKpi === "billing"
+                  ? "border-violet-500 ring-2 ring-violet-100 shadow-sm"
+                  : "border-violet-100 hover:border-violet-300"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="h-11 w-11 rounded-xl bg-white/90 border border-violet-100 flex items-center justify-center shrink-0 shadow-2xs">
+                    <Wallet className="h-5 w-5 text-violet-600" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-600">
+                      Daily Billing Volume
+                    </div>
+                    <div className="text-2xl font-extrabold text-slate-900 mt-0.5 tabular-nums truncate">
+                      {formatCurrencyINR(dailyBillingVolume)}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                      {billingPctDelta !== null ? (
+                        <>
+                          {billingPctDelta >= 0 ? (
+                            <ArrowUp className="h-3 w-3 text-emerald-600" />
+                          ) : (
+                            <ArrowDown className="h-3 w-3 text-rose-500" />
+                          )}
+                          <span>{Math.abs(billingPctDelta)}% vs yesterday</span>
+                        </>
+                      ) : (
+                        <span>
+                          {dateInvoices.length} bill{dateInvoices.length === 1 ? "" : "s"} on{" "}
+                          {isTodaySelected ? "today" : selectedDate}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <span className="h-7 w-7 rounded-full bg-white/90 border border-violet-100 flex items-center justify-center text-slate-500 group-hover:text-violet-700 shrink-0">
+                  <ChevronRight className="h-4 w-4" />
+                </span>
+              </div>
+            </button>
+
+            {/* Card 4: Invoices Generated */}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedKpi((prev) => (prev === "invoices" ? "all" : "invoices"));
+                setCurrentPage(1);
+              }}
+              className={`group text-left rounded-2xl p-4 transition-all duration-150 cursor-pointer border bg-gradient-to-br from-[#FFF9EE] to-[#FDF2DC] ${
+                selectedKpi === "invoices"
+                  ? "border-amber-500 ring-2 ring-amber-100 shadow-sm"
+                  : "border-amber-100 hover:border-amber-300"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-3">
+                  <div className="h-11 w-11 rounded-xl bg-white/90 border border-amber-100 flex items-center justify-center shrink-0 shadow-2xs">
+                    <FileText className="h-5 w-5 text-amber-600" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-600">
+                      Invoices Generated
+                    </div>
+                    <div className="text-2xl font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                      {dateInvoices.length}
+                    </div>
+                    <div className="mt-1 text-[11px] font-medium text-slate-500">
+                      View details
+                    </div>
+                  </div>
+                </div>
+                <span className="h-7 w-7 rounded-full bg-white/90 border border-amber-100 flex items-center justify-center text-slate-500 group-hover:text-amber-700 shrink-0">
+                  <ChevronRight className="h-4 w-4" />
+                </span>
+              </div>
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Main White Dashboard Container */}
+      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-xs p-5 space-y-4">
+        {/* Container Header Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center">
+              {showInvoicesView ? (
+                <FileText className="h-4 w-4 text-[#2563EB]" />
               ) : (
-                <div className="divide-y divide-slate-100">
-                  {isInitialLoading ? (
-                    Array.from({ length: 4 }).map((_, i) => (
-                      <div key={i} className="p-3.5 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <Skeleton className="h-9 w-9 rounded-xl shrink-0" />
-                          <div className="space-y-1.5">
-                            <Skeleton className="h-3.5 w-36" />
-                            <Skeleton className="h-3 w-52" />
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Skeleton className="h-5 w-16 rounded-full" />
-                          <Skeleton className="h-5 w-20 rounded-full" />
-                        </div>
-                      </div>
-                    ))
-                  ) : displayedAppointments.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-slate-400">
-                      No patient appointments matching active filter.
-                    </div>
-                  ) : (
-                    displayedAppointments.slice(0, 12).map((item) => {
-                      const isUrgent = item.priority === "emergency" || item.priority === "urgent";
-                      const isActive = item.status === "in_consultation";
-                      return (
-                        <div
-                          key={item.id}
-                          className={`p-3.5 flex items-center justify-between gap-3 hover:bg-blue-50/35 transition-colors border-l-2 ${
-                            item.priority === "emergency"
-                              ? "border-l-rose-500"
-                              : isActive
-                                ? "border-l-teal-500"
-                                : isUrgent
-                                  ? "border-l-amber-500"
-                                  : "border-l-transparent"
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div
-                              className={`h-9 w-9 rounded-xl flex items-center justify-center font-mono font-bold text-xs shrink-0 border ${
-                                isActive
-                                  ? "bg-teal-50 text-teal-700 border-teal-200"
-                                  : isUrgent
-                                    ? "bg-rose-50 text-rose-700 border-rose-200"
-                                    : "bg-blue-50 text-[#2563EB] border-blue-100"
-                              }`}
-                            >
-                              #{item.tokenNumber}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-slate-900 truncate">
-                                {item.patientName}
-                              </div>
-                              <div className="text-[11px] text-slate-500 font-mono truncate">
-                                {item.patientUhid} • {item.doctorName} ({item.department})
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-                            {item.priority !== "normal" && (
-                              <Badge variant={item.priority === "emergency" ? "danger" : "warning"}>
-                                {item.priority}
-                              </Badge>
-                            )}
-                            <Badge
-                              variant={
-                                item.status === "in_consultation"
-                                  ? "clinical"
-                                  : item.status === "completed"
-                                    ? "success"
-                                    : item.status === "cancelled"
-                                      ? "danger"
-                                      : "info"
-                              }
-                            >
-                              {item.status.replace("_", " ")}
-                            </Badge>
-                            <span className="text-[11px] font-medium text-slate-500 flex items-center gap-1 tabular-nums">
-                              <Clock className="h-3 w-3 text-slate-400" /> {formatSlot12h(item.timeSlot)}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
+                <CalendarDays className="h-4 w-4 text-[#2563EB]" />
               )}
-            </CardContent>
-          </Card>
+            </div>
+            <h2 className="text-base font-bold text-slate-900">
+              {showInvoicesView
+                ? isTodaySelected
+                  ? "Today's Invoices"
+                  : `Invoices — ${formatReadableDate(selectedDate)}`
+                : isTodaySelected
+                  ? "Today's Appointments"
+                  : `Appointments — ${formatReadableDate(selectedDate)}`}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => dateInputRef.current?.showPicker?.() || dateInputRef.current?.focus()}
+              className="relative inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <CalendarDays className="h-3.5 w-3.5 text-slate-500" />
+              <span>{formatReadableDate(selectedDate)}</span>
+              <input
+                ref={dateInputRef}
+                type="date"
+                value={selectedDate}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setSelectedDate(e.target.value);
+                    setCurrentPage(1);
+                  }
+                }}
+                aria-label="Select dashboard date"
+                className="absolute inset-0 opacity-0 cursor-pointer"
+              />
+            </button>
+          </div>
         </div>
 
-        {/* Doctor Productivity Metrics Column */}
-        <div className="space-y-4">
-          <Card className="border-slate-200">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Award className="h-4 w-4 text-amber-500" />
-                Doctor Productivity Leaderboard
-              </CardTitle>
-              <p className="text-xs text-slate-500">Today&apos;s consult speed, rounds, and billings</p>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="divide-y divide-slate-100 text-xs">
-                {doctorsProductivity.length === 0 ? (
-                  <div className="p-4 text-center text-slate-400 text-xs">No doctors registered yet</div>
-                ) : (
-                  doctorsProductivity.map((doc) => (
-                    <div key={doc.id} className="p-3.5 space-y-2 hover:bg-slate-50">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="font-semibold text-slate-900">{doc.name}</div>
-                          <div className="text-[11px] text-slate-500">{doc.dept}</div>
-                        </div>
-                        <Badge variant="outline" className="bg-amber-50 text-amber-700 font-semibold border-amber-200">
-                          {doc.rating}
-                        </Badge>
-                      </div>
+        {/* Inner 12-Col Grid: Left Table/Filters (8 cols) + Right Trend & Next Apt (4 cols) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Left 8 Columns */}
+          <div className="lg:col-span-8 space-y-4">
+            {/* 4 Mini Status Counter Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedKpi("all");
+                  setStatusFilter("all");
+                  setCurrentPage(1);
+                }}
+                className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                  !showInvoicesView && statusFilter === "all"
+                    ? "border-blue-200 bg-[#F8FAFF]"
+                    : "border-slate-200 bg-slate-50/50 hover:bg-slate-50"
+                }`}
+              >
+                <span className="h-9 w-9 rounded-full bg-blue-100/80 text-[#2563EB] flex items-center justify-center shrink-0">
+                  <Users className="h-4 w-4" />
+                </span>
+                <div>
+                  <div className="text-lg font-extrabold text-slate-900 leading-tight tabular-nums">
+                    {dateAppointments.length}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-500">
+                    Total Appointments
+                  </div>
+                </div>
+              </button>
 
-                      <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100 text-[11px]">
-                        <div>
-                          <span className="text-slate-400 block">Consults</span>
-                          <span className="font-bold text-slate-900">{doc.todayConsults} pts</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block">Avg Pace</span>
-                          <span className="font-bold text-slate-900">{doc.avgConsultMins}</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-slate-400 block">Revenue</span>
-                          <span className="font-bold text-emerald-600">{formatCurrencyINR(doc.revenueGenerated)}</span>
-                        </div>
-                      </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedKpi("all");
+                  setStatusFilter((prev) => (prev === "checked_in" ? "all" : "checked_in"));
+                  setCurrentPage(1);
+                }}
+                className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                  statusFilter === "checked_in"
+                    ? "border-emerald-400 bg-emerald-50/60"
+                    : "border-slate-200 bg-slate-50/50 hover:bg-slate-50"
+                }`}
+              >
+                <span className="h-9 w-9 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                  <Check className="h-4 w-4" />
+                </span>
+                <div>
+                  <div className="text-lg font-extrabold text-slate-900 leading-tight tabular-nums">
+                    {checkedInCount}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-500">Checked In</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedKpi("all");
+                  setStatusFilter((prev) => (prev === "waiting" ? "all" : "waiting"));
+                  setCurrentPage(1);
+                }}
+                className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                  statusFilter === "waiting"
+                    ? "border-amber-400 bg-amber-50/60"
+                    : "border-slate-200 bg-slate-50/50 hover:bg-slate-50"
+                }`}
+              >
+                <span className="h-9 w-9 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                  <Clock className="h-4 w-4" />
+                </span>
+                <div>
+                  <div className="text-lg font-extrabold text-slate-900 leading-tight tabular-nums">
+                    {waitingCount}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-500">Waiting</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedKpi("all");
+                  setStatusFilter((prev) =>
+                    prev === "in_consultation" ? "all" : "in_consultation"
+                  );
+                  setCurrentPage(1);
+                }}
+                className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                  statusFilter === "in_consultation"
+                    ? "border-sky-400 bg-sky-50/60"
+                    : "border-slate-200 bg-slate-50/50 hover:bg-slate-50"
+                }`}
+              >
+                <span className="h-9 w-9 rounded-full bg-slate-200/80 text-slate-700 flex items-center justify-center shrink-0">
+                  <Hourglass className="h-4 w-4" />
+                </span>
+                <div>
+                  <div className="text-lg font-extrabold text-slate-900 leading-tight tabular-nums">
+                    {inConsultationCount}
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-500">
+                    In Consultation
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            {/* Search + Type/Status Filters */}
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder={
+                    showInvoicesView
+                      ? "Search invoice # or patient..."
+                      : "Search patient..."
+                  }
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/60 pl-8 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#2563EB] focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+                />
+              </div>
+
+              {!showInvoicesView ? (
+                <div className="flex items-center gap-2">
+                  <select
+                    value={typeFilter}
+                    onChange={(e) => {
+                      setTypeFilter(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    aria-label="Filter by appointment type"
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#2563EB] focus:outline-none"
+                  >
+                    <option value="all">All Types</option>
+                    {availableTypes.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => {
+                      setStatusFilter(e.target.value as StatusFilter);
+                      setCurrentPage(1);
+                    }}
+                    aria-label="Filter by appointment status"
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#2563EB] focus:outline-none"
+                  >
+                    <option value="all">All Status</option>
+                    <option value="in_consultation">In Consultation</option>
+                    <option value="waiting">Waiting</option>
+                    <option value="checked_in">Checked In</option>
+                    <option value="scheduled">Scheduled</option>
+                    <option value="completed">Completed</option>
+                    <option value="cancelled">Cancelled</option>
+                  </select>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Table Card */}
+            <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+              {showInvoicesView ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-semibold">
+                        <th className="px-4 py-2.5 text-left">Invoice #</th>
+                        <th className="px-4 py-2.5 text-left">Patient Name</th>
+                        <th className="px-4 py-2.5 text-left">Status</th>
+                        <th className="px-4 py-2.5 text-right">Amount</th>
+                        <th className="px-4 py-2.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {pagedInvoices.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-10 text-center text-slate-400">
+                            No invoices generated on {formatReadableDate(selectedDate)}.
+                          </td>
+                        </tr>
+                      ) : (
+                        pagedInvoices.map((inv) => (
+                          <tr key={inv.id} className="hover:bg-slate-50/60">
+                            <td className="px-4 py-3 font-mono font-semibold text-[#2563EB] whitespace-nowrap">
+                              {inv.invoiceNumber}
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-slate-900">
+                              {inv.patientName || "Patient"}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                                  inv.status === "PAID"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-amber-50 text-amber-700 border-amber-200"
+                                }`}
+                              >
+                                {inv.status}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-right font-bold text-slate-900 tabular-nums">
+                              {formatCurrencyINR(Number(inv.grandTotal) || 0)}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <Link href={`/billing/invoices/${inv.id}`}>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 rounded-lg px-3 text-xs font-medium"
+                                >
+                                  View
+                                </Button>
+                              </Link>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-semibold">
+                        <th className="px-4 py-2.5 text-left whitespace-nowrap">Time</th>
+                        <th className="px-4 py-2.5 text-left">Patient Name</th>
+                        <th className="px-4 py-2.5 text-left">Type</th>
+                        <th className="px-4 py-2.5 text-left">Status</th>
+                        <th className="px-4 py-2.5 text-left">Doctor</th>
+                        <th className="px-4 py-2.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {isInitialLoading ? (
+                        Array.from({ length: PAGE_SIZE }).map((_, i) => (
+                          <tr key={i}>
+                            <td colSpan={6} className="px-4 py-3">
+                              <Skeleton className="h-5 w-full" />
+                            </td>
+                          </tr>
+                        ))
+                      ) : pagedAppointments.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-10 text-center text-slate-400">
+                            No appointments found for {formatReadableDate(selectedDate)}.
+                          </td>
+                        </tr>
+                      ) : (
+                        pagedAppointments.map((apt) => {
+                          const pill = getStatusPillMeta(apt.status);
+                          return (
+                            <tr key={apt.id} className="hover:bg-slate-50/70 transition-colors">
+                              <td className="px-4 py-3 font-medium text-slate-600 tabular-nums whitespace-nowrap">
+                                {formatSlot12h(apt.timeSlot)}
+                              </td>
+                              <td className="px-4 py-3 font-semibold text-slate-900 whitespace-nowrap">
+                                <Link
+                                  href={`/patients/${apt.patientId}`}
+                                  className="hover:text-[#2563EB] hover:underline"
+                                >
+                                  {apt.patientName || "Patient"}
+                                </Link>
+                              </td>
+                              <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
+                                {getAppointmentTypeLabel(apt)}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${pill.className}`}
+                                >
+                                  <span className={`text-[10px] ${pill.dotColor}`}>✦</span>
+                                  {pill.label}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                                {apt.doctorName || "Assigned Doctor"}
+                              </td>
+                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                                <Link href={`/patients/${apt.patientId}`}>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 rounded-lg px-3 text-xs font-medium border-slate-200 text-slate-700 hover:border-blue-300 hover:text-[#2563EB]"
+                                  >
+                                    View
+                                  </Button>
+                                </Link>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Footer: View All + Pagination */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-white px-4 py-3">
+                <Link href={showInvoicesView ? "/billing" : "/appointments"}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 rounded-full px-3.5 text-xs font-semibold border-slate-200 text-slate-700 hover:bg-slate-50 gap-1.5"
+                  >
+                    {showInvoicesView ? "View All Invoices" : "View All Appointments"}
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                </Link>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={safePage <= 1}
+                    aria-label="Previous page"
+                    className="h-7 w-7 rounded-md border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+
+                  {Array.from({ length: totalPages }, (_, i) => i + 1)
+                    .slice(Math.max(0, safePage - 2), Math.max(3, safePage + 1))
+                    .map((pageNum) => (
+                      <button
+                        key={pageNum}
+                        type="button"
+                        onClick={() => setCurrentPage(pageNum)}
+                        className={`h-7 min-w-7 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          pageNum === safePage
+                            ? "bg-[#2563EB] text-white"
+                            : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        {pageNum}
+                      </button>
+                    ))}
+
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={safePage >= totalPages}
+                    aria-label="Next page"
+                    className="h-7 w-7 rounded-md border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right 4 Columns: Appointment Trend + Next Appointment */}
+          <div className="lg:col-span-4 space-y-4">
+            {/* Appointment Trend Chart */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                  <TrendingUp className="h-4 w-4 text-slate-700" />
+                  <span>Appointment Trend</span>
+                </div>
+                <span className="text-[11px] font-medium text-slate-400">Mon – Sun</span>
+              </div>
+
+              <div className="h-52 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={weeklyTrendData}
+                    margin={{ top: 8, right: 6, left: -24, bottom: 0 }}
+                  >
+                    <defs>
+                      <linearGradient id="apptTrendBlue" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#60A5FA" />
+                        <stop offset="100%" stopColor="#3B82F6" />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      vertical={false}
+                      stroke="#E2E8F0"
+                    />
+                    <XAxis
+                      dataKey="day"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 11, fill: "#475569", fontWeight: 500 }}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 11, fill: "#64748B" }}
+                    />
+                    <Tooltip
+                      cursor={{ fill: "rgba(37, 99, 235, 0.06)" }}
+                      formatter={(value) => [
+                        `${Number(value ?? 0)} Appointments`,
+                        "Booked",
+                      ]}
+                      contentStyle={{
+                        backgroundColor: "#ffffff",
+                        borderColor: "#E2E8F0",
+                        borderRadius: 10,
+                        fontSize: 12,
+                      }}
+                    />
+                    <Bar
+                      dataKey="appointments"
+                      fill="url(#apptTrendBlue)"
+                      radius={[6, 6, 0, 0]}
+                      maxBarSize={26}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            {/* Next Appointment Card */}
+            <div className="rounded-xl border border-blue-200/80 bg-gradient-to-br from-[#F2F7FF] to-[#E9F1FF] p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="h-11 w-11 rounded-full bg-blue-100/90 border border-blue-200 flex items-center justify-center shrink-0">
+                    <Clock className="h-5 w-5 text-[#2563EB]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-slate-600">
+                      Next Appointment
                     </div>
-                  ))
-                )}
-              </div>
-            </CardContent>
-          </Card>
+                    {nextAppointment ? (
+                      <>
+                        <div className="text-lg font-extrabold text-slate-900 tracking-tight tabular-nums">
+                          {formatSlot12h(nextAppointment.timeSlot)}
+                        </div>
+                        <div className="text-xs text-slate-600 truncate">
+                          {nextAppointment.patientName || "Patient"} •{" "}
+                          {getAppointmentTypeLabel(nextAppointment)}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-sm font-bold text-slate-800 mt-0.5">
+                          No upcoming slots
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Queue clear for {formatReadableDate(selectedDate)}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
 
-          {/* Doctor AI Copilot Quick-Launch Card */}
-          <Card className="border-violet-200/80 bg-gradient-to-br from-violet-50/70 via-white to-blue-50/60 overflow-hidden">
-            <CardContent className="p-4 space-y-2.5 text-xs">
-              <div className="flex items-start gap-2.5">
-                <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-violet-600 to-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                  <Sparkles className="h-4 w-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="font-bold text-slate-900">Doctor AI Clinical Copilot</div>
-                  <p className="text-[11px] text-slate-600 leading-relaxed mt-0.5">
-                    Dictate clinical notes to generate formal case summaries, grounded prescriptions, and draft bills.
-                  </p>
-                </div>
+                <Link
+                  href={
+                    nextAppointment
+                      ? `/patients/${nextAppointment.patientId}`
+                      : "/appointments"
+                  }
+                  className="shrink-0"
+                >
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 rounded-full bg-white border-blue-200 text-xs font-semibold text-slate-700 hover:border-[#2563EB] hover:text-[#2563EB] gap-1"
+                  >
+                    <span>{nextAppointment ? "Go to Patient" : "Book Slot"}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Button>
+                </Link>
               </div>
-              <Link href="/dashboard/copilot" className="block">
-                <Button size="sm" variant="outline" className="w-full text-xs border-violet-200 bg-white/90 text-violet-700 hover:bg-violet-50 hover:border-violet-300 justify-between">
-                  <span>Open AI Copilot Workspace</span>
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </Button>
-              </Link>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         </div>
       </div>
     </div>
