@@ -76,6 +76,7 @@ export interface TherapyMatrixBooking {
 export interface TherapyDayMatrix {
   date: string;
   branchId: string | null;
+  isDayActive: boolean;
   config: EffectiveTherapyConfig;
   stations: TherapyStationMeta[];
   slots: Array<
@@ -317,11 +318,16 @@ export class TherapySlotService {
     dateStr: string
   ): Promise<TherapyDayMatrix> {
     const config = await this.getEffectiveConfig(organizationId, branchId);
-    const generatedSlots = generateTherapyTimeSlots(
-      config.startTime,
-      config.closingTime,
-      config.slotDurationMinutes
-    );
+    const [yr, mo, dy] = dateStr.split("-").map(Number);
+    const dayOfWeek = new Date(Date.UTC(yr, (mo || 1) - 1, dy || 1)).getUTCDay();
+    const isDayActive = (config.activeDaysJson ?? [0, 1, 2, 3, 4, 5, 6]).includes(dayOfWeek);
+    const generatedSlots = isDayActive
+      ? generateTherapyTimeSlots(
+          config.startTime,
+          config.closingTime,
+          config.slotDurationMinutes
+        )
+      : [];
 
     const conditions = [
       eq(appointments.organizationId, organizationId),
@@ -439,6 +445,7 @@ export class TherapySlotService {
     return {
       date: dateStr,
       branchId: branchId || null,
+      isDayActive,
       config,
       stations,
       slots,

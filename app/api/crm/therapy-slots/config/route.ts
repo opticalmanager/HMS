@@ -41,10 +41,11 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const { clinicId } = await requireApiAccess(
+    const { clinicId, user, role } = await requireApiAccess(
       { clinic: ["update"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const body = await request.json().catch(() => null);
     const parsed = upsertTherapySlotConfigSchema.safeParse(body);
@@ -53,6 +54,15 @@ export async function PUT(request: NextRequest) {
         { success: false, error: parsed.error.issues[0]?.message || "Invalid configuration" },
         { status: 400 }
       );
+    }
+
+    if (scope.isRestricted) {
+      if (!parsed.data.branchId || !scope.allowedBranchIds.includes(parsed.data.branchId)) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: You can only update therapy slot settings for your assigned branch." },
+          { status: 403 }
+        );
+      }
     }
 
     const config = await TherapySlotService.upsertConfig(clinicId, parsed.data);

@@ -24,6 +24,7 @@ export default function TherapySlotSettingsPage() {
   const [stationCount, setStationCount] = React.useState(6);
   const [stationLabels, setStationLabels] = React.useState<string[]>([]);
   const [activeDays, setActiveDays] = React.useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
+  const [configSource, setConfigSource] = React.useState<"BRANCH" | "ORG_DEFAULT" | "SYSTEM_DEFAULT">("SYSTEM_DEFAULT");
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [warningMsg, setWarningMsg] = React.useState<string | null>(null);
@@ -53,6 +54,7 @@ export default function TherapySlotSettingsPage() {
         setStationCount(data.config.stationCount);
         setStationLabels(Array.isArray(data.config.stationLabelsJson) ? data.config.stationLabelsJson : []);
         setActiveDays(Array.isArray(data.config.activeDaysJson) ? data.config.activeDaysJson : [0, 1, 2, 3, 4, 5, 6]);
+        if (data.config.source) setConfigSource(data.config.source);
       }
     } catch {
       toast.error("Failed to load therapy slot settings.");
@@ -119,7 +121,24 @@ export default function TherapySlotSettingsPage() {
             <ArrowLeft className="h-3.5 w-3.5" />
             Back to Settings
           </Link>
-          <h1 className="text-xl font-bold text-slate-900">Therapy Slots &amp; Stations</h1>
+          <div className="flex flex-wrap items-center gap-2 mt-0.5">
+            <h1 className="text-xl font-bold text-slate-900">Therapy Slots &amp; Stations</h1>
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                configSource === "BRANCH"
+                  ? "border-blue-200 bg-blue-50 text-blue-700"
+                  : configSource === "ORG_DEFAULT"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-slate-200 bg-slate-100 text-slate-600"
+              }`}
+            >
+              {configSource === "BRANCH"
+                ? "Branch Override"
+                : configSource === "ORG_DEFAULT"
+                ? "Org Default"
+                : "System Default"}
+            </span>
+          </div>
           <p className="text-xs text-slate-500">
             Configure daily therapy window, slot duration (45–60m), and parallel stations (S1–S6+) per branch.
           </p>
@@ -238,9 +257,15 @@ export default function TherapySlotSettingsPage() {
                   key={label}
                   type="button"
                   onClick={() =>
-                    setActiveDays((prev) =>
-                      prev.includes(idx) ? prev.filter((d) => d !== idx) : [...prev, idx].sort()
-                    )
+                    setActiveDays((prev) => {
+                      if (prev.includes(idx) && prev.length === 1) {
+                        toast.error("Keep at least one active day selected.");
+                        return prev;
+                      }
+                      return prev.includes(idx)
+                        ? prev.filter((d) => d !== idx)
+                        : [...prev, idx].sort();
+                    })
                   }
                   className={`rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
                     on

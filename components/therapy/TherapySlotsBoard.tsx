@@ -95,6 +95,7 @@ const STATUS_STYLE: Record<string, { border: string; bg: string; badge: string; 
 export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
   const [dateStr, setDateStr] = React.useState<string>(() => getLocalDateStr());
   const [matrix, setMatrix] = React.useState<TherapyDayMatrix | null>(null);
+  const [gridFilter, setGridFilter] = React.useState("");
   const [loading, setLoading] = React.useState(true);
   const [expanding, setExpanding] = React.useState(false);
 
@@ -359,7 +360,17 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="text"
+              value={gridFilter}
+              onChange={(e) => setGridFilter(e.target.value)}
+              placeholder="Filter patient / token..."
+              className="h-8 w-40 sm:w-44 rounded-lg border border-slate-200 bg-slate-50 pl-7 pr-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#2563EB] focus:bg-white focus:outline-none"
+            />
+          </div>
           <Link
             href="/settings/therapy-slots"
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -379,6 +390,34 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
         </div>
       </div>
 
+      {/* Live Occupancy Bar */}
+      {matrix && matrix.isDayActive && matrix.stats.totalCapacity > 0 && (
+        <div className="flex items-center gap-3 rounded-lg border border-slate-200/80 bg-white px-3.5 py-2 text-[11px]">
+          <span className="font-semibold text-slate-700 whitespace-nowrap">
+            Occupancy: {matrix.stats.totalBooked} / {matrix.stats.totalCapacity} (
+            {Math.min(
+              100,
+              Math.round((matrix.stats.totalBooked / matrix.stats.totalCapacity) * 100)
+            )}
+            %)
+          </span>
+          <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-emerald-500 transition-all duration-300"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.round((matrix.stats.totalBooked / matrix.stats.totalCapacity) * 100)
+                )}%`,
+              }}
+            />
+          </div>
+          <span className="text-slate-500 whitespace-nowrap">
+            {matrix.stats.totalAvailable} open
+          </span>
+        </div>
+      )}
+
       {/* Warning if "All Centres" is selected */}
       {(!branchId || branchId === "all") && (
         <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-800">
@@ -396,7 +435,19 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
             <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" />
             Loading therapy slots...
           </div>
-        ) : !matrix || matrix.slots.length === 0 ? (
+        ) : !matrix || !matrix.isDayActive ? (
+          <div className="py-16 text-center text-xs text-slate-500 space-y-2">
+            <Calendar className="mx-auto h-8 w-8 text-slate-300" />
+            <p className="font-semibold text-slate-700">Therapy centre is closed on this day</p>
+            <p>
+              Enable this weekday in{" "}
+              <Link href="/settings/therapy-slots" className="text-[#2563EB] underline font-medium">
+                Therapy Slot Settings
+              </Link>{" "}
+              to open slots.
+            </p>
+          </div>
+        ) : matrix.slots.length === 0 ? (
           <div className="py-16 text-center text-xs text-slate-500 space-y-2">
             <Calendar className="mx-auto h-8 w-8 text-slate-300" />
             <p className="font-semibold text-slate-700">No therapy slots generated</p>
@@ -472,6 +523,12 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                       );
                     }
                     const style = STATUS_STYLE[b.status] || STATUS_STYLE.scheduled;
+                    const q = gridFilter.trim().toLowerCase();
+                    const isMatch =
+                      !q ||
+                      b.patientName.toLowerCase().includes(q) ||
+                      b.patientPhone.includes(q) ||
+                      String(b.tokenNumber).includes(q);
                     return (
                       <td
                         key={cell.stationNumber}
@@ -483,7 +540,8 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                           className={cn(
                             "flex h-[54px] w-full flex-col justify-between rounded-lg border border-slate-200/80 border-l-[3px] px-2 py-1.5 text-left transition-all cursor-pointer",
                             style.border,
-                            style.bg
+                            style.bg,
+                            !isMatch && "opacity-25 grayscale"
                           )}
                         >
                           <div className="flex items-center justify-between gap-1">
@@ -588,11 +646,23 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
                 >
                   <option value="">Auto-assign first open</option>
-                  {(matrix?.stations || []).map((s) => (
-                    <option key={s.stationNumber} value={s.stationNumber}>
-                      {s.label}
-                    </option>
-                  ))}
+                  {(matrix?.stations || []).map((s) => {
+                    const activeSlotRow = matrix?.slots.find((sl) => sl.startTime === bookTimeSlot);
+                    const cellBooking = activeSlotRow?.cells.find(
+                      (c) => c.stationNumber === s.stationNumber
+                    )?.booking;
+                    return (
+                      <option
+                        key={s.stationNumber}
+                        value={s.stationNumber}
+                        disabled={Boolean(cellBooking)}
+                      >
+                        {cellBooking
+                          ? `${s.label} — Booked (${cellBooking.patientName})`
+                          : `${s.label} — Open`}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
             </div>
@@ -767,7 +837,7 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                   <XCircle className="mr-1 h-3.5 w-3.5" />
                   Cancel
                 </Button>
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   {activeBooking.status === "scheduled" && (
                     <Button
                       type="button"
@@ -778,6 +848,17 @@ export function TherapySlotsBoard({ branchId }: TherapySlotsBoardProps) {
                     >
                       <UserCheck className="mr-1 h-3.5 w-3.5" />
                       Mark Arrived
+                    </Button>
+                  )}
+                  {(activeBooking.status === "scheduled" || activeBooking.status === "arrived") && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={updatingStatus}
+                      onClick={() => void handleStatusUpdate(activeBooking.id, "in_consultation")}
+                      className="bg-violet-600 hover:bg-violet-700 text-white text-xs"
+                    >
+                      Start Session
                     </Button>
                   )}
                   {activeBooking.status !== "completed" && (
