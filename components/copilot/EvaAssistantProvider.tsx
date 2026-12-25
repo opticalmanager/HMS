@@ -75,6 +75,17 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
 
   const registerPageBridge = React.useCallback((id: string, bridge: EvaPageBridge) => {
     setBridges((prev) => {
+      const existing = prev.get(id);
+      if (
+        existing &&
+        existing.pageLabel === bridge.pageLabel &&
+        existing.activeAppointmentId === bridge.activeAppointmentId &&
+        existing.activePatientId === bridge.activePatientId &&
+        existing.activePatientName === bridge.activePatientName &&
+        existing.activeWorkupReason === bridge.activeWorkupReason
+      ) {
+        return prev;
+      }
       const next = new Map(prev);
       next.set(id, bridge);
       return next;
@@ -119,6 +130,9 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
 
       switch (action.type) {
         case "NAVIGATE": {
+          if (action.href === pathname) {
+            return null;
+          }
           router.push(action.href);
           toast.success(`Eva AI opened ${action.label}`);
           return `Opened ${action.label}`;
@@ -181,7 +195,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           return null;
       }
     },
-    [router]
+    [router, pathname]
   );
 
   const clearChat = React.useCallback(() => {
@@ -223,33 +237,41 @@ export function useEvaAssistant() {
  */
 export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
   const ctx = React.useContext(EvaAssistantContext);
+  const registerPageBridge = ctx?.registerPageBridge ?? null;
   const latestRef = React.useRef<EvaPageBridge | null>(bridge);
   React.useEffect(() => {
     latestRef.current = bridge;
   }, [bridge]);
 
+  const hasBridge = Boolean(bridge);
+  const pageLabel = bridge?.pageLabel;
+  const activeAppointmentId = bridge?.activeAppointmentId ?? null;
+  const activePatientId = bridge?.activePatientId ?? null;
+  const activePatientName = bridge?.activePatientName ?? null;
+  const activeWorkupReason = bridge?.activeWorkupReason ?? null;
+
   React.useEffect(() => {
-    if (!ctx || !bridge) return;
-    return ctx.registerPageBridge(id, {
-      pageLabel: bridge.pageLabel,
-      activeAppointmentId: bridge.activeAppointmentId,
-      activePatientId: bridge.activePatientId,
-      activePatientName: bridge.activePatientName,
-      activeWorkupReason: bridge.activeWorkupReason,
-      availableWorkupReasons: bridge.availableWorkupReasons,
+    if (!registerPageBridge || !hasBridge) return;
+    return registerPageBridge(id, {
+      pageLabel,
+      activeAppointmentId,
+      activePatientId,
+      activePatientName,
+      activeWorkupReason,
+      availableWorkupReasons: latestRef.current?.availableWorkupReasons,
       onSelectPatient: (...args) => latestRef.current?.onSelectPatient?.(...args) ?? false,
       onSwitchOrAddWorkup: (...args) => latestRef.current?.onSwitchOrAddWorkup?.(...args) ?? false,
       onPatchWorkup: (...args) => latestRef.current?.onPatchWorkup?.(...args) ?? false,
       onOpenModal: (...args) => latestRef.current?.onOpenModal?.(...args) ?? false,
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    ctx,
+    registerPageBridge,
+    hasBridge,
     id,
-    bridge?.pageLabel,
-    bridge?.activeAppointmentId,
-    bridge?.activePatientId,
-    bridge?.activePatientName,
-    bridge?.activeWorkupReason,
+    pageLabel,
+    activeAppointmentId,
+    activePatientId,
+    activePatientName,
+    activeWorkupReason,
   ]);
 }

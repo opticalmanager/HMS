@@ -103,24 +103,73 @@ export async function POST(request: NextRequest) {
 
     const authorizedTools = getAuthorizedToolPromptList(role);
 
-    const systemPrompt = `You are Eva AI executing a direct voice/page command inside a multi-tenant Clinic CRM.
+    const systemPrompt = `You are Eva AI executing a direct voice/page command inside a multi-tenant eye-clinic CRM.
 Return ONLY valid JSON matching:
 {"summary": "short 1-sentence confirmation of what you did", "commands": [{"tool": "TOOL_NAME", "args": {...}}]}
 
 CRITICAL RULES:
-1. ZERO FABRICATION: Fill ONLY fields explicitly mentioned by the user. Never invent clinical measurements, drug doses, diagnoses, or dates.
+1. ZERO FABRICATION: Fill ONLY fields explicitly stated by the user. Never invent clinical measurements, drug doses, diagnoses, or dates.
 2. STRICT RBAC: Use ONLY tools listed below. If the user asks for something unavailable for role '${role}', return commands: [] and explain briefly in summary.
-3. For /opd voice commands:
-   - Selecting a patient -> "select_opd_patient"
-   - Adding or switching a workup form tab (e.g. "add Myopia Case Sheet", "open Orthoptics", "add Scleral Lens") -> "switch_or_add_opd_workup"
-   - Filling form fields -> "patch_opd_workup" (use exact nested schema keys:
-     * GENERAL_OPD: chiefComplaint, durationValue, durationUnit ("days"|"weeks"|"months"), ocularExamination, diagnosisSummary, advice, followUpDate
-     * ORTHOPTICS_BV: chiefComplaints, distanceBcva:{right,left,both}, nearBcva:{right,left,both}, npa:{method,odCm,osCm,ouCm}, npc:{ouCm1,target1,ouCm2,target2}, accommodativeFacility:{odCpm,osCpm,ouCpm,flipperUsedD}, vergenceFacility:{ouCpm,flipperUsedPrism}, nra, pra, otherInvestigations, otherComments
-     * MYOPIA_CASE_SHEET: notes, ageOfApparentOnsetYears, usingSpectaclesSinceYears, usingContactLensYears, antiMyopiaStrategy, antiMyopiaComments, currentSpectaclePower:{rightEye:{sph,cyl,axis,bcva,addNear,remarks}, leftEye:{sph,cyl,axis,bcva,addNear,remarks}}
-     * RGP_LENS / SOFT_CONTACT_LENS / SCLERAL_LENS: adviceToPatient / advice, careRegimenExplained, remarksOd, remarksOs, etc.)
-   - Opening Rx / Billing / Print modal -> "open_opd_modal"
-   - Switching CRM page -> "navigate_to_page"
-4. For destructive or DB-saving actions (booking, cancelling, blocking slots, registering/updating patients, notifying staff), emit the matching prepare_* / preview_* tool so the user gets a 1-click confirmation card.
+3. NEVER NAVIGATE TO THE CURRENT PAGE:
+   - Active Page is '${pageCtx?.pathname || "unknown"}'. If the user is already on '/opd', DO NOT call "navigate_to_page" with page="opd" or "OPD"!
+   - Only call "navigate_to_page" when the user explicitly asks to go to a DIFFERENT page (e.g., billing, patients, appointments, inventory, reports, settings).
+4. ON '/opd', USE THESE TOOLS DIRECTLY:
+   - Selecting/switching patient -> "select_opd_patient" with {"query": "patient name/token/UHID"}
+   - Adding or switching a workup form tab -> "switch_or_add_opd_workup" with {"workupReason": "MYOPIA_CASE_SHEET" | "ORTHOPTICS_BV" | "RGP_LENS" | "SCLERAL_LENS" | "SOFT_CONTACT_LENS" | "GENERAL_OPD"}
+   - Entering/filling ANY form fields -> "patch_opd_workup" with {"workupReason": "...", "summary": "brief description of fields filled", "patch": { ...exact nested keys... }}
+   - If the user mentions a DIFFERENT form AND field values (e.g. "open Myopia Case Sheet and enter right eye minus 2.50, onset 8 years"), emit BOTH "switch_or_add_opd_workup" AND "patch_opd_workup" (with workupReason="MYOPIA_CASE_SHEET") in the same commands array!
+   - Opening Rx / Billing / Print modal -> "open_opd_modal" with {"modal": "rx" | "billing" | "print"}
+5. EXACT OPD WORKUP FIELD SCHEMAS (use ONLY exact keys below):
+   * GENERAL_OPD:
+     chiefComplaint (string), durationValue (string), durationUnit ("days"|"weeks"|"months"),
+     clinicalHistoryTags (string[]), ocularExamination (string), diagnosisSummary (string),
+     advice (string), followUpDate ("YYYY-MM-DD")
+   * MYOPIA_CASE_SHEET:
+     notes (string), ageOfApparentOnsetYears (string), usingSpectaclesSinceYears (string), usingContactLensYears (string),
+     currentSpectaclePower: { date, rightEye: { sph, cyl, axis, prism, base, bcva, addNear, remarks }, leftEye: { sph, cyl, axis, prism, base, bcva, addNear, remarks } },
+     antiMyopiaStrategy (string), antiMyopiaComments (string),
+     familyHistory: { myopicParentsCount, myopicParentsType, myopicParentsNotes, myopicSiblingsCount, myopicSiblingsType, myopicSiblingsNotes },
+     lifestyle: { outdoorWeekdaysValue, outdoorWeekdaysUnit, outdoorWeekdaysNotes, outdoorWeekendsValue, outdoorWeekendsUnit, outdoorWeekendsNotes, nearWorkWeekdaysValue, nearWorkWeekdaysUnit, nearWorkWeekdaysNotes, nearWorkWeekendsValue, nearWorkWeekendsUnit, nearWorkWeekendsNotes, viewingDistanceType, viewingDistanceCm, hobbyOfReading, sleepQuality, readsWritesBeforeBed, usesSmartphoneBeforeSleep, bedLightOnWhileSleeping },
+     axialLengthEntries: [{ id, rightEye, leftEye, date, comments }],
+     historicalSpectaclePowers: [{ id, date, rightSph, rightCyl, rightAxis, rightRemarks, leftSph, leftCyl, leftAxis, leftRemarks }],
+     relativePeripheralRefraction: { temporalRight, temporalLeft, nasalRight, nasalLeft },
+     others: { leadLagType, leadLagValue, leadLagUnit, leadLagNotes, phoriaDistanceType, phoriaDistanceNotes, phoriaNearType, phoriaNearNotes, miscellaneous }
+   * ORTHOPTICS_BV:
+     chiefComplaints (string),
+     distanceBcva: { right, left, both }, nearBcva: { right, left, both },
+     npa: { method, odCm, osCm, ouCm },
+     npc: { ouCm1, target1, ouCm2, target2 },
+     accommodativeFacility: { odCpm, osCpm, ouCpm, flipperUsedD },
+     vergenceFacility: { ouCpm, flipperUsedPrism },
+     fusionVergenceRange: { withPrismBar, nfvBlur, nfvBreak, nfvRecovery, pfvBlur, pfvBreak, pfvRecovery },
+     vts: { workingDistanceInches, biBreak, biRecovery, boBreak, boRecovery, notes },
+     nra, pra, sphericalAdds: { odPlus, odMinus, osPlus, osMinus },
+     otherInvestigations, otherComments
+   * RGP_LENS:
+     fittingAssessmentOd/Os: { mode ("dynamic"|"static"), position, stability, centration, movementType, movementAmountMm, movementSpeed, movementDirection, opticZoneCoveringPupil },
+     overRefractionOd/Os: { sph, cyl, axis }, overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision },
+     sphericalEquivalenceOd/Os: { sph, bcva, nearVision },
+     finalParametersOd/Os: { baseCurveMm, power, diaMm, ozMm, tint, pcr1, pcr2, bcva, addNearValue, addNearSelect, remarks, notes },
+     careRegimenExplained (boolean), adviceToPatient (string)
+   * SCLERAL_LENS:
+     averageWearingTimeHrs, wearingRemarks, ageOfContactLensYears, ageOfContactLensMonths, wakingWearingTimeHrs, usageOfSaline, dailyCleaner, historySleepingWithCl,
+     visionUnit, distanceVisionOd, distanceVisionOs, nearVisionOd, nearVisionOs,
+     overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision, addNear },
+     fittingAssessmentOd/Os: { vault, haptic, mhc, edgeLift, impingement, lensMovement, conjunctivalCrowding, frontSurfaceDebris, debriCollection },
+     corneaOdNotes, corneaOsNotes, impressionOfFitOd, impressionOfFitOs, finalAdjustmentOd, finalAdjustmentOs, remarksOd, remarksOs, preOrderTrainingSession, advice
+   * SOFT_CONTACT_LENS:
+     fittingAssessmentOd/Os: { coverage, centrationXMm, centrationYMm, displacement, movementAmountMm, lagType, lagMm, tightnessPercent, fluting, rotationDeg, rotationDirection, impression },
+     overRefractionOd/Os: { sph, cyl, axis }, overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision },
+     sphericalEquivalenceOd/Os: { sph, cyl, axis },
+     finalParametersOd/Os: { baseCurveMm, sph, cyl, axis, diameterMm, bcva, addNearValue, addNearSelect, remarks, notes },
+     careRegimenExplained (boolean), adviceToPatient (string)
+   Note: When doctor mentions "right eye" / "OD" map to rightEye / Od; "left eye" / "OS" map to leftEye / Os. Format diopter powers cleanly (e.g. "-2.50", "+1.25").
+6. For destructive or DB-saving actions (booking, cancelling, blocking slots, registering/updating patients, notifying staff), emit the matching prepare_* / preview_* tool so the user gets a 1-click confirmation card.
+
+EXAMPLE:
+User (on /opd, active form GENERAL_OPD): "Myopia case sheet open karo aur right eye sphere minus 2.50, onset 8 years, notes fast progression add karo"
+Output:
+{"summary":"Opened Myopia Case Sheet and filled right eye sphere, onset, and notes.","commands":[{"tool":"switch_or_add_opd_workup","args":{"workupReason":"MYOPIA_CASE_SHEET"}},{"tool":"patch_opd_workup","args":{"workupReason":"MYOPIA_CASE_SHEET","summary":"Filled OD SPH -2.50, onset 8 yrs, notes","patch":{"ageOfApparentOnsetYears":"8","notes":"Fast progression","currentSpectaclePower":{"rightEye":{"sph":"-2.50"}}}}}]}
 
 CURRENT CONTEXT:
 Date: ${ctx.todayDateStr} (${ctx.timezone})
@@ -178,7 +227,16 @@ ${authorizedTools.join("\n")}`;
       });
 
       if (execRes.streamEvent?.type === "page_action") {
-        pageActions.push(execRes.streamEvent.action);
+        const action = execRes.streamEvent.action;
+        // Skip redundant navigation when the user is already on that exact page
+        if (
+          action.type === "NAVIGATE" &&
+          pageCtx?.pathname &&
+          action.href === pageCtx.pathname
+        ) {
+          continue;
+        }
+        pageActions.push(action);
       } else if (execRes.streamEvent?.type === "action_card") {
         actionCards.push({
           cardType: execRes.streamEvent.cardType,

@@ -153,7 +153,7 @@ export function EvaVoiceDock() {
       try {
         const fd = new FormData();
         fd.append("audio", blob, "eva-voice.webm");
-        const res = await fetch("/api/crm/copilot/dictate", {
+        const res = await fetch("/api/crm/copilot/transcribe", {
           method: "POST",
           body: fd,
         });
@@ -161,9 +161,7 @@ export function EvaVoiceDock() {
         if (!res.ok || !data?.success) {
           throw new Error(data?.error || "Voice transcription failed");
         }
-        const spoken = String(
-          data.rawTranscript || data.transcript || data.extraction?.chiefComplaint || ""
-        ).trim();
+        const spoken = String(data.transcript || "").trim();
         await runCommandText(spoken);
       } catch (err) {
         setPhase("error");

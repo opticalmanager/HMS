@@ -52,7 +52,43 @@ export default function OpdPage() {
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
   const [dbPatients, setDbPatients] = React.useState<Patient[]>([]);
 
+  const [selectedDate, setSelectedDate] = React.useState<string>(() => getLocalDateStr());
+
   const opdApptsSeqRef = React.useRef(0);
+
+  const fetchOpdAppointmentRows = React.useCallback(
+    async (branchQs: string, dateStr: string): Promise<Appointment[] | null> => {
+      const dateQs = dateStr ? `&date=${encodeURIComponent(dateStr)}` : "";
+      const [dayRes, recentRes] = await Promise.all([
+        fetch(`/api/crm/appointments?limit=200${dateQs}${branchQs}`, { cache: "no-store" }),
+        fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`, { cache: "no-store" }),
+      ]);
+      const [dayData, recentData] = await Promise.all([
+        dayRes.json().catch(() => ({})),
+        recentRes.json().catch(() => ({})),
+      ]);
+      const dayOk = dayData?.success && Array.isArray(dayData.appointments);
+      const recentOk = recentData?.success && Array.isArray(recentData.appointments);
+      if (!dayOk && !recentOk) return null;
+
+      const byId = new Map<string, Appointment>();
+      if (recentOk) {
+        for (const raw of recentData.appointments as Array<Record<string, unknown>>) {
+          const mapped = mapDbAppointmentToUi(raw);
+          byId.set(mapped.id, mapped);
+        }
+      }
+      // Prefer exact-date query rows so today's arrived/checked-in patients are never pushed out by limit=200
+      if (dayOk) {
+        for (const raw of dayData.appointments as Array<Record<string, unknown>>) {
+          const mapped = mapDbAppointmentToUi(raw);
+          byId.set(mapped.id, mapped);
+        }
+      }
+      return Array.from(byId.values());
+    },
+    []
+  );
 
   const loadOpdAppointments = React.useCallback(async () => {
     const seq = ++opdApptsSeqRef.current;
@@ -61,27 +97,23 @@ export default function OpdPage() {
       invalidateSwrCache("appts:list:");
       const branchKey = activeBranchId || "all";
       const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
-      const res = await fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`);
-      const data = await res.json().catch(() => ({}));
+      const mapped = await fetchOpdAppointmentRows(branchQs, selectedDate);
       if (seq !== opdApptsSeqRef.current) return;
-      if (data.success && Array.isArray(data.appointments)) {
-        const mapped = data.appointments.map((a: Record<string, unknown>) =>
-          mapDbAppointmentToUi(a)
-        );
+      if (mapped) {
         setDbAppointments(mapped);
-        writeSwrCache(`opd:appts:${branchKey}`, mapped);
+        writeSwrCache(`opd:appts:${branchKey}:${selectedDate}`, mapped);
       }
     } catch (err) {
       console.error("Failed to load OPD DB appointments:", err);
     }
-  }, [activeBranchId]);
+  }, [activeBranchId, selectedDate, fetchOpdAppointmentRows]);
 
   React.useEffect(() => {
     let active = true;
     const seq = ++opdApptsSeqRef.current;
     const branchKey = activeBranchId || "all";
     const branchQs = activeBranchId ? `&branchId=${encodeURIComponent(activeBranchId)}` : "";
-    const apptKey = `opd:appts:${branchKey}`;
+    const apptKey = `opd:appts:${branchKey}:${selectedDate}`;
     const patKey = "opd:patients:compact";
 
     void Promise.resolve().then(() => {
@@ -92,14 +124,10 @@ export default function OpdPage() {
       if (cPats) setDbPatients(cPats);
     });
 
-    void fetchWithSwr<Appointment[]>(apptKey, async () => {
-      const res = await fetch(`/api/crm/appointments?limit=200&sort=recent${branchQs}`);
-      const data = await res.json().catch(() => ({}));
-      if (data.success && Array.isArray(data.appointments)) {
-        return data.appointments.map((a: Record<string, unknown>) => mapDbAppointmentToUi(a));
-      }
-      return null;
-    }).then((rows) => {
+    void fetchWithSwr<Appointment[]>(
+      apptKey,
+      () => fetchOpdAppointmentRows(branchQs, selectedDate)
+    ).then((rows) => {
       if (active && seq === opdApptsSeqRef.current && rows) {
         setDbAppointments(rows);
       }
@@ -116,16 +144,23 @@ export default function OpdPage() {
     const handleUpdated = () => {
       void loadOpdAppointments();
     };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadOpdAppointments();
+      }
+    };
     window.addEventListener("hms-appointments-updated", handleUpdated);
+    window.addEventListener("focus", handleUpdated);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       active = false;
       window.removeEventListener("hms-appointments-updated", handleUpdated);
+      window.removeEventListener("focus", handleUpdated);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [activeBranchId, loadOpdAppointments]);
+  }, [activeBranchId, selectedDate, loadOpdAppointments, fetchOpdAppointmentRows]);
 
   const mergedAppointments = dbAppointments;
-
-  const [selectedDate, setSelectedDate] = React.useState<string>(() => getLocalDateStr());
 
   const arrivedTodayCount = React.useMemo(
     () =>

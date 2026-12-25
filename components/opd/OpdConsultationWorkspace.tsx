@@ -121,6 +121,18 @@ export function OpdConsultationWorkspace({
   const [workupsByReason, setWorkupsByReason] =
     React.useState<Record<OpdWorkupReason, AnyOpdWorkupData>>(buildEmptyWorkupMap);
 
+  // Live refs keep sequential Eva AI actions in the same tick atomic (no stale closure clobber)
+  const addedPagesRef = React.useRef<OpdWorkupReason[]>(addedPages);
+  const selectedReasonRef = React.useRef<OpdWorkupReason>(selectedReason);
+  const workupsRef = React.useRef<Record<OpdWorkupReason, AnyOpdWorkupData>>(workupsByReason);
+  const dirtyReasonsRef = React.useRef<OpdWorkupReason[]>(dirtyReasons);
+  React.useEffect(() => {
+    addedPagesRef.current = addedPages;
+    selectedReasonRef.current = selectedReason;
+    workupsRef.current = workupsByReason;
+    dirtyReasonsRef.current = dirtyReasons;
+  }, [addedPages, selectedReason, workupsByReason, dirtyReasons]);
+
   const [isLoading, setIsLoading] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
   const [isFinalizing, setIsFinalizing] = React.useState(false);
@@ -335,7 +347,7 @@ export function OpdConsultationWorkspace({
     });
   };
 
-  // Expose live workup tabs & non-destructive deep-patch capability to Eva AI
+  // Expose live workup tabs & non-destructive atomic deep-patch capability to Eva AI
   useEvaPageBridge("opd-workspace", {
     pageLabel: "OPD Console",
     activeAppointmentId: appointment.id,
@@ -345,29 +357,48 @@ export function OpdConsultationWorkspace({
     availableWorkupReasons: [...OPD_WORKUP_REASONS],
     onSwitchOrAddWorkup: (reason) => {
       if (!OPD_WORKUP_REASONS.includes(reason)) return false;
-      handleAddPage(reason);
+      const curAdded = addedPagesRef.current;
+      const nextAddedPages = curAdded.includes(reason) ? curAdded : [...curAdded, reason];
+      addedPagesRef.current = nextAddedPages;
+      selectedReasonRef.current = reason;
+      setAddedPages(nextAddedPages);
+      setSelectedReason(reason);
+      setFeedback(null);
+      persistSnapshot({
+        nextAddedPages,
+        nextSelectedReason: reason,
+        nextWorkups: workupsRef.current,
+        nextDirtyReasons: dirtyReasonsRef.current,
+      });
       return true;
     },
     onPatchWorkup: (patch, workupReason) => {
       const targetReason: OpdWorkupReason =
         workupReason && OPD_WORKUP_REASONS.includes(workupReason)
           ? workupReason
-          : selectedReason;
+          : selectedReasonRef.current;
       if (statusByReason[targetReason] === "FINALIZED") {
         toast.error(`${OPD_WORKUP_META[targetReason].shortLabel} is finalized and locked.`);
         return false;
       }
-      const nextAddedPages = addedPages.includes(targetReason)
-        ? addedPages
-        : [...addedPages, targetReason];
-      const mergedData = deepMergeWorkupPatch(workupsByReason[targetReason], patch);
+      const curAdded = addedPagesRef.current;
+      const nextAddedPages = curAdded.includes(targetReason)
+        ? curAdded
+        : [...curAdded, targetReason];
+      const mergedData = deepMergeWorkupPatch(workupsRef.current[targetReason], patch);
       const nextWorkups = {
-        ...workupsByReason,
+        ...workupsRef.current,
         [targetReason]: mergedData,
       };
-      const nextDirtyReasons = dirtyReasons.includes(targetReason)
-        ? dirtyReasons
-        : [...dirtyReasons, targetReason];
+      const curDirty = dirtyReasonsRef.current;
+      const nextDirtyReasons = curDirty.includes(targetReason)
+        ? curDirty
+        : [...curDirty, targetReason];
+
+      addedPagesRef.current = nextAddedPages;
+      selectedReasonRef.current = targetReason;
+      workupsRef.current = nextWorkups;
+      dirtyReasonsRef.current = nextDirtyReasons;
 
       setAddedPages(nextAddedPages);
       setSelectedReason(targetReason);
