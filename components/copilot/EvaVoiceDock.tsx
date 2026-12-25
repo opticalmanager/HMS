@@ -11,6 +11,9 @@ import {
   Loader2,
   MessageSquare,
   Sparkles,
+  Minus,
+  Maximize2,
+  GripHorizontal,
 } from "lucide-react";
 import { EvaAvatar, type EvaAvatarState } from "./EvaAvatar";
 import { useEvaAssistant } from "./EvaAssistantProvider";
@@ -36,6 +39,72 @@ export function EvaVoiceDock() {
   const [statusText, setStatusText] = React.useState("");
   const [appliedChips, setAppliedChips] = React.useState<string[]>([]);
   const [typedCmd, setTypedCmd] = React.useState("");
+  const [minimized, setMinimized] = React.useState(false);
+  const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
+  const [isDragging, setIsDragging] = React.useState(false);
+  const dockRef = React.useRef<HTMLDivElement>(null);
+  const dragStateRef = React.useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  const clampDockPos = React.useCallback((x: number, y: number) => {
+    const rect = dockRef.current?.getBoundingClientRect();
+    const w = rect?.width || 300;
+    const h = rect?.height || 64;
+    const pad = 12;
+    return {
+      x: Math.max(pad, Math.min(window.innerWidth - w - pad, x)),
+      y: Math.max(pad, Math.min(window.innerHeight - h - pad, y)),
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (!dragPos) return;
+    const onResize = () => setDragPos((p) => (p ? clampDockPos(p.x, p.y) : null));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [dragPos, clampDockPos]);
+
+  const handleDragPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, textarea, select, a")) return;
+    const rect = dockRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: rect.left,
+      origY: rect.top,
+    };
+    setIsDragging(true);
+  };
+
+  const handleDragPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const ds = dragStateRef.current;
+    if (!ds || ds.pointerId !== e.pointerId) return;
+    const next = clampDockPos(
+      ds.origX + (e.clientX - ds.startX),
+      ds.origY + (e.clientY - ds.startY)
+    );
+    setDragPos(next);
+  };
+
+  const handleDragPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    const ds = dragStateRef.current;
+    if (!ds || ds.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragStateRef.current = null;
+    setIsDragging(false);
+  };
 
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
   const streamRef = React.useRef<MediaStream | null>(null);
@@ -321,18 +390,154 @@ export function EvaVoiceDock() {
     setPhase("idle");
     setTranscript("");
     setAppliedChips([]);
+    setMinimized(false);
+    setDragPos(null);
     setMode("closed");
+  };
+
+  const toggleMinimized = () => {
+    setMinimized((prev) => !prev);
+    // Re-clamp on the next frame once the dock resizes between pill and expanded card
+    window.requestAnimationFrame(() => {
+      setDragPos((p) => (p ? clampDockPos(p.x, p.y) : null));
+    });
   };
 
   const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
   const ss = String(seconds % 60).padStart(2, "0");
 
+  const positionStyle: React.CSSProperties | undefined = dragPos
+    ? { left: dragPos.x, top: dragPos.y, bottom: "auto", transform: "none" }
+    : undefined;
+
+  if (minimized) {
+    return (
+      <div
+        ref={dockRef}
+        data-eva-voice-dock
+        data-minimized="true"
+        role="region"
+        aria-label="Eva AI Voice Assistant (Minimized)"
+        style={positionStyle}
+        onPointerDown={handleDragPointerDown}
+        onPointerMove={handleDragPointerMove}
+        onPointerUp={handleDragPointerUp}
+        onPointerCancel={handleDragPointerUp}
+        className={cn(
+          "fixed z-50 print:hidden touch-none select-none",
+          !dragPos && "bottom-4 left-1/2 -translate-x-1/2",
+          isDragging ? "cursor-grabbing scale-[1.03]" : "cursor-grab transition-shadow duration-200"
+        )}
+      >
+        <div
+          className={cn(
+            "rounded-full p-[1.5px]",
+            isActiveHalo
+              ? "eva-aurora-border shadow-[0_14px_36px_-8px_rgba(37,99,235,0.45)]"
+              : phase === "done"
+              ? "bg-gradient-to-r from-emerald-300 via-sky-300 to-teal-300 shadow-[0_12px_28px_-8px_rgba(16,185,129,0.3)]"
+              : phase === "error"
+              ? "bg-gradient-to-r from-rose-300 via-amber-200 to-rose-300 shadow-[0_12px_28px_-8px_rgba(244,63,94,0.28)]"
+              : "bg-gradient-to-r from-sky-200 via-indigo-200 to-violet-200 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.24)]"
+          )}
+        >
+          <div className="flex items-center gap-2 rounded-full bg-white/95 py-1.5 pl-2 pr-1.5 backdrop-blur-2xl">
+            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center">
+              {isListening && (
+                <span
+                  aria-hidden="true"
+                  className="eva-ring-pulse absolute inset-0 rounded-full bg-sky-400/40"
+                />
+              )}
+              <EvaAvatar size="xs" state={avatarState} interactive={false} />
+            </div>
+
+            <div className="flex items-center gap-1.5 pr-1 text-xs font-semibold text-slate-800 whitespace-nowrap">
+              {isListening ? (
+                <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-rose-600 tabular-nums">
+                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
+                  {mm}:{ss}
+                </span>
+              ) : isBusy ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-indigo-700">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Working...
+                </span>
+              ) : phase === "done" ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Done
+                </span>
+              ) : phase === "error" ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-rose-600">
+                  <AlertCircle className="h-3.5 w-3.5" />
+                  Notice
+                </span>
+              ) : (
+                <span>Eva Voice</span>
+              )}
+            </div>
+
+            {isListening ? (
+              <button
+                type="button"
+                onClick={handleStopAndRun}
+                title="Stop & Run"
+                aria-label="Stop & Run"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void startListening()}
+                disabled={isBusy}
+                title="Listen again"
+                aria-label="Listen again"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Mic className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleMinimized}
+              title="Expand Eva Voice"
+              aria-label="Expand Eva Voice"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleClose}
+              title="Close voice dock"
+              aria-label="Close voice dock"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
+      ref={dockRef}
       data-eva-voice-dock
       role="region"
       aria-label="Eva AI Voice Assistant"
-      className="fixed bottom-4 left-1/2 z-50 w-[min(650px,calc(100vw-24px))] -translate-x-1/2 print:hidden animate-in fade-in slide-in-from-bottom-5 duration-300"
+      style={positionStyle}
+      className={cn(
+        "fixed z-50 w-[min(650px,calc(100vw-24px))] print:hidden",
+        !dragPos && "bottom-4 left-1/2 -translate-x-1/2 animate-in fade-in slide-in-from-bottom-5 duration-300",
+        isDragging && "scale-[1.01] select-none"
+      )}
     >
       {/* Animated Aurora Halo Wrapper */}
       <div
@@ -356,8 +561,18 @@ export function EvaVoiceDock() {
             />
           )}
 
-          {/* Top Row: Avatar Orb + Waveform/Status + Tactile Controls */}
-          <div className="relative flex items-center gap-3.5">
+          {/* Top Row: Drag Handle + Avatar Orb + Waveform/Status + Tactile Controls */}
+          <div
+            onPointerDown={handleDragPointerDown}
+            onPointerMove={handleDragPointerMove}
+            onPointerUp={handleDragPointerUp}
+            onPointerCancel={handleDragPointerUp}
+            title="Hold and drag to move Eva Voice Dock"
+            className={cn(
+              "relative flex items-center gap-3.5 touch-none select-none",
+              isDragging ? "cursor-grabbing" : "cursor-grab"
+            )}
+          >
             {/* Avatar Orb with concentric pulse rings */}
             <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
               {isListening && (
@@ -379,6 +594,7 @@ export function EvaVoiceDock() {
               {/* Meta Header */}
               <div className="flex items-center gap-2">
                 <span className="inline-flex items-center gap-1 text-[13px] font-bold tracking-tight text-slate-900">
+                  <GripHorizontal className="h-3.5 w-3.5 text-slate-300 shrink-0" />
                   Eva AI
                   <Sparkles className="h-3 w-3 text-[#2563EB]" />
                 </span>
@@ -477,6 +693,16 @@ export function EvaVoiceDock() {
                 className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
               >
                 <MessageSquare className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleMinimized}
+                title="Minimize voice dock"
+                aria-label="Minimize voice dock"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
+              >
+                <Minus className="h-4 w-4" />
               </button>
 
               <button

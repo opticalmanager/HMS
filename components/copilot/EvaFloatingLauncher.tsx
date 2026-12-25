@@ -7,72 +7,23 @@ import { EvaAvatar } from "./EvaAvatar";
 import { useEvaAssistant } from "./EvaAssistantProvider";
 import { cn } from "@/lib/utils";
 
-type Corner = "bottom-right" | "mid-right" | "top-right" | "bottom-left" | "top-left";
+const LAUNCHER_POS_STORAGE_KEY = "eva_ai_launcher_pos_v1";
+const LAUNCHER_SIZE = 56;
+const VIEWPORT_PAD = 12;
+const DEFAULT_POPUP_ORIGIN_CLASS = "bottom-16 right-0 origin-bottom-right";
 
-const CORNER_CLASSES: Record<Corner, string> = {
-  "bottom-right": "bottom-5 right-5",
-  "mid-right": "top-1/2 -translate-y-1/2 right-5",
-  "top-right": "top-16 right-5",
-  "bottom-left": "bottom-5 left-5 md:left-[268px]",
-  "top-left": "top-16 left-5 md:left-[268px]",
-};
-
-const POPUP_ORIGIN_CLASSES: Record<Corner, string> = {
-  "bottom-right": "bottom-16 right-0 origin-bottom-right",
-  "mid-right": "bottom-16 right-0 origin-bottom-right",
-  "top-right": "top-16 right-0 origin-top-right",
-  "bottom-left": "bottom-16 left-0 origin-bottom-left",
-  "top-left": "top-16 left-0 origin-top-left",
-};
-
-/**
- * Checks whether an active element (focused input, open modal button, etc.)
- * overlaps the bounding rectangle of a candidate screen corner.
- */
-function rectOverlapsCorner(rect: DOMRect, corner: Corner): boolean {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const pad = 20;
-  const size = 76;
-
-  let cx = vw - pad - size;
-  let cy = vh - pad - size;
-  if (corner === "mid-right") {
-    cx = vw - pad - size;
-    cy = Math.round(vh / 2 - size / 2);
-  } else if (corner === "bottom-left") {
-    cx = vw >= 768 ? 268 : pad;
-    cy = vh - pad - size;
-  } else if (corner === "top-right") {
-    cx = vw - pad - size;
-    cy = 64;
-  } else if (corner === "top-left") {
-    cx = vw >= 768 ? 268 : pad;
-    cy = 64;
-  }
-
-  return !(
-    rect.right < cx - 8 ||
-    rect.left > cx + size + 8 ||
-    rect.bottom < cy - 8 ||
-    rect.top > cy + size + 8
-  );
-}
-
-function isInteractiveObstacle(el: Element | null): boolean {
-  if (!el) return false;
-  const tag = el.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON" || tag === "A") {
-    return true;
-  }
-  if ((el as HTMLElement).isContentEditable) return true;
-  return false;
+function clampLauncherPos(x: number, y: number): { x: number; y: number } {
+  return {
+    x: Math.max(VIEWPORT_PAD, Math.min(window.innerWidth - LAUNCHER_SIZE - VIEWPORT_PAD, x)),
+    y: Math.max(VIEWPORT_PAD, Math.min(window.innerHeight - LAUNCHER_SIZE - VIEWPORT_PAD, y)),
+  };
 }
 
 /**
  * EvaFloatingLauncher
  * - Renders on all CRM pages except the Eva AI workspace itself.
- * - Automatically dodges to an unobstructed viewport corner when forms/inputs/dialogs overlap it.
+ * - Fixed to the bottom-right corner by default; NEVER moves on its own.
+ * - Users can hold & drag the button anywhere inside the viewport (persisted in localStorage).
  * - Clicking opens a crisp quick-action menu (Dictate, Ask Eva AI, Open Full Workspace).
  */
 export function EvaFloatingLauncher() {
@@ -80,91 +31,56 @@ export function EvaFloatingLauncher() {
   const pathname = usePathname();
   const { mode, setMode } = useEvaAssistant();
   const [menuOpen, setMenuOpen] = React.useState(false);
-  const [corner, setCorner] = React.useState<Corner>("bottom-right");
+  const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
+  const [isDragging, setIsDragging] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const dragStateRef = React.useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickRef = React.useRef(false);
 
-  // Clean up any legacy persisted hide flag so Eva always stays visible
+  // Restore saved drag position (clamped to current viewport) and clear legacy hide key
   React.useEffect(() => {
+    let raf: number | null = null;
     try {
       window.localStorage.removeItem("eva_ai_launcher_hidden_v1");
+      const raw = window.localStorage.getItem(LAUNCHER_POS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
+        if (typeof parsed.x === "number" && typeof parsed.y === "number") {
+          const clamped = clampLauncherPos(parsed.x, parsed.y);
+          raf = window.requestAnimationFrame(() => setDragPos(clamped));
+        }
+      }
     } catch {
       // ignore storage errors
     }
+    return () => {
+      if (raf !== null) window.cancelAnimationFrame(raf);
+    };
   }, []);
+
+  React.useEffect(() => {
+    if (!dragPos) return;
+    const onResize = () => {
+      setDragPos((p) => {
+        if (!p) return null;
+        return clampLauncherPos(p.x, p.y);
+      });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [dragPos]);
 
   const isCopilotPage =
     pathname === "/dashboard/copilot" ||
     pathname?.startsWith("/dashboard/copilot/") ||
     pathname === "/copilot";
-
-  // Smart auto-dodge whenever user focuses form fields, scrolls, or interacts near Eva AI
-  const evaluateBestCorner = React.useCallback(() => {
-    if (menuOpen) return;
-    const candidates: Corner[] = [
-      "mid-right",
-      "bottom-right",
-      "top-right",
-      "bottom-left",
-      "top-left",
-    ];
-    const activeEl = document.activeElement;
-    const activeRect =
-      activeEl && isInteractiveObstacle(activeEl) && !containerRef.current?.contains(activeEl)
-        ? activeEl.getBoundingClientRect()
-        : null;
-
-    // Inspect interactive buttons/inputs in dialogs and action bars so Eva parks in blank space
-    const obstacleRects = Array.from(
-      document.querySelectorAll(
-        'button[type="submit"], [role="dialog"] button, [role="dialog"] input, main button'
-      )
-    )
-      .filter((el) => !containerRef.current?.contains(el))
-      .map((el) => el.getBoundingClientRect())
-      .filter((r) => r.width > 0 && r.height > 0 && r.width < window.innerWidth * 0.6);
-
-    const isBlocked = (c: Corner) => {
-      if (activeRect && activeRect.width > 0 && rectOverlapsCorner(activeRect, c)) {
-        return true;
-      }
-      if (obstacleRects.some((r) => rectOverlapsCorner(r, c))) {
-        return true;
-      }
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const px = c.endsWith("right") ? vw - 48 : vw >= 768 ? 296 : 48;
-      const py =
-        c === "mid-right"
-          ? Math.round(vh / 2)
-          : c.startsWith("bottom")
-          ? vh - 48
-          : 96;
-      const stack = document.elementsFromPoint(px, py);
-      return stack.some(
-        (el) => !containerRef.current?.contains(el) && isInteractiveObstacle(el)
-      );
-    };
-
-    if (!isBlocked(corner)) return;
-    const safe = candidates.find((c) => !isBlocked(c));
-    if (safe && safe !== corner) {
-      setCorner(safe);
-    }
-  }, [corner, menuOpen]);
-
-  React.useEffect(() => {
-    if (isCopilotPage) return;
-    const timer = window.setTimeout(evaluateBestCorner, 250);
-    const onFocus = () => window.setTimeout(evaluateBestCorner, 80);
-    const onResize = () => window.setTimeout(evaluateBestCorner, 120);
-    window.addEventListener("focusin", onFocus);
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("focusin", onFocus);
-      window.removeEventListener("resize", onResize);
-    };
-  }, [isCopilotPage, evaluateBestCorner, pathname]);
 
   // Close menu on outside click or Escape
   React.useEffect(() => {
@@ -197,13 +113,79 @@ export function EvaFloatingLauncher() {
     setMode(next);
   };
 
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    suppressClickRef.current = false;
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: rect.left,
+      origY: rect.top,
+      moved: false,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const ds = dragStateRef.current;
+    if (!ds || ds.pointerId !== e.pointerId) return;
+    const dx = e.clientX - ds.startX;
+    const dy = e.clientY - ds.startY;
+    if (!ds.moved && Math.hypot(dx, dy) < 6) return;
+    if (!ds.moved) {
+      ds.moved = true;
+      setMenuOpen(false);
+      setIsDragging(true);
+    }
+    const clamped = clampLauncherPos(ds.origX + dx, ds.origY + dy);
+    setDragPos(clamped);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const ds = dragStateRef.current;
+    if (!ds || ds.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (ds.moved) {
+      suppressClickRef.current = true;
+      const dx = e.clientX - ds.startX;
+      const dy = e.clientY - ds.startY;
+      const finalPos = clampLauncherPos(ds.origX + dx, ds.origY + dy);
+      setDragPos(finalPos);
+      try {
+        window.localStorage.setItem(LAUNCHER_POS_STORAGE_KEY, JSON.stringify(finalPos));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    dragStateRef.current = null;
+    setIsDragging(false);
+  };
+
+  // Pick popup menu opening quadrant so it never clips off-screen when dragged
+  const dynamicPopupClass = (() => {
+    if (!dragPos || typeof window === "undefined") return DEFAULT_POPUP_ORIGIN_CLASS;
+    const openLeft = dragPos.x > window.innerWidth / 2;
+    const openUp = dragPos.y > window.innerHeight / 2;
+    if (openUp && openLeft) return "bottom-16 right-0 origin-bottom-right";
+    if (openUp && !openLeft) return "bottom-16 left-0 origin-bottom-left";
+    if (!openUp && openLeft) return "top-16 right-0 origin-top-right";
+    return "top-16 left-0 origin-top-left";
+  })();
+
   return (
     <div
       ref={containerRef}
       data-eva-launcher
+      style={dragPos ? { left: dragPos.x, top: dragPos.y } : undefined}
       className={cn(
-        "fixed z-40 print:hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-        CORNER_CLASSES[corner]
+        "fixed z-40 print:hidden",
+        !dragPos && "bottom-5 right-5",
+        isDragging && "scale-105 select-none"
       )}
     >
       {/* Quick-Action Popup Menu */}
@@ -213,7 +195,7 @@ export function EvaFloatingLauncher() {
           aria-label="Eva AI Quick Actions"
           className={cn(
             "absolute w-56 overflow-hidden rounded-2xl border border-sky-200/80 bg-white/95 p-1.5 shadow-xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-150",
-            POPUP_ORIGIN_CLASSES[corner]
+            dynamicPopupClass
           )}
         >
           <div className="flex items-center justify-between px-2.5 py-2 border-b border-slate-100 mb-1">
@@ -281,16 +263,27 @@ export function EvaFloatingLauncher() {
         </div>
       )}
 
-      {/* Floating Eva AI Mascot Trigger Button */}
+      {/* Floating Eva AI Mascot Trigger Button (Hold & Drag to Move) */}
       <button
         type="button"
-        onClick={() => setMenuOpen((o) => !o)}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onClick={() => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            return;
+          }
+          setMenuOpen((o) => !o);
+        }}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         aria-label="Open Eva AI quick actions"
-        title="Eva AI — Click for quick actions"
+        title="Eva AI — Click for menu or hold & drag to move"
         className={cn(
-          "group relative flex h-14 w-14 items-center justify-center rounded-full border border-sky-200/90 bg-white/95 shadow-[0_8px_28px_rgba(37,99,235,0.22)] backdrop-blur-md transition-all duration-200 hover:shadow-[0_12px_34px_rgba(37,99,235,0.34)] hover:border-sky-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer",
+          "group relative flex h-14 w-14 touch-none select-none items-center justify-center rounded-full border border-sky-200/90 bg-white/95 shadow-[0_8px_28px_rgba(37,99,235,0.22)] backdrop-blur-md transition-shadow duration-200 hover:shadow-[0_12px_34px_rgba(37,99,235,0.34)] hover:border-sky-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]",
+          isDragging ? "cursor-grabbing shadow-[0_18px_42px_rgba(37,99,235,0.42)]" : "cursor-grab",
           menuOpen && "ring-4 ring-sky-400/25 border-sky-400"
         )}
       >
