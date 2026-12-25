@@ -749,6 +749,38 @@ export function EvaVoiceDock() {
             </div>
           )}
 
+          {/* Page-Aware Quick Command Chips */}
+          {!isListening && !isBusy && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(pageContext.pathname.startsWith("/opd")
+                ? [
+                    { label: "Add Myopia Sheet", cmd: "Add Myopia Case Sheet" },
+                    { label: "Add Orthoptics", cmd: "Add Orthoptics BV form" },
+                    { label: "Open Rx", cmd: "Open Prescription modal" },
+                    { label: "Open Bill", cmd: "Open Billing modal" },
+                  ]
+                : [
+                    { label: "Open OPD", cmd: "Open OPD console" },
+                    { label: "Open Appointments", cmd: "Open Appointments page" },
+                    { label: "Open Billing", cmd: "Open Billing page" },
+                  ]
+              ).map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => {
+                    stopHardware();
+                    void runCommandText(chip.cmd);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-sky-200/80 bg-sky-50/70 px-2.5 py-0.5 text-[10.5px] font-medium text-sky-800 transition-colors hover:border-sky-300 hover:bg-sky-100 cursor-pointer"
+                >
+                  <Sparkles className="h-2.5 w-2.5 text-[#2563EB]" />
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Modern Pill Command Input */}
           <form
             onSubmit={(e) => {

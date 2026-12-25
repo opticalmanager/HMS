@@ -292,10 +292,16 @@ export function EvaFloatingChatCard() {
   const quickPrompts = pageContext.pathname.startsWith("/opd")
     ? [
         "Add a Myopia Case Sheet",
+        "Add Orthoptics / BV form",
         "Open Prescription modal",
-        "Who is next in queue?",
+        "Open Billing modal",
       ]
-    : ["Who is next in today's queue?", "Open OPD console", "Check tomorrow's slots"];
+    : [
+        "Show all appointments by date",
+        "Open OPD console",
+        "Check tomorrow's slots",
+        "Open Billing",
+      ];
 
   const lastMsg = messages[messages.length - 1];
   const showTypingDots =

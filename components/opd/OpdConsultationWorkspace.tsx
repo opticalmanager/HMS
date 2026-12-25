@@ -382,11 +382,16 @@ export function OpdConsultationWorkspace({
         toast.error(msg);
         return { ok: false, error: msg };
       }
-      const curAdded = addedPagesRef.current;
+      const prevWorkup = workupsRef.current[targetReason];
+      const prevAddedPages = addedPagesRef.current;
+      const prevSelectedReason = selectedReasonRef.current;
+      const prevDirtyReasons = dirtyReasonsRef.current;
+
+      const curAdded = prevAddedPages;
       const nextAddedPages = curAdded.includes(targetReason)
         ? curAdded
         : [...curAdded, targetReason];
-      const mergedData = deepMergeWorkupPatch(workupsRef.current[targetReason], patch);
+      const mergedData = deepMergeWorkupPatch(prevWorkup, patch);
       if (targetReason === "GENERAL_OPD" && "clinicalHistoryTags" in patch) {
         const canonicalTags = [
           "No prior ocular surgery",
@@ -418,7 +423,7 @@ export function OpdConsultationWorkspace({
         ...workupsRef.current,
         [targetReason]: mergedData,
       };
-      const curDirty = dirtyReasonsRef.current;
+      const curDirty = prevDirtyReasons;
       const nextDirtyReasons = curDirty.includes(targetReason)
         ? curDirty
         : [...curDirty, targetReason];
@@ -439,6 +444,29 @@ export function OpdConsultationWorkspace({
         nextSelectedReason: targetReason,
         nextWorkups,
         nextDirtyReasons,
+      });
+
+      toast.info(`Eva updated ${OPD_WORKUP_META[targetReason].shortLabel}`, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            const restoredWorkups = { ...workupsRef.current, [targetReason]: prevWorkup };
+            addedPagesRef.current = prevAddedPages;
+            selectedReasonRef.current = prevSelectedReason;
+            workupsRef.current = restoredWorkups;
+            dirtyReasonsRef.current = prevDirtyReasons;
+            setAddedPages(prevAddedPages);
+            setSelectedReason(prevSelectedReason);
+            setWorkupsByReason(restoredWorkups);
+            setDirtyReasons(prevDirtyReasons);
+            persistSnapshot({
+              nextAddedPages: prevAddedPages,
+              nextSelectedReason: prevSelectedReason,
+              nextWorkups: restoredWorkups,
+              nextDirtyReasons: prevDirtyReasons,
+            });
+          },
+        },
       });
       return true;
     },
