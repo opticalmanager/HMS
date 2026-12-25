@@ -1,16 +1,27 @@
 "use client";
 
 import * as React from "react";
-import { Mic, Square, X, Send, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
+import {
+  Mic,
+  Square,
+  X,
+  ArrowUp,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  MessageSquare,
+  Sparkles,
+} from "lucide-react";
 import { EvaAvatar, type EvaAvatarState } from "./EvaAvatar";
 import { useEvaAssistant } from "./EvaAssistantProvider";
 import { cn } from "@/lib/utils";
 
+const BAR_COUNT = 24;
+
 /**
  * EvaVoiceDock
- * Bottom-anchored interactive voice animation dock rendered on the SAME page.
- * Captures audio -> /api/crm/copilot/dictate -> /api/crm/copilot/page-command
- * -> executes reversible UI actions directly via EvaAssistantProvider.
+ * Bottom-anchored brushed-glass voice dock with symmetrical live waveform,
+ * aurora recording halo, smooth exponential falloff, and direct in-page control.
  */
 export function EvaVoiceDock() {
   const { mode, setMode, pageContext, executePageAction, setMessages } = useEvaAssistant();
@@ -20,7 +31,7 @@ export function EvaVoiceDock() {
     "idle" | "listening" | "transcribing" | "executing" | "done" | "error"
   >("idle");
   const [seconds, setSeconds] = React.useState(0);
-  const [levels, setLevels] = React.useState<number[]>(() => Array(16).fill(0.18));
+  const [levels, setLevels] = React.useState<number[]>(() => Array(BAR_COUNT).fill(0.14));
   const [transcript, setTranscript] = React.useState("");
   const [statusText, setStatusText] = React.useState("");
   const [appliedChips, setAppliedChips] = React.useState<string[]>([]);
@@ -32,6 +43,7 @@ export function EvaVoiceDock() {
   const timerRef = React.useRef<number | null>(null);
   const rafRef = React.useRef<number | null>(null);
   const audioCtxRef = React.useRef<AudioContext | null>(null);
+  const smoothedRef = React.useRef<number[]>(Array(BAR_COUNT).fill(0.14));
 
   const stopHardware = React.useCallback(() => {
     if (timerRef.current) {
@@ -105,12 +117,14 @@ export function EvaVoiceDock() {
               id: `a-${Date.now()}`,
               role: "assistant",
               content: data.summary || "Please confirm this action:",
-              actionCards: data.actionCards.map((c: { cardType: string; payload: Record<string, unknown> }, i: number) => ({
-                id: `card-${Date.now()}-${i}`,
-                cardType: c.cardType,
-                payload: c.payload,
-                status: "pending" as const,
-              })),
+              actionCards: data.actionCards.map(
+                (c: { cardType: string; payload: Record<string, unknown> }, i: number) => ({
+                  id: `card-${Date.now()}-${i}`,
+                  cardType: c.cardType,
+                  payload: c.payload,
+                  status: "pending" as const,
+                })
+              ),
             },
           ]);
           setMode("chat");
@@ -163,6 +177,8 @@ export function EvaVoiceDock() {
     setTranscript("");
     setAppliedChips([]);
     setSeconds(0);
+    smoothedRef.current = Array(BAR_COUNT).fill(0.14);
+    setLevels(Array(BAR_COUNT).fill(0.14));
     setPhase("listening");
     setStatusText("Listening... speak naturally (Hindi, English or shorthand)");
     chunksRef.current = [];
@@ -208,24 +224,48 @@ export function EvaVoiceDock() {
         setSeconds((s) => s + 1);
       }, 1000);
 
-      // Live waveform visualizer
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      // Symmetrical center-weighted brushed waveform visualizer
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         const ctx = new AudioCtx();
         audioCtxRef.current = ctx;
         const src = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
-        analyser.fftSize = 64;
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.78;
         src.connect(analyser);
         const dataArr = new Uint8Array(analyser.frequencyBinCount);
-        const tick = () => {
+        const half = BAR_COUNT / 2;
+
+        const tick = (now: number) => {
           analyser.getByteFrequencyData(dataArr);
-          const bars: number[] = [];
-          for (let i = 0; i < 16; i++) {
-            const v = (dataArr[i] || 0) / 255;
-            bars.push(Math.max(0.16, Math.min(1, v * 1.25)));
+          const next = new Array<number>(BAR_COUNT);
+          const idleRipple = Math.sin(now * 0.005) * 0.05;
+
+          for (let i = 0; i < half; i++) {
+            const freqIdx = Math.min(dataArr.length - 1, Math.floor((i / half) * 20) + 1);
+            const raw = (dataArr[freqIdx] || 0) / 255;
+            const envelope = 0.55 + 0.45 * Math.cos((i / half) * (Math.PI / 2));
+            const target = Math.max(
+              0.14,
+              Math.min(1, raw * 1.45 * envelope + Math.abs(idleRipple))
+            );
+            const leftIdx = half - 1 - i;
+            const rightIdx = half + i;
+
+            const prevL = smoothedRef.current[leftIdx] ?? 0.14;
+            const prevR = smoothedRef.current[rightIdx] ?? 0.14;
+            // Fast attack, smooth brushed release
+            const factorL = target > prevL ? 0.48 : 0.18;
+            const factorR = target > prevR ? 0.48 : 0.18;
+            next[leftIdx] = prevL + (target - prevL) * factorL;
+            next[rightIdx] = prevR + (target - prevR) * factorR;
           }
-          setLevels(bars);
+
+          smoothedRef.current = next;
+          setLevels(next);
           rafRef.current = window.requestAnimationFrame(tick);
         };
         rafRef.current = window.requestAnimationFrame(tick);
@@ -249,14 +289,17 @@ export function EvaVoiceDock() {
 
   if (!isOpen) return null;
 
-  const avatarState: EvaAvatarState =
-    phase === "listening"
-      ? "listening"
-      : phase === "transcribing" || phase === "executing"
-      ? "thinking"
-      : phase === "done"
-      ? "success"
-      : "idle";
+  const isListening = phase === "listening";
+  const isBusy = phase === "transcribing" || phase === "executing";
+  const isActiveHalo = isListening || isBusy;
+
+  const avatarState: EvaAvatarState = isListening
+    ? "listening"
+    : isBusy
+    ? "thinking"
+    : phase === "done"
+    ? "success"
+    : "idle";
 
   const handleStopAndRun = () => {
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
@@ -280,140 +323,217 @@ export function EvaVoiceDock() {
       data-eva-voice-dock
       role="region"
       aria-label="Eva AI Voice Assistant"
-      className="fixed bottom-4 left-1/2 z-50 w-[min(640px,calc(100vw-24px))] -translate-x-1/2 print:hidden animate-in fade-in slide-in-from-bottom-4 duration-200"
+      className="fixed bottom-4 left-1/2 z-50 w-[min(650px,calc(100vw-24px))] -translate-x-1/2 print:hidden animate-in fade-in slide-in-from-bottom-5 duration-300"
     >
-      <div className="rounded-2xl border border-sky-200/90 bg-white/95 p-3 shadow-[0_16px_50px_rgba(37,99,235,0.22)] backdrop-blur-xl space-y-2.5">
-        {/* Top Row: Avatar + Live Waveform + Controls */}
-        <div className="flex items-center gap-3">
-          <EvaAvatar size="md" state={avatarState} showAura={true} />
+      {/* Animated Aurora Halo Wrapper */}
+      <div
+        className={cn(
+          "rounded-[24px] p-[1.5px] transition-all duration-500",
+          isActiveHalo
+            ? "eva-aurora-border shadow-[0_20px_60px_-12px_rgba(37,99,235,0.42),0_0_28px_-6px_rgba(124,58,237,0.28)]"
+            : phase === "done"
+            ? "bg-gradient-to-r from-emerald-300 via-sky-300 to-teal-300 shadow-[0_16px_48px_-12px_rgba(16,185,129,0.28)]"
+            : phase === "error"
+            ? "bg-gradient-to-r from-rose-300 via-amber-200 to-rose-300 shadow-[0_16px_48px_-12px_rgba(244,63,94,0.25)]"
+            : "bg-gradient-to-r from-sky-200/90 via-indigo-200/80 to-violet-200/90 shadow-[0_18px_50px_-12px_rgba(15,23,42,0.22)]"
+        )}
+      >
+        <div className="relative overflow-hidden rounded-[22.5px] bg-white/95 p-3.5 backdrop-blur-2xl space-y-3">
+          {/* Subtle ambient radial glow while recording/processing */}
+          {isActiveHalo && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-12 left-1/2 h-28 w-[80%] -translate-x-1/2 rounded-full bg-gradient-to-r from-sky-400/20 via-blue-500/20 to-violet-500/20 blur-2xl"
+            />
+          )}
 
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-900">Eva AI Voice</span>
-              {pageContext.pageLabel && (
-                <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 truncate">
-                  {pageContext.pageLabel}
-                  {pageContext.activePatientName ? ` · ${pageContext.activePatientName}` : ""}
-                </span>
+          {/* Top Row: Avatar Orb + Waveform/Status + Tactile Controls */}
+          <div className="relative flex items-center gap-3.5">
+            {/* Avatar Orb with concentric pulse rings */}
+            <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+              {isListening && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="eva-ring-pulse absolute inset-0 rounded-full bg-gradient-to-tr from-sky-400/45 to-violet-400/35"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="eva-ring-pulse-delayed absolute inset-0 rounded-full bg-gradient-to-tr from-blue-500/35 to-fuchsia-400/25"
+                  />
+                </>
               )}
-              {phase === "listening" && (
-                <span className="ml-auto font-mono text-[11px] font-semibold text-rose-600 tabular-nums">
-                  ● {mm}:{ss}
+              <EvaAvatar size="md" state={avatarState} showAura={isActiveHalo} />
+            </div>
+
+            <div className="flex-1 min-w-0">
+              {/* Meta Header */}
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[13px] font-bold tracking-tight text-slate-900">
+                  Eva AI
+                  <Sparkles className="h-3 w-3 text-[#2563EB]" />
                 </span>
+                {pageContext.pageLabel && (
+                  <span className="inline-flex items-center rounded-full border border-sky-200/80 bg-sky-50/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700 truncate max-w-[220px]">
+                    {pageContext.pageLabel}
+                    {pageContext.activePatientName ? ` · ${pageContext.activePatientName}` : ""}
+                  </span>
+                )}
+                {isListening && (
+                  <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-rose-200/80 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-600 tabular-nums shadow-2xs">
+                    <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
+                    {mm}:{ss}
+                  </span>
+                )}
+              </div>
+
+              {/* Brushed Symmetrical Live Waveform */}
+              {isListening ? (
+                <div className="relative mt-2 flex h-8 items-center justify-center gap-[3px] rounded-xl bg-gradient-to-r from-sky-50/60 via-blue-50/90 to-violet-50/60 px-3 ring-1 ring-inset ring-sky-200/50">
+                  {levels.map((lv, i) => {
+                    const heightPx = Math.max(4, Math.round(lv * 24));
+                    return (
+                      <span
+                        key={i}
+                        className="w-[3px] rounded-full bg-gradient-to-t from-[#2563EB] via-sky-400 to-violet-500 shadow-[0_0_8px_rgba(56,189,248,0.5)] transition-[height] duration-75 ease-out"
+                        style={{ height: `${heightPx}px` }}
+                      />
+                    );
+                  })}
+                </div>
+              ) : isBusy ? (
+                <div className="mt-2 flex h-8 items-center gap-2.5 rounded-xl bg-gradient-to-r from-sky-50/70 via-indigo-50/70 to-violet-50/70 px-3 ring-1 ring-inset ring-indigo-200/50">
+                  <div className="flex items-center gap-[3px]">
+                    {[0, 1, 2, 3, 4].map((idx) => (
+                      <span
+                        key={idx}
+                        className="eva-wave-processing h-4 w-[3px] rounded-full bg-gradient-to-t from-[#2563EB] to-violet-500"
+                        style={{ animationDelay: `${idx * 0.14}s` }}
+                      />
+                    ))}
+                  </div>
+                  <span className="text-[11px] font-semibold text-indigo-700 truncate">
+                    {statusText}
+                  </span>
+                </div>
+              ) : (
+                <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-slate-600 truncate">
+                  {phase === "done" && (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                  )}
+                  {phase === "error" && (
+                    <AlertCircle className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+                  )}
+                  <span className="truncate">{statusText}</span>
+                </div>
               )}
             </div>
 
-            {phase === "listening" ? (
-              <div className="mt-1.5 flex h-6 items-center gap-1">
-                {levels.map((lv, i) => (
-                  <span
-                    key={i}
-                    className="w-1 rounded-full bg-gradient-to-t from-[#2563EB] via-sky-400 to-violet-400 transition-all duration-75"
-                    style={{ height: `${Math.round(lv * 22)}px` }}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-600 truncate">
-                {(phase === "transcribing" || phase === "executing") && (
-                  <Loader2 className="h-3 w-3 animate-spin text-[#2563EB] shrink-0" />
-                )}
-                {phase === "done" && (
-                  <CheckCircle2 className="h-3 w-3 text-emerald-600 shrink-0" />
-                )}
-                {phase === "error" && (
-                  <AlertCircle className="h-3 w-3 text-rose-500 shrink-0" />
-                )}
-                <span className="truncate">{statusText}</span>
-              </div>
-            )}
-          </div>
+            {/* Action Buttons */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isListening ? (
+                <button
+                  type="button"
+                  onClick={handleStopAndRun}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-full bg-gradient-to-r from-rose-600 to-rose-500 px-3.5 text-xs font-semibold text-white shadow-[0_6px_20px_-4px_rgba(225,29,72,0.55)] transition-all hover:scale-[1.02] hover:from-rose-700 hover:to-rose-600 active:scale-[0.98] cursor-pointer"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  Stop &amp; Run
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void startListening()}
+                  disabled={isBusy}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-[#2563EB] to-indigo-600 text-white shadow-[0_6px_18px_-4px_rgba(37,99,235,0.55)] transition-all hover:scale-105 hover:brightness-110 active:scale-95 disabled:opacity-50 cursor-pointer"
+                  title="Listen again"
+                  aria-label="Listen again"
+                >
+                  {isBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Mic className="h-4 w-4" />
+                  )}
+                </button>
+              )}
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {phase === "listening" ? (
               <button
                 type="button"
-                onClick={handleStopAndRun}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-rose-700 cursor-pointer"
+                onClick={() => {
+                  stopHardware();
+                  setMode("chat");
+                }}
+                title="Switch to Eva AI Chat"
+                aria-label="Switch to Eva AI Chat"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
               >
-                <Square className="h-3 w-3 fill-current" />
-                Stop &amp; Run
+                <MessageSquare className="h-4 w-4" />
               </button>
-            ) : (
+
               <button
                 type="button"
-                onClick={() => void startListening()}
-                disabled={phase === "transcribing" || phase === "executing"}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#2563EB] text-white shadow-xs transition-colors hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
-                title="Listen again"
-                aria-label="Listen again"
+                onClick={handleClose}
+                aria-label="Close voice dock"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
               >
-                <Mic className="h-4 w-4" />
+                <X className="h-4 w-4" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={handleClose}
-              aria-label="Close voice dock"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            </div>
           </div>
-        </div>
 
-        {/* Transcript & Applied Action Chips */}
-        {(transcript || appliedChips.length > 0) && (
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-xs space-y-1.5">
-            {transcript && (
-              <p className="text-slate-700 italic leading-snug">&ldquo;{transcript}&rdquo;</p>
-            )}
-            {appliedChips.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {appliedChips.map((chip, i) => (
-                  <span
-                    key={i}
-                    className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700"
-                  >
-                    <CheckCircle2 className="h-2.5 w-2.5" />
-                    {chip}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+          {/* Transcript & Applied Action Chips */}
+          {(transcript || appliedChips.length > 0) && (
+            <div className="rounded-xl border border-slate-200/70 bg-slate-50/90 px-3 py-2 text-xs space-y-1.5 animate-in fade-in duration-200">
+              {transcript && (
+                <p className="text-slate-700 leading-snug font-medium">
+                  &ldquo;{transcript}&rdquo;
+                </p>
+              )}
+              {appliedChips.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {appliedChips.map((chip, i) => (
+                    <span
+                      key={i}
+                      className="inline-flex items-center gap-1 rounded-full border border-emerald-200/90 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 shadow-2xs"
+                    >
+                      <CheckCircle2 className="h-2.5 w-2.5" />
+                      {chip}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
-        {/* Quick Type Fallback Input */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!typedCmd.trim() || phase === "executing" || phase === "transcribing") return;
-            const v = typedCmd.trim();
-            setTypedCmd("");
-            stopHardware();
-            void runCommandText(v);
-          }}
-          className="flex items-center gap-1.5"
-        >
-          <input
-            type="text"
-            value={typedCmd}
-            onChange={(e) => setTypedCmd(e.target.value)}
-            placeholder="Or type a command (e.g. 'Add Myopia Case Sheet', 'Select Aarav')..."
-            className={cn(
-              "h-8 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-500/15"
-            )}
-          />
-          <button
-            type="submit"
-            disabled={!typedCmd.trim() || phase === "executing" || phase === "transcribing"}
-            aria-label="Run command"
-            className="inline-flex h-8 items-center justify-center rounded-lg bg-[#2563EB] px-2.5 text-white hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
+          {/* Modern Pill Command Input */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!typedCmd.trim() || isBusy) return;
+              const v = typedCmd.trim();
+              setTypedCmd("");
+              stopHardware();
+              void runCommandText(v);
+            }}
+            className="relative flex items-center gap-2 rounded-full border border-slate-200/90 bg-slate-50/80 pl-3.5 pr-1.5 py-1 transition-all focus-within:border-sky-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-sky-500/12"
           >
-            <Send className="h-3.5 w-3.5" />
-          </button>
-        </form>
+            <input
+              type="text"
+              value={typedCmd}
+              onChange={(e) => setTypedCmd(e.target.value)}
+              placeholder="Or type a command (e.g. 'Add Myopia Case Sheet', 'Select Aarav')..."
+              className="h-7 flex-1 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!typedCmd.trim() || isBusy}
+              aria-label="Run command"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#2563EB] to-indigo-600 text-white shadow-xs transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 cursor-pointer"
+            >
+              <ArrowUp className="h-3.5 w-3.5 stroke-[2.5]" />
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   );

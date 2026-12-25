@@ -19,12 +19,55 @@ export const maxDuration = 60;
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 Megabytes
 
 const jsonDictateSchema = z.object({
-  doctorId: z.string().uuid("Invalid doctor UUID"),
+  doctorId: z.string().uuid("Invalid doctor UUID").optional().nullable(),
   patientId: z.string().uuid("Invalid patient UUID").optional().nullable(),
   appointmentId: z.string().uuid("Invalid appointment UUID").optional().nullable(),
   branchId: z.string().uuid("Invalid branch UUID").optional().nullable(),
   text: z.string().min(3, "Clinical text must be at least 3 characters"),
 });
+
+/**
+ * Resolves the effective doctorId server-side when omitted by the caller (e.g., EvaVoiceDock).
+ * Prioritizes the authenticated user's linked doctor profile, falling back to the clinic's
+ * first active doctor only for non-doctor roles.
+ */
+async function resolveEffectiveDoctorId(
+  clinicId: string,
+  userId: string,
+  role: string
+): Promise<string | null> {
+  const [linkedDoctor] = await db
+    .select({ id: doctors.id })
+    .from(doctors)
+    .where(
+      and(
+        eq(doctors.organizationId, clinicId),
+        eq(doctors.userId, userId),
+        eq(doctors.isActive, true)
+      )
+    )
+    .limit(1);
+
+  if (linkedDoctor?.id) return linkedDoctor.id;
+
+  // Non-doctor roles (owner/admin/permitted staff) can fall back to the first active clinic doctor
+  if (role !== "doctor") {
+    const [firstActive] = await db
+      .select({ id: doctors.id })
+      .from(doctors)
+      .where(and(eq(doctors.organizationId, clinicId), eq(doctors.isActive, true)))
+      .limit(1);
+    return firstActive?.id ?? null;
+  }
+
+  // Fallback for doctor role in case isActive flag wasn't filtered yet
+  const [anyLinked] = await db
+    .select({ id: doctors.id })
+    .from(doctors)
+    .where(and(eq(doctors.organizationId, clinicId), eq(doctors.userId, userId)))
+    .limit(1);
+  return anyLinked?.id ?? null;
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -52,11 +95,24 @@ export async function POST(request: NextRequest) {
       const rawText = formData.get("text") as string | null;
       const audioFile = formData.get("audio") as File | null;
 
-      if (!rawDoctorId || !z.string().uuid().safeParse(rawDoctorId).success) {
-        return NextResponse.json(
-          { success: false, error: "A valid doctorId is required" },
-          { status: 400 }
-        );
+      const trimmedDoctorId = rawDoctorId?.trim() || "";
+      if (trimmedDoctorId) {
+        if (!z.string().uuid().safeParse(trimmedDoctorId).success) {
+          return NextResponse.json(
+            { success: false, error: "Invalid doctor UUID" },
+            { status: 400 }
+          );
+        }
+        doctorId = trimmedDoctorId;
+      } else {
+        const resolved = await resolveEffectiveDoctorId(clinicId, user.id, role);
+        if (!resolved) {
+          return NextResponse.json(
+            { success: false, error: "No active doctor profile found for this clinic." },
+            { status: 400 }
+          );
+        }
+        doctorId = resolved;
       }
 
       if (rawPatientId && rawPatientId.trim() !== "") {
@@ -69,7 +125,6 @@ export async function POST(request: NextRequest) {
         patientId = rawPatientId.trim();
       }
 
-      doctorId = rawDoctorId;
       appointmentId = rawAppointmentId || null;
       branchId = rawBranchId && z.string().uuid().safeParse(rawBranchId.trim()).success ? rawBranchId.trim() : null;
       text = rawText || undefined;
@@ -105,7 +160,18 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      doctorId = parsed.data.doctorId;
+      if (parsed.data.doctorId) {
+        doctorId = parsed.data.doctorId;
+      } else {
+        const resolved = await resolveEffectiveDoctorId(clinicId, user.id, role);
+        if (!resolved) {
+          return NextResponse.json(
+            { success: false, error: "No active doctor profile found for this clinic." },
+            { status: 400 }
+          );
+        }
+        doctorId = resolved;
+      }
       patientId = parsed.data.patientId || null;
       appointmentId = parsed.data.appointmentId || null;
       branchId = parsed.data.branchId || null;
