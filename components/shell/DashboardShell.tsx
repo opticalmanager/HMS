@@ -8,6 +8,7 @@ import { AppSidebar, type ClinicBranding } from "@/components/shell/AppSidebar";
 import { AppTopbar } from "@/components/shell/AppTopbar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { RouteProgressBar } from "@/components/shell/RouteProgressBar";
+import { EvaFloatingLauncher } from "@/components/copilot/EvaFloatingLauncher";
 import { cn } from "@/lib/utils";
 import { getPageKeyForPath, STAFF_PAGE_CATALOG } from "@/lib/staff-access";
 import type { InitialStaffAccess } from "@/hooks/useStaffAccess";
@@ -122,6 +123,7 @@ export function DashboardShell({
         </main>
       </div>
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
+      <EvaFloatingLauncher />
     </div>
   );
 }

@@ -9,6 +9,7 @@ import {
   DictationWorkspaceRef,
   SAMPLE_HINGLISH_NOTE,
 } from "./DictationWorkspace";
+import { EvaAvatar } from "./EvaAvatar";
 import { DraftPrescriptionCard } from "./DraftPrescriptionCard";
 import {
   DraftInvoiceCard,
@@ -1265,7 +1266,7 @@ export function CopilotWorkspace() {
     ];
     setMessages(newMessages);
     setIsStreaming(true);
-    setChatStatusMessage("Connecting to Clinical Copilot Engine...");
+    setChatStatusMessage("Eva AI is thinking...");
 
     try {
       const response = await fetch("/api/crm/copilot/chat", {
@@ -1830,12 +1831,20 @@ export function CopilotWorkspace() {
             <div className="h-4 w-px bg-slate-200 hidden sm:block shrink-0" />
 
             <div className="flex items-center gap-2 min-w-0">
-              <div className="h-7 w-7 rounded-lg bg-[#2563EB] text-white flex items-center justify-center shadow-xs shrink-0">
-                <Stethoscope className="h-3.5 w-3.5" />
-              </div>
+              <EvaAvatar
+                size="sm"
+                state={
+                  isRecordingState
+                    ? "listening"
+                    : isDictating || isStreaming
+                    ? "thinking"
+                    : "idle"
+                }
+                showAura={isRecordingState || isDictating || isStreaming}
+              />
               <div className="flex items-center gap-2 min-w-0">
-                <h1 className="text-[13px] font-semibold tracking-tight text-slate-900 truncate">
-                  Clinical Copilot
+                <h1 className="text-[13px] font-bold tracking-tight text-slate-900 truncate">
+                  Eva AI
                 </h1>
                 {selectedPatient ? (
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200/90 truncate">
@@ -1955,8 +1964,21 @@ export function CopilotWorkspace() {
           >
             {/* 1. HERO GREETING HEADER (Only before encounter starts) */}
             {!hasEncounterStarted && (
-              <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-6 pb-4 text-center space-y-2.5 animate-in fade-in slide-in-from-bottom-2 duration-300">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100/90 border border-slate-200/80 text-[11px] font-medium text-slate-600">
+              <div className="max-w-2xl w-full mx-auto px-4 sm:px-6 pt-5 pb-3 text-center space-y-2.5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+                <div className="flex justify-center pb-1">
+                  <EvaAvatar
+                    size="hero"
+                    state={
+                      isRecordingState
+                        ? "listening"
+                        : isDictating || isStreaming
+                        ? "thinking"
+                        : "idle"
+                    }
+                    showAura={true}
+                  />
+                </div>
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-50/90 border border-sky-200/80 text-[11px] font-medium text-sky-800">
                   <span
                     className={cn(
                       "h-2 w-2 rounded-full",
@@ -1965,13 +1987,13 @@ export function CopilotWorkspace() {
                   />
                   {selectedPatient ? (
                     <span>
-                      Consulting{" "}
+                      Eva AI · Consulting{" "}
                       <strong className="text-slate-900 font-semibold">
                         {selectedPatient.fullName}
                       </strong>
                     </span>
                   ) : (
-                    <span>Walk-in &amp; OPD Mode · Hindi, English &amp; medical shorthand</span>
+                    <span>Eva AI · Hindi, English &amp; medical shorthand</span>
                   )}
                 </div>
 
@@ -2013,9 +2035,15 @@ export function CopilotWorkspace() {
                             )}
                           >
                             {!isUser && (
-                              <div className="h-7 w-7 rounded-lg bg-[#2563EB]/10 border border-[#2563EB]/20 text-[#2563EB] flex items-center justify-center shrink-0 mt-0.5">
-                                <Bot className="h-3.5 w-3.5" />
-                              </div>
+                              <EvaAvatar
+                                size="sm"
+                                state={
+                                  isStreaming && msg.id === messages[messages.length - 1]?.id
+                                    ? "thinking"
+                                    : "idle"
+                                }
+                                className="mt-0.5"
+                              />
                             )}
 
                             <div className="space-y-2.5 min-w-0 flex-1">
@@ -2639,10 +2667,10 @@ export function CopilotWorkspace() {
                         composerMode === "dictation"
                           ? "Type or paste clinical notes (e.g. 'Aarav 12M, blurred vision 5d, Refresh Tears QID 15d, Vision Therapy 3 sessions')..."
                           : composerMode === "chat"
-                          ? "Ask Copilot (e.g. 'Who is next in queue?', 'Check tomorrow's slots', '@reception send follow-up')..."
+                          ? "Ask Eva AI (e.g. 'Who is next in queue?', 'Check tomorrow's slots', '@reception send follow-up')..."
                           : hasDrafts
-                          ? "Dictate follow-up additions (merges into draft) or ask Copilot anything..."
-                          : "Dictate clinical notes to fill Rx & Bill, or ask Copilot about your clinic..."
+                          ? "Dictate follow-up additions (merges into draft) or ask Eva AI anything..."
+                          : "Dictate clinical notes to fill Rx & Bill, or ask Eva AI about your clinic..."
                       }
                       className="w-full bg-transparent border-0 resize-none text-[13px] leading-5 text-slate-900 focus:outline-none max-h-36 min-h-[24px] placeholder:text-slate-400 font-sans"
                     />

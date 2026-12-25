@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BrandLogo } from "@/components/ui/brand-logo";
+import { EvaAvatar } from "@/components/copilot/EvaAvatar";
 import { useStaffAccess, type InitialStaffAccess } from "@/hooks/useStaffAccess";
 import { useStaffNotifications } from "@/hooks/useStaffNotifications";
 import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
@@ -36,7 +37,7 @@ const CLINIC_BRANDING_CACHE_KEY = "clinic:branding";
 
 const NAV_ITEMS = [
   { key: "dashboard", label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { key: "copilot", label: "AI Copilot", href: "/dashboard/copilot", icon: Sparkles, badge: "AI" },
+  { key: "copilot", label: "Eva AI", href: "/dashboard/copilot", icon: Sparkles, badge: "AI" },
   { key: "notifications", label: "Notifications", href: "/notifications", icon: Bell },
   { key: "appointments", label: "Appointments", href: "/appointments", icon: CalendarDays },
   { key: "patients", label: "Patients", href: "/patients", icon: Contact },
@@ -239,7 +240,11 @@ export function AppSidebar({
                 )}
               >
                 <div className="relative shrink-0">
-                  <Icon className={cn("h-4 w-4 shrink-0", isActive ? "text-white" : "text-slate-500")} />
+                  {item.key === "copilot" ? (
+                    <EvaAvatar size="xs" state="idle" interactive={false} />
+                  ) : (
+                    <Icon className={cn("h-4 w-4 shrink-0", isActive ? "text-white" : "text-slate-500")} />
+                  )}
                   {isCollapsed && item.key === "notifications" && unreadCount > 0 && (
                     <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
                   )}

@@ -19,6 +19,7 @@ import { useSession, signOut, authClient } from "@/lib/auth-client";
 import { invalidateSwrCache } from "@/lib/client-swr";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
 import { usePwaInstall, clearServiceWorkerCaches } from "@/components/pwa/PwaProvider";
+import { EvaAvatar } from "@/components/copilot/EvaAvatar";
 
 interface RouteMeta {
   label: string;
@@ -30,7 +31,7 @@ function getRouteMeta(pathname: string | null): RouteMeta {
   const p = pathname || "/dashboard";
   if (p === "/dashboard" || p === "/") return { label: "Executive Dashboard", dotColor: "bg-blue-500" };
   if (p.startsWith("/dashboard/copilot") || p.startsWith("/copilot")) {
-    return { label: "Doctor AI Copilot", dotColor: "bg-violet-500", parent: { label: "Dashboard", href: "/dashboard" } };
+    return { label: "Eva AI", dotColor: "bg-sky-500", parent: { label: "Dashboard", href: "/dashboard" } };
   }
   if (p.startsWith("/appointments")) return { label: "Appointments & Queue", dotColor: "bg-blue-600" };
   if (p.startsWith("/opd/prescription")) {
@@ -217,7 +218,8 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
                 {routeMeta.parent.label}
               </Link>
               <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-              <span className="font-semibold text-slate-900 truncate max-w-[180px]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 truncate max-w-[180px]">
+                {routeMeta.label === "Eva AI" && <EvaAvatar size="xs" state="idle" interactive={false} />}
                 {routeMeta.label}
               </span>
             </>

@@ -472,3 +472,108 @@
     break-inside: avoid !important;
   }
 }
+
+/* ============================================================================
+ * Eva AI — Interactive State-Reactive Mascot Animations (GPU-composited)
+ * ============================================================================ */
+@keyframes eva-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) rotate(1.5deg);
+  }
+}
+
+@keyframes eva-breathe-think {
+  0%, 100% {
+    transform: scale(1) rotate(-2deg);
+  }
+  50% {
+    transform: scale(1.07) rotate(2deg);
+  }
+}
+
+@keyframes eva-listen-bounce {
+  0%, 100% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.1) translate3d(0, -2px, 0);
+  }
+}
+
+@keyframes eva-happy-pop {
+  0% {
+    transform: scale(0.9) rotate(-4deg);
+  }
+  45% {
+    transform: scale(1.18) rotate(4deg);
+  }
+  75% {
+    transform: scale(0.97) rotate(-1deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes eva-ring-pulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+
+@keyframes eva-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.eva-anim-idle {
+  animation: eva-float 3.8s ease-in-out infinite;
+}
+
+.eva-anim-thinking {
+  animation: eva-breathe-think 1.35s ease-in-out infinite;
+}
+
+.eva-anim-listening {
+  animation: eva-listen-bounce 0.9s ease-in-out infinite;
+}
+
+.eva-anim-success {
+  animation: eva-happy-pop 0.65s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.eva-ring-pulse {
+  animation: eva-ring-pulse 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.eva-ring-pulse-delayed {
+  animation: eva-ring-pulse 1.5s cubic-bezier(0.16, 1, 0.3, 1) 0.55s infinite;
+}
+
+.eva-orbit-spin {
+  animation: eva-orbit-spin 2.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eva-anim-idle,
+  .eva-anim-thinking,
+  .eva-anim-listening,
+  .eva-anim-success,
+  .eva-ring-pulse,
+  .eva-ring-pulse-delayed,
+  .eva-orbit-spin {
+    animation: none !important;
+  }
+}

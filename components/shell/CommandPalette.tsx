@@ -59,7 +59,7 @@ interface PatientHit {
 }
 
 const QUICK_ACTIONS: QuickActionItem[] = [
-  { label: "Doctor AI Copilot", desc: "Voice dictation, HITL draft Rx, grounded bill & CRM chat", href: "/dashboard/copilot", category: "Clinical", accent: "bg-violet-50 text-violet-600 group-data-[active=true]:bg-violet-600 group-data-[active=true]:text-white", icon: Sparkles },
+  { label: "Eva AI", desc: "Voice dictation, HITL draft Rx, grounded bill & CRM chat", href: "/dashboard/copilot", category: "Clinical", accent: "bg-sky-50 text-sky-600 group-data-[active=true]:bg-sky-600 group-data-[active=true]:text-white", icon: Sparkles },
   { label: "OPD Clinical Console", desc: "Consultations, vitals, workups & e-prescriptions", href: "/opd", category: "Clinical", accent: "bg-teal-50 text-teal-600 group-data-[active=true]:bg-teal-600 group-data-[active=true]:text-white", icon: Stethoscope },
   { label: "Patients Directory & Records", desc: "Search all clinic patients, clinical history & WhatsApp", href: "/patients", category: "Clinical", accent: "bg-emerald-50 text-emerald-600 group-data-[active=true]:bg-emerald-600 group-data-[active=true]:text-white", icon: Users },
   { label: "Book Patient Appointment", desc: "Doctor slots, queue board & token allocation", href: "/appointments", category: "Operations", accent: "bg-blue-50 text-blue-600 group-data-[active=true]:bg-blue-600 group-data-[active=true]:text-white", icon: Calendar },
