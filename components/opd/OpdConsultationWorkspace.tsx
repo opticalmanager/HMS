@@ -794,6 +794,11 @@ export function OpdConsultationWorkspace({
                 data={workupsByReason.GENERAL_OPD as GeneralOpdData}
                 onChange={updateCurrentWorkup}
                 readOnly={isReadOnly}
+                patientName={patient?.fullName || appointment.patientName}
+                patientAge={patient?.age}
+                patientGender={patient?.gender}
+                patientPlace={patient?.city || patient?.address || ""}
+                consultationDate={appointment.appointmentDate}
               />
             )}
           </>

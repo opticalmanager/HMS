@@ -491,13 +491,112 @@ export const softContactLensSchema = z.object({
 export type SoftContactLensData = z.infer<typeof softContactLensSchema>;
 
 // =============================================================================
-// 6. General OPD Consultation
+// 6. General OPD Consultation (Visual Eyez Printed Pad Layout)
 // =============================================================================
+const generalInvestigationRowSchema = z.object({
+  checked: z.boolean().default(false),
+  name: str,
+});
+
+const generalUnaidedSchema = z.object({
+  odDistance: str,
+  odPh: str,
+  odNear: str,
+  osDistance: str,
+  osPh: str,
+  osNear: str,
+});
+
+const generalAidedPgpSchema = z.object({
+  odSph: str,
+  odCyl: str,
+  odAxis: str,
+  odVa: str,
+  osSph: str,
+  osCyl: str,
+  osAxis: str,
+  osVa: str,
+  addPower: str,
+  addVa: str,
+  wfdt: str,
+  coverTest: str,
+  stereoacuity: str,
+  pupillaryResponse: str,
+});
+
+const generalPrescriptionSchema = z.object({
+  odSph: str,
+  odCyl: str,
+  odAxis: str,
+  odBcva: str,
+  osSph: str,
+  osCyl: str,
+  osAxis: str,
+  osBcva: str,
+  addPower: str,
+  addBcva: str,
+});
+
+export const DEFAULT_GENERAL_INVESTIGATIONS = [
+  { checked: false, name: "" },
+  { checked: false, name: "" },
+  { checked: false, name: "" },
+  { checked: false, name: "" },
+  { checked: false, name: "" },
+  { checked: false, name: "" },
+] as const;
+
 export const generalOpdSchema = z.object({
-  chiefComplaint: str,
+  referredBy: str,
+  place: str,
+  chiefComplaint: str, // C/O
   durationValue: str,
   durationUnit: z.enum(["days", "weeks", "months"]).default("days"),
+  historyChecklist: z.array(z.string()).default([]), // DM, HTN, Thyroid, Migraine, TBI, Stroke, Learning Issues, Surgery, Others
+  customHistoryItems: z.array(z.string()).default([]),
+  historyDetails: z.record(z.string(), z.array(z.string())).default({}),
+  historyOthers: str,
   clinicalHistoryTags: z.array(z.string()).default([]),
+  investigations: z
+    .array(generalInvestigationRowSchema)
+    .default(() => DEFAULT_GENERAL_INVESTIGATIONS.map((row) => ({ ...row }))),
+  unaided: generalUnaidedSchema.default({
+    odDistance: "",
+    odPh: "",
+    odNear: "",
+    osDistance: "",
+    osPh: "",
+    osNear: "",
+  }),
+  aidedPgp: generalAidedPgpSchema.default({
+    odSph: "",
+    odCyl: "",
+    odAxis: "",
+    odVa: "",
+    osSph: "",
+    osCyl: "",
+    osAxis: "",
+    osVa: "",
+    addPower: "",
+    addVa: "",
+    wfdt: "",
+    coverTest: "",
+    stereoacuity: "",
+    pupillaryResponse: "",
+  }),
+  prescription: generalPrescriptionSchema.default({
+    odSph: "",
+    odCyl: "",
+    odAxis: "",
+    odBcva: "",
+    osSph: "",
+    osCyl: "",
+    osAxis: "",
+    osBcva: "",
+    addPower: "",
+    addBcva: "",
+  }),
+  remarks: str,
   ocularExamination: str,
   diagnosisSummary: str,
   advice: str,
@@ -703,10 +802,54 @@ export function createEmptyWorkupData(reason: OpdWorkupReason): AnyOpdWorkupData
     case "GENERAL_OPD":
     default:
       return {
+        referredBy: "",
+        place: "",
         chiefComplaint: "",
         durationValue: "",
         durationUnit: "days",
+        historyChecklist: [],
+        customHistoryItems: [],
+        historyDetails: {},
+        historyOthers: "",
         clinicalHistoryTags: [],
+        investigations: DEFAULT_GENERAL_INVESTIGATIONS.map((row) => ({ ...row })),
+        unaided: {
+          odDistance: "",
+          odPh: "",
+          odNear: "",
+          osDistance: "",
+          osPh: "",
+          osNear: "",
+        },
+        aidedPgp: {
+          odSph: "",
+          odCyl: "",
+          odAxis: "",
+          odVa: "",
+          osSph: "",
+          osCyl: "",
+          osAxis: "",
+          osVa: "",
+          addPower: "",
+          addVa: "",
+          wfdt: "",
+          coverTest: "",
+          stereoacuity: "",
+          pupillaryResponse: "",
+        },
+        prescription: {
+          odSph: "",
+          odCyl: "",
+          odAxis: "",
+          odBcva: "",
+          osSph: "",
+          osCyl: "",
+          osAxis: "",
+          osBcva: "",
+          addPower: "",
+          addBcva: "",
+        },
+        remarks: "",
         ocularExamination: "",
         diagnosisSummary: "",
         advice: "",

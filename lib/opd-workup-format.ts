@@ -242,11 +242,46 @@ export const WORKUP_KEY_LABELS: Record<string, string> = {
   rotationDeg: "Rotation (deg)",
   rotationDirection: "Rotation Direction",
 
-  // General OPD
-  chiefComplaint: "Chief Complaint",
+  // General OPD (Visual Eyez Pad)
+  referredBy: "Ref By",
+  place: "Place",
+  chiefComplaint: "C/O (Chief Complaints)",
   durationValue: "Duration",
   durationUnit: "Duration Unit",
+  historyChecklist: "H/O (Medical History)",
+  customHistoryItems: "Additional H/O Items",
+  historyDetails: "H/O Item Details",
+  historyOthers: "H/O Others",
   clinicalHistoryTags: "Clinical History Tags",
+  investigations: "Investigations",
+  checked: "Ordered",
+  name: "Test",
+  unaided: "Unaided Vision",
+  odDistance: "OD Distance",
+  odPh: "OD PH",
+  odNear: "OD Near",
+  osDistance: "OS Distance",
+  osPh: "OS PH",
+  osNear: "OS Near",
+  aidedPgp: "Aided (PGP) & Binocular Screen",
+  odSph: "OD Sph",
+  odCyl: "OD Cyl",
+  odAxis: "OD Axis",
+  odVa: "OD VA",
+  osSph: "OS Sph",
+  osCyl: "OS Cyl",
+  osAxis: "OS Axis",
+  osVa: "OS VA",
+  addPower: "Add",
+  addVa: "Add VA",
+  wfdt: "WFDT",
+  coverTest: "Cover Test",
+  stereoacuity: "Stereoacuity",
+  pupillaryResponse: "Pupillary Response",
+  prescription: "Optical Prescription",
+  odBcva: "OD BCVA",
+  osBcva: "OS BCVA",
+  addBcva: "Add BCVA",
   ocularExamination: "Ocular Examination",
   diagnosisSummary: "Diagnosis Summary",
   followUpDate: "Follow-Up Date",
@@ -266,9 +301,13 @@ export function formatWorkupKey(key: string): string {
 function isEmptyWorkupValue(val: unknown): boolean {
   if (val === null || val === undefined) return true;
   if (typeof val === "string") return val.trim() === "";
-  if (Array.isArray(val)) return val.length === 0;
+  if (Array.isArray(val)) return val.every((item) => isEmptyWorkupValue(item));
   if (typeof val === "object") {
-    return Object.entries(val as Record<string, unknown>).every(([k, v]) =>
+    const obj = val as Record<string, unknown>;
+    if ("checked" in obj && "name" in obj && obj.checked === false && isEmptyWorkupValue(obj.name)) {
+      return true;
+    }
+    return Object.entries(obj).every(([k, v]) =>
       k === "id" ? true : isEmptyWorkupValue(v)
     );
   }
