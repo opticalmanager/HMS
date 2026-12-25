@@ -67,27 +67,35 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
   const [messages, setMessages] = React.useState<EvaChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = React.useState(false);
 
-  const bridgesRef = React.useRef<Map<string, EvaPageBridge>>(new Map());
-  const [bridgeVersion, setBridgeVersion] = React.useState(0);
+  const [bridges, setBridges] = React.useState<Map<string, EvaPageBridge>>(() => new Map());
+  const bridgesRef = React.useRef<Map<string, EvaPageBridge>>(bridges);
+  React.useEffect(() => {
+    bridgesRef.current = bridges;
+  }, [bridges]);
 
   const registerPageBridge = React.useCallback((id: string, bridge: EvaPageBridge) => {
-    bridgesRef.current.set(id, bridge);
-    setBridgeVersion((v) => v + 1);
+    setBridges((prev) => {
+      const next = new Map(prev);
+      next.set(id, bridge);
+      return next;
+    });
     return () => {
-      bridgesRef.current.delete(id);
-      setBridgeVersion((v) => v + 1);
+      setBridges((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Map(prev);
+        next.delete(id);
+        return next;
+      });
     };
   }, []);
 
   const mergedBridge = React.useMemo<EvaPageBridge>(() => {
-    // Use bridgeVersion to recompute whenever a page or child registers/updates
-    void bridgeVersion;
     const merged: EvaPageBridge = {};
-    for (const b of bridgesRef.current.values()) {
+    for (const b of bridges.values()) {
       Object.assign(merged, b);
     }
     return merged;
-  }, [bridgeVersion]);
+  }, [bridges]);
 
   const pageContext = React.useMemo<EvaPageContext>(
     () => ({
