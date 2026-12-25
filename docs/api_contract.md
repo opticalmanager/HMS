@@ -993,3 +993,5 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
   - `switch_or_add_opd_workup`: Emits `OPD_SWITCH_WORKUP` to switch or add an OPD workup form tab (`GENERAL_OPD`, `ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`).
   - `patch_opd_workup`: Emits `OPD_PATCH_WORKUP` containing only explicitly stated fields; deep-merged non-destructively in `OpdConsultationWorkspace` without clobbering unmentioned fields or bypassing finalized lock guards.
   - `open_opd_modal`: Emits `OPD_OPEN_MODAL` (`rx`, `billing`, or `print`).
+  - `prefill_opd_prescription`: Emits `OPD_PREFILL_RX` (`prescription:draft`) to open `OpdPrescriptionModal` and merge only explicitly spoken medicines, therapies, diagnosis, symptoms, advice, and follow-up days without overwriting existing draft rows.
+  - `prefill_opd_billing`: Emits `OPD_PREFILL_BILLING` (`billing:issue` or `billing:read`) to open `OpdBillingModal` and pre-fill only explicitly stated billable items, discount %, and payment mode.

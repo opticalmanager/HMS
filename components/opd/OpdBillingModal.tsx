@@ -17,10 +17,23 @@ import { formatCurrencyINR } from "@/utils/formatting";
 import type { Appointment, Invoice, InvoiceItem, PaymentMode } from "@/types/hms";
 import { Receipt, Printer, Plus, Trash2, Check, CreditCard, Banknote, Smartphone } from "lucide-react";
 
+export interface EvaBillingPrefillSeed {
+  items: Array<{
+    description: string;
+    category?: "consultation" | "procedure" | "diagnostic" | "optical" | "pharmacy";
+    quantity?: number;
+    unitPrice?: number;
+  }>;
+  discountPercent?: number;
+  paymentMode?: PaymentMode;
+}
+
 interface OpdBillingModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   appointment: Appointment | null;
+  aiSeed?: EvaBillingPrefillSeed | null;
+  onAiSeedConsumed?: () => void;
   onInvoiceCreated?: (invoice: Invoice) => void;
 }
 
@@ -35,6 +48,8 @@ export function OpdBillingModal({
   open,
   onOpenChange,
   appointment,
+  aiSeed = null,
+  onAiSeedConsumed,
   onInvoiceCreated,
 }: OpdBillingModalProps) {
   const [items, setItems] = React.useState<InvoiceItem[]>([]);
@@ -69,6 +84,42 @@ export function OpdBillingModal({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [open, appointment]);
+
+  // Apply Eva AI billing pre-fill items cleanly after modal hydration
+  React.useEffect(() => {
+    if (!open || !aiSeed) return;
+    const timer = window.setTimeout(() => {
+      const now = Date.now();
+      const added: InvoiceItem[] = aiSeed.items.map((it, idx) => {
+        const qty = it.quantity ?? 1;
+        const unitPrice = it.unitPrice ?? 0;
+        return {
+          id: `eva-bill-${now}-${idx}`,
+          description: it.description,
+          category: (it.category || "procedure") as InvoiceItem["category"],
+          quantity: qty,
+          unitPrice,
+          gstRate: 0,
+          amount: qty * unitPrice,
+        };
+      });
+      setItems((prev) => {
+        const next = [...prev, ...added];
+        const sum = next.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0);
+        const disc = aiSeed.discountPercent ?? 0;
+        setAmountPaid(Math.max(0, sum - (sum * disc) / 100));
+        return next;
+      });
+      if (typeof aiSeed.discountPercent === "number") {
+        setDiscountPercent(aiSeed.discountPercent);
+      }
+      if (aiSeed.paymentMode) {
+        setPaymentMode(aiSeed.paymentMode);
+      }
+      onAiSeedConsumed?.();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [open, aiSeed, onAiSeedConsumed]);
 
   // Recalculate totals
   const subtotal = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);

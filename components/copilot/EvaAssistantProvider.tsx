@@ -43,6 +43,10 @@ export interface EvaPageBridge {
     summary?: string
   ) => boolean | { ok: boolean; error?: string } | void;
   onOpenModal?: (modal: "rx" | "billing" | "print") => boolean | void;
+  onPrefillRx?: (payload: Extract<EvaPageAction, { type: "OPD_PREFILL_RX" }>) => boolean | void;
+  onPrefillBilling?: (
+    payload: Extract<EvaPageAction, { type: "OPD_PREFILL_BILLING" }>
+  ) => boolean | void;
 }
 
 interface EvaAssistantContextValue {
@@ -73,6 +77,8 @@ function mergeBridges(map: Map<string, EvaPageBridge>): EvaPageBridge {
     if (b.onSwitchOrAddWorkup) merged.onSwitchOrAddWorkup = b.onSwitchOrAddWorkup;
     if (b.onPatchWorkup) merged.onPatchWorkup = b.onPatchWorkup;
     if (b.onOpenModal) merged.onOpenModal = b.onOpenModal;
+    if (b.onPrefillRx) merged.onPrefillRx = b.onPrefillRx;
+    if (b.onPrefillBilling) merged.onPrefillBilling = b.onPrefillBilling;
   }
   return merged;
 }
@@ -203,6 +209,28 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           }
           return null;
         }
+        case "OPD_PREFILL_RX": {
+          if (current.onPrefillRx) {
+            const ok = current.onPrefillRx(action);
+            if (ok !== false) {
+              toast.success(`Eva AI: ${action.summary}`);
+              return action.summary;
+            }
+          }
+          toast.info("Select a patient on OPD to pre-fill a prescription.");
+          return null;
+        }
+        case "OPD_PREFILL_BILLING": {
+          if (current.onPrefillBilling) {
+            const ok = current.onPrefillBilling(action);
+            if (ok !== false) {
+              toast.success(`Eva AI: ${action.summary}`);
+              return action.summary;
+            }
+          }
+          toast.info("Select a patient on OPD to pre-fill billing.");
+          return null;
+        }
         default:
           return null;
       }
@@ -265,6 +293,8 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
   const hasSwitchOrAddWorkup = Boolean(bridge?.onSwitchOrAddWorkup);
   const hasPatchWorkup = Boolean(bridge?.onPatchWorkup);
   const hasOpenModal = Boolean(bridge?.onOpenModal);
+  const hasPrefillRx = Boolean(bridge?.onPrefillRx);
+  const hasPrefillBilling = Boolean(bridge?.onPrefillBilling);
 
   React.useEffect(() => {
     if (!registerPageBridge || !hasBridge) return;
@@ -292,6 +322,12 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
       ...(hasOpenModal
         ? { onOpenModal: (...args) => latestRef.current?.onOpenModal?.(...args) ?? false }
         : {}),
+      ...(hasPrefillRx
+        ? { onPrefillRx: (...args) => latestRef.current?.onPrefillRx?.(...args) ?? false }
+        : {}),
+      ...(hasPrefillBilling
+        ? { onPrefillBilling: (...args) => latestRef.current?.onPrefillBilling?.(...args) ?? false }
+        : {}),
     });
   }, [
     registerPageBridge,
@@ -306,5 +342,7 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
     hasSwitchOrAddWorkup,
     hasPatchWorkup,
     hasOpenModal,
+    hasPrefillRx,
+    hasPrefillBilling,
   ]);
 }

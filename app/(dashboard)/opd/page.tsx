@@ -22,8 +22,8 @@ import { Button } from "@/components/ui/button";
 // Sub-components & Modals
 import { OpdPatientQueueDrawer } from "@/components/opd/OpdPatientQueueDrawer";
 import { OpdConsultationWorkspace } from "@/components/opd/OpdConsultationWorkspace";
-import { OpdBillingModal } from "@/components/opd/OpdBillingModal";
-import { OpdPrescriptionModal } from "@/components/opd/OpdPrescriptionModal";
+import { OpdBillingModal, type EvaBillingPrefillSeed } from "@/components/opd/OpdBillingModal";
+import { OpdPrescriptionModal, type EvaRxPrefillSeed } from "@/components/opd/OpdPrescriptionModal";
 import { PatientAllergyModal } from "@/components/opd/PatientAllergyModal";
 import { ComprehensivePatientReportModal } from "@/components/opd/ComprehensivePatientReportModal";
 import { UploadAttachmentModal } from "@/components/opd/UploadAttachmentModal";
@@ -331,6 +331,32 @@ export default function OpdPage() {
       }
       return false;
     },
+    onPrefillRx: (payload) => {
+      if (!selectedAppointment) return false;
+      setEvaRxSeed({
+        chiefComplaint: payload.chiefComplaint,
+        diagnosis: payload.diagnosis,
+        symptoms: payload.symptoms,
+        clinicalAdvice: payload.clinicalAdvice,
+        followUpDays: payload.followUpDays,
+        followUpInstructions: payload.followUpInstructions,
+        remarks: payload.remarks,
+        medicines: payload.medicines,
+        therapies: payload.therapies,
+      });
+      setRxModalOpen(true);
+      return true;
+    },
+    onPrefillBilling: (payload) => {
+      if (!selectedAppointment) return false;
+      setEvaBillingSeed({
+        items: payload.items,
+        discountPercent: payload.discountPercent,
+        paymentMode: payload.paymentMode,
+      });
+      setBillingModalOpen(true);
+      return true;
+    },
   });
 
   const router = useRouter();
@@ -338,6 +364,8 @@ export default function OpdPage() {
   // Modals state
   const [billingModalOpen, setBillingModalOpen] = React.useState(false);
   const [rxModalOpen, setRxModalOpen] = React.useState(false);
+  const [evaRxSeed, setEvaRxSeed] = React.useState<EvaRxPrefillSeed | null>(null);
+  const [evaBillingSeed, setEvaBillingSeed] = React.useState<EvaBillingPrefillSeed | null>(null);
   const [rxSeedContext, setRxSeedContext] = React.useState<{
     chiefComplaint?: string;
     diagnosis?: string;
@@ -859,6 +887,8 @@ export default function OpdPage() {
             open={billingModalOpen}
             onOpenChange={setBillingModalOpen}
             appointment={selectedAppointment}
+            aiSeed={evaBillingSeed}
+            onAiSeedConsumed={() => setEvaBillingSeed(null)}
           />
 
       <OpdPrescriptionModal
@@ -868,6 +898,8 @@ export default function OpdPage() {
         patient={currentPatient}
         initialChiefComplaint={rxSeedContext.chiefComplaint}
         initialDiagnosis={rxSeedContext.diagnosis}
+        aiSeed={evaRxSeed}
+        onAiSeedConsumed={() => setEvaRxSeed(null)}
         onSavedPrescription={(items, diag) => {
           setPatientRxItems(items);
           setPatientRxCount((c) => c + 1);

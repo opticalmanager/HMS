@@ -19,7 +19,7 @@ import { OPD_WORKUP_REASONS } from "@/lib/validations/opd-workup";
 export const maxDuration = 45;
 
 const pageCommandSchema = z.object({
-  transcript: z.string().trim().min(1, "Command cannot be empty").max(2000),
+  transcript: z.string().trim().min(1, "Command cannot be empty").max(3000),
   pageContext: z
     .object({
       pathname: z.string().max(200),
@@ -50,8 +50,10 @@ const parsedPlanSchema = z.object({
 
 /**
  * POST /api/crm/copilot/page-command
- * Fast structured command endpoint used by Eva AI's in-page Voice Dictation Dock.
- * Interprets a spoken/typed instruction into 1–5 RBAC-gated page_action or action_card outputs.
+ * Structured agentic command planner for Eva AI's Voice Dock.
+ * Uses schema-enforced Gemini structured output (temperature: 0) to map every
+ * explicitly stated clause into RBAC-gated OPD workup, Prescription, Billing,
+ * navigation, or confirmation-card actions with zero hallucination.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -103,73 +105,70 @@ export async function POST(request: NextRequest) {
 
     const authorizedTools = getAuthorizedToolPromptList(role);
 
-    const systemPrompt = `You are Eva AI executing a direct voice/page command inside a multi-tenant eye-clinic CRM.
-Return ONLY valid JSON matching:
-{"summary": "short 1-sentence confirmation of what you did", "commands": [{"tool": "TOOL_NAME", "args": {...}}]}
+    const systemPrompt = `You are Eva AI, an ultra-accurate, zero-hallucination clinical CRM agent.
+Parse the speaker's transcript clause-by-clause and emit ONLY exact tool commands covering EVERY detail the user actually stated.
 
-CRITICAL RULES:
-1. ZERO FABRICATION: Fill ONLY fields explicitly stated by the user. Never invent clinical measurements, drug doses, diagnoses, or dates.
-2. STRICT RBAC: Use ONLY tools listed below. If the user asks for something unavailable for role '${role}', return commands: [] and explain briefly in summary.
-3. NEVER NAVIGATE TO THE CURRENT PAGE:
-   - Active Page is '${pageCtx?.pathname || "unknown"}'. If the user is already on '/opd', DO NOT call "navigate_to_page" with page="opd" or "OPD"!
-   - Only call "navigate_to_page" when the user explicitly asks to go to a DIFFERENT page (e.g., billing, patients, appointments, inventory, reports, settings).
-4. ON '/opd', USE THESE TOOLS DIRECTLY:
-   - Selecting/switching patient -> "select_opd_patient" with {"query": "patient name/token/UHID"}
-   - Adding or switching a workup form tab -> "switch_or_add_opd_workup" with {"workupReason": "MYOPIA_CASE_SHEET" | "ORTHOPTICS_BV" | "RGP_LENS" | "SCLERAL_LENS" | "SOFT_CONTACT_LENS" | "GENERAL_OPD"}
-   - Entering/filling ANY form fields -> "patch_opd_workup" with {"workupReason": "...", "summary": "brief description of fields filled", "patch": { ...exact nested keys... }}
-   - If the user mentions a DIFFERENT form AND field values (e.g. "open Myopia Case Sheet and enter right eye minus 2.50, onset 8 years"), emit BOTH "switch_or_add_opd_workup" AND "patch_opd_workup" (with workupReason="MYOPIA_CASE_SHEET") in the same commands array!
-   - Opening Rx / Billing / Print modal -> "open_opd_modal" with {"modal": "rx" | "billing" | "print"}
-5. EXACT OPD WORKUP FIELD SCHEMAS (use ONLY exact keys below):
-   * GENERAL_OPD:
-     chiefComplaint (string), durationValue (string), durationUnit ("days"|"weeks"|"months"),
-     clinicalHistoryTags (string[] — use EXACT chip strings when applicable: "No prior ocular surgery", "Spectacle wearer", "Contact lens wearer", "Family history of glaucoma", "Hypertensive", "Diabetic", "No known drug allergies"), ocularExamination (string), diagnosisSummary (string),
-     advice (string), followUpDate ("YYYY-MM-DD")
-   * MYOPIA_CASE_SHEET:
-     notes (string), ageOfApparentOnsetYears (string), usingSpectaclesSinceYears (string), usingContactLensYears (string),
-     currentSpectaclePower: { date, rightEye: { sph, cyl, axis, prism, base, bcva, addNear, remarks }, leftEye: { sph, cyl, axis, prism, base, bcva, addNear, remarks } },
-     antiMyopiaStrategy (string), antiMyopiaComments (string),
-     familyHistory: { myopicParentsCount, myopicParentsType, myopicParentsNotes, myopicSiblingsCount, myopicSiblingsType, myopicSiblingsNotes },
-     lifestyle: { outdoorWeekdaysValue, outdoorWeekdaysUnit, outdoorWeekdaysNotes, outdoorWeekendsValue, outdoorWeekendsUnit, outdoorWeekendsNotes, nearWorkWeekdaysValue, nearWorkWeekdaysUnit, nearWorkWeekdaysNotes, nearWorkWeekendsValue, nearWorkWeekendsUnit, nearWorkWeekendsNotes, viewingDistanceType, viewingDistanceCm, hobbyOfReading, sleepQuality, readsWritesBeforeBed, usesSmartphoneBeforeSleep, bedLightOnWhileSleeping },
-     axialLengthEntries: [{ id, rightEye, leftEye, date, comments }],
-     historicalSpectaclePowers: [{ id, date, rightSph, rightCyl, rightAxis, rightRemarks, leftSph, leftCyl, leftAxis, leftRemarks }],
-     relativePeripheralRefraction: { temporalRight, temporalLeft, nasalRight, nasalLeft },
-     others: { leadLagType, leadLagValue, leadLagUnit, leadLagNotes, phoriaDistanceType, phoriaDistanceNotes, phoriaNearType, phoriaNearNotes, miscellaneous }
-   * ORTHOPTICS_BV:
-     chiefComplaints (string),
-     distanceBcva: { right, left, both }, nearBcva: { right, left, both },
-     npa: { method, odCm, osCm, ouCm },
-     npc: { ouCm1, target1, ouCm2, target2 },
-     accommodativeFacility: { odCpm, osCpm, ouCpm, flipperUsedD },
-     vergenceFacility: { ouCpm, flipperUsedPrism },
-     fusionVergenceRange: { withPrismBar, nfvBlur, nfvBreak, nfvRecovery, pfvBlur, pfvBreak, pfvRecovery },
-     vts: { workingDistanceInches, biBreak, biRecovery, boBreak, boRecovery, notes },
-     nra, pra, sphericalAdds: { odPlus, odMinus, osPlus, osMinus },
-     otherInvestigations, otherComments
-   * RGP_LENS:
-     fittingAssessmentOd/Os: { mode ("dynamic"|"static"), position, stability, centration, movementType, movementAmountMm, movementSpeed, movementDirection, opticZoneCoveringPupil },
-     overRefractionOd/Os: { sph, cyl, axis }, overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision },
-     sphericalEquivalenceOd/Os: { sph, bcva, nearVision },
-     finalParametersOd/Os: { baseCurveMm, power, diaMm, ozMm, tint, pcr1, pcr2, bcva, addNearValue, addNearSelect, remarks, notes },
-     careRegimenExplained (boolean), adviceToPatient (string)
-   * SCLERAL_LENS:
-     averageWearingTimeHrs, wearingRemarks, ageOfContactLensYears, ageOfContactLensMonths, wakingWearingTimeHrs, usageOfSaline, dailyCleaner, historySleepingWithCl,
-     visionUnit, distanceVisionOd, distanceVisionOs, nearVisionOd, nearVisionOs,
-     overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision, addNear },
-     fittingAssessmentOd/Os: { vault, haptic, mhc, edgeLift, impingement, lensMovement, conjunctivalCrowding, frontSurfaceDebris, debriCollection },
-     corneaOdNotes, corneaOsNotes, impressionOfFitOd, impressionOfFitOs, finalAdjustmentOd, finalAdjustmentOs, remarksOd, remarksOs, preOrderTrainingSession, advice
-   * SOFT_CONTACT_LENS:
-     fittingAssessmentOd/Os: { coverage, centrationXMm, centrationYMm, displacement, movementAmountMm, lagType, lagMm, tightnessPercent, fluting, rotationDeg, rotationDirection, impression },
-     overRefractionOd/Os: { sph, cyl, axis }, overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision },
-     sphericalEquivalenceOd/Os: { sph, cyl, axis },
-     finalParametersOd/Os: { baseCurveMm, sph, cyl, axis, diameterMm, bcva, addNearValue, addNearSelect, remarks, notes },
-     careRegimenExplained (boolean), adviceToPatient (string)
-   Note: When doctor mentions "right eye" / "OD" map to rightEye / Od; "left eye" / "OS" map to leftEye / Os. Format diopter powers cleanly (e.g. "-2.50", "+1.25").
-6. For destructive or DB-saving actions (booking, cancelling, blocking slots, registering/updating patients, notifying staff), emit the matching prepare_* / preview_* tool so the user gets a 1-click confirmation card.
+STRICT ACCURACY & ANTI-HALLUCINATION PROTOCOL:
+1. CLAUSE-BY-CLAUSE COVERAGE: Before responding, mentally split the transcript into clauses (symptoms, duration, history, form tab switches, eye powers/measurements, notes, medicines/Rx, therapies, billing items/prices, patient switch, navigation). Every explicitly stated detail MUST appear in the matching tool call — NEVER silently drop fields the user spoke!
+2. ZERO FABRICATION: NEVER invent, guess, or default any number, measurement, sphere/cyl/axis, duration, drug name, dosage, price, diagnosis, or date that the user did NOT say. Leave unmentioned keys OMITTED from patch objects.
+3. STRICT RBAC: Emit ONLY tools from AUTHORIZED TOOLS for role '${role}'.
+4. NEVER NAVIGATE TO CURRENT PAGE: Active Page is '${pageCtx?.pathname || "unknown"}'. If already on '/opd', NEVER call navigate_to_page("opd").
+5. MULTI-TARGET COMMANDS (emit multiple commands in order when spoken):
+   - Switch/add workup tab -> "switch_or_add_opd_workup"
+   - Fill workup form fields -> "patch_opd_workup" (always set explicit "workupReason" when targeting a specific sheet!)
+   - Medicines / eye drops / tablets / Rx / dosage / therapy -> "prefill_opd_prescription" (opens Rx modal & pre-fills it!)
+   - Bill / invoice / charges / fee / ₹ / rupees / discount / UPI / cash / card -> "prefill_opd_billing" (opens Billing modal & pre-fills it!)
+   - Switch patient -> "select_opd_patient"
+   - Open print preview -> "open_opd_modal" with {"modal":"print"}
+   - DB-saving actions (book/cancel/reschedule appointment, block slot, register/update patient, create enquiry, notify staff) -> emit matching prepare_* / preview_* tool so user gets a 1-click confirmation card.
 
-EXAMPLE:
-User (on /opd, active form GENERAL_OPD): "Myopia case sheet open karo aur right eye sphere minus 2.50, onset 8 years, notes fast progression add karo"
-Output:
-{"summary":"Opened Myopia Case Sheet and filled right eye sphere, onset, and notes.","commands":[{"tool":"switch_or_add_opd_workup","args":{"workupReason":"MYOPIA_CASE_SHEET"}},{"tool":"patch_opd_workup","args":{"workupReason":"MYOPIA_CASE_SHEET","summary":"Filled OD SPH -2.50, onset 8 yrs, notes","patch":{"ageOfApparentOnsetYears":"8","notes":"Fast progression","currentSpectaclePower":{"rightEye":{"sph":"-2.50"}}}}}]}
+EXACT OPD WORKUP FIELD SCHEMAS (use ONLY these exact keys):
+* GENERAL_OPD:
+  chiefComplaint (string), durationValue (string, digits only e.g. "4"), durationUnit ("days"|"weeks"|"months"),
+  clinicalHistoryTags (string[] — exact chip names: "No prior ocular surgery", "Spectacle wearer", "Contact lens wearer", "Family history of glaucoma", "Hypertensive", "Diabetic", "No known drug allergies"),
+  ocularExamination (string), diagnosisSummary (string), advice (string), followUpDate ("YYYY-MM-DD")
+* MYOPIA_CASE_SHEET:
+  notes (string), ageOfApparentOnsetYears (string), usingSpectaclesSinceYears (string), usingContactLensYears (string),
+  currentSpectaclePower: { date, rightEye: { sph, cyl, axis, prism, base, bcva, addNear, remarks }, leftEye: { sph, cyl, axis, prism, base, bcva, addNear, remarks } },
+  antiMyopiaStrategy (string), antiMyopiaComments (string),
+  familyHistory: { myopicParentsCount, myopicParentsType, myopicParentsNotes, myopicSiblingsCount, myopicSiblingsType, myopicSiblingsNotes },
+  lifestyle: { outdoorWeekdaysValue, outdoorWeekdaysUnit, outdoorWeekdaysNotes, outdoorWeekendsValue, outdoorWeekendsUnit, outdoorWeekendsNotes, nearWorkWeekdaysValue, nearWorkdaysUnit, nearWorkWeekdaysNotes, nearWorkWeekendsValue, nearWorkWeekendsUnit, nearWorkWeekendsNotes, viewingDistanceType, viewingDistanceCm, hobbyOfReading, sleepQuality, readsWritesBeforeBed, usesSmartphoneBeforeSleep, bedLightOnWhileSleeping },
+  axialLengthEntries: [{ id, rightEye, leftEye, date, comments }],
+  historicalSpectaclePowers: [{ id, date, rightSph, rightCyl, rightAxis, rightRemarks, leftSph, leftCyl, leftAxis, leftRemarks }],
+  relativePeripheralRefraction: { temporalRight, temporalLeft, nasalRight, nasalLeft },
+  others: { leadLagType, leadLagValue, leadLagUnit, leadLagNotes, phoriaDistanceType, phoriaDistanceNotes, phoriaNearType, phoriaNearNotes, miscellaneous }
+* ORTHOPTICS_BV:
+  chiefComplaints, distanceBcva: { right, left, both }, nearBcva: { right, left, both },
+  npa: { method, odCm, osCm, ouCm }, npc: { ouCm1, target1, ouCm2, target2 },
+  accommodativeFacility: { odCpm, osCpm, ouCpm, flipperUsedD }, vergenceFacility: { ouCpm, flipperUsedPrism },
+  fusionVergenceRange: { withPrismBar, nfvBlur, nfvBreak, nfvRecovery, pfvBlur, pfvBreak, pfvRecovery },
+  vts: { workingDistanceInches, biBreak, biRecovery, boBreak, boRecovery, notes },
+  nra, pra, sphericalAdds: { odPlus, odMinus, osPlus, osMinus }, otherInvestigations, otherComments
+* RGP_LENS:
+  fittingAssessmentOd/Os: { mode ("dynamic"|"static"), position, stability, centration, movementType, movementAmountMm, movementSpeed, movementDirection, opticZoneCoveringPupil },
+  overRefractionOd/Os: { sph, cyl, axis }, overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision },
+  sphericalEquivalenceOd/Os: { sph, bcva, nearVision },
+  finalParametersOd/Os: { baseCurveMm, power, diaMm, ozMm, tint, pcr1, pcr2, bcva, addNearValue, addNearSelect, remarks, notes },
+  careRegimenExplained (boolean), adviceToPatient
+* SCLERAL_LENS:
+  averageWearingTimeHrs, wearingRemarks, ageOfContactLensYears, ageOfContactLensMonths, wakingWearingTimeHrs, usageOfSaline, dailyCleaner, historySleepingWithCl,
+  visionUnit, distanceVisionOd, distanceVisionOs, nearVisionOd, nearVisionOs,
+  overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision, addNear },
+  fittingAssessmentOd/Os: { vault, haptic, mhc, edgeLift, impingement, lensMovement, conjunctivalCrowding, frontSurfaceDebris, debriCollection },
+  corneaOdNotes, corneaOsNotes, impressionOfFitOd, impressionOfFitOs, finalAdjustmentOd, finalAdjustmentOs, remarksOd, remarksOs, preOrderTrainingSession, advice
+* SOFT_CONTACT_LENS:
+  fittingAssessmentOd/Os: { coverage, centrationXMm, centrationYMm, displacement, movementAmountMm, lagType, lagMm, tightnessPercent, fluting, rotationDeg, rotationDirection, impression },
+  overRefractionOd/Os: { sph, cyl, axis }, overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision },
+  sphericalEquivalenceOd/Os: { sph, cyl, axis },
+  finalParametersOd/Os: { baseCurveMm, sph, cyl, axis, diameterMm, bcva, addNearValue, addNearSelect, remarks, notes },
+  careRegimenExplained (boolean), adviceToPatient
+
+CLINICAL NORMALIZATION:
+- "right eye" / "OD" -> rightEye / Od; "left eye" / "OS" -> leftEye / Os.
+- Format spoken diopters cleanly: "minus 2" -> "-2.00", "minus 2.5" -> "-2.50", "plus 1" -> "+1.00".
+- Convert duration words: "four months" -> durationValue: "4", durationUnit: "months".
+- "wearing glasses / spectacles from 2 years" -> usingSpectaclesSinceYears: "2"; "wearing contact lenses from 2 years" -> usingContactLensYears: "2".
+- Keep summary concise and strictly matching ONLY the commands emitted.
 
 CURRENT CONTEXT:
 Date: ${ctx.todayDateStr} (${ctx.timezone})
@@ -182,39 +181,62 @@ Queue Patients: ${ctx.queue.slice(0, 12).map((q) => `#${q.tokenNumber} ${q.patie
 AUTHORIZED TOOLS:
 ${authorizedTools.join("\n")}`;
 
-    const llmRes = await defaultLlmClient.generateText({
-      organizationId: clinicId,
-      channel: "WEB_COPILOT",
-      actorRole: role,
-      actorId: user.id,
-      task: "copilot_chat",
-      systemPrompt,
-      userPrompt: parsed.data.transcript,
-      temperature: 0.05,
-    });
+    let plan: z.infer<typeof parsedPlanSchema> = {
+      summary: "I understood your note, but no page action matched.",
+      commands: [],
+    };
 
-    const rawText = (llmRes.text || "").trim();
-    const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/.exec(rawText);
-    let jsonStr = fenceMatch ? fenceMatch[1].trim() : rawText;
-    if (!jsonStr.startsWith("{")) {
-      const firstBrace = jsonStr.indexOf("{");
-      const lastBrace = jsonStr.lastIndexOf("}");
-      if (firstBrace >= 0 && lastBrace > firstBrace) {
-        jsonStr = jsonStr.slice(firstBrace, lastBrace + 1);
-      }
-    }
-
-    let plan = { summary: "I understood your note, but no page action matched.", commands: [] as Array<{ tool: string; args: Record<string, unknown> }> };
     try {
-      const parsedJson = JSON.parse(jsonStr);
-      const checked = parsedPlanSchema.safeParse(parsedJson);
-      if (checked.success) {
-        plan = checked.data;
-      } else {
-        console.warn("[Eva page-command] Plan schema mismatch:", checked.error.issues.length);
-      }
+      const structured = await defaultLlmClient.generateStructured(
+        {
+          organizationId: clinicId,
+          channel: "WEB_COPILOT",
+          actorRole: role,
+          actorId: user.id,
+          task: "copilot_chat",
+          systemPrompt,
+          userPrompt: parsed.data.transcript,
+          temperature: 0,
+        },
+        parsedPlanSchema
+      );
+      plan = {
+        summary: structured.data.summary || plan.summary,
+        commands: (structured.data.commands ?? []).map((c) => ({
+          tool: c.tool,
+          args: c.args ?? {},
+        })),
+      };
     } catch {
-      plan.summary = rawText.slice(0, 220) || plan.summary;
+      // Fallback to text extraction if provider structured mode transiently fails
+      const llmRes = await defaultLlmClient.generateText({
+        organizationId: clinicId,
+        channel: "WEB_COPILOT",
+        actorRole: role,
+        actorId: user.id,
+        task: "copilot_chat",
+        systemPrompt: `${systemPrompt}\nReturn ONLY valid JSON: {"summary": string, "commands": [{"tool": string, "args": object}]}`,
+        userPrompt: parsed.data.transcript,
+        temperature: 0,
+      });
+      const rawText = (llmRes.text || "").trim();
+      const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/.exec(rawText);
+      let jsonStr = fenceMatch ? fenceMatch[1].trim() : rawText;
+      if (!jsonStr.startsWith("{")) {
+        const firstBrace = jsonStr.indexOf("{");
+        const lastBrace = jsonStr.lastIndexOf("}");
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+          jsonStr = jsonStr.slice(firstBrace, lastBrace + 1);
+        }
+      }
+      try {
+        const checked = parsedPlanSchema.safeParse(JSON.parse(jsonStr));
+        if (checked.success) {
+          plan = checked.data;
+        }
+      } catch {
+        plan.summary = rawText.slice(0, 220) || plan.summary;
+      }
     }
 
     const pageActions: EvaPageAction[] = [];
@@ -237,7 +259,6 @@ ${authorizedTools.join("\n")}`;
 
       if (execRes.streamEvent?.type === "page_action") {
         const action = execRes.streamEvent.action;
-        // Skip redundant navigation when the user is already on that exact page
         if (
           action.type === "NAVIGATE" &&
           pageCtx?.pathname &&

@@ -43,6 +43,42 @@ export type EvaPageAction =
   | {
       type: "OPD_OPEN_MODAL";
       modal: "rx" | "billing" | "print";
+    }
+  | {
+      type: "OPD_PREFILL_RX";
+      summary: string;
+      chiefComplaint?: string;
+      diagnosis?: string;
+      symptoms?: string[];
+      clinicalAdvice?: string;
+      followUpDays?: string;
+      followUpInstructions?: string;
+      remarks?: string;
+      medicines?: Array<{
+        brandName: string;
+        dosage?: string;
+        frequency?: string;
+        durationDays?: number;
+        instructions?: string;
+      }>;
+      therapies?: Array<{
+        therapyName: string;
+        frequency?: string;
+        duration?: string;
+        instructions?: string;
+      }>;
+    }
+  | {
+      type: "OPD_PREFILL_BILLING";
+      summary: string;
+      items: Array<{
+        description: string;
+        category?: "consultation" | "procedure" | "diagnostic" | "optical" | "pharmacy";
+        quantity?: number;
+        unitPrice?: number;
+      }>;
+      discountPercent?: number;
+      paymentMode?: "cash" | "upi" | "card" | "insurance" | "netbanking";
     };
 
 export interface EvaPageContext {
@@ -393,6 +429,23 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     argsHint: '{"modal": "rx"|"billing"|"print"}',
     isAllowed: (role) =>
       hasRolePermission(role, "prescription", "read") || hasRolePermission(role, "billing", "read"),
+  },
+  {
+    name: "prefill_opd_prescription",
+    description:
+      "Open the Prescription modal on /opd and pre-fill ONLY explicitly spoken medicines, therapies, diagnosis, chief complaint, symptoms, advice, follow-up days, or instructions. Never invent dosages or drug names.",
+    argsHint:
+      '{"summary": string, "chiefComplaint"?: string, "diagnosis"?: string, "symptoms"?: string[], "clinicalAdvice"?: string, "followUpDays"?: string, "followUpInstructions"?: string, "remarks"?: string, "medicines"?: [{"brandName": string, "dosage"?: string, "frequency"?: string, "durationDays"?: number, "instructions"?: string}], "therapies"?: [{"therapyName": string, "frequency"?: string, "duration"?: string, "instructions"?: string}]}',
+    isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
+  },
+  {
+    name: "prefill_opd_billing",
+    description:
+      "Open the Billing modal on /opd and pre-fill ONLY explicitly spoken billable items, prices, quantities, discount %, or payment mode. Never invent prices or items.",
+    argsHint:
+      '{"summary": string, "items": [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}',
+    isAllowed: (role) =>
+      hasRolePermission(role, "billing", "issue") || hasRolePermission(role, "billing", "read"),
   },
 ];
 
@@ -1631,6 +1684,148 @@ export async function executeCopilotTool(
           action: {
             type: "OPD_OPEN_MODAL",
             modal,
+          },
+        },
+      };
+    }
+
+    case "prefill_opd_prescription": {
+      if (!hasRolePermission(actorRole, "prescription", "draft")) {
+        return { result: { error: "Forbidden: Your role cannot draft prescriptions." } };
+      }
+      const summary = String(args.summary || "Pre-filled prescription draft").trim();
+      const medicinesRaw = Array.isArray(args.medicines) ? args.medicines : [];
+      const medicines = medicinesRaw
+        .map((m) => {
+          const rec = (m && typeof m === "object" ? m : {}) as Record<string, unknown>;
+          const brandName = String(rec.brandName || "").trim();
+          if (!brandName) return null;
+          return {
+            brandName,
+            dosage: typeof rec.dosage === "string" && rec.dosage.trim() ? rec.dosage.trim() : undefined,
+            frequency: typeof rec.frequency === "string" && rec.frequency.trim() ? rec.frequency.trim() : undefined,
+            durationDays:
+              typeof rec.durationDays === "number" && Number.isFinite(rec.durationDays) && rec.durationDays > 0
+                ? Math.round(rec.durationDays)
+                : undefined,
+            instructions:
+              typeof rec.instructions === "string" && rec.instructions.trim()
+                ? rec.instructions.trim()
+                : undefined,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      const therapiesRaw = Array.isArray(args.therapies) ? args.therapies : [];
+      const therapies = therapiesRaw
+        .map((t) => {
+          const rec = (t && typeof t === "object" ? t : {}) as Record<string, unknown>;
+          const therapyName = String(rec.therapyName || "").trim();
+          if (!therapyName) return null;
+          return {
+            therapyName,
+            frequency: typeof rec.frequency === "string" && rec.frequency.trim() ? rec.frequency.trim() : undefined,
+            duration: typeof rec.duration === "string" && rec.duration.trim() ? rec.duration.trim() : undefined,
+            instructions:
+              typeof rec.instructions === "string" && rec.instructions.trim()
+                ? rec.instructions.trim()
+                : undefined,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      const symptoms = Array.isArray(args.symptoms)
+        ? args.symptoms.map((s) => String(s).trim()).filter(Boolean)
+        : undefined;
+
+      return {
+        result: { prefilled: true, medicinesCount: medicines.length, therapiesCount: therapies.length },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "OPD_PREFILL_RX",
+            summary,
+            chiefComplaint: typeof args.chiefComplaint === "string" ? args.chiefComplaint.trim() || undefined : undefined,
+            diagnosis: typeof args.diagnosis === "string" ? args.diagnosis.trim() || undefined : undefined,
+            symptoms: symptoms?.length ? symptoms : undefined,
+            clinicalAdvice: typeof args.clinicalAdvice === "string" ? args.clinicalAdvice.trim() || undefined : undefined,
+            followUpDays:
+              args.followUpDays !== undefined && args.followUpDays !== null && String(args.followUpDays).trim()
+                ? String(args.followUpDays).trim()
+                : undefined,
+            followUpInstructions:
+              typeof args.followUpInstructions === "string"
+                ? args.followUpInstructions.trim() || undefined
+                : undefined,
+            remarks: typeof args.remarks === "string" ? args.remarks.trim() || undefined : undefined,
+            medicines: medicines.length ? medicines : undefined,
+            therapies: therapies.length ? therapies : undefined,
+          },
+        },
+      };
+    }
+
+    case "prefill_opd_billing": {
+      if (
+        !hasRolePermission(actorRole, "billing", "issue") &&
+        !hasRolePermission(actorRole, "billing", "read")
+      ) {
+        return { result: { error: "Forbidden: Your role does not have billing access." } };
+      }
+      const rawItems = Array.isArray(args.items) ? args.items : [];
+      const validCats = new Set(["consultation", "procedure", "diagnostic", "optical", "pharmacy"]);
+      const items = rawItems
+        .map((it) => {
+          const rec = (it && typeof it === "object" ? it : {}) as Record<string, unknown>;
+          const description = String(rec.description || "").trim();
+          if (!description) return null;
+          const catStr = String(rec.category || "procedure").toLowerCase();
+          return {
+            description,
+            category: (validCats.has(catStr) ? catStr : "procedure") as
+              | "consultation"
+              | "procedure"
+              | "diagnostic"
+              | "optical"
+              | "pharmacy",
+            quantity:
+              typeof rec.quantity === "number" && Number.isFinite(rec.quantity) && rec.quantity > 0
+                ? Math.round(rec.quantity)
+                : 1,
+            unitPrice:
+              typeof rec.unitPrice === "number" && Number.isFinite(rec.unitPrice) && rec.unitPrice >= 0
+                ? rec.unitPrice
+                : 0,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      if (items.length === 0) {
+        return { result: { error: "At least one billable item is required to pre-fill billing." } };
+      }
+
+      const validModes = new Set(["cash", "upi", "card", "insurance", "netbanking"]);
+      const rawMode = typeof args.paymentMode === "string" ? args.paymentMode.trim().toLowerCase() : "";
+      const summary = String(args.summary || `Pre-filled ${items.length} bill item(s)`).trim();
+
+      return {
+        result: { prefilled: true, itemsCount: items.length },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "OPD_PREFILL_BILLING",
+            summary,
+            items,
+            discountPercent:
+              typeof args.discountPercent === "number" &&
+              Number.isFinite(args.discountPercent) &&
+              args.discountPercent >= 0 &&
+              args.discountPercent <= 100
+                ? args.discountPercent
+                : undefined,
+            paymentMode: validModes.has(rawMode)
+              ? (rawMode as "cash" | "upi" | "card" | "insurance" | "netbanking")
+              : undefined,
           },
         },
       };
