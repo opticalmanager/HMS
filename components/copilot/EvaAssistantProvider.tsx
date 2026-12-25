@@ -60,6 +60,23 @@ interface EvaAssistantContextValue {
 
 const EvaAssistantContext = React.createContext<EvaAssistantContextValue | null>(null);
 
+function mergeBridges(map: Map<string, EvaPageBridge>): EvaPageBridge {
+  const merged: EvaPageBridge = {};
+  for (const b of map.values()) {
+    if (b.pageLabel !== undefined) merged.pageLabel = b.pageLabel;
+    if (b.activeAppointmentId !== undefined) merged.activeAppointmentId = b.activeAppointmentId;
+    if (b.activePatientId !== undefined) merged.activePatientId = b.activePatientId;
+    if (b.activePatientName !== undefined) merged.activePatientName = b.activePatientName;
+    if (b.activeWorkupReason !== undefined) merged.activeWorkupReason = b.activeWorkupReason;
+    if (b.availableWorkupReasons !== undefined) merged.availableWorkupReasons = b.availableWorkupReasons;
+    if (b.onSelectPatient) merged.onSelectPatient = b.onSelectPatient;
+    if (b.onSwitchOrAddWorkup) merged.onSwitchOrAddWorkup = b.onSwitchOrAddWorkup;
+    if (b.onPatchWorkup) merged.onPatchWorkup = b.onPatchWorkup;
+    if (b.onOpenModal) merged.onOpenModal = b.onOpenModal;
+  }
+  return merged;
+}
+
 export function EvaAssistantProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname() || "/dashboard";
@@ -100,13 +117,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     };
   }, []);
 
-  const mergedBridge = React.useMemo<EvaPageBridge>(() => {
-    const merged: EvaPageBridge = {};
-    for (const b of bridges.values()) {
-      Object.assign(merged, b);
-    }
-    return merged;
-  }, [bridges]);
+  const mergedBridge = React.useMemo<EvaPageBridge>(() => mergeBridges(bridges), [bridges]);
 
   const pageContext = React.useMemo<EvaPageContext>(
     () => ({
@@ -123,10 +134,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
 
   const executePageAction = React.useCallback(
     async (action: EvaPageAction): Promise<string | null> => {
-      const current: EvaPageBridge = {};
-      for (const b of bridgesRef.current.values()) {
-        Object.assign(current, b);
-      }
+      const current = mergeBridges(bridgesRef.current);
 
       switch (action.type) {
         case "NAVIGATE": {
@@ -245,24 +253,41 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
 
   const hasBridge = Boolean(bridge);
   const pageLabel = bridge?.pageLabel;
-  const activeAppointmentId = bridge?.activeAppointmentId ?? null;
-  const activePatientId = bridge?.activePatientId ?? null;
-  const activePatientName = bridge?.activePatientName ?? null;
-  const activeWorkupReason = bridge?.activeWorkupReason ?? null;
+  const activeAppointmentId = bridge?.activeAppointmentId;
+  const activePatientId = bridge?.activePatientId;
+  const activePatientName = bridge?.activePatientName;
+  const activeWorkupReason = bridge?.activeWorkupReason;
+  const hasSelectPatient = Boolean(bridge?.onSelectPatient);
+  const hasSwitchOrAddWorkup = Boolean(bridge?.onSwitchOrAddWorkup);
+  const hasPatchWorkup = Boolean(bridge?.onPatchWorkup);
+  const hasOpenModal = Boolean(bridge?.onOpenModal);
 
   React.useEffect(() => {
     if (!registerPageBridge || !hasBridge) return;
     return registerPageBridge(id, {
-      pageLabel,
-      activeAppointmentId,
-      activePatientId,
-      activePatientName,
-      activeWorkupReason,
-      availableWorkupReasons: latestRef.current?.availableWorkupReasons,
-      onSelectPatient: (...args) => latestRef.current?.onSelectPatient?.(...args) ?? false,
-      onSwitchOrAddWorkup: (...args) => latestRef.current?.onSwitchOrAddWorkup?.(...args) ?? false,
-      onPatchWorkup: (...args) => latestRef.current?.onPatchWorkup?.(...args) ?? false,
-      onOpenModal: (...args) => latestRef.current?.onOpenModal?.(...args) ?? false,
+      ...(pageLabel !== undefined ? { pageLabel } : {}),
+      ...(activeAppointmentId !== undefined ? { activeAppointmentId } : {}),
+      ...(activePatientId !== undefined ? { activePatientId } : {}),
+      ...(activePatientName !== undefined ? { activePatientName } : {}),
+      ...(activeWorkupReason !== undefined ? { activeWorkupReason } : {}),
+      ...(latestRef.current?.availableWorkupReasons !== undefined
+        ? { availableWorkupReasons: latestRef.current.availableWorkupReasons }
+        : {}),
+      ...(hasSelectPatient
+        ? { onSelectPatient: (...args) => latestRef.current?.onSelectPatient?.(...args) ?? false }
+        : {}),
+      ...(hasSwitchOrAddWorkup
+        ? {
+            onSwitchOrAddWorkup: (...args) =>
+              latestRef.current?.onSwitchOrAddWorkup?.(...args) ?? false,
+          }
+        : {}),
+      ...(hasPatchWorkup
+        ? { onPatchWorkup: (...args) => latestRef.current?.onPatchWorkup?.(...args) ?? false }
+        : {}),
+      ...(hasOpenModal
+        ? { onOpenModal: (...args) => latestRef.current?.onOpenModal?.(...args) ?? false }
+        : {}),
     });
   }, [
     registerPageBridge,
@@ -273,5 +298,9 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
     activePatientId,
     activePatientName,
     activeWorkupReason,
+    hasSelectPatient,
+    hasSwitchOrAddWorkup,
+    hasPatchWorkup,
+    hasOpenModal,
   ]);
 }

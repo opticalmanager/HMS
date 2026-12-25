@@ -122,7 +122,7 @@ CRITICAL RULES:
 5. EXACT OPD WORKUP FIELD SCHEMAS (use ONLY exact keys below):
    * GENERAL_OPD:
      chiefComplaint (string), durationValue (string), durationUnit ("days"|"weeks"|"months"),
-     clinicalHistoryTags (string[]), ocularExamination (string), diagnosisSummary (string),
+     clinicalHistoryTags (string[] — use EXACT chip strings when applicable: "No prior ocular surgery", "Spectacle wearer", "Contact lens wearer", "Family history of glaucoma", "Hypertensive", "Diabetic", "No known drug allergies"), ocularExamination (string), diagnosisSummary (string),
      advice (string), followUpDate ("YYYY-MM-DD")
    * MYOPIA_CASE_SHEET:
      notes (string), ageOfApparentOnsetYears (string), usingSpectaclesSinceYears (string), usingContactLensYears (string),
@@ -194,8 +194,15 @@ ${authorizedTools.join("\n")}`;
     });
 
     const rawText = (llmRes.text || "").trim();
-    const jsonMatch = /```(?:json)?\s*([\s\S]*?)```/.exec(rawText);
-    const jsonStr = jsonMatch ? jsonMatch[1].trim() : rawText;
+    const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/.exec(rawText);
+    let jsonStr = fenceMatch ? fenceMatch[1].trim() : rawText;
+    if (!jsonStr.startsWith("{")) {
+      const firstBrace = jsonStr.indexOf("{");
+      const lastBrace = jsonStr.lastIndexOf("}");
+      if (firstBrace >= 0 && lastBrace > firstBrace) {
+        jsonStr = jsonStr.slice(firstBrace, lastBrace + 1);
+      }
+    }
 
     let plan = { summary: "I understood your note, but no page action matched.", commands: [] as Array<{ tool: string; args: Record<string, unknown> }> };
     try {

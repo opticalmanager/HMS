@@ -132,12 +132,23 @@ export function EvaVoiceDock() {
         }
 
         setAppliedChips(chips);
-        setStatusText(
-          data.errors?.length
-            ? data.errors[0]
-            : data.summary || (chips.length ? "Applied successfully." : "Done.")
-        );
-        setPhase(data.errors?.length ? "error" : "done");
+        if (data.errors?.length) {
+          setStatusText(data.errors[0]);
+          setPhase("error");
+        } else if (chips.length > 0) {
+          setStatusText(data.summary || "Applied successfully.");
+          setPhase("done");
+        } else if (Array.isArray(data.pageActions) && data.pageActions.length > 0) {
+          setStatusText(
+            "Open a patient workup on OPD so Eva AI can apply those form updates."
+          );
+          setPhase("error");
+        } else {
+          setStatusText(
+            data.summary || "No form changes were matched. Please try phrasing it clearly."
+          );
+          setPhase("error");
+        }
       } catch (err) {
         setPhase("error");
         setStatusText(err instanceof Error ? err.message : "Command failed.");

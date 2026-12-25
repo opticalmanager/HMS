@@ -7,19 +7,21 @@ import { EvaAvatar } from "./EvaAvatar";
 import { useEvaAssistant } from "./EvaAssistantProvider";
 import { cn } from "@/lib/utils";
 
-type Corner = "bottom-right" | "bottom-left" | "top-right" | "top-left";
+type Corner = "bottom-right" | "mid-right" | "top-right" | "bottom-left" | "top-left";
 
 const CORNER_CLASSES: Record<Corner, string> = {
   "bottom-right": "bottom-5 right-5",
-  "bottom-left": "bottom-5 left-5 md:left-[256px]",
+  "mid-right": "top-1/2 -translate-y-1/2 right-5",
   "top-right": "top-16 right-5",
-  "top-left": "top-16 left-5 md:left-[256px]",
+  "bottom-left": "bottom-5 left-5 md:left-[268px]",
+  "top-left": "top-16 left-5 md:left-[268px]",
 };
 
 const POPUP_ORIGIN_CLASSES: Record<Corner, string> = {
   "bottom-right": "bottom-16 right-0 origin-bottom-right",
-  "bottom-left": "bottom-16 left-0 origin-bottom-left",
+  "mid-right": "bottom-16 right-0 origin-bottom-right",
   "top-right": "top-16 right-0 origin-top-right",
+  "bottom-left": "bottom-16 left-0 origin-bottom-left",
   "top-left": "top-16 left-0 origin-top-left",
 };
 
@@ -35,14 +37,17 @@ function rectOverlapsCorner(rect: DOMRect, corner: Corner): boolean {
 
   let cx = vw - pad - size;
   let cy = vh - pad - size;
-  if (corner === "bottom-left") {
-    cx = vw >= 768 ? 256 : pad;
+  if (corner === "mid-right") {
+    cx = vw - pad - size;
+    cy = Math.round(vh / 2 - size / 2);
+  } else if (corner === "bottom-left") {
+    cx = vw >= 768 ? 268 : pad;
     cy = vh - pad - size;
   } else if (corner === "top-right") {
     cx = vw - pad - size;
     cy = 64;
   } else if (corner === "top-left") {
-    cx = vw >= 768 ? 256 : pad;
+    cx = vw >= 768 ? 268 : pad;
     cy = 64;
   }
 
@@ -95,30 +100,45 @@ export function EvaFloatingLauncher() {
   // Smart auto-dodge whenever user focuses form fields, scrolls, or interacts near Eva AI
   const evaluateBestCorner = React.useCallback(() => {
     if (menuOpen) return;
-    const candidates: Corner[] = ["bottom-right", "bottom-left", "top-right", "top-left"];
+    const candidates: Corner[] = [
+      "mid-right",
+      "bottom-right",
+      "top-right",
+      "bottom-left",
+      "top-left",
+    ];
     const activeEl = document.activeElement;
     const activeRect =
       activeEl && isInteractiveObstacle(activeEl) && !containerRef.current?.contains(activeEl)
         ? activeEl.getBoundingClientRect()
         : null;
 
-    // Also inspect any open dialog/modal footer buttons
-    const modalRects = Array.from(document.querySelectorAll('[role="dialog"] button[type="submit"], [role="dialog"] input'))
+    // Inspect interactive buttons/inputs in dialogs and action bars so Eva parks in blank space
+    const obstacleRects = Array.from(
+      document.querySelectorAll(
+        'button[type="submit"], [role="dialog"] button, [role="dialog"] input, main button'
+      )
+    )
+      .filter((el) => !containerRef.current?.contains(el))
       .map((el) => el.getBoundingClientRect())
-      .filter((r) => r.width > 0 && r.height > 0);
+      .filter((r) => r.width > 0 && r.height > 0 && r.width < window.innerWidth * 0.6);
 
     const isBlocked = (c: Corner) => {
       if (activeRect && activeRect.width > 0 && rectOverlapsCorner(activeRect, c)) {
         return true;
       }
-      if (modalRects.some((r) => rectOverlapsCorner(r, c))) {
+      if (obstacleRects.some((r) => rectOverlapsCorner(r, c))) {
         return true;
       }
-      // Check sample point at center of candidate corner for other interactive elements
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const px = c.endsWith("right") ? vw - 48 : vw >= 768 ? 288 : 48;
-      const py = c.startsWith("bottom") ? vh - 48 : 96;
+      const px = c.endsWith("right") ? vw - 48 : vw >= 768 ? 296 : 48;
+      const py =
+        c === "mid-right"
+          ? Math.round(vh / 2)
+          : c.startsWith("bottom")
+          ? vh - 48
+          : 96;
       const stack = document.elementsFromPoint(px, py);
       return stack.some(
         (el) => !containerRef.current?.contains(el) && isInteractiveObstacle(el)
