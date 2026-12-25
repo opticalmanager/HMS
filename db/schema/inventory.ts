@@ -17,7 +17,18 @@ export const inventoryItems = pgTable(
     name: text("name").notNull(), // e.g. "Paracetamol 500mg"
     genericName: text("generic_name"), // e.g. "Paracetamol / Acetaminophen"
     category: text("category", {
-      enum: ["tablet", "syrup", "injection", "consumable", "equipment"],
+      enum: [
+        "frame",
+        "sunglass",
+        "lens",
+        "contact_lens",
+        "accessory",
+        "tablet",
+        "syrup",
+        "injection",
+        "consumable",
+        "equipment",
+      ],
     }).notNull(),
     manufacturer: text("manufacturer"),
     rackLocation: text("rack_location"), // e.g. "Aisle 2 - Shelf B"

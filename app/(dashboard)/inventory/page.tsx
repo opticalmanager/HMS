@@ -1,250 +1,530 @@
 "use client";
 
-import * as React from "react";
-import { Pill, Plus, Search, AlertTriangle, CheckCircle2, SlidersHorizontal, PackagePlus, ArrowDownUp } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { Card } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useActiveBranch } from "@/hooks/useActiveBranch";
+import type { InventoryItem } from "@/types/hms";
 import { GrnModal } from "@/components/inventory/GrnModal";
 import { StockAdjustmentModal } from "@/components/inventory/StockAdjustmentModal";
-import { useClinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR } from "@/utils/formatting";
-import type { InventoryItem } from "@/types/hms";
+import {
+  Boxes,
+  Building2,
+  Glasses,
+  Loader2,
+  PackageCheck,
+  PackagePlus,
+  PackageX,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+} from "lucide-react";
+
+type StockFilter = "all" | "in_stock" | "out_of_stock" | "low_stock";
+
+function formatCategoryLabel(category: InventoryItem["category"]): string {
+  switch (category) {
+    case "frame":
+      return "Frame";
+    case "sunglass":
+      return "Sunglass";
+    case "lens":
+      return "Lens";
+    case "contact_lens":
+      return "Contact Lens";
+    case "accessory":
+      return "Accessory";
+    default:
+      return category;
+  }
+}
 
 export default function InventoryPage() {
-  const store = useClinicalStore();
-  const [search, setSearch] = React.useState("");
-  const [categoryFilter, setCategoryFilter] = React.useState<string>("all");
-  const [expiryFilter, setExpiryFilter] = React.useState<string>("all");
+  const { activeBranch, activeBranchId, isAllBranches } = useActiveBranch();
 
-  const [grnModalOpen, setGrnModalOpen] = React.useState(false);
-  const [adjustModalOpen, setAdjustModalOpen] = React.useState(false);
-  const [selectedItemForAdjust, setSelectedItemForAdjust] = React.useState<InventoryItem | null>(null);
-
-  const items = store.inventory;
-  const today = new Date();
-
-  // Evaluate near expiry
-  const nearExpiryItems = items.filter((item) => {
-    const exp = new Date(item.expiryDate);
-    const diffDays = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-    return diffDays <= 90 && diffDays >= 0;
+  const [refreshTick, setRefreshTick] = useState(0);
+  const currentKey = `${activeBranchId ?? "ALL"}:${refreshTick}`;
+  const [loadedState, setLoadedState] = useState<{
+    branchKey: string;
+    items: InventoryItem[];
+    errorMsg: string | null;
+  }>({
+    branchKey: "",
+    items: [],
+    errorMsg: null,
   });
 
-  const lowStockItems = items.filter((i) => i.quantityInStock <= i.reorderLevel);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [stockFilter, setStockFilter] = useState<StockFilter>("all");
 
-  const filtered = items.filter((item) => {
-    const matchesSearch =
-      item.name.toLowerCase().includes(search.toLowerCase()) ||
-      item.genericName?.toLowerCase().includes(search.toLowerCase()) ||
-      item.sku.toLowerCase().includes(search.toLowerCase()) ||
-      item.batchNumber.toLowerCase().includes(search.toLowerCase());
+  const [grnModalOpen, setGrnModalOpen] = useState(false);
+  const [adjustItem, setAdjustItem] = useState<InventoryItem | null>(null);
 
-    const matchesCategory = categoryFilter === "all" || item.category === categoryFilter;
+  const loading = loadedState.branchKey !== currentKey;
+  const items = loadedState.items;
+  const errorMsg = loadedState.errorMsg;
 
-    let matchesExpiry = true;
-    if (expiryFilter !== "all") {
-      const exp = new Date(item.expiryDate);
-      const diffDays = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-      if (expiryFilter === "30") matchesExpiry = diffDays <= 30;
-      else if (expiryFilter === "60") matchesExpiry = diffDays <= 60;
-      else if (expiryFilter === "90") matchesExpiry = diffDays <= 90;
+  const triggerRefresh = () => setRefreshTick((t) => t + 1);
+
+  useEffect(() => {
+    let cancelled = false;
+    const branchQuery = activeBranchId ?? "ALL";
+
+    fetch(`/api/crm/inventory?branchId=${encodeURIComponent(branchQuery)}`, {
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        const json = (await response.json()) as {
+          success?: boolean;
+          items?: InventoryItem[];
+          error?: string;
+        };
+        return { ok: response.ok, json };
+      })
+      .then(({ ok, json }) => {
+        if (cancelled) return;
+        if (!ok || !json.success) {
+          setLoadedState({
+            branchKey: currentKey,
+            items: [],
+            errorMsg: json.error || "Unable to load store optical inventory.",
+          });
+          return;
+        }
+        setLoadedState({
+          branchKey: currentKey,
+          items: json.items ?? [],
+          errorMsg: null,
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLoadedState({
+          branchKey: currentKey,
+          items: [],
+          errorMsg: "Network error while loading store optical inventory.",
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBranchId, currentKey]);
+
+  const filteredItems = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return items.filter((item) => {
+      if (categoryFilter !== "all" && item.category !== categoryFilter) {
+        return false;
+      }
+
+      if (stockFilter === "in_stock" && item.quantityInStock <= 0) return false;
+      if (stockFilter === "out_of_stock" && item.quantityInStock > 0) return false;
+      if (
+        stockFilter === "low_stock" &&
+        (item.quantityInStock <= 0 || item.quantityInStock > item.reorderLevel)
+      ) {
+        return false;
+      }
+
+      if (!query) return true;
+
+      const haystack = [
+        item.name,
+        item.sku,
+        item.batchNumber,
+        item.genericName ?? "",
+        item.manufacturer ?? "",
+        item.rackLocation ?? "",
+        item.branchName ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      return haystack.includes(query);
+    });
+  }, [items, searchTerm, categoryFilter, stockFilter]);
+
+  const stats = useMemo(() => {
+    let totalUnits = 0;
+    let inStockCount = 0;
+    let outOfStockCount = 0;
+    let totalRetailValue = 0;
+
+    for (const item of items) {
+      if (item.quantityInStock > 0) {
+        inStockCount += 1;
+        totalUnits += item.quantityInStock;
+        totalRetailValue += item.quantityInStock * item.sellingPrice;
+      } else {
+        outOfStockCount += 1;
+      }
     }
 
-    return matchesSearch && matchesCategory && matchesExpiry;
-  });
-
-  const handleOpenAdjust = (item: InventoryItem) => {
-    setSelectedItemForAdjust(item);
-    setAdjustModalOpen(true);
-  };
+    return {
+      totalSkus: items.length,
+      totalUnits,
+      inStockCount,
+      outOfStockCount,
+      totalRetailValue,
+    };
+  }, [items]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-5">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Optical Stock &amp; Inventory</h1>
-          <p className="text-xs text-slate-500">
-            Optical frames, lenses, contact lenses, medicine batches &amp; expiry monitoring, Goods Received Notes (GRN), and stock corrections
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+              Optical Stock &amp; Frame Inventory
+            </h1>
+            <Badge
+              variant="outline"
+              className="bg-blue-50 text-[#2563EB] border-blue-200 font-medium text-xs"
+            >
+              <Building2 className="h-3 w-3 mr-1" />
+              {isAllBranches
+                ? "All Centres"
+                : activeBranch?.name ?? "Store Scope"}
+            </Badge>
+          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            Branch-isolated optical frames, sunglasses, stock units, and GRN audit trail.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={triggerRefresh}
+            disabled={loading}
+            className="h-8 text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+          <Button
+            type="button"
             size="sm"
             onClick={() => setGrnModalOpen(true)}
-            className="bg-[#2563EB] hover:bg-blue-700 text-xs gap-1.5 font-semibold"
+            className="h-8 text-xs bg-[#2563EB] hover:bg-blue-700"
           >
-            <PackagePlus className="h-3.5 w-3.5" /> Inward Stock / New GRN
+            <PackagePlus className="h-3.5 w-3.5 mr-1.5" />
+            Receive Optical GRN
           </Button>
         </div>
       </div>
 
-      {/* Expiry and Low Stock Ribbon */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/60 flex items-center justify-between shadow-xs">
-          <div className="flex items-center gap-3">
-            <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0" />
-            <div>
-              <div className="text-xs font-bold text-amber-900">
-                {nearExpiryItems.length} Batches Nearing Expiry (&le; 90 Days)
-              </div>
-              <div className="text-[11px] text-amber-700">
-                Action required to prevent write-offs (e.g. Amoxicillin 500mg Batch BTH-6620)
-              </div>
-            </div>
+      {/* Summary KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Card className="p-3.5 border-slate-200 bg-white">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Catalog Line Items</span>
+            <Glasses className="h-4 w-4 text-[#2563EB]" />
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setExpiryFilter(expiryFilter === "30" ? "all" : "30")}
-            className="h-7 text-xs border-amber-300 text-amber-900"
-          >
-            {expiryFilter === "30" ? "Show All" : "Filter &lt; 30d"}
-          </Button>
-        </div>
+          <div className="mt-1.5 text-2xl font-bold text-slate-900">{stats.totalSkus}</div>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {isAllBranches ? "Across all stores" : activeBranch?.branchCode ?? "Selected store"}
+          </p>
+        </Card>
 
-        <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/60 flex items-center justify-between shadow-xs">
-          <div className="flex items-center gap-3">
-            <AlertTriangle className="h-5 w-5 text-rose-600 shrink-0" />
-            <div>
-              <div className="text-xs font-bold text-rose-900">
-                {lowStockItems.length} Items Below Minimum Reorder Level
-              </div>
-              <div className="text-[11px] text-rose-700">
-                Amlodipine 5mg has only 25 units remaining (Minimum threshold 60)
-              </div>
-            </div>
+        <Card className="p-3.5 border-slate-200 bg-white">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Available Stock Units</span>
+            <PackageCheck className="h-4 w-4 text-emerald-600" />
           </div>
-          <Badge variant="danger">Low Stock</Badge>
-        </div>
+          <div className="mt-1.5 text-2xl font-bold text-emerald-700">{stats.totalUnits}</div>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Across {stats.inStockCount} in-stock entries
+          </p>
+        </Card>
+
+        <Card className="p-3.5 border-slate-200 bg-white">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Sold / Out of Stock</span>
+            <PackageX className="h-4 w-4 text-rose-500" />
+          </div>
+          <div className="mt-1.5 text-2xl font-bold text-rose-600">
+            {stats.outOfStockCount}
+          </div>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Items currently at 0 qty
+          </p>
+        </Card>
+
+        <Card className="p-3.5 border-slate-200 bg-white">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Available Stock Value</span>
+            <Boxes className="h-4 w-4 text-amber-600" />
+          </div>
+          <div className="mt-1.5 text-2xl font-bold text-slate-900">
+            {formatCurrencyINR(stats.totalRetailValue)}
+          </div>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Sum of in-stock MRP / unit price
+          </p>
+        </Card>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[240px] max-w-sm">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400 pointer-events-none" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by drug brand, generic name, batch, or SKU..."
-            className="pl-9 text-xs h-9"
-          />
+      {/* Filters & Search Bar */}
+      <Card className="p-3 border-slate-200 bg-white">
+        <div className="flex flex-col md:flex-row gap-2.5 md:items-center justify-between">
+          <div className="relative flex-1 max-w-md">
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Input
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search brand, frame code, SKU, vendor, or remark..."
+              className="pl-8 h-8 text-xs bg-slate-50 border-slate-200"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
+              aria-label="Filter by optical category"
+            >
+              <option value="all">All Categories</option>
+              <option value="frame">Frames</option>
+              <option value="sunglass">Sunglasses</option>
+              <option value="lens">Lenses</option>
+              <option value="contact_lens">Contact Lenses</option>
+              <option value="accessory">Accessories</option>
+            </select>
+
+            <div className="flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs">
+              {(
+                [
+                  { key: "all", label: "All" },
+                  { key: "in_stock", label: "In Stock" },
+                  { key: "out_of_stock", label: "Out / Sold" },
+                  { key: "low_stock", label: "Low" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setStockFilter(tab.key)}
+                  className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
+                    stockFilter === tab.key
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-
-        <select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          className="h-9 px-3 rounded-md border border-slate-200 bg-white text-xs text-slate-700"
-        >
-          <option value="all">All Formulations</option>
-          <option value="tablet">Tablets & Capsules</option>
-          <option value="syrup">Oral Syrups</option>
-          <option value="injection">Injections / IV</option>
-          <option value="consumable">Consumables</option>
-        </select>
-
-        <select
-          value={expiryFilter}
-          onChange={(e) => setExpiryFilter(e.target.value)}
-          className="h-9 px-3 rounded-md border border-slate-200 bg-white text-xs text-slate-700 font-medium"
-        >
-          <option value="all">All Expiries</option>
-          <option value="30">Critical Expiry (&lt; 30 Days)</option>
-          <option value="60">Near Expiry (&lt; 60 Days)</option>
-          <option value="90">Threshold (&lt; 90 Days)</option>
-        </select>
-      </div>
+      </Card>
 
       {/* Inventory Table */}
-      <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-xs">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>SKU</TableHead>
-              <TableHead>Medicine Name</TableHead>
-              <TableHead>Batch</TableHead>
-              <TableHead>Expiry Date</TableHead>
-              <TableHead className="text-right">In Stock</TableHead>
-              <TableHead className="text-right">Reorder Min</TableHead>
-              <TableHead className="text-right">Purchase (₹)</TableHead>
-              <TableHead className="text-right">MRP (₹)</TableHead>
-              <TableHead>Rack</TableHead>
-              <TableHead className="text-right">Adjust</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {filtered.map((item) => {
-              const isLow = item.quantityInStock <= item.reorderLevel;
-              const exp = new Date(item.expiryDate);
-              const diffDays = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-              const isNearExp = diffDays <= 60;
-
-              return (
-                <TableRow key={item.id}>
-                  <TableCell className="font-mono text-xs font-semibold text-slate-600">
-                    {item.sku}
-                  </TableCell>
-                  <TableCell>
-                    <div className="font-semibold text-slate-900 text-xs">{item.name}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {item.genericName} • {item.manufacturer}
-                    </div>
-                  </TableCell>
-                  <TableCell className="font-mono text-xs text-slate-700">{item.batchNumber}</TableCell>
-                  <TableCell>
-                    <span className={`text-xs font-medium ${isNearExp ? "text-rose-600 font-bold" : "text-slate-700"}`}>
-                      {item.expiryDate}
-                    </span>
-                    {isNearExp && (
-                      <span className="block text-[10px] text-rose-500 font-semibold">
-                        ({diffDays}d left)
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right font-bold text-xs">
-                    <span className={isLow ? "text-rose-600 font-extrabold" : "text-slate-900"}>
-                      {item.quantityInStock}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-right text-xs text-slate-400 font-mono">{item.reorderLevel}</TableCell>
-                  <TableCell className="text-right text-xs text-slate-600 font-mono">
-                    {formatCurrencyINR(item.purchasePrice)}
-                  </TableCell>
-                  <TableCell className="text-right font-bold text-slate-900 text-xs font-mono">
-                    {formatCurrencyINR(item.sellingPrice)}
-                  </TableCell>
-                  <TableCell className="text-xs text-slate-500 font-medium">{item.rackLocation}</TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleOpenAdjust(item)}
-                      className="h-7 text-xs gap-1 border-slate-300"
-                    >
-                      <SlidersHorizontal className="h-3 w-3" /> Adjust
-                    </Button>
-                  </TableCell>
+      <Card className="border-slate-200 bg-white overflow-hidden">
+        {loading ? (
+          <div className="flex items-center justify-center py-14 text-xs text-slate-500 gap-2">
+            <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" />
+            Loading optical stock for {activeBranch?.name ?? "All Centres"}...
+          </div>
+        ) : errorMsg ? (
+          <div className="py-12 text-center text-xs text-rose-600 px-4">{errorMsg}</div>
+        ) : filteredItems.length === 0 ? (
+          <div className="py-14 text-center space-y-1 px-4">
+            <p className="text-sm font-semibold text-slate-700">
+              No optical stock items found
+            </p>
+            <p className="text-xs text-slate-500">
+              {items.length === 0
+                ? `No optical stock has been added to ${
+                    activeBranch?.name ?? "this store"
+                  } yet.`
+                : "Try adjusting your search query or filters."}
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-slate-50/80">
+                  <TableHead className="text-[11px] font-semibold text-slate-600">
+                    SKU
+                  </TableHead>
+                  {isAllBranches ? (
+                    <TableHead className="text-[11px] font-semibold text-slate-600">
+                      Store
+                    </TableHead>
+                  ) : null}
+                  <TableHead className="text-[11px] font-semibold text-slate-600">
+                    Brand / Item &amp; Remark
+                  </TableHead>
+                  <TableHead className="text-[11px] font-semibold text-slate-600">
+                    Category
+                  </TableHead>
+                  <TableHead className="text-[11px] font-semibold text-slate-600">
+                    Frame / Batch Code
+                  </TableHead>
+                  <TableHead className="text-[11px] font-semibold text-slate-600">
+                    Vendor &amp; Location
+                  </TableHead>
+                  <TableHead className="text-right text-[11px] font-semibold text-slate-600">
+                    Stock Qty
+                  </TableHead>
+                  <TableHead className="text-right text-[11px] font-semibold text-slate-600">
+                    Price / Cost
+                  </TableHead>
+                  <TableHead className="text-center text-[11px] font-semibold text-slate-600">
+                    Action
+                  </TableHead>
                 </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </div>
+              </TableHeader>
+              <TableBody>
+                {filteredItems.map((item) => {
+                  const isOutOfStock = item.quantityInStock <= 0;
+                  const isLowStock =
+                    !isOutOfStock && item.quantityInStock <= item.reorderLevel;
 
-      {/* GRN Modal */}
+                  return (
+                    <TableRow key={item.id} className="hover:bg-slate-50/60">
+                      <TableCell className="font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                        {item.sku}
+                      </TableCell>
+                      {isAllBranches ? (
+                        <TableCell className="whitespace-nowrap">
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] font-medium bg-slate-50 text-slate-700 border-slate-200"
+                          >
+                            {item.branchCode || item.branchName}
+                          </Badge>
+                        </TableCell>
+                      ) : null}
+                      <TableCell className="min-w-[200px]">
+                        <div className="font-semibold text-xs text-slate-900">
+                          {item.name}
+                        </div>
+                        {item.genericName ? (
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {item.genericName}
+                          </div>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] font-medium ${
+                            item.category === "sunglass"
+                              ? "bg-amber-50 text-amber-700 border-amber-200"
+                              : "bg-blue-50 text-[#2563EB] border-blue-200"
+                          }`}
+                        >
+                          {formatCategoryLabel(item.category)}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-slate-800 whitespace-nowrap">
+                        {item.batchNumber}
+                      </TableCell>
+                      <TableCell className="min-w-[150px]">
+                        <div className="text-xs text-slate-700">
+                          {item.manufacturer || "—"}
+                        </div>
+                        {item.rackLocation ? (
+                          <div className="text-[10px] text-slate-400">
+                            {item.rackLocation}
+                          </div>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap">
+                        {isOutOfStock ? (
+                          <Badge className="bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-50 text-[11px] font-semibold">
+                            0 (Out / Sold)
+                          </Badge>
+                        ) : isLowStock ? (
+                          <Badge className="bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-50 text-[11px] font-semibold">
+                            {item.quantityInStock} unit{item.quantityInStock === 1 ? "" : "s"}
+                          </Badge>
+                        ) : (
+                          <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-50 text-[11px] font-semibold">
+                            {item.quantityInStock} units
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap">
+                        <div className="text-xs font-bold text-slate-900">
+                          {formatCurrencyINR(item.sellingPrice)}
+                        </div>
+                        {item.purchasePrice > 0 &&
+                        item.purchasePrice !== item.sellingPrice ? (
+                          <div className="text-[10px] text-slate-400">
+                            Cost: {formatCurrencyINR(item.purchasePrice)}
+                          </div>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="text-center whitespace-nowrap">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setAdjustItem(item)}
+                          className="h-7 px-2 text-xs text-slate-600 hover:text-[#2563EB]"
+                        >
+                          <SlidersHorizontal className="h-3 w-3 mr-1" />
+                          Adjust
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+
+        {!loading && filteredItems.length > 0 ? (
+          <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/50 text-[11px] text-slate-500 flex items-center justify-between">
+            <span>
+              Showing <strong>{filteredItems.length}</strong> of{" "}
+              <strong>{items.length}</strong> optical stock entries
+            </span>
+            <span>
+              Store scope:{" "}
+              <strong>
+                {isAllBranches ? "All Centres" : activeBranch?.name ?? "Store"}
+              </strong>
+            </span>
+          </div>
+        ) : null}
+      </Card>
+
       <GrnModal
         open={grnModalOpen}
         onOpenChange={setGrnModalOpen}
+        onSuccess={triggerRefresh}
       />
 
-      {/* Stock Adjustment Modal */}
       <StockAdjustmentModal
-        open={adjustModalOpen}
-        onOpenChange={setAdjustModalOpen}
-        selectedItem={selectedItemForAdjust}
+        open={Boolean(adjustItem)}
+        onOpenChange={(open) => {
+          if (!open) setAdjustItem(null);
+        }}
+        selectedItem={adjustItem}
+        onSuccess={triggerRefresh}
       />
     </div>
   );

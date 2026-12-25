@@ -302,7 +302,17 @@ export interface InventoryItem {
   sku: string;
   name: string;
   genericName?: string;
-  category: "tablet" | "syrup" | "injection" | "consumable" | "equipment";
+  category:
+    | "frame"
+    | "sunglass"
+    | "lens"
+    | "contact_lens"
+    | "accessory"
+    | "tablet"
+    | "syrup"
+    | "injection"
+    | "consumable"
+    | "equipment";
   batchNumber: string;
   expiryDate: string; // YYYY-MM-DD
   quantityInStock: number;
@@ -312,6 +322,9 @@ export interface InventoryItem {
   gstRate: number;
   manufacturer?: string;
   rackLocation?: string;
+  branchName?: string;
+  branchCode?: string;
+  itemId?: string;
 }
 
 // OPD Consultation & Clinical Extensions

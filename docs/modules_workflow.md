@@ -320,3 +320,9 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 ### Patients Directory & Clinical Record Hub (`/patients` & `/patients/[id]`)
 - **Left Navigation Entry (`/patients`)**: Displays KPI cards, live search (name/UHID/phone/city), multi-criteria filters (Gender, Age Group, Source, Allergies, Pending Balance, Active Centre), an industry-grade Patient Table with **WhatsApp Send** (`Prescription`, `Invoice`, `Medical Record`), **OPD**, **Book Appointment**, **Billing**, **AI Copilot**, and **View Profile** shortcuts.
 - **Patient Detail (`/patients/[id]`)**: Includes **Edit Profile** (`PATCH /api/crm/patients/:id`), **Send WhatsApp**, **Create Bill**, **AI Copilot**, **Book Appointment**, and template-driven printouts (`PrintoutEngine`).
+
+
+### Optical Stock & Store Inventory (`/inventory`)
+- **Branch-Isolated Optical Stock**: Powered by PostgreSQL (`inventory_items`, `inventory_batches`, `stock_movements`) via `GET /api/crm/inventory`. Selecting a store in the topbar `BranchSwitcher` filters stock strictly to that branch (`NOIDA`, `JAMSHEDPUR`, `PATNA`, etc.); selecting **All Centres** shows combined stock across permitted centres with store badges.
+- **Inward GRN & Stock Adjustments**: Staff with `{ billing: ["issue"] }` can receive new optical shipments for the active store (`POST /api/crm/inventory` via `GrnModal`) or adjust individual frame/batch quantities (`POST /api/crm/inventory/adjust` via `StockAdjustmentModal`) with an audit trail in `stock_movements`.
+- **Store Stock Seeding (`db/seed-optical-stock.ts`)**: Idempotently imports Noida, Jamshedpur, and Patna optical frame stock from `db/optical-stock-data.json` into their respective store branches without cross-store leakage.

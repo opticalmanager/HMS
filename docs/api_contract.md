@@ -970,3 +970,12 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - `DELETE /api/crm/forms/submissions/[id]` — Revokes a `PENDING` link.
 - `GET /api/public/forms/[token]` — Unauthenticated token-hash lookup returning minimal non-PII context (`patientFirstName`, `clinicName`, `doctorName`, `appointmentDate`, `isMinor`, template sections).
 - `POST /api/public/forms/[token]` — Validates required acknowledgements, enforces Parent/Guardian signature for minors, sanitizes Kokonut SVG signature, writes immutable snapshot + SHA-256 content hash, and atomically marks `SUBMITTED`.
+
+
+---
+
+## Optical Stock & Store Inventory API
+
+- `GET /api/crm/inventory?branchId=&category=&search=&stockStatus=` — Lists branch-scoped optical inventory (`inventory_items` joined with `inventory_batches` and `branches`) for the authenticated clinic (`{ branch: ["read"] }`), enforced via `requireApiAccess` + `getEffectiveBranchScope`. Passing a specific `branchId` returns only that store's stock; `"ALL"` returns all permitted centres.
+- `POST /api/crm/inventory` — Processes an inward Goods Received Note (GRN) into a specific `branchId` (`{ billing: ["issue"] }`), creating/updating `inventory_items`, `inventory_batches`, and appending `purchase_grn` rows to `stock_movements`.
+- `POST /api/crm/inventory/adjust` — Atomically adjusts batch stock quantity (`delta != 0`, clamped at `>= 0`) for a `(branchId, sku, batchNumber)` inside the caller's branch scope (`{ billing: ["issue"] }`) and records an `adjustment` audit entry in `stock_movements`.
