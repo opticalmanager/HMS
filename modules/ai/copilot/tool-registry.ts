@@ -1493,9 +1493,8 @@ export async function executeCopilotTool(
         if (!q) return false;
         const ql = q.toLowerCase();
         return (
-          item.patientName.toLowerCase().includes(ql) ||
+          (item.patientName || "").toLowerCase().includes(ql) ||
           (item.patientUhid || "").toLowerCase().includes(ql) ||
-          (item.patientPhone || "").includes(q) ||
           String(item.tokenNumber) === q.replace(/^#/, "")
         );
       });

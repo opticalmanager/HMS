@@ -97,8 +97,6 @@ export async function POST(request: NextRequest) {
       branchId: null,
       allowedBranchIds: branchScope.isRestricted ? branchScope.allowedBranchIds : undefined,
       actorUserId: user.id,
-      actorRole: role,
-      userMessage: parsed.data.transcript,
       patientId: pageCtx?.activePatientId ?? null,
       appointmentId: pageCtx?.activeAppointmentId ?? null,
     });
@@ -140,7 +138,7 @@ ${authorizedTools.join("\n")}`;
       channel: "WEB_COPILOT",
       actorRole: role,
       actorId: user.id,
-      task: "copilot_page_command",
+      task: "copilot_chat",
       systemPrompt,
       userPrompt: parsed.data.transcript,
       temperature: 0.05,
