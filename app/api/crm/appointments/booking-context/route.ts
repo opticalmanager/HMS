@@ -14,6 +14,7 @@ import {
   serviceTariffs,
 } from "@/db/schema";
 import { BranchService } from "@/services/domain/branch-service";
+import { getOrSetCache } from "@/lib/server-cache";
 import {
   AppointmentTypeService,
   isPractitionerEligibleForType,
@@ -69,27 +70,60 @@ export async function GET(request: NextRequest) {
     const wideStartUtc = new Date(utcMidnightMs - 14 * 3_600_000);
     const wideEndUtc = new Date(utcMidnightMs + 38 * 3_600_000);
 
-    // Fetch all clinic metadata + date occupancy in ONE single parallel DB batch (1 RTT)
-    const [
-      branches,
-      allAppointmentTypes,
-      allDoctors,
-      profileRows,
-      dateHolidays,
-      allActiveSchedules,
-      allCalendars,
-      wideSlotBlocks,
-      dateActiveAppointments,
-      tariffRows,
-    ] = await Promise.all([
-      BranchService.listBranches(clinicId, { isActiveOnly: true }),
-      AppointmentTypeService.listAppointmentTypes(clinicId, { isActiveOnly: true }),
-      DoctorService.listDoctorsWithAssignments(clinicId, { isActiveOnly: true }),
-      db
-        .select({ timezone: clinicProfiles.timezone })
-        .from(clinicProfiles)
-        .where(eq(clinicProfiles.organizationId, clinicId))
-        .limit(1),
+    // Fetch static clinic metadata from 2-min server cache + live date occupancy in ONE parallel batch
+    const [staticMeta, dateHolidays, wideSlotBlocks, dateActiveAppointments] = await Promise.all([
+      getOrSetCache(`booking:static:${clinicId}`, 120_000, async () => {
+        const [
+          branches,
+          allAppointmentTypes,
+          allDoctors,
+          profileRows,
+          allActiveSchedules,
+          allCalendars,
+          tariffRows,
+        ] = await Promise.all([
+          BranchService.listBranches(clinicId, { isActiveOnly: true }),
+          AppointmentTypeService.listAppointmentTypes(clinicId, { isActiveOnly: true }),
+          DoctorService.listDoctorsWithAssignments(clinicId, { isActiveOnly: true }),
+          db
+            .select({ timezone: clinicProfiles.timezone })
+            .from(clinicProfiles)
+            .where(eq(clinicProfiles.organizationId, clinicId))
+            .limit(1),
+          db
+            .select()
+            .from(doctorSchedules)
+            .where(
+              and(
+                eq(doctorSchedules.organizationId, clinicId),
+                eq(doctorSchedules.isActive, true)
+              )
+            )
+            .orderBy(doctorSchedules.startTime),
+          db
+            .select()
+            .from(monthlyVisitCalendars)
+            .where(eq(monthlyVisitCalendars.organizationId, clinicId)),
+          db
+            .select()
+            .from(serviceTariffs)
+            .where(
+              and(
+                eq(serviceTariffs.organizationId, clinicId),
+                eq(serviceTariffs.isActive, true)
+              )
+            ),
+        ]);
+        return {
+          branches,
+          allAppointmentTypes,
+          allDoctors,
+          profileRows,
+          allActiveSchedules,
+          allCalendars,
+          tariffRows,
+        };
+      }),
       db
         .select()
         .from(clinicHolidays)
@@ -100,20 +134,6 @@ export async function GET(request: NextRequest) {
             eq(clinicHolidays.isActive, true)
           )
         ),
-      db
-        .select()
-        .from(doctorSchedules)
-        .where(
-          and(
-            eq(doctorSchedules.organizationId, clinicId),
-            eq(doctorSchedules.isActive, true)
-          )
-        )
-        .orderBy(doctorSchedules.startTime),
-      db
-        .select()
-        .from(monthlyVisitCalendars)
-        .where(eq(monthlyVisitCalendars.organizationId, clinicId)),
       db
         .select()
         .from(doctorSlotBlocks)
@@ -154,11 +174,17 @@ export async function GET(request: NextRequest) {
             )
           )
         ),
-      db
-        .select({ id: serviceTariffs.id, price: serviceTariffs.price })
-        .from(serviceTariffs)
-        .where(eq(serviceTariffs.organizationId, clinicId)),
     ]);
+
+    const {
+      branches,
+      allAppointmentTypes,
+      allDoctors,
+      profileRows,
+      allActiveSchedules,
+      allCalendars,
+      tariffRows,
+    } = staticMeta;
 
     const clinicTimeZone = profileRows[0]?.timezone || "Asia/Kolkata";
 

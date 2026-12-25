@@ -20,6 +20,7 @@ import {
 import { clinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { AppointmentService } from "@/services/appointment.service";
+import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
 import {
   SharedPhonePromptDialog,
@@ -233,9 +234,15 @@ function getActiveOrgCacheKey(): string {
 }
 
 function readBookingMetadataCache() {
-  if (!bookingMetadataCache) return null;
-  if (bookingMetadataCache.orgKey !== getActiveOrgCacheKey()) return null;
-  return bookingMetadataCache;
+  if (bookingMetadataCache && bookingMetadataCache.orgKey === getActiveOrgCacheKey()) {
+    return bookingMetadataCache;
+  }
+  const stored = readSwrCache<typeof bookingMetadataCache>("booking:meta:v1", 10 * 60 * 1000);
+  if (stored && stored.orgKey === getActiveOrgCacheKey()) {
+    bookingMetadataCache = stored;
+    return stored;
+  }
+  return null;
 }
 
 function formatSlotEndDisplay(slotEndIso: string): string {
@@ -604,6 +611,7 @@ export function AppointmentBookingModal({
             selectedTypeId: initTypeId,
             selectedDoctorId: initDoctorId,
           };
+          writeSwrCache("booking:meta:v1", bookingMetadataCache);
 
           const chosenType = loadedTypes.find((t) => t.id === initTypeId);
           const chosenDoc = loadedDoctors.find((d) => d.id === initDoctorId);
