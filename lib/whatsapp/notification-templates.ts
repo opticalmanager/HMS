@@ -104,7 +104,7 @@ export function buildNotificationTemplatePayload(
     doctorName,
     appointmentDate: dateLabel,
     timeSlot: timeLabel,
-    tokenNumber: tokenLabel,
+    ...(isDoctorRecipient ? { tokenNumber: tokenLabel } : {}),
     department,
   };
   let messageText = "";
@@ -133,7 +133,6 @@ export function buildNotificationTemplatePayload(
         `• *Doctor:* ${doctorName}`,
         `• *Date:* ${dateLabel}`,
         `• *Time:* ${timeLabel}`,
-        `• *Token:* ${tokenLabel}`,
         `• *Department:* ${department}`,
         branchAddress && `• *Location:* ${branchAddress}`,
         mapsLink && `• *Directions:* ${mapsLink}`,
@@ -190,7 +189,6 @@ export function buildNotificationTemplatePayload(
             `Hello ${patientName},`,
             "",
             `You are checked in at *${branchName}* for your consultation with ${doctorName}.`,
-            `• *Token:* ${tokenLabel}`,
             `• *Slot:* ${timeLabel}`,
             "",
             "Our team will call you into the cabin shortly.",
@@ -207,7 +205,6 @@ export function buildNotificationTemplatePayload(
         `• *Doctor:* ${doctorName}`,
         `• *New Date:* ${dateLabel}`,
         `• *New Time:* ${timeLabel}`,
-        `• *Token:* ${tokenLabel}`,
         branchAddress && `• *Location:* ${branchAddress}`,
         "",
         "Reply here if you need any further changes.",
@@ -262,7 +259,6 @@ export function buildNotificationTemplatePayload(
         `• *Doctor:* ${doctorName}`,
         `• *Date:* ${dateLabel}`,
         `• *Time:* ${timeLabel}`,
-        `• *Token:* ${tokenLabel}`,
         branchAddress && `• *Location:* ${branchAddress}`,
         mapsLink && `• *Directions:* ${mapsLink}`,
         "",
@@ -475,8 +471,12 @@ export function buildNotificationTemplatePayload(
         : "New Appointment Scheduled"
       : humanizeEventType(eventType);
 
+  const sanitizedPayload: Record<string, unknown> = isDoctorRecipient
+    ? payload
+    : Object.fromEntries(Object.entries(payload).filter(([key]) => key !== "tokenNumber"));
+
   return {
-    ...payload,
+    ...sanitizedPayload,
     // Hermes greets using payload.patientName first; for doctor-targeted events, set it to doctorName
     // while preserving the actual patient's name in patientFullName & message body.
     ...(isDoctorRecipient
