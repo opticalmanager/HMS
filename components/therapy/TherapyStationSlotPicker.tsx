@@ -1,9 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Clock, Loader2, Plus, Trash2, Calendar, CheckCircle2 } from "lucide-react";
+import { Clock, Loader2, Trash2, Calendar, CalendarRange, CheckCircle2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
 import { formatTime12h } from "@/lib/validations/therapy-slots";
 import { cn } from "@/lib/utils";
 import type { TherapyDayMatrix } from "@/services/domain/therapy-slot-service";
@@ -13,7 +12,7 @@ export interface SelectedTherapySession {
   appointmentDate: string;
   timeSlot: string;
   endTime: string;
-  stationNumber: number | null; // null = auto-assign first open
+  stationNumber: number | null; // always null — auto-assigned server-side
 }
 
 interface TherapyStationSlotPickerProps {
@@ -28,6 +27,40 @@ interface TherapyStationSlotPickerProps {
   onRemarksChange: (val: string) => void;
 }
 
+type RecurrenceMode = "DAILY" | "WEEKDAYS" | "ALTERNATE" | "WEEKLY";
+
+function addDays(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+function buildDateRange(from: string, to: string, mode: RecurrenceMode): string[] {
+  if (!from || !to || from > to) return from ? [from] : [];
+  const dates: string[] = [];
+  let cur = from;
+  let step = 0;
+  while (cur <= to && dates.length < 30) {
+    const [y, m, d] = cur.split("-").map(Number);
+    const dow = new Date(Date.UTC(y, (m || 1) - 1, (d || 1))).getUTCDay();
+    if (mode === "DAILY") {
+      dates.push(cur);
+      cur = addDays(cur, 1);
+    } else if (mode === "WEEKDAYS") {
+      if (dow !== 0) dates.push(cur);
+      cur = addDays(cur, 1);
+    } else if (mode === "ALTERNATE") {
+      if (step % 2 === 0) dates.push(cur);
+      cur = addDays(cur, 1);
+      step++;
+    } else {
+      dates.push(cur);
+      cur = addDays(cur, 7);
+    }
+  }
+  return dates;
+}
+
 export function TherapyStationSlotPicker({
   branchId,
   selectedDate,
@@ -39,245 +72,403 @@ export function TherapyStationSlotPicker({
   remarks,
   onRemarksChange,
 }: TherapyStationSlotPickerProps) {
-  const [matrix, setMatrix] = React.useState<TherapyDayMatrix | null>(null);
+  const [bookingSpan, setBookingSpan] = React.useState<"single" | "multi">("single");
+  const [toDate, setToDate] = React.useState<string>(() => addDays(selectedDate, 6));
+  const [recurrence, setRecurrence] = React.useState<RecurrenceMode>("DAILY");
+  const [defaultTimeSlot, setDefaultTimeSlot] = React.useState<string>("");
+  const [matricesByDate, setMatricesByDate] = React.useState<Record<string, TherapyDayMatrix>>({});
   const [loading, setLoading] = React.useState(false);
-  const [pickedTimeSlot, setPickedTimeSlot] = React.useState<string>("");
-  const [pickedStation, setPickedStation] = React.useState<number | null>(null);
 
+  const loadMatrix = React.useCallback(
+    async (dateStr: string): Promise<TherapyDayMatrix | null> => {
+      if (!branchId || !dateStr) return null;
+      try {
+        const res = await fetch(
+          `/api/crm/therapy-slots/grid?branchId=${encodeURIComponent(branchId)}&date=${encodeURIComponent(dateStr)}`,
+          { cache: "no-store" }
+        );
+        const d = await res.json().catch(() => ({}));
+        return d?.success && d.matrix ? (d.matrix as TherapyDayMatrix) : null;
+      } catch {
+        return null;
+      }
+    },
+    [branchId]
+  );
+
+  // Load start date's live therapy slots (always needed for timing dropdown & single-day pills)
   React.useEffect(() => {
-    if (!branchId || !selectedDate) {
-      const clearTimer = window.setTimeout(() => setMatrix(null), 0);
-      return () => window.clearTimeout(clearTimer);
-    }
+    if (!branchId || !selectedDate) return;
     let active = true;
-    const t = window.setTimeout(() => {
+    const t = window.setTimeout(async () => {
       setLoading(true);
-      fetch(
-        `/api/crm/therapy-slots/grid?branchId=${encodeURIComponent(branchId)}&date=${encodeURIComponent(selectedDate)}`,
-        { cache: "no-store" }
-      )
-        .then((r) => r.json())
-        .then((d) => {
-          if (!active) return;
-          if (d?.success && d.matrix) {
-            setMatrix(d.matrix);
-          } else {
-            setMatrix(null);
-          }
-        })
-        .catch(() => {
-          if (active) setMatrix(null);
-        })
-        .finally(() => {
-          if (active) setLoading(false);
+      const m = await loadMatrix(selectedDate);
+      if (!active) return;
+      if (m) {
+        setMatricesByDate((prev) => ({ ...prev, [selectedDate]: m }));
+        setDefaultTimeSlot((prev) => {
+          if (prev && m.slots.some((s) => s.startTime === prev)) return prev;
+          return m.slots.find((s) => s.openCount > 0)?.startTime || m.slots[0]?.startTime || "";
         });
+      }
+      setLoading(false);
     }, 0);
     return () => {
       active = false;
       window.clearTimeout(t);
     };
-  }, [branchId, selectedDate]);
+  }, [branchId, selectedDate, loadMatrix]);
 
-  const activeSlotRow = React.useMemo(
-    () => matrix?.slots.find((s) => s.startTime === pickedTimeSlot) || null,
-    [matrix, pickedTimeSlot]
+  const startMatrix = matricesByDate[selectedDate] || null;
+
+  // Generate session rows automatically when in Multi-Day mode and range/pattern/default slot changes
+  const applyDateRange = React.useCallback(
+    async (from: string, to: string, mode: RecurrenceMode, slotTime: string) => {
+      const dates = buildDateRange(from, to, mode);
+      const refMatrix = matricesByDate[from];
+      const fallbackSlot = refMatrix?.slots.find((s) => s.startTime === slotTime) || refMatrix?.slots[0];
+      const effectiveTime = slotTime || fallbackSlot?.startTime || "09:40";
+      const effectiveEnd = fallbackSlot?.endTime || "10:25";
+
+      const nextSessions: SelectedTherapySession[] = dates.map((d) => ({
+        id: `th-${d}-${effectiveTime}`,
+        appointmentDate: d,
+        timeSlot: effectiveTime,
+        endTime: effectiveEnd,
+        stationNumber: null,
+      }));
+      onChangeSessions(nextSessions);
+
+      // Hydrate live availability for each date in parallel
+      const fetched = await Promise.all(
+        dates.map(async (d) => ({ d, m: await loadMatrix(d) }))
+      );
+      setMatricesByDate((prev) => {
+        const next = { ...prev };
+        for (const { d, m } of fetched) {
+          if (m) next[d] = m;
+        }
+        return next;
+      });
+    },
+    [loadMatrix, matricesByDate, onChangeSessions]
   );
 
-  const handleAddSession = (slotStart: string, slotEnd: string, station: number | null) => {
-    const exists = sessions.some(
-      (s) =>
-        s.appointmentDate === selectedDate &&
-        s.timeSlot === slotStart &&
-        s.stationNumber === station
-    );
-    if (exists) return;
-    const next: SelectedTherapySession = {
-      id: `th-${selectedDate}-${slotStart}-${station ?? "auto"}`,
-      appointmentDate: selectedDate,
-      timeSlot: slotStart,
-      endTime: slotEnd,
-      stationNumber: station,
-    };
-    onChangeSessions([...sessions, next]);
+  const handleSwitchMode = (nextMode: "single" | "multi") => {
+    setBookingSpan(nextMode);
+    if (nextMode === "multi") {
+      const end = toDate >= selectedDate ? toDate : addDays(selectedDate, 6);
+      setToDate(end);
+      void applyDateRange(selectedDate, end, recurrence, defaultTimeSlot);
+    } else {
+      const slotObj = startMatrix?.slots.find((s) => s.startTime === defaultTimeSlot);
+      if (slotObj) {
+        onChangeSessions([
+          {
+            id: `th-${selectedDate}-${slotObj.startTime}`,
+            appointmentDate: selectedDate,
+            timeSlot: slotObj.startTime,
+            endTime: slotObj.endTime,
+            stationNumber: null,
+          },
+        ]);
+      } else {
+        onChangeSessions([]);
+      }
+    }
   };
 
   return (
-    <div className="rounded-xl border border-cyan-200/80 bg-cyan-50/35 p-3.5 space-y-3">
+    <div className="rounded-xl border border-cyan-200/80 bg-cyan-50/30 p-3.5 space-y-3">
+      {/* Header + Single vs Multi-Day Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
             <Clock className="h-3.5 w-3.5 text-cyan-700" />
-            4. Available Therapy Time Slots (Station-Based · No Doctor Required)
+            4. Therapy Timing &amp; Schedule
           </div>
           <p className="text-[10.5px] text-slate-500">
-            Pick one or more slots across single or multiple days. Stations auto-assign S1–S{matrix?.config.stationCount ?? 6} if left on Auto.
+            Stations are auto-assigned by the system from free capacity ({startMatrix?.config.stationCount ?? 6} per time slot).
           </p>
         </div>
-        <div className="flex items-center gap-1.5">
-          <Calendar className="h-3.5 w-3.5 text-slate-400" />
-          <Input
-            type="date"
-            value={selectedDate}
-            onChange={(e) => {
-              onDateChange(e.target.value);
-              setPickedTimeSlot("");
-              setPickedStation(null);
-            }}
-            className="h-8 w-36 bg-white text-xs"
-          />
+
+        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => handleSwitchMode("single")}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer",
+              bookingSpan === "single"
+                ? "bg-[#2563EB] text-white"
+                : "text-slate-600 hover:bg-slate-50"
+            )}
+          >
+            <Calendar className="h-3 w-3" />
+            Single Day
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchMode("multi")}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer",
+              bookingSpan === "multi"
+                ? "bg-[#2563EB] text-white"
+                : "text-slate-600 hover:bg-slate-50"
+            )}
+          >
+            <CalendarRange className="h-3 w-3" />
+            Multi-Day
+          </button>
         </div>
       </div>
 
-      {/* Live Available Time Slot Pills */}
       {!branchId ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          Select a Clinic Branch above to view available therapy slots.
+          Select a Clinic Branch above to load available therapy time slots.
         </div>
-      ) : loading ? (
+      ) : loading && !startMatrix ? (
         <div className="flex items-center justify-center gap-2 py-5 text-xs text-slate-500">
           <Loader2 className="h-4 w-4 animate-spin text-cyan-700" />
-          Checking live therapy stations...
+          Loading available therapy timings...
         </div>
-      ) : !matrix || !matrix.isDayActive ? (
-        <div className="rounded-lg border border-slate-200 bg-white px-3 py-4 text-center text-xs text-slate-500">
-          Therapy centre is closed on this date. Pick another weekday.
-        </div>
-      ) : (
+      ) : bookingSpan === "single" ? (
+        /* SINGLE-DAY MODE */
         <div className="space-y-2.5">
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
-            {matrix.slots.map((slot) => {
-              const isFull = slot.openCount <= 0;
-              const isPicked = pickedTimeSlot === slot.startTime;
-              const alreadyQueued = sessions.some(
-                (s) => s.appointmentDate === selectedDate && s.timeSlot === slot.startTime
-              );
-              return (
-                <button
-                  key={slot.startTime}
-                  type="button"
-                  disabled={isFull}
-                  onClick={() => {
-                    setPickedTimeSlot(slot.startTime);
-                    setPickedStation(null);
-                    // For ultra-fast single-click booking, also auto-queue if user has 0 sessions yet
-                    if (sessions.length === 0) {
-                      handleAddSession(slot.startTime, slot.endTime, null);
-                    }
-                  }}
-                  className={cn(
-                    "flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-all cursor-pointer",
-                    isFull
-                      ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
-                      : isPicked || alreadyQueued
-                      ? "border-[#2563EB] bg-blue-50 ring-1 ring-[#2563EB]/30 text-blue-900"
-                      : "border-slate-200 bg-white text-slate-800 hover:border-blue-300 hover:bg-blue-50/40"
-                  )}
-                >
-                  <span className="font-mono text-[11px] font-bold">
-                    {formatTime12h(slot.startTime)}
-                  </span>
-                  <span
-                    className={cn(
-                      "text-[9.5px] font-semibold",
-                      isFull
-                        ? "text-rose-500"
-                        : slot.openCount <= 2
-                        ? "text-amber-700"
-                        : "text-emerald-700"
-                    )}
-                  >
-                    {isFull ? "Full" : `${slot.openCount}/${matrix.config.stationCount} open`}
-                  </span>
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-2">
+            <label className="text-[11px] font-semibold text-slate-700">Date:</label>
+            <Input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => {
+                onDateChange(e.target.value);
+                onChangeSessions([]);
+              }}
+              className="h-8 w-40 bg-white text-xs"
+            />
           </div>
 
-          {/* Optional Station Selector for the clicked slot */}
-          {activeSlotRow && (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2">
-              <span className="text-[10.5px] font-bold text-slate-600 mr-1">
-                {formatTime12h(activeSlotRow.startTime)} Station:
-              </span>
-              <button
-                type="button"
-                onClick={() => setPickedStation(null)}
-                className={cn(
-                  "rounded-md border px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer",
-                  pickedStation === null
-                    ? "border-[#2563EB] bg-blue-50 text-[#2563EB]"
-                    : "border-slate-200 bg-white text-slate-600"
-                )}
-              >
-                Auto
-              </button>
-              {matrix.stations.map((st) => {
-                const occupied = Boolean(
-                  activeSlotRow.cells.find((c) => c.stationNumber === st.stationNumber)?.booking
+          {!startMatrix || !startMatrix.isDayActive ? (
+            <div className="rounded-lg border border-slate-200 bg-white px-3 py-3 text-center text-xs text-slate-500">
+              Therapy is closed on this date. Choose another day.
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+              {startMatrix.slots.map((slot) => {
+                const isFull = slot.openCount <= 0;
+                const isSelected = sessions.some(
+                  (s) => s.appointmentDate === selectedDate && s.timeSlot === slot.startTime
                 );
                 return (
                   <button
-                    key={st.stationNumber}
+                    key={slot.startTime}
                     type="button"
-                    disabled={occupied}
-                    onClick={() => setPickedStation(st.stationNumber)}
+                    disabled={isFull}
+                    onClick={() => {
+                      setDefaultTimeSlot(slot.startTime);
+                      onChangeSessions([
+                        {
+                          id: `th-${selectedDate}-${slot.startTime}`,
+                          appointmentDate: selectedDate,
+                          timeSlot: slot.startTime,
+                          endTime: slot.endTime,
+                          stationNumber: null,
+                        },
+                      ]);
+                    }}
                     className={cn(
-                      "rounded-md border px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer",
-                      occupied
-                        ? "border-slate-200 bg-slate-100 text-slate-400 line-through cursor-not-allowed"
-                        : pickedStation === st.stationNumber
-                        ? "border-[#2563EB] bg-blue-50 text-[#2563EB]"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      "flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-all cursor-pointer",
+                      isFull
+                        ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                        : isSelected
+                        ? "border-[#2563EB] bg-blue-50 ring-1 ring-[#2563EB]/30 text-blue-900"
+                        : "border-slate-200 bg-white text-slate-800 hover:border-blue-300 hover:bg-blue-50/40"
                     )}
                   >
-                    {st.label}
+                    <span className="font-mono text-[11px] font-bold">
+                      {formatTime12h(slot.startTime)}
+                    </span>
+                    <span
+                      className={cn(
+                        "text-[9.5px] font-semibold",
+                        isFull
+                          ? "text-rose-500"
+                          : slot.openCount <= 2
+                          ? "text-amber-700"
+                          : "text-emerald-700"
+                      )}
+                    >
+                      {isFull ? "Full" : `${slot.openCount} free`}
+                    </span>
                   </button>
                 );
               })}
-              <Button
-                type="button"
-                size="sm"
-                onClick={() =>
-                  handleAddSession(activeSlotRow.startTime, activeSlotRow.endTime, pickedStation)
-                }
-                className="ml-auto h-6 gap-1 bg-[#2563EB] hover:bg-blue-700 px-2 text-[10px] text-white"
+            </div>
+          )}
+        </div>
+      ) : (
+        /* MULTI-DAY DATE RANGE MODE */
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div>
+              <label className="text-[10.5px] font-semibold text-slate-600 block mb-1">
+                From Date
+              </label>
+              <Input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => {
+                  const nextFrom = e.target.value;
+                  onDateChange(nextFrom);
+                  const nextTo = toDate >= nextFrom ? toDate : addDays(nextFrom, 6);
+                  setToDate(nextTo);
+                  void applyDateRange(nextFrom, nextTo, recurrence, defaultTimeSlot);
+                }}
+                className="h-8 bg-white text-xs"
+              />
+            </div>
+            <div>
+              <label className="text-[10.5px] font-semibold text-slate-600 block mb-1">
+                To Date
+              </label>
+              <Input
+                type="date"
+                value={toDate}
+                min={selectedDate}
+                onChange={(e) => {
+                  const nextTo = e.target.value;
+                  setToDate(nextTo);
+                  void applyDateRange(selectedDate, nextTo, recurrence, defaultTimeSlot);
+                }}
+                className="h-8 bg-white text-xs"
+              />
+            </div>
+            <div>
+              <label className="text-[10.5px] font-semibold text-slate-600 block mb-1">
+                Repeat
+              </label>
+              <select
+                value={recurrence}
+                onChange={(e) => {
+                  const nextRec = e.target.value as RecurrenceMode;
+                  setRecurrence(nextRec);
+                  void applyDateRange(selectedDate, toDate, nextRec, defaultTimeSlot);
+                }}
+                className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
               >
-                <Plus className="h-3 w-3" />
-                Add Slot
-              </Button>
+                <option value="DAILY">Every Day</option>
+                <option value="WEEKDAYS">Mon–Sat</option>
+                <option value="ALTERNATE">Alternate Days</option>
+                <option value="WEEKLY">Weekly</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-[10.5px] font-semibold text-slate-600 block mb-1">
+                Default Timing
+              </label>
+              <select
+                value={defaultTimeSlot}
+                onChange={(e) => {
+                  const nextSlot = e.target.value;
+                  setDefaultTimeSlot(nextSlot);
+                  void applyDateRange(selectedDate, toDate, recurrence, nextSlot);
+                }}
+                className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
+              >
+                {(startMatrix?.slots || []).map((s) => (
+                  <option key={s.startTime} value={s.startTime}>
+                    {formatTime12h(s.startTime)} ({s.openCount} free)
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Per-Date Editable Timing Table */}
+          {sessions.length > 0 && (
+            <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+              <table className="w-full border-collapse text-xs">
+                <thead className="sticky top-0 bg-slate-100 text-[10px] font-bold uppercase text-slate-600">
+                  <tr>
+                    <th className="px-2.5 py-1.5 text-left w-8">#</th>
+                    <th className="px-2.5 py-1.5 text-left">Date</th>
+                    <th className="px-2.5 py-1.5 text-left">Timing (Auto-assigns free slot)</th>
+                    <th className="px-2 py-1.5 text-right w-10" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {sessions.map((sess, idx) => {
+                    const dayMat = matricesByDate[sess.appointmentDate] || startMatrix;
+                    const slotOptions = dayMat?.slots || [];
+                    const currentSlot = slotOptions.find((s) => s.startTime === sess.timeSlot);
+                    const isFull = currentSlot ? currentSlot.openCount <= 0 : false;
+                    return (
+                      <tr key={sess.id} className="hover:bg-slate-50/70">
+                        <td className="px-2.5 py-1.5 font-mono text-[10.5px] text-slate-400">
+                          {idx + 1}
+                        </td>
+                        <td className="px-2.5 py-1.5 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                          {sess.appointmentDate}
+                        </td>
+                        <td className="px-2.5 py-1.5">
+                          <select
+                            value={sess.timeSlot}
+                            onChange={(e) => {
+                              const nextTime = e.target.value;
+                              const nextObj = slotOptions.find((s) => s.startTime === nextTime);
+                              onChangeSessions(
+                                sessions.map((row) =>
+                                  row.id === sess.id
+                                    ? {
+                                        ...row,
+                                        timeSlot: nextTime,
+                                        endTime: nextObj?.endTime || row.endTime,
+                                      }
+                                    : row
+                                )
+                              );
+                            }}
+                            className={cn(
+                              "h-7 w-full rounded-md border px-2 text-xs",
+                              isFull
+                                ? "border-rose-300 bg-rose-50 text-rose-700"
+                                : "border-slate-300 bg-white text-slate-900"
+                            )}
+                          >
+                            {slotOptions.map((opt) => (
+                              <option key={opt.startTime} value={opt.startTime}>
+                                {formatTime12h(opt.startTime)} – {formatTime12h(opt.endTime)} (
+                                {opt.openCount > 0 ? `${opt.openCount} free` : "Full"})
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-2 py-1.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeSessions(sessions.filter((r) => r.id !== sess.id))
+                            }
+                            aria-label="Remove date"
+                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
       )}
 
-      {/* Selected Therapy Sessions Queue */}
-      {sessions.length > 0 && (
-        <div className="space-y-1.5 rounded-lg border border-blue-200/80 bg-white p-2.5">
-          <div className="text-[10.5px] font-bold text-slate-700 flex items-center gap-1">
-            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-            Selected Therapy Slot{sessions.length > 1 ? `s (${sessions.length} sessions · Care Plan)` : ""}
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {sessions.map((s) => (
-              <span
-                key={s.id}
-                className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[10.5px] font-semibold text-blue-800"
-              >
-                <span>
-                  {s.appointmentDate} · {formatTime12h(s.timeSlot)} ·{" "}
-                  {s.stationNumber ? `S${s.stationNumber}` : "Auto"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onChangeSessions(sessions.filter((x) => x.id !== s.id))}
-                  className="text-blue-500 hover:text-rose-600 cursor-pointer"
-                  aria-label="Remove slot"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
-          </div>
+      {/* Compact Selected Summary */}
+      {sessions.length > 0 && bookingSpan === "single" && (
+        <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800">
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+          Selected {sessions[0].appointmentDate} at {formatTime12h(sessions[0].timeSlot)} (free station auto-assigned)
         </div>
       )}
 

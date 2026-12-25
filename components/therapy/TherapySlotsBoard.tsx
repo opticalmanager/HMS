@@ -133,7 +133,6 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
   const [bookBranchId, setBookBranchId] = React.useState<string>("");
   const [bookMatrixRef, setBookMatrixRef] = React.useState<TherapyDayMatrix | null>(null);
   const [bookTimeSlot, setBookTimeSlot] = React.useState("09:40");
-  const [bookStation, setBookStation] = React.useState<number | "">("");
   const [bookFollowUp, setBookFollowUp] = React.useState("");
   const [bookRemarks, setBookRemarks] = React.useState("");
   const [patientQuery, setPatientQuery] = React.useState("");
@@ -250,13 +249,11 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
 
   const openQuickBook = (
     targetBranch: TherapyBranchMatrix,
-    timeSlot?: string,
-    stationNumber?: number
+    timeSlot?: string
   ) => {
     setBookBranchId(targetBranch.branchId);
     setBookMatrixRef(targetBranch.matrix);
     setBookTimeSlot(timeSlot || targetBranch.matrix.slots[0]?.startTime || "09:40");
-    setBookStation(stationNumber ?? "");
     setSelectedPatient(null);
     setPatientQuery("");
     setPatientResults([]);
@@ -295,7 +292,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
             {
               appointmentDate: dateStr,
               timeSlot: bookTimeSlot,
-              stationNumber: bookStation === "" ? null : Number(bookStation),
+              stationNumber: null,
             },
           ],
           followUpDate: bookFollowUp || null,
@@ -607,7 +604,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                                         <button
                                           type="button"
                                           onClick={() =>
-                                            openQuickBook(bm, slot.startTime, cell.stationNumber)
+                                            openQuickBook(bm, slot.startTime)
                                           }
                                           className="flex h-[46px] w-full items-center justify-center rounded-md border border-dashed border-transparent text-[9.5px] font-semibold text-transparent transition-colors hover:border-blue-300 hover:bg-blue-50/60 hover:text-[#2563EB] cursor-pointer"
                                         >
@@ -725,56 +722,26 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
             </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleBookSubmit} className="space-y-3">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                  Time Slot
-                </label>
-                <select
-                  value={bookTimeSlot}
-                  onChange={(e) => setBookTimeSlot(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
-                >
-                  {(bookMatrixRef?.slots || []).map((s) => (
-                    <option key={s.startTime} value={s.startTime}>
-                      {formatTime12h(s.startTime)} ({s.openCount} open)
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                  Station (S1–S{bookMatrixRef?.config.stationCount || 6})
-                </label>
-                <select
-                  value={bookStation}
-                  onChange={(e) =>
-                    setBookStation(e.target.value === "" ? "" : Number(e.target.value))
-                  }
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
-                >
-                  <option value="">Auto-assign first open</option>
-                  {(bookMatrixRef?.stations || []).map((s) => {
-                    const activeRow = bookMatrixRef?.slots.find(
-                      (sl) => sl.startTime === bookTimeSlot
-                    );
-                    const occupiedBy = activeRow?.cells.find(
-                      (c) => c.stationNumber === s.stationNumber
-                    )?.booking;
-                    return (
-                      <option
-                        key={s.stationNumber}
-                        value={s.stationNumber}
-                        disabled={Boolean(occupiedBy)}
-                      >
-                        {occupiedBy
-                          ? `${s.label} — Booked (${occupiedBy.patientName})`
-                          : `${s.label} — Open`}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
+            <div>
+              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                Time Slot (free station assigned automatically)
+              </label>
+              <select
+                value={bookTimeSlot}
+                onChange={(e) => setBookTimeSlot(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+              >
+                {(bookMatrixRef?.slots || []).map((s) => (
+                  <option
+                    key={s.startTime}
+                    value={s.startTime}
+                    disabled={s.openCount <= 0}
+                  >
+                    {formatTime12h(s.startTime)} – {formatTime12h(s.endTime)} (
+                    {s.openCount > 0 ? `${s.openCount} free` : "Full"})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
