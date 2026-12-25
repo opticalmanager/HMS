@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { Mic, MessageSquare, Maximize2, X, EyeOff } from "lucide-react";
+import { Mic, MessageSquare, Maximize2, X } from "lucide-react";
 import { EvaAvatar } from "./EvaAvatar";
 import { useEvaAssistant } from "./EvaAssistantProvider";
 import { cn } from "@/lib/utils";
@@ -22,8 +22,6 @@ const POPUP_ORIGIN_CLASSES: Record<Corner, string> = {
   "top-right": "top-16 right-0 origin-top-right",
   "top-left": "top-16 left-0 origin-top-left",
 };
-
-const HIDE_STORAGE_KEY = "eva_ai_launcher_hidden_v1";
 
 /**
  * Checks whether an active element (focused input, open modal button, etc.)
@@ -78,23 +76,16 @@ export function EvaFloatingLauncher() {
   const { mode, setMode } = useEvaAssistant();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [corner, setCorner] = React.useState<Corner>("bottom-right");
-  const [hiddenOverride, setHiddenOverride] = React.useState<boolean | null>(null);
-  const storedHidden = React.useSyncExternalStore(
-    (onStoreChange) => {
-      window.addEventListener("storage", onStoreChange);
-      return () => window.removeEventListener("storage", onStoreChange);
-    },
-    () => {
-      try {
-        return window.localStorage.getItem(HIDE_STORAGE_KEY) === "1";
-      } catch {
-        return false;
-      }
-    },
-    () => false
-  );
-  const hidden = hiddenOverride ?? storedHidden;
   const containerRef = React.useRef<HTMLDivElement>(null);
+
+  // Clean up any legacy persisted hide flag so Eva always stays visible
+  React.useEffect(() => {
+    try {
+      window.localStorage.removeItem("eva_ai_launcher_hidden_v1");
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const isCopilotPage =
     pathname === "/dashboard/copilot" ||
@@ -142,7 +133,7 @@ export function EvaFloatingLauncher() {
   }, [corner, menuOpen]);
 
   React.useEffect(() => {
-    if (isCopilotPage || hidden) return;
+    if (isCopilotPage) return;
     const timer = window.setTimeout(evaluateBestCorner, 250);
     const onFocus = () => window.setTimeout(evaluateBestCorner, 80);
     const onResize = () => window.setTimeout(evaluateBestCorner, 120);
@@ -153,7 +144,7 @@ export function EvaFloatingLauncher() {
       window.removeEventListener("focusin", onFocus);
       window.removeEventListener("resize", onResize);
     };
-  }, [isCopilotPage, hidden, evaluateBestCorner, pathname]);
+  }, [isCopilotPage, evaluateBestCorner, pathname]);
 
   // Close menu on outside click or Escape
   React.useEffect(() => {
@@ -174,7 +165,7 @@ export function EvaFloatingLauncher() {
     };
   }, [menuOpen]);
 
-  if (isCopilotPage || hidden || mode === "dictate" || mode === "chat") return null;
+  if (isCopilotPage || mode === "dictate" || mode === "chat") return null;
 
   const navigate = (href: string) => {
     setMenuOpen(false);
@@ -184,16 +175,6 @@ export function EvaFloatingLauncher() {
   const openMode = (next: "dictate" | "chat") => {
     setMenuOpen(false);
     setMode(next);
-  };
-
-  const handleHide = () => {
-    setMenuOpen(false);
-    setHiddenOverride(true);
-    try {
-      window.localStorage.setItem(HIDE_STORAGE_KEY, "1");
-    } catch {
-      // ignore
-    }
   };
 
   return (
@@ -277,17 +258,6 @@ export function EvaFloatingLauncher() {
               <div className="text-[10px] font-normal text-slate-500">Full screen Eva AI desk</div>
             </div>
           </button>
-
-          <div className="mt-1 border-t border-slate-100 pt-1">
-            <button
-              type="button"
-              onClick={handleHide}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-[10px] font-medium text-slate-400 hover:bg-slate-50 hover:text-slate-600 cursor-pointer"
-            >
-              <EyeOff className="h-3 w-3" />
-              Hide floating button
-            </button>
-          </div>
         </div>
       )}
 
