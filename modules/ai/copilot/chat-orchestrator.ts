@@ -10,6 +10,7 @@ import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
 import { defaultLlmClient, LlmClient } from "../llm-client";
 import { DOCTOR_COPILOT_CHAT_PROMPT_V1 } from "../prompts";
 import type { ClinicRole } from "@/lib/auth-permissions";
+import type { EvaAccessSnapshot } from "./access-policy";
 import {
   executeCopilotTool,
   getAuthorizedToolPromptList,
@@ -80,6 +81,7 @@ export interface RunChatOptions {
   actorUserId: string;
   actorRole: ClinicRole;
   allowedPages?: string[];
+  staffAccess?: EvaAccessSnapshot | null;
   pageContext?: EvaPageContext | null;
   userMessage: string;
   patientId?: string | null;
@@ -476,6 +478,7 @@ export class ChatOrchestrator {
       actorUserId,
       actorRole,
       allowedPages,
+      staffAccess,
       pageContext,
       userMessage,
       patientId,
@@ -535,7 +538,7 @@ Chronic Conditions: ${JSON.stringify(ctx.selectedPatient.chronicConditions || []
       ? JSON.stringify(activeDraft)
       : "No active consultation draft open right now.";
 
-    const authorizedTools = getAuthorizedToolPromptList(actorRole);
+    const authorizedTools = getAuthorizedToolPromptList(staffAccess ?? actorRole);
 
     const activePageSummary = pageContext
       ? `Route: ${pageContext.pathname}${pageContext.pageLabel ? ` (${pageContext.pageLabel})` : ""}${
@@ -646,6 +649,7 @@ When receiving a tool observation, summarize the findings concisely and clearly 
             actorUserId,
             actorRole,
             allowedPages,
+            staffAccess,
             pageContext,
             ctx,
             patientId,

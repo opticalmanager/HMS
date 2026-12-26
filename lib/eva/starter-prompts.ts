@@ -1,4 +1,5 @@
 import type { EvaPageContext } from "@/modules/ai/copilot/tool-registry";
+import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
 
 export interface EvaStarterPrompt {
   label: string;
@@ -9,38 +10,49 @@ export interface EvaStarterPrompt {
 export interface EvaStarterPromptOptions {
   pathname: string;
   pageContext?: EvaPageContext | null;
-  role?: string | null;
-  allowedPages?: string[];
+  access?: EvaAccessSnapshot | null;
 }
 
-function canOpenPage(pageKey: string, role?: string | null, allowedPages?: string[]): boolean {
-  if (!allowedPages || allowedPages.length === 0) return true;
-  if (role === "owner") return true;
+function hasPage(pageKey: string, access?: EvaAccessSnapshot | null): boolean {
+  if (!access) return false;
+  if (access.role === "owner") return true;
   if (pageKey === "notifications") return true;
-  return allowedPages.includes(pageKey);
+  return access.allowedPages.includes(pageKey);
+}
+
+function hasCtrl(
+  controlKey: keyof NonNullable<EvaAccessSnapshot["controls"]>,
+  access?: EvaAccessSnapshot | null
+): boolean {
+  if (!access) return false;
+  if (access.role === "owner") return true;
+  return access.controls?.[controlKey] === true;
 }
 
 /**
- * Returns up to 4 role- and route-aware starter prompts for Eva Floating Chat
- * and Eva Voice Dock. Never emits a chip for a route missing from `allowedPages`
- * or an action outside the user's role.
+ * Returns up to 4 starter prompts strictly aligned to the user's panel-granted
+ * `allowedPages` and `controls` (never branching on designation/role strings).
  */
 export function getEvaStarterPrompts(options: EvaStarterPromptOptions): EvaStarterPrompt[] {
-  const { pathname, pageContext, role, allowedPages } = options;
-  const r = (role || "").toLowerCase();
-  const isClinical = r === "owner" || r === "admin" || r === "doctor";
-  const canBill =
-    r === "owner" || r === "admin" || r === "branch_incharge" || r === "receptionist" || r === "doctor";
-  const canManagePatients =
-    r === "owner" || r === "admin" || r === "branch_incharge" || r === "doctor" || r === "receptionist";
-  const canBookAppointments = canManagePatients;
-  const canCreateEnquiry =
-    r === "owner" || r === "admin" || r === "branch_incharge" || r === "receptionist";
+  const { pathname, pageContext, access } = options;
+  if (!access) return [];
+
+  const canOpd = hasPage("opd", access);
+  const canAppointments = hasPage("appointments", access);
+  const canPatients = hasPage("patients", access);
+  const canBilling = hasPage("billing", access);
+  const canInventory = hasPage("inventory", access);
+
+  const canCreatePatients = hasCtrl("canCreatePatients", access);
+  const canManageAppointments = hasCtrl("canManageAppointments", access);
+  const canIssueInvoices = hasCtrl("canIssueInvoices", access);
+  const canViewFinancials = hasCtrl("canViewFinancials", access);
+  const canManageInventory = hasCtrl("canManageInventory", access);
 
   const chips: EvaStarterPrompt[] = [];
 
-  if (pathname.startsWith("/opd")) {
-    if (isClinical && pageContext?.activeWorkupStatus !== "FINALIZED") {
+  if (pathname.startsWith("/opd") && canOpd) {
+    if (pageContext?.activeWorkupStatus !== "FINALIZED") {
       chips.push({
         label: "Add Myopia Sheet",
         prompt: "Add Myopia Case Sheet",
@@ -52,13 +64,11 @@ export function getEvaStarterPrompts(options: EvaStarterPromptOptions): EvaStart
         kind: "voice",
       });
     }
-    if (isClinical) {
-      chips.push({
-        label: "Open Rx",
-        prompt: "Open Prescription modal",
-        kind: "voice",
-      });
-    }
+    chips.push({
+      label: "Open Rx",
+      prompt: "Open Prescription modal",
+      kind: "voice",
+    });
     if (pageContext?.activePatientName) {
       chips.push({
         label: "Patient summary",
@@ -66,7 +76,7 @@ export function getEvaStarterPrompts(options: EvaStarterPromptOptions): EvaStart
         kind: "chat",
       });
     }
-    if (canBill && canOpenPage("billing", role, allowedPages)) {
+    if (canBilling && canIssueInvoices) {
       chips.push({
         label: "Open Billing",
         prompt: "Open Billing modal",
@@ -76,27 +86,25 @@ export function getEvaStarterPrompts(options: EvaStarterPromptOptions): EvaStart
     return chips.slice(0, 4);
   }
 
-  if (pathname.startsWith("/appointments")) {
-    if (canOpenPage("appointments", role, allowedPages)) {
-      chips.push({
-        label: "Today's queue",
-        prompt: "Who is in today's OPD queue?",
-        kind: "chat",
-      });
-      chips.push({
-        label: "Open slots",
-        prompt: "Check available slots for tomorrow",
-        kind: "chat",
-      });
-    }
-    if (canBookAppointments && canOpenPage("patients", role, allowedPages)) {
+  if (pathname.startsWith("/appointments") && canAppointments) {
+    chips.push({
+      label: "Today's queue",
+      prompt: "Who is in today's OPD queue?",
+      kind: "chat",
+    });
+    chips.push({
+      label: "Open slots",
+      prompt: "Check available slots for tomorrow",
+      kind: "chat",
+    });
+    if (canPatients && canCreatePatients) {
       chips.push({
         label: "Register patient",
         prompt: "Register a new patient",
         kind: "chat",
       });
     }
-    if (canCreateEnquiry) {
+    if (canManageAppointments) {
       chips.push({
         label: "New enquiry",
         prompt: "Log a new patient enquiry",
@@ -106,27 +114,27 @@ export function getEvaStarterPrompts(options: EvaStarterPromptOptions): EvaStart
     return chips.slice(0, 4);
   }
 
-  if (pathname.startsWith("/patients")) {
+  if (pathname.startsWith("/patients") && canPatients) {
     chips.push({
       label: "Search patient",
       prompt: "Search patients by name or phone",
       kind: "chat",
     });
-    if (canManagePatients) {
+    if (canCreatePatients) {
       chips.push({
         label: "Register patient",
         prompt: "Register a new patient",
         kind: "chat",
       });
     }
-    if (canBookAppointments && canOpenPage("appointments", role, allowedPages)) {
+    if (canAppointments && canManageAppointments) {
       chips.push({
         label: "Book follow-up",
         prompt: "Check open slots for tomorrow",
         kind: "chat",
       });
     }
-    if (canOpenPage("opd", role, allowedPages)) {
+    if (canOpd) {
       chips.push({
         label: "Open OPD",
         prompt: "Open OPD console",
@@ -136,8 +144,8 @@ export function getEvaStarterPrompts(options: EvaStarterPromptOptions): EvaStart
     return chips.slice(0, 4);
   }
 
-  if (pathname.startsWith("/billing")) {
-    if (canBill) {
+  if (pathname.startsWith("/billing") && canBilling) {
+    if (canViewFinancials || canIssueInvoices) {
       chips.push({
         label: "Unpaid invoices",
         prompt: "Show pending and partially paid invoices",
@@ -149,14 +157,14 @@ export function getEvaStarterPrompts(options: EvaStarterPromptOptions): EvaStart
       prompt: "Give me today's clinic summary",
       kind: "chat",
     });
-    if (canOpenPage("opd", role, allowedPages)) {
+    if (canOpd) {
       chips.push({
         label: "Open OPD",
         prompt: "Open OPD console",
         kind: "voice",
       });
     }
-    if (canOpenPage("appointments", role, allowedPages)) {
+    if (canAppointments) {
       chips.push({
         label: "Appointments",
         prompt: "Open Appointments page",
@@ -166,22 +174,45 @@ export function getEvaStarterPrompts(options: EvaStarterPromptOptions): EvaStart
     return chips.slice(0, 4);
   }
 
-  // Default dashboard / other CRM routes
-  if (canOpenPage("appointments", role, allowedPages)) {
+  if (pathname.startsWith("/inventory") && canInventory) {
+    chips.push({
+      label: "Low stock items",
+      prompt: "Filter low stock items",
+      kind: "voice",
+    });
+    if (canManageInventory) {
+      chips.push({
+        label: "Receive stock",
+        prompt: "Open GRN stock-in modal",
+        kind: "voice",
+      });
+    }
+    if (canBilling) {
+      chips.push({
+        label: "Open Billing",
+        prompt: "Open Billing page",
+        kind: "voice",
+      });
+    }
+    return chips.slice(0, 4);
+  }
+
+  // Default dashboard / other permitted routes
+  if (canAppointments) {
     chips.push({
       label: "Today's queue",
       prompt: "Show today's appointments and queue",
       kind: "chat",
     });
   }
-  if (canOpenPage("opd", role, allowedPages)) {
+  if (canOpd) {
     chips.push({
       label: "Open OPD",
       prompt: "Open OPD console",
       kind: "voice",
     });
   }
-  if (canBill && canOpenPage("billing", role, allowedPages)) {
+  if (canBilling && (canViewFinancials || canIssueInvoices)) {
     chips.push({
       label: "Pending bills",
       prompt: "Show pending invoices",

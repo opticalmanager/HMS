@@ -110,7 +110,8 @@ export async function POST(request: NextRequest) {
       appointmentId: pageCtx?.activeAppointmentId ?? null,
     });
 
-    const authorizedTools = getAuthorizedToolPromptList(role);
+    const evaAccess = { role, ...staffAccess };
+    const authorizedTools = getAuthorizedToolPromptList(evaAccess);
     const workupSchemaSection = buildActiveWorkupPromptSection(
       pageCtx?.activeWorkupReason ?? null,
       pageCtx?.availableWorkupReasons
@@ -235,6 +236,7 @@ ${authorizedTools.join("\n")}`;
         actorUserId: user.id,
         actorRole: role,
         allowedPages: staffAccess.allowedPages,
+        staffAccess: evaAccess,
         pageContext: pageCtx,
         ctx,
         patientId: pageCtx?.activePatientId ?? null,

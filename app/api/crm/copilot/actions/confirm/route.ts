@@ -9,12 +9,19 @@ import { staffProfiles } from "@/db/schema/staff";
 import { staffNotifications } from "@/db/schema/notifications";
 import { publishStaffNotification } from "@/lib/realtime/notification-bus";
 import { normalizePhoneE164 } from "@/lib/phone";
-import { requireApiAccess, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
+import {
+  requireApiAccess,
+  handleAuthError,
+  ForbiddenError,
+  getStaffAccessContext,
+  getEffectiveBranchScope,
+  assertBranchInScope,
+} from "@/lib/auth-guard";
 import { ScheduleService } from "@/services/domain/schedule-service";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
 import { PatientDomainService } from "@/services/domain/patient-service";
 import { EnquiryService } from "@/services/domain/enquiry-service";
-import { hasRolePermission } from "@/modules/ai/copilot/tool-registry";
+import { canUseEvaTool } from "@/modules/ai/copilot/access-policy";
 import { confirmActionSchema } from "@/modules/ai/copilot/confirm-contract";
 
 export async function POST(request: NextRequest) {
@@ -41,12 +48,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (parsed.data.action === "CONFIRM_BLOCK_SLOT") {
-      // Role check: Only owner, admin, or doctor can block slots
-      if (role !== "owner" && role !== "admin" && role !== "doctor") {
-        throw new ForbiddenError("Insufficient permission to block doctor slots.");
-      }
+    const [staffAccess, branchScope] = await Promise.all([
+      getStaffAccessContext(clinicId, user.id, role),
+      getEffectiveBranchScope(clinicId, user.id, role),
+    ]);
+    const accessCheck = canUseEvaTool(parsed.data.action, {
+      role,
+      ...staffAccess,
+    });
+    if (!accessCheck.allowed) {
+      throw new ForbiddenError(accessCheck.reason || "Action not permitted by your Staff Access settings.");
+    }
 
+    if (parsed.data.action === "CONFIRM_BLOCK_SLOT") {
+      // Doctor ownership check when doctor role blocks own slot
       if (role === "doctor") {
         const [doctorProfile] = await db
           .select({ id: doctors.id, userId: doctors.userId })
@@ -84,8 +99,8 @@ export async function POST(request: NextRequest) {
     }
 
     if (parsed.data.action === "CONFIRM_BOOK_FOLLOWUP") {
-      if (!hasRolePermission(role, "appointment", "create")) {
-        throw new ForbiddenError("Insufficient permission to book appointments.");
+      if (branchScope.isRestricted) {
+        assertBranchInScope(branchScope, parsed.data.branchId ?? null);
       }
 
       const appointment = await AppointmentDomainService.createAppointment(clinicId, {
@@ -107,8 +122,8 @@ export async function POST(request: NextRequest) {
     }
 
     if (parsed.data.action === "CONFIRM_REGISTER_PATIENT") {
-      if (!hasRolePermission(role, "patient", "create")) {
-        throw new ForbiddenError("Insufficient permission to register patients.");
+      if (branchScope.isRestricted) {
+        assertBranchInScope(branchScope, parsed.data.branchId ?? null);
       }
 
       const created = await PatientDomainService.intakePatient(
@@ -136,8 +151,20 @@ export async function POST(request: NextRequest) {
     }
 
     if (parsed.data.action === "CONFIRM_UPDATE_PATIENT") {
-      if (!hasRolePermission(role, "patient", "update")) {
-        throw new ForbiddenError("Insufficient permission to update patient records.");
+      if (
+        role !== "owner" &&
+        staffAccess.canAccessAllClinicPatients === false &&
+        branchScope.isRestricted
+      ) {
+        const [patScope] = await db
+          .select({ branchId: patients.branchId })
+          .from(patients)
+          .where(and(eq(patients.organizationId, clinicId), eq(patients.id, parsed.data.patientId)))
+          .limit(1);
+        if (!patScope) {
+          return NextResponse.json({ success: false, error: "Patient not found" }, { status: 404 });
+        }
+        assertBranchInScope(branchScope, patScope.branchId);
       }
 
       const updateFields: Record<string, unknown> = { updatedAt: new Date() };
@@ -170,9 +197,21 @@ export async function POST(request: NextRequest) {
     }
 
     if (parsed.data.action === "CONFIRM_APPOINTMENT_STATUS") {
-      const neededPerm = parsed.data.nextStatus === "cancelled" ? "cancel" : "update";
-      if (!hasRolePermission(role, "appointment", neededPerm)) {
-        throw new ForbiddenError(`Insufficient permission to set appointment status to ${parsed.data.nextStatus}.`);
+      if (branchScope.isRestricted) {
+        const [apptScope] = await db
+          .select({ branchId: appointments.branchId })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, clinicId),
+              eq(appointments.id, parsed.data.appointmentId)
+            )
+          )
+          .limit(1);
+        if (!apptScope) {
+          return NextResponse.json({ success: false, error: "Appointment not found" }, { status: 404 });
+        }
+        assertBranchInScope(branchScope, apptScope.branchId);
       }
 
       const now = new Date();
@@ -202,8 +241,8 @@ export async function POST(request: NextRequest) {
     }
 
     if (parsed.data.action === "CONFIRM_CREATE_ENQUIRY") {
-      if (!hasRolePermission(role, "enquiry", "create")) {
-        throw new ForbiddenError("Insufficient permission to create enquiries.");
+      if (branchScope.isRestricted) {
+        assertBranchInScope(branchScope, parsed.data.branchId ?? null);
       }
 
       const ticket = await EnquiryService.createEnquiryTicket(

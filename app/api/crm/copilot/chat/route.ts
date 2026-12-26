@@ -134,6 +134,7 @@ export async function POST(request: NextRequest) {
       actorUserId: user.id,
       actorRole: role,
       allowedPages: staffAccess.allowedPages,
+            staffAccess: { role, ...staffAccess },
       pageContext: parsed.data.pageContext ?? null,
       userMessage: parsed.data.message,
       patientId: parsed.data.patientId,

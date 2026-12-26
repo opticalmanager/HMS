@@ -28,6 +28,7 @@ import {
 } from "@/lib/eva/eva-store";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
+import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
 import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import { cn } from "@/lib/utils";
 
@@ -40,11 +41,9 @@ const AUTO_SEND_STORAGE_KEY = "eva_voice_auto_send_v1";
  * aurora recording halo, smooth exponential falloff, and direct in-page control.
  */
 export function EvaVoiceDock({
-  role,
-  allowedPages,
+  access,
 }: {
-  role?: string | null;
-  allowedPages?: string[];
+  access?: EvaAccessSnapshot | null;
 } = {}) {
   const mode = useEvaMode();
   const pageContext = useEvaPageContext();
@@ -613,8 +612,7 @@ export function EvaVoiceDock({
   const quickChips = getEvaStarterPrompts({
     pathname: pageContext.pathname,
     pageContext,
-    role,
-    allowedPages,
+    access,
   });
 
   if (minimized) {

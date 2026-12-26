@@ -15,6 +15,11 @@ import { fuzzyMatchMedicines, fuzzyMatchTariffs } from "@/lib/fuzzy-search";
 import { clinicRoles, type ClinicRole, type ClinicPermissionStatement } from "@/lib/auth-permissions";
 import { OPD_WORKUP_REASONS, type OpdWorkupReason } from "@/lib/validations/opd-workup";
 import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
+import {
+  canUseEvaTool,
+  isBranchScopedAccess,
+  type EvaAccessSnapshot,
+} from "@/modules/ai/copilot/access-policy";
 
 export type EvaPageAction =
   | {
@@ -286,6 +291,7 @@ export interface ToolExecutionContext {
   actorUserId: string;
   actorRole: ClinicRole;
   allowedPages?: string[];
+  staffAccess?: EvaAccessSnapshot | null;
   pageContext?: EvaPageContext | null;
   ctx: CopilotContextData;
   patientId?: string | null;
@@ -534,8 +540,15 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   },
 ];
 
-export function getAuthorizedToolPromptList(role: ClinicRole): string[] {
-  return COPILOT_TOOL_SPECS.filter((t) => t.isAllowed(role)).map(
+export function getAuthorizedToolPromptList(
+  roleOrAccess: ClinicRole | EvaAccessSnapshot
+): string[] {
+  if (typeof roleOrAccess === "string") {
+    return COPILOT_TOOL_SPECS.filter((t) => t.isAllowed(roleOrAccess)).map(
+      (t, idx) => `${idx + 1}. ${t.name}: ${t.description} Args: ${t.argsHint}`
+    );
+  }
+  return COPILOT_TOOL_SPECS.filter((t) => canUseEvaTool(t.name, roleOrAccess).allowed).map(
     (t, idx) => `${idx + 1}. ${t.name}: ${t.description} Args: ${t.argsHint}`
   );
 }
@@ -549,19 +562,21 @@ export async function executeCopilotTool(
   args: Record<string, unknown>,
   options: ToolExecutionContext
 ): Promise<{ result: Record<string, unknown>; streamEvent?: CopilotToolStreamEvent }> {
-  const { organizationId, branchId, allowedBranchIds, actorRole, actorUserId, ctx, doctorId, patientId } =
-    options;
+  const {
+    organizationId,
+    branchId,
+    allowedBranchIds,
+    actorRole,
+    actorUserId,
+    staffAccess,
+    ctx,
+    doctorId,
+    patientId,
+  } = options;
 
   const spec = COPILOT_TOOL_SPECS.find((t) => t.name === name);
   if (!spec) {
     return { result: { error: `Unknown tool: ${name}` } };
-  }
-  if (!spec.isAllowed(actorRole)) {
-    return {
-      result: {
-        error: `Permission denied: role '${actorRole}' is not authorized to use '${name}'.`,
-      },
-    };
   }
 
   const validatedArgs = validateCopilotToolArgs(name, args);
@@ -575,13 +590,40 @@ export async function executeCopilotTool(
   }
   args = validatedArgs.data;
 
+  // Per-user panel access check (source of truth) when staffAccess is supplied;
+  // otherwise fall back to static role check for legacy callers.
+  if (staffAccess) {
+    const accessCheck = canUseEvaTool(name, staffAccess, args);
+    if (!accessCheck.allowed) {
+      return {
+        result: {
+          error: accessCheck.reason || `Access denied for '${name}'.`,
+        },
+      };
+    }
+  } else if (!spec.isAllowed(actorRole)) {
+    return {
+      result: {
+        error: `Permission denied: role '${actorRole}' is not authorized to use '${name}'.`,
+      },
+    };
+  }
+
+  const scoped = isBranchScopedAccess(staffAccess);
+  const effectiveAllowedBranchIds =
+    allowedBranchIds && allowedBranchIds.length > 0
+      ? allowedBranchIds
+      : scoped.isRestricted
+      ? scoped.allowedBranchIds
+      : undefined;
+
   const effectiveBranchFilter = (column: typeof appointments.branchId | typeof patients.branchId | typeof invoices.branchId | typeof enquiryTickets.branchId | typeof waitlistEntries.branchId) => {
     const conds = [];
-    if (allowedBranchIds && allowedBranchIds.length > 0) {
-      conds.push(inArray(column, allowedBranchIds));
+    if (effectiveAllowedBranchIds && effectiveAllowedBranchIds.length > 0) {
+      conds.push(inArray(column, effectiveAllowedBranchIds));
     }
     if (branchId) {
-      if (!allowedBranchIds || allowedBranchIds.includes(branchId)) {
+      if (!effectiveAllowedBranchIds || effectiveAllowedBranchIds.includes(branchId)) {
         conds.push(eq(column, branchId));
       }
     }
@@ -708,6 +750,18 @@ export async function executeCopilotTool(
       const query = String(args.query || "").trim();
       if (!query) return { result: { patients: [], count: 0 } };
 
+      const patientConds = [
+        eq(patients.organizationId, organizationId),
+        or(
+          ilike(patients.fullName, `%${query}%`),
+          ilike(patients.uhid, `%${query}%`),
+          ilike(patients.phone, `%${query}%`)
+        ),
+      ];
+      if (staffAccess && staffAccess.role !== "owner" && staffAccess.canAccessAllClinicPatients === false) {
+        patientConds.push(...effectiveBranchFilter(patients.branchId));
+      }
+
       const rows = await db
         .select({
           id: patients.id,
@@ -720,46 +774,52 @@ export async function executeCopilotTool(
           chronicConditions: patients.chronicConditions,
         })
         .from(patients)
-        .where(
-          and(
-            eq(patients.organizationId, organizationId),
-            or(
-              ilike(patients.fullName, `%${query}%`),
-              ilike(patients.uhid, `%${query}%`),
-              ilike(patients.phone, `%${query}%`)
-            )
-          )
-        )
+        .where(and(...patientConds))
         .limit(8);
 
       return { result: { patients: rows, count: rows.length } };
     }
 
     case "get_patient_full_record": {
+      const restrictPatientsToBranch = Boolean(
+        staffAccess &&
+          staffAccess.role !== "owner" &&
+          staffAccess.canAccessAllClinicPatients === false
+      );
       let targetPatId =
         (typeof args.patientId === "string" && args.patientId) || patientId || ctx.selectedPatient?.id;
 
       if (!targetPatId && typeof args.query === "string" && args.query.trim()) {
         const q = args.query.trim();
+        const findConds = [
+          eq(patients.organizationId, organizationId),
+          or(
+            ilike(patients.fullName, `%${q}%`),
+            ilike(patients.uhid, `%${q}%`),
+            ilike(patients.phone, `%${q}%`)
+          ),
+        ];
+        if (restrictPatientsToBranch) {
+          findConds.push(...effectiveBranchFilter(patients.branchId));
+        }
         const [found] = await db
           .select({ id: patients.id })
           .from(patients)
-          .where(
-            and(
-              eq(patients.organizationId, organizationId),
-              or(
-                ilike(patients.fullName, `%${q}%`),
-                ilike(patients.uhid, `%${q}%`),
-                ilike(patients.phone, `%${q}%`)
-              )
-            )
-          )
+          .where(and(...findConds))
           .limit(1);
         targetPatId = found?.id;
       }
 
       if (!targetPatId) {
         return { result: { error: "Please select a patient or specify a patient name/UHID." } };
+      }
+
+      const recordConds = [
+        eq(patients.organizationId, organizationId),
+        eq(patients.id, targetPatId),
+      ];
+      if (restrictPatientsToBranch) {
+        recordConds.push(...effectiveBranchFilter(patients.branchId));
       }
 
       const [patientRow] = await db
@@ -776,7 +836,7 @@ export async function executeCopilotTool(
           chronicConditions: patients.chronicConditions,
         })
         .from(patients)
-        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, targetPatId)))
+        .where(and(...recordConds))
         .limit(1);
 
       if (!patientRow) {

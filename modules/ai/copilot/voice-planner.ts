@@ -147,6 +147,7 @@ export function safeParseToolArgsJson(
 
 export function buildVoicePlannerSystemPrompt(params: {
   role: ClinicRole;
+  allowedPages?: string[];
   ctx: CopilotContextData;
   pageCtx: EvaPageContext | null;
   authorizedTools: string[];
@@ -157,6 +158,7 @@ export function buildVoicePlannerSystemPrompt(params: {
 }): string {
   const {
     role,
+    allowedPages,
     ctx,
     pageCtx,
     authorizedTools,
@@ -219,7 +221,7 @@ STEP 2 — CLAUSE-BY-CLAUSE PLANNING: Emit ONLY exact tool commands covering EVE
 
 STRICT RULES:
 1. ZERO FABRICATION: Never invent measurements, sphere/cyl/axis, duration, drug names, dosages, prices, diagnoses, or dates not stated by the speaker.
-2. STRICT RBAC: Emit ONLY tools from AUTHORIZED TOOLS for role '${role}'.
+2. STRICT PANEL ACCESS: Emit ONLY tools from AUTHORIZED TOOLS below (derived from the user's Staff Access panel). Granted pages: ${role === "owner" ? "ALL" : allowedPages?.join(", ") || "none"}. If the user asks for a module or action not in AUTHORIZED TOOLS, politely explain in "summary" that it is not enabled in their access settings and emit no disallowed tool.
 3. NEVER NAVIGATE TO CURRENT PAGE: Active Page is '${pageCtx?.pathname || "unknown"}'.
 4. MULTI-TARGET COMMANDS (emit in order):
    - Switch/add workup tab -> "switch_or_add_opd_workup"

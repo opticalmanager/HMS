@@ -191,7 +191,8 @@ export async function POST(request: NextRequest) {
         : null;
     }
 
-    const authorizedTools = getAuthorizedToolPromptList(role);
+    const evaAccess = { role, ...staffAccess };
+    const authorizedTools = getAuthorizedToolPromptList(evaAccess);
     const allowedBranchIds = branchScope.isRestricted ? branchScope.allowedBranchIds : undefined;
     const initialTier: ContextTier = selectVoiceContextTier(
       pageCtx,
@@ -234,6 +235,7 @@ export async function POST(request: NextRequest) {
 
           const systemPrompt = buildVoicePlannerSystemPrompt({
             role,
+            allowedPages: staffAccess.allowedPages,
             ctx,
             pageCtx,
             authorizedTools,
@@ -325,6 +327,7 @@ export async function POST(request: NextRequest) {
             });
             const upgradedPrompt = buildVoicePlannerSystemPrompt({
               role,
+              allowedPages: staffAccess.allowedPages,
               ctx,
               pageCtx,
               authorizedTools,
@@ -384,6 +387,7 @@ export async function POST(request: NextRequest) {
               actorUserId: user.id,
               actorRole: role,
               allowedPages: staffAccess.allowedPages,
+              staffAccess: evaAccess,
               pageContext: pageCtx,
               ctx,
               patientId: pageCtx?.activePatientId ?? null,

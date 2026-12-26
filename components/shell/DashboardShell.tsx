@@ -14,7 +14,7 @@ import { EvaVoiceDock } from "@/components/copilot/EvaVoiceDock";
 import { EvaFloatingChatCard } from "@/components/copilot/EvaFloatingChatCard";
 import { cn } from "@/lib/utils";
 import { getPageKeyForPath, STAFF_PAGE_CATALOG } from "@/lib/staff-access";
-import type { InitialStaffAccess } from "@/hooks/useStaffAccess";
+import { useStaffAccess, type InitialStaffAccess } from "@/hooks/useStaffAccess";
 
 interface DashboardShellProps {
   children: React.ReactNode;
@@ -69,9 +69,32 @@ export function DashboardShell({
     return first?.href || "/dashboard";
   }, [initialAccess]);
 
-  const canUseAiCopilot = initialAccess?.controls?.canUseAiCopilot !== false;
-  const evaRole = initialAccess?.role ?? null;
-  const evaAllowedPages = initialAccess?.allowedPages ?? [];
+  const { access: liveStaffAccess } = useStaffAccess(initialAccess);
+  const evaAccess = React.useMemo(
+    () =>
+      liveStaffAccess
+        ? {
+            role: liveStaffAccess.role,
+            allowedPages: liveStaffAccess.allowedPages,
+            controls: liveStaffAccess.controls,
+            dataScopeMode: liveStaffAccess.dataScopeMode,
+            allowedBranchIds: liveStaffAccess.allowedBranchIds,
+            canAccessAllClinicPatients: liveStaffAccess.canAccessAllClinicPatients,
+          }
+        : initialAccess
+        ? {
+            role: initialAccess.role,
+            allowedPages: initialAccess.allowedPages,
+            controls: initialAccess.controls ?? {},
+            dataScopeMode: initialAccess.dataScopeMode,
+            allowedBranchIds: initialAccess.allowedBranchIds,
+            canAccessAllClinicPatients: initialAccess.canAccessAllClinicPatients,
+          }
+        : null,
+    [liveStaffAccess, initialAccess]
+  );
+  const canUseAiCopilot =
+    evaAccess?.role === "owner" || evaAccess?.controls?.canUseAiCopilot !== false;
 
   return (
     <EvaAssistantProvider>
@@ -133,8 +156,8 @@ export function DashboardShell({
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
       {canUseAiCopilot && (
         <>
-          <EvaVoiceDock role={evaRole} allowedPages={evaAllowedPages} />
-          <EvaFloatingChatCard role={evaRole} allowedPages={evaAllowedPages} />
+          <EvaVoiceDock access={evaAccess} />
+          <EvaFloatingChatCard access={evaAccess} />
           <EvaFloatingLauncher />
         </>
       )}

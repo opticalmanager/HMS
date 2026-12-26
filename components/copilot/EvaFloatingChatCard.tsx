@@ -29,6 +29,7 @@ import {
 } from "@/lib/eva/eva-store";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
+import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
 import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import { mapActionCardToConfirmPayload } from "@/modules/ai/copilot/confirm-contract";
 import type { CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
@@ -42,11 +43,9 @@ import { toast } from "sonner";
  * and 1-click confirmation cards for DB-saving writes.
  */
 export function EvaFloatingChatCard({
-  role,
-  allowedPages,
+  access,
 }: {
-  role?: string | null;
-  allowedPages?: string[];
+  access?: EvaAccessSnapshot | null;
 } = {}) {
   const router = useRouter();
   const mode = useEvaMode();
@@ -425,8 +424,7 @@ export function EvaFloatingChatCard({
   const quickPrompts = getEvaStarterPrompts({
     pathname: pageContext.pathname,
     pageContext,
-    role,
-    allowedPages,
+    access,
   });
 
   const isOpdPage = pageContext.pathname.startsWith("/opd");
