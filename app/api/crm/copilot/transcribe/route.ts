@@ -27,7 +27,7 @@ const transcribeOutputSchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     const { clinicId, user, role } = await requireApiAccess(
-      { appointment: ["read"] },
+      { clinic: ["read"] },
       {
         headers: request.headers,
         redirectIfUnauthorized: false,

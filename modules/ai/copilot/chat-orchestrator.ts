@@ -135,6 +135,70 @@ export function parseToolCall(text: string): ParsedToolCall | null {
   return null;
 }
 
+export type ContextTier = "fast" | "standard" | "full";
+
+const CONTEXT_CACHE_TTL_MS = 5 * 60 * 1000;
+
+interface CachedClinicMeta {
+  timezone: string;
+  expiresAt: number;
+}
+
+interface CachedLinkedDoctor {
+  linkedDoctorId: string | null;
+  doctor: CopilotContextData["doctor"];
+  expiresAt: number;
+}
+
+const clinicMetaCache = new Map<string, CachedClinicMeta>();
+const linkedDoctorCache = new Map<string, CachedLinkedDoctor>();
+
+export function invalidateClinicContextCache(organizationId?: string): void {
+  if (organizationId) {
+    clinicMetaCache.delete(organizationId);
+  } else {
+    clinicMetaCache.clear();
+  }
+}
+
+export function invalidateLinkedDoctorCache(organizationId?: string, actorUserId?: string): void {
+  if (organizationId && actorUserId) {
+    linkedDoctorCache.delete(`${organizationId}:${actorUserId}`);
+  } else if (organizationId) {
+    const prefix = `${organizationId}:`;
+    for (const key of linkedDoctorCache.keys()) {
+      if (key.startsWith(prefix)) linkedDoctorCache.delete(key);
+    }
+  } else {
+    linkedDoctorCache.clear();
+  }
+}
+
+const FULL_CONTEXT_HINT_RE =
+  /\b(switch|select|change patient|next patient|queue|appointments?|schedule|slots?|book|reschedule|cancel|block|notify|tag|@|staff|reception|doctor|enquiry|enquiries|waitlist|summary|report|invoices?|pending bills?|navigate|open\s+(?:dashboard|appointments|patients|billing|inventory|reports|whatsapp|staff|settings|audit|notifications))\b/i;
+
+/**
+ * Selects the minimum DB context tier for a voice/sticky command:
+ * - `"fast"` (Tier 0): on /opd with active patient & draft workup, no queue/staff hint.
+ * - `"standard"` (Tier 1): general navigation, patient selection, or lightweight queue lookup.
+ */
+export function selectVoiceContextTier(
+  pageContext?: EvaPageContext | null,
+  textHint?: string | null
+): "fast" | "standard" {
+  if (textHint && FULL_CONTEXT_HINT_RE.test(textHint)) {
+    return "standard";
+  }
+  const onOpd = Boolean(pageContext?.pathname?.startsWith("/opd"));
+  const hasActivePatient = Boolean(pageContext?.activePatientId);
+  const hasActiveWorkup = Boolean(pageContext?.activeWorkupReason);
+  const isDraft = pageContext?.activeWorkupStatus !== "FINALIZED";
+  if (onOpd && hasActivePatient && hasActiveWorkup && isDraft) {
+    return "fast";
+  }
+  return "standard";
+}
+
 export class ChatOrchestrator {
   private llmClient: LlmClient;
 
@@ -143,7 +207,10 @@ export class ChatOrchestrator {
   }
 
   /**
-   * Preloads branch-scoped context for the clinic: today's OPD queue, selected patient, active doctor, and staff directory.
+   * Preloads tiered, org + branch-scoped context for Eva AI:
+   * - `"fast"`: cached clinic timezone + cached linkedDoctor + optional single-row patient lookup (0 queue/staff queries).
+   * - `"standard"`: `"fast"` + lightweight today's queue projection (0 staff queries).
+   * - `"full"`: complete context including full staff directory (default for `/chat` & `/dashboard/copilot`).
    */
   async buildContext(options: {
     organizationId: string;
@@ -153,17 +220,39 @@ export class ChatOrchestrator {
     appointmentId?: string | null;
     doctorId?: string | null;
     actorUserId?: string | null;
+    tier?: ContextTier;
+    skipPatientLookup?: boolean;
   }): Promise<CopilotContextData> {
-    const { organizationId, branchId, allowedBranchIds, patientId, appointmentId, doctorId, actorUserId } =
-      options;
+    const {
+      organizationId,
+      branchId,
+      allowedBranchIds,
+      patientId,
+      appointmentId,
+      doctorId,
+      actorUserId,
+      tier = "full",
+      skipPatientLookup = false,
+    } = options;
 
-    const [clinicProfile] = await db
-      .select()
-      .from(clinicProfiles)
-      .where(eq(clinicProfiles.organizationId, organizationId))
-      .limit(1);
+    const now = Date.now();
+    let timezone = "Asia/Kolkata";
+    const cachedClinic = clinicMetaCache.get(organizationId);
+    if (cachedClinic && cachedClinic.expiresAt > now) {
+      timezone = cachedClinic.timezone;
+    } else {
+      const [clinicProfile] = await db
+        .select({ timezone: clinicProfiles.timezone })
+        .from(clinicProfiles)
+        .where(eq(clinicProfiles.organizationId, organizationId))
+        .limit(1);
+      timezone = clinicProfile?.timezone || "Asia/Kolkata";
+      clinicMetaCache.set(organizationId, {
+        timezone,
+        expiresAt: now + CONTEXT_CACHE_TTL_MS,
+      });
+    }
 
-    const timezone = clinicProfile?.timezone || "Asia/Kolkata";
     const todayDateStr = new Intl.DateTimeFormat("en-CA", {
       timeZone: timezone,
       year: "numeric",
@@ -171,44 +260,47 @@ export class ChatOrchestrator {
       day: "2-digit",
     }).format(new Date());
 
-    // Today's OPD Queue (strictly org + branch scoped)
-    const queueConditions = [
-      eq(appointments.organizationId, organizationId),
-      eq(appointments.appointmentDate, todayDateStr),
-    ];
-    if (allowedBranchIds && allowedBranchIds.length > 0) {
-      queueConditions.push(inArray(appointments.branchId, allowedBranchIds));
-    }
-    if (branchId && (!allowedBranchIds || allowedBranchIds.includes(branchId))) {
-      queueConditions.push(eq(appointments.branchId, branchId));
-    }
-    if (doctorId) {
-      queueConditions.push(eq(appointments.doctorId, doctorId));
+    // Queue lookup: skipped on Tier 0 ("fast")
+    let queueRows: CopilotContextData["queue"] = [];
+    if (tier !== "fast") {
+      const queueConditions = [
+        eq(appointments.organizationId, organizationId),
+        eq(appointments.appointmentDate, todayDateStr),
+      ];
+      if (allowedBranchIds && allowedBranchIds.length > 0) {
+        queueConditions.push(inArray(appointments.branchId, allowedBranchIds));
+      }
+      if (branchId && (!allowedBranchIds || allowedBranchIds.includes(branchId))) {
+        queueConditions.push(eq(appointments.branchId, branchId));
+      }
+      if (doctorId) {
+        queueConditions.push(eq(appointments.doctorId, doctorId));
+      }
+
+      queueRows = await db
+        .select({
+          id: appointments.id,
+          tokenNumber: appointments.tokenNumber,
+          status: appointments.status,
+          timeSlot: appointments.timeSlot,
+          chiefComplaints: appointments.chiefComplaints,
+          patientId: appointments.patientId,
+          patientName: patients.fullName,
+          patientUhid: patients.uhid,
+          doctorId: appointments.doctorId,
+          doctorName: doctors.fullName,
+        })
+        .from(appointments)
+        .leftJoin(patients, eq(appointments.patientId, patients.id))
+        .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+        .where(and(...queueConditions))
+        .orderBy(appointments.tokenNumber)
+        .limit(30);
     }
 
-    const queueRows = await db
-      .select({
-        id: appointments.id,
-        tokenNumber: appointments.tokenNumber,
-        status: appointments.status,
-        timeSlot: appointments.timeSlot,
-        chiefComplaints: appointments.chiefComplaints,
-        patientId: appointments.patientId,
-        patientName: patients.fullName,
-        patientUhid: patients.uhid,
-        doctorId: appointments.doctorId,
-        doctorName: doctors.fullName,
-      })
-      .from(appointments)
-      .leftJoin(patients, eq(appointments.patientId, patients.id))
-      .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
-      .where(and(...queueConditions))
-      .orderBy(appointments.tokenNumber)
-      .limit(30);
-
-    // Selected Patient
+    // Selected Patient (single-row lookup unless skipped)
     let targetPatientId = patientId;
-    if (!targetPatientId && appointmentId) {
+    if (!skipPatientLookup && !targetPatientId && appointmentId) {
       const [appt] = await db
         .select({ patientId: appointments.patientId })
         .from(appointments)
@@ -218,7 +310,7 @@ export class ChatOrchestrator {
     }
 
     let patientRecord: CopilotContextData["selectedPatient"] = null;
-    if (targetPatientId) {
+    if (!skipPatientLookup && targetPatientId) {
       const [p] = await db
         .select({
           id: patients.id,
@@ -254,83 +346,102 @@ export class ChatOrchestrator {
       doctorRecord = doc || null;
     }
 
-    // Active Doctor (auto-fall back to logged-in doctor's profile if none explicitly selected)
+    // Linked doctor (cached per org + userId)
     let linkedDoctorId: string | null = null;
     if (actorUserId) {
-      const [linkedDoc] = await db
-        .select({
-          id: doctors.id,
-          fullName: doctors.fullName,
-          specialty: doctors.specialty,
-          consultationFee: doctors.consultationFee,
-        })
-        .from(doctors)
-        .where(and(eq(doctors.organizationId, organizationId), eq(doctors.userId, actorUserId)))
-        .limit(1);
-      linkedDoctorId = linkedDoc?.id || null;
+      const docCacheKey = `${organizationId}:${actorUserId}`;
+      const cachedDoc = linkedDoctorCache.get(docCacheKey);
+      let linkedDoc: CopilotContextData["doctor"] = null;
+      if (cachedDoc && cachedDoc.expiresAt > now) {
+        linkedDoctorId = cachedDoc.linkedDoctorId;
+        linkedDoc = cachedDoc.doctor;
+      } else {
+        const [row] = await db
+          .select({
+            id: doctors.id,
+            fullName: doctors.fullName,
+            specialty: doctors.specialty,
+            consultationFee: doctors.consultationFee,
+          })
+          .from(doctors)
+          .where(and(eq(doctors.organizationId, organizationId), eq(doctors.userId, actorUserId)))
+          .limit(1);
+        linkedDoctorId = row?.id || null;
+        linkedDoc = row
+          ? {
+              id: row.id,
+              fullName: row.fullName,
+              specialty: row.specialty,
+              consultationFee: row.consultationFee,
+            }
+          : null;
+        linkedDoctorCache.set(docCacheKey, {
+          linkedDoctorId,
+          doctor: linkedDoc,
+          expiresAt: now + CONTEXT_CACHE_TTL_MS,
+        });
+      }
       if (!doctorId && linkedDoc) {
-        doctorRecord = {
-          id: linkedDoc.id,
-          fullName: linkedDoc.fullName,
-          specialty: linkedDoc.specialty,
-          consultationFee: linkedDoc.consultationFee,
-        };
+        doctorRecord = linkedDoc;
       }
     }
 
-    // Active Clinic Staff Directory
-    const [staffMembers, staffProfileRows, staffAccessRows] = await Promise.all([
-      db
-        .select({
-          memberId: member.id,
-          userId: member.userId,
-          role: member.role,
-          name: user.name,
-        })
-        .from(member)
-        .innerJoin(user, eq(member.userId, user.id))
-        .where(eq(member.organizationId, organizationId)),
-      db
-        .select({
-          memberId: staffProfiles.memberId,
-          fullName: staffProfiles.fullName,
-          designation: staffProfiles.designation,
-          department: staffProfiles.department,
-          isActive: staffProfiles.isActive,
-        })
-        .from(staffProfiles)
-        .where(eq(staffProfiles.organizationId, organizationId)),
-      db
-        .select({
-          memberId: staffAccessControls.memberId,
-          loginEnabled: staffAccessControls.loginEnabled,
-        })
-        .from(staffAccessControls)
-        .where(eq(staffAccessControls.organizationId, organizationId)),
-    ]);
+    // Active Clinic Staff Directory: ONLY loaded on Tier 2 ("full")
+    let staffList: CopilotContextData["staffList"] = [];
+    if (tier === "full") {
+      const [staffMembers, staffProfileRows, staffAccessRows] = await Promise.all([
+        db
+          .select({
+            memberId: member.id,
+            userId: member.userId,
+            role: member.role,
+            name: user.name,
+          })
+          .from(member)
+          .innerJoin(user, eq(member.userId, user.id))
+          .where(eq(member.organizationId, organizationId)),
+        db
+          .select({
+            memberId: staffProfiles.memberId,
+            fullName: staffProfiles.fullName,
+            designation: staffProfiles.designation,
+            department: staffProfiles.department,
+            isActive: staffProfiles.isActive,
+          })
+          .from(staffProfiles)
+          .where(eq(staffProfiles.organizationId, organizationId)),
+        db
+          .select({
+            memberId: staffAccessControls.memberId,
+            loginEnabled: staffAccessControls.loginEnabled,
+          })
+          .from(staffAccessControls)
+          .where(eq(staffAccessControls.organizationId, organizationId)),
+      ]);
 
-    const profileMap = new Map(staffProfileRows.map((p) => [p.memberId, p]));
-    const accessMap = new Map(staffAccessRows.map((a) => [a.memberId, a]));
+      const profileMap = new Map(staffProfileRows.map((p) => [p.memberId, p]));
+      const accessMap = new Map(staffAccessRows.map((a) => [a.memberId, a]));
 
-    const staffList = staffMembers
-      .filter((m) => {
-        const p = profileMap.get(m.memberId);
-        const a = accessMap.get(m.memberId);
-        if (p && p.isActive === false) return false;
-        if (a && a.loginEnabled === false) return false;
-        return true;
-      })
-      .map((m) => {
-        const p = profileMap.get(m.memberId);
-        return {
-          userId: m.userId,
-          memberId: m.memberId,
-          name: p?.fullName || m.name,
-          role: m.role,
-          designation: p?.designation ?? null,
-          department: p?.department ?? null,
-        };
-      });
+      staffList = staffMembers
+        .filter((m) => {
+          const p = profileMap.get(m.memberId);
+          const a = accessMap.get(m.memberId);
+          if (p && p.isActive === false) return false;
+          if (a && a.loginEnabled === false) return false;
+          return true;
+        })
+        .map((m) => {
+          const p = profileMap.get(m.memberId);
+          return {
+            userId: m.userId,
+            memberId: m.memberId,
+            name: p?.fullName || m.name,
+            role: m.role,
+            designation: p?.designation ?? null,
+            department: p?.department ?? null,
+          };
+        });
+    }
 
     return {
       todayDateStr,

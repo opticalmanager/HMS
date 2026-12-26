@@ -24,9 +24,11 @@ import {
   useEvaVoiceStatus,
 } from "@/lib/eva/eva-store";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
+import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import { cn } from "@/lib/utils";
 
 const BAR_COUNT = 24;
+const AUTO_SEND_STORAGE_KEY = "eva_voice_auto_send_v1";
 
 /**
  * EvaVoiceDock
@@ -47,9 +49,34 @@ export function EvaVoiceDock() {
   const [appliedChips, setAppliedChips] = React.useState<string[]>([]);
   const [typedCmd, setTypedCmd] = React.useState("");
   const [minimized, setMinimized] = React.useState(false);
+  const [autoSendOnPause, setAutoSendOnPause] = React.useState(false);
   const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);
+  const abortRef = React.useRef<AbortController | null>(null);
   const dockRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(AUTO_SEND_STORAGE_KEY);
+      if (saved === "1") {
+        queueMicrotask(() => setAutoSendOnPause(true));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const toggleAutoSendOnPause = React.useCallback(() => {
+    setAutoSendOnPause((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(AUTO_SEND_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const dragStateRef = React.useRef<{
     pointerId: number;
     startX: number;
@@ -124,6 +151,165 @@ export function EvaVoiceDock() {
     }
   }, []);
 
+  const consumeVoiceCommandStream = React.useCallback(
+    async (
+      body: FormData | string,
+      headers: Record<string, string>,
+      fallbackTranscript?: string
+    ) => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setAppliedChips([]);
+      setPhase("transcribing");
+      setStatusText(
+        body instanceof FormData ? "Understanding voice command…" : "Planning command…"
+      );
+      if (fallbackTranscript) {
+        setTranscript(fallbackTranscript);
+      }
+
+      const chips: string[] = [];
+      const actionErrors: string[] = [];
+      const cards: Array<{ cardType: string; payload: Record<string, unknown> }> = [];
+      let latestTranscript = fallbackTranscript || "";
+      let summaryText = "";
+      let sawPageAction = false;
+
+      try {
+        const res = await fetch("/api/crm/copilot/voice-command", {
+          method: "POST",
+          headers,
+          body,
+          signal: controller.signal,
+        });
+
+        if (!res.ok || !res.body) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson?.error || "Could not run voice command");
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        const handleEvent = async (ev: VoiceCommandStreamEvent) => {
+          if (ev.type === "status") {
+            setStatusText(ev.label);
+            if (ev.stage === "executing" || ev.stage === "upgrading_context") {
+              setPhase("executing");
+            }
+          } else if (ev.type === "transcript") {
+            latestTranscript = ev.transcript;
+            setTranscript(ev.transcript);
+          } else if (ev.type === "page_action") {
+            sawPageAction = true;
+            const label = await executePageAction(ev.action);
+            if (label?.startsWith("LOCKED:")) {
+              actionErrors.push(label.slice(7).trim());
+            } else if (label) {
+              chips.push(label);
+              setAppliedChips([...chips]);
+            }
+          } else if (ev.type === "action_card") {
+            cards.push(ev.card);
+          } else if (ev.type === "error") {
+            actionErrors.push(ev.message);
+          } else if (ev.type === "done") {
+            summaryText = ev.summary || "";
+            if (Array.isArray(ev.errors) && ev.errors.length > 0) {
+              actionErrors.push(...ev.errors);
+            }
+          }
+        };
+
+        const processLine = async (rawLine: string) => {
+          const trimmed = rawLine.trim();
+          if (!trimmed) return;
+          try {
+            const ev = JSON.parse(trimmed) as VoiceCommandStreamEvent;
+            await handleEvent(ev);
+          } catch {
+            // ignore partial/malformed chunk
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) {
+            await processLine(line);
+          }
+        }
+        if (buffer.trim()) {
+          await processLine(buffer);
+        }
+
+        if (cards.length > 0) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", content: latestTranscript || "Voice command" },
+            {
+              id: `a-${Date.now()}`,
+              role: "assistant",
+              content: summaryText || "Please confirm this action:",
+              actionCards: cards.map((c, i) => ({
+                id: `card-${Date.now()}-${i}`,
+                cardType: c.cardType,
+                payload: c.payload,
+                status: "pending" as const,
+              })),
+            },
+          ]);
+          setMode("chat");
+          return;
+        }
+
+        setAppliedChips(chips);
+        if (actionErrors.length > 0 && chips.length === 0) {
+          setStatusText(actionErrors[0]);
+          setPhase("error");
+        } else if (chips.length > 0) {
+          setStatusText(summaryText || "Applied successfully.");
+          setPhase("done");
+        } else if (sawPageAction) {
+          setStatusText(
+            actionErrors[0] ||
+              "Open a patient workup on OPD so Eva AI can apply those form updates."
+          );
+          setPhase("error");
+        } else if (!latestTranscript) {
+          setStatusText("No speech detected. Try again or type a command.");
+          setPhase("error");
+        } else {
+          setStatusText(
+            summaryText || "No form changes were matched. Please try phrasing it clearly."
+          );
+          setPhase("error");
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
+        }
+        const msg = err instanceof Error ? err.message : "Command failed.";
+        setLastError(msg);
+        setPhase("error");
+        setStatusText(msg);
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+        }
+      }
+    },
+    [executePageAction, setLastError, setMessages, setMode, setPhase]
+  );
+
   const runCommandText = React.useCallback(
     async (text: string) => {
       const cleaned = text.trim();
@@ -132,116 +318,23 @@ export function EvaVoiceDock() {
         setStatusText("No speech detected. Try again or type a command.");
         return;
       }
-      setTranscript(cleaned);
-      setPhase("executing");
-      setStatusText("Eva AI is running your command...");
-      setAppliedChips([]);
-
-      try {
-        const res = await fetch("/api/crm/copilot/page-command", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            transcript: cleaned,
-            pageContext,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data?.success) {
-          throw new Error(data?.error || "Could not run command");
-        }
-
-        const chips: string[] = [];
-        const actionErrors: string[] = [];
-        if (Array.isArray(data.pageActions)) {
-          for (const action of data.pageActions) {
-            const label = await executePageAction(action);
-            if (label?.startsWith("LOCKED:")) {
-              actionErrors.push(label.slice(7).trim());
-            } else if (label) {
-              chips.push(label);
-            }
-          }
-        }
-
-        // If any DB-saving confirmation cards were returned, open the chat card to show them
-        if (Array.isArray(data.actionCards) && data.actionCards.length > 0) {
-          setMessages((prev) => [
-            ...prev,
-            { id: `u-${Date.now()}`, role: "user", content: cleaned },
-            {
-              id: `a-${Date.now()}`,
-              role: "assistant",
-              content: data.summary || "Please confirm this action:",
-              actionCards: data.actionCards.map(
-                (c: { cardType: string; payload: Record<string, unknown> }, i: number) => ({
-                  id: `card-${Date.now()}-${i}`,
-                  cardType: c.cardType,
-                  payload: c.payload,
-                  status: "pending" as const,
-                })
-              ),
-            },
-          ]);
-          setMode("chat");
-          return;
-        }
-
-        setAppliedChips(chips);
-        if (data.errors?.length) {
-          setStatusText(data.errors[0]);
-          setPhase("error");
-        } else if (actionErrors.length > 0 && chips.length === 0) {
-          setStatusText(actionErrors[0]);
-          setPhase("error");
-        } else if (chips.length > 0) {
-          setStatusText(data.summary || "Applied successfully.");
-          setPhase("done");
-        } else if (Array.isArray(data.pageActions) && data.pageActions.length > 0) {
-          setStatusText(
-            actionErrors[0] ||
-              "Open a patient workup on OPD so Eva AI can apply those form updates."
-          );
-          setPhase("error");
-        } else {
-          setStatusText(
-            data.summary || "No form changes were matched. Please try phrasing it clearly."
-          );
-          setPhase("error");
-        }
-      } catch (err) {
-        setPhase("error");
-        setStatusText(err instanceof Error ? err.message : "Command failed.");
-      }
+      await consumeVoiceCommandStream(
+        JSON.stringify({ text: cleaned, pageContext }),
+        { "Content-Type": "application/json" },
+        cleaned
+      );
     },
-    [executePageAction, pageContext, setMessages, setMode, setPhase]
+    [consumeVoiceCommandStream, pageContext, setPhase]
   );
 
-  const transcribeAndRun = React.useCallback(
+  const sendAudioSinglePass = React.useCallback(
     async (blob: Blob) => {
-      setPhase("transcribing");
-      setStatusText("Transcribing your voice...");
-      try {
-        const fd = new FormData();
-        fd.append("audio", blob, "eva-voice.webm");
-        const res = await fetch("/api/crm/copilot/transcribe", {
-          method: "POST",
-          body: fd,
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data?.success) {
-          throw new Error(data?.error || "Voice transcription failed");
-        }
-        const spoken = String(data.transcript || "").trim();
-        await runCommandText(spoken);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Failed to transcribe audio.";
-        setLastError(msg);
-        setPhase("error");
-        setStatusText(msg);
-      }
+      const fd = new FormData();
+      fd.append("audio", blob, "eva-voice.webm");
+      fd.append("pageContext", JSON.stringify(pageContext));
+      await consumeVoiceCommandStream(fd, {});
     },
-    [runCommandText, setLastError, setPhase]
+    [consumeVoiceCommandStream, pageContext]
   );
 
   const recorder = useEvaAudioRecorder({
@@ -249,9 +342,12 @@ export function EvaVoiceDock() {
     minBlobBytes: 400,
     fftSize: 128,
     smoothingTimeConstant: 0.78,
+    autoStopOnSilence: autoSendOnPause,
+    silenceMs: 2500,
+    minSpeechMs: 600,
     onAudioCaptured: (blob) => {
       stopWaveformLoop();
-      void transcribeAndRun(blob);
+      void sendAudioSinglePass(blob);
     },
     onTooShort: () => {
       stopWaveformLoop();
@@ -280,6 +376,10 @@ export function EvaVoiceDock() {
 
   const stopHardware = React.useCallback(() => {
     stopWaveformLoop();
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
     cleanupRecorder();
   }, [stopWaveformLoop, cleanupRecorder]);
 
@@ -613,6 +713,21 @@ export function EvaVoiceDock() {
                     {mm}:{ss}
                   </span>
                 )}
+                <button
+                  type="button"
+                  onClick={toggleAutoSendOnPause}
+                  aria-pressed={autoSendOnPause}
+                  title="Automatically stop and send after a pause in speech"
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition-colors cursor-pointer shrink-0",
+                    !isListening && "ml-auto",
+                    autoSendOnPause
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                      : "border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100"
+                  )}
+                >
+                  Auto-send
+                </button>
               </div>
 
               {/* GPU-accelerated Symmetrical Live Waveform (0 React re-renders/frame) */}

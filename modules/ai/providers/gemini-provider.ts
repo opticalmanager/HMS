@@ -119,7 +119,14 @@ export class GeminiProvider implements LLMProvider {
       return parsed;
     }
     const obj = { ...(parsed as Record<string, unknown>) };
-    for (const key of ["symptoms", "medicines", "therapies", "billableItems", "missingInfoWarnings"]) {
+    for (const key of [
+      "symptoms",
+      "medicines",
+      "therapies",
+      "billableItems",
+      "missingInfoWarnings",
+      "commands",
+    ]) {
       if (key in obj && obj[key] === null) {
         obj[key] = [];
       }

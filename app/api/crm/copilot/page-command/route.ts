@@ -14,6 +14,7 @@ import {
   type EvaPageAction,
 } from "@/modules/ai/copilot/tool-registry";
 import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
+import { buildActiveWorkupPromptSection } from "@/modules/ai/copilot/workup-schema-catalog";
 import { defaultChatOrchestrator } from "@/modules/ai/copilot/chat-orchestrator";
 import { OPD_WORKUP_REASONS } from "@/lib/validations/opd-workup";
 
@@ -110,6 +111,10 @@ export async function POST(request: NextRequest) {
     });
 
     const authorizedTools = getAuthorizedToolPromptList(role);
+    const workupSchemaSection = buildActiveWorkupPromptSection(
+      pageCtx?.activeWorkupReason ?? null,
+      pageCtx?.availableWorkupReasons
+    );
 
     const systemPrompt = `You are Eva AI, an ultra-accurate, zero-hallucination clinical CRM agent.
 Parse the speaker's transcript clause-by-clause and emit ONLY exact tool commands covering EVERY detail the user actually stated.
@@ -128,46 +133,7 @@ STRICT ACCURACY & ANTI-HALLUCINATION PROTOCOL:
    - Open print preview -> "open_opd_modal" with {"modal":"print"}
    - DB-saving actions (book/cancel/reschedule appointment, block slot, register/update patient, create enquiry, notify staff) -> emit matching prepare_* / preview_* tool so user gets a 1-click confirmation card.
 
-EXACT OPD WORKUP FIELD SCHEMAS (use ONLY these exact keys):
-* GENERAL_OPD:
-  chiefComplaint (string), durationValue (string, digits only e.g. "4"), durationUnit ("days"|"weeks"|"months"),
-  clinicalHistoryTags (string[] — exact chip names: "No prior ocular surgery", "Spectacle wearer", "Contact lens wearer", "Family history of glaucoma", "Hypertensive", "Diabetic", "No known drug allergies"),
-  ocularExamination (string), diagnosisSummary (string), advice (string), followUpDate ("YYYY-MM-DD")
-* MYOPIA_CASE_SHEET:
-  notes (string), ageOfApparentOnsetYears (string), usingSpectaclesSinceYears (string), usingContactLensYears (string),
-  currentSpectaclePower: { date, rightEye: { sph, cyl, axis, prism, base, bcva, addNear, remarks }, leftEye: { sph, cyl, axis, prism, base, bcva, addNear, remarks } },
-  antiMyopiaStrategy (string), antiMyopiaComments (string),
-  familyHistory: { myopicParentsCount, myopicParentsType, myopicParentsNotes, myopicSiblingsCount, myopicSiblingsType, myopicSiblingsNotes },
-  lifestyle: { outdoorWeekdaysValue, outdoorWeekdaysUnit, outdoorWeekdaysNotes, outdoorWeekendsValue, outdoorWeekendsUnit, outdoorWeekendsNotes, nearWorkWeekdaysValue, nearWorkdaysUnit, nearWorkWeekdaysNotes, nearWorkWeekendsValue, nearWorkWeekendsUnit, nearWorkWeekendsNotes, viewingDistanceType, viewingDistanceCm, hobbyOfReading, sleepQuality, readsWritesBeforeBed, usesSmartphoneBeforeSleep, bedLightOnWhileSleeping },
-  axialLengthEntries: [{ id, rightEye, leftEye, date, comments }],
-  historicalSpectaclePowers: [{ id, date, rightSph, rightCyl, rightAxis, rightRemarks, leftSph, leftCyl, leftAxis, leftRemarks }],
-  relativePeripheralRefraction: { temporalRight, temporalLeft, nasalRight, nasalLeft },
-  others: { leadLagType, leadLagValue, leadLagUnit, leadLagNotes, phoriaDistanceType, phoriaDistanceNotes, phoriaNearType, phoriaNearNotes, miscellaneous }
-* ORTHOPTICS_BV:
-  chiefComplaints, distanceBcva: { right, left, both }, nearBcva: { right, left, both },
-  npa: { method, odCm, osCm, ouCm }, npc: { ouCm1, target1, ouCm2, target2 },
-  accommodativeFacility: { odCpm, osCpm, ouCpm, flipperUsedD }, vergenceFacility: { ouCpm, flipperUsedPrism },
-  fusionVergenceRange: { withPrismBar, nfvBlur, nfvBreak, nfvRecovery, pfvBlur, pfvBreak, pfvRecovery },
-  vts: { workingDistanceInches, biBreak, biRecovery, boBreak, boRecovery, notes },
-  nra, pra, sphericalAdds: { odPlus, odMinus, osPlus, osMinus }, otherInvestigations, otherComments
-* RGP_LENS:
-  fittingAssessmentOd/Os: { mode ("dynamic"|"static"), position, stability, centration, movementType, movementAmountMm, movementSpeed, movementDirection, opticZoneCoveringPupil },
-  overRefractionOd/Os: { sph, cyl, axis }, overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision },
-  sphericalEquivalenceOd/Os: { sph, bcva, nearVision },
-  finalParametersOd/Os: { baseCurveMm, power, diaMm, ozMm, tint, pcr1, pcr2, bcva, addNearValue, addNearSelect, remarks, notes },
-  careRegimenExplained (boolean), adviceToPatient
-* SCLERAL_LENS:
-  averageWearingTimeHrs, wearingRemarks, ageOfContactLensYears, ageOfContactLensMonths, wakingWearingTimeHrs, usageOfSaline, dailyCleaner, historySleepingWithCl,
-  visionUnit, distanceVisionOd, distanceVisionOs, nearVisionOd, nearVisionOs,
-  overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision, addNear },
-  fittingAssessmentOd/Os: { vault, haptic, mhc, edgeLift, impingement, lensMovement, conjunctivalCrowding, frontSurfaceDebris, debriCollection },
-  corneaOdNotes, corneaOsNotes, impressionOfFitOd, impressionOfFitOs, finalAdjustmentOd, finalAdjustmentOs, remarksOd, remarksOs, preOrderTrainingSession, advice
-* SOFT_CONTACT_LENS:
-  fittingAssessmentOd/Os: { coverage, centrationXMm, centrationYMm, displacement, movementAmountMm, lagType, lagMm, tightnessPercent, fluting, rotationDeg, rotationDirection, impression },
-  overRefractionOd/Os: { sph, cyl, axis }, overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision },
-  sphericalEquivalenceOd/Os: { sph, cyl, axis },
-  finalParametersOd/Os: { baseCurveMm, sph, cyl, axis, diameterMm, bcva, addNearValue, addNearSelect, remarks, notes },
-  careRegimenExplained (boolean), adviceToPatient
+${workupSchemaSection}
 
 CLINICAL NORMALIZATION:
 - "right eye" / "OD" -> rightEye / Od; "left eye" / "OS" -> leftEye / Os.

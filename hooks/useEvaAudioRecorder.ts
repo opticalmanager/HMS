@@ -28,6 +28,16 @@ export interface UseEvaAudioRecorderOptions {
   onTooShort?: () => void;
   /** Called when an error occurs starting recording or capturing microphone. */
   onError?: (errorMessage: string, errorName: string) => void;
+  /** Optional smart silence detection (VAD). Off by default. */
+  autoStopOnSilence?: boolean;
+  /** Continuous silence duration (ms) after speech before auto-stopping. Default 2500ms. */
+  silenceMs?: number;
+  /** Minimum continuous speech duration (ms) required to arm silence auto-stop. Default 600ms. */
+  minSpeechMs?: number;
+  /** RMS threshold (0..1) above which time-domain samples count as speech. Default 0.025. */
+  speechRmsThreshold?: number;
+  /** Fired when VAD triggers an automatic stop on pause. */
+  onAutoStop?: () => void;
 }
 
 export interface UseEvaAudioRecorderResult {
@@ -124,6 +134,10 @@ export function useEvaAudioRecorder(
     fftSize = 128,
     smoothingTimeConstant = 0.78,
     watchPermissions = false,
+    autoStopOnSilence = false,
+    silenceMs = 2500,
+    minSpeechMs = 600,
+    speechRmsThreshold = 0.025,
   } = options;
 
   const [isRecording, setIsRecording] = React.useState(false);
@@ -139,6 +153,7 @@ export function useEvaAudioRecorder(
   const analyserRef = React.useRef<AnalyserNode | null>(null);
   const chunksRef = React.useRef<Blob[]>([]);
   const timerRef = React.useRef<number | null>(null);
+  const vadRafRef = React.useRef<number | null>(null);
   const isRecordingRef = React.useRef(false);
 
   const callbacksRef = React.useRef(options);
@@ -148,6 +163,11 @@ export function useEvaAudioRecorder(
 
   const cleanup = React.useCallback(() => {
     isRecordingRef.current = false;
+
+    if (vadRafRef.current !== null) {
+      window.cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = null;
+    }
 
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
@@ -338,6 +358,50 @@ export function useEvaAudioRecorder(
       isRecordingRef.current = true;
       setIsRecording(true);
 
+      // Optional zero-rerender VAD loop using time-domain RMS energy
+      if (autoStopOnSilence && analyserRef.current) {
+        const analyser = analyserRef.current;
+        const sampleBuf = new Uint8Array(analyser.fftSize);
+        let speechAccumMs = 0;
+        let speechDetected = false;
+        let silenceStartAt: number | null = null;
+        let lastFrameAt = performance.now();
+
+        const checkVad = (now: number) => {
+          if (!isRecordingRef.current) return;
+          const dt = Math.max(0, Math.min(250, now - lastFrameAt));
+          lastFrameAt = now;
+
+          analyser.getByteTimeDomainData(sampleBuf);
+          let sumSq = 0;
+          for (let i = 0; i < sampleBuf.length; i++) {
+            const norm = (sampleBuf[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / sampleBuf.length);
+
+          if (rms >= speechRmsThreshold) {
+            speechAccumMs += dt;
+            silenceStartAt = null;
+            if (speechAccumMs >= minSpeechMs) {
+              speechDetected = true;
+            }
+          } else if (speechDetected) {
+            if (silenceStartAt === null) {
+              silenceStartAt = now;
+            } else if (now - silenceStartAt >= silenceMs) {
+              vadRafRef.current = null;
+              callbacksRef.current.onAutoStop?.();
+              stopRecording();
+              return;
+            }
+          }
+
+          vadRafRef.current = window.requestAnimationFrame(checkVad);
+        };
+        vadRafRef.current = window.requestAnimationFrame(checkVad);
+      }
+
       timerRef.current = window.setInterval(() => {
         setSeconds((prev) => {
           const next = prev + 1;
@@ -361,7 +425,19 @@ export function useEvaAudioRecorder(
     } finally {
       setIsRequestingPermission(false);
     }
-  }, [cleanup, fftSize, maxSeconds, minBlobBytes, smoothingTimeConstant, stopRecording, timesliceMs]);
+  }, [
+    autoStopOnSilence,
+    cleanup,
+    fftSize,
+    maxSeconds,
+    minBlobBytes,
+    minSpeechMs,
+    silenceMs,
+    smoothingTimeConstant,
+    speechRmsThreshold,
+    stopRecording,
+    timesliceMs,
+  ]);
 
   // Watch browser microphone permission lifecycle if enabled
   React.useEffect(() => {
