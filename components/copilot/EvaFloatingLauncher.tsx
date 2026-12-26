@@ -4,7 +4,7 @@ import * as React from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { Mic, MessageSquare, Maximize2, X } from "lucide-react";
 import { EvaAvatar } from "./EvaAvatar";
-import { useEvaAssistant } from "./EvaAssistantProvider";
+import { evaStoreActions, useEvaMode } from "@/lib/eva/eva-store";
 import { cn } from "@/lib/utils";
 
 const LAUNCHER_POS_STORAGE_KEY = "eva_ai_launcher_pos_v1";
@@ -29,7 +29,8 @@ function clampLauncherPos(x: number, y: number): { x: number; y: number } {
 export function EvaFloatingLauncher() {
   const router = useRouter();
   const pathname = usePathname();
-  const { mode, setMode } = useEvaAssistant();
+  const mode = useEvaMode();
+  const { setMode } = evaStoreActions;
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);

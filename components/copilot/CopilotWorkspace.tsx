@@ -66,6 +66,7 @@ import {
   DictationSummaryCard,
   type DictationSummaryData,
 } from "./DictationSummaryCard";
+import { mapActionCardToConfirmPayload } from "@/modules/ai/copilot/confirm-contract";
 
 interface ChatMessage {
   id: string;
@@ -1395,79 +1396,10 @@ export function CopilotWorkspace() {
   ) => {
     setConfirmingAction(msgId);
     try {
-      let body: any;
-      if (cardType === "BLOCK_SLOT") {
-        body = {
-          action: "CONFIRM_BLOCK_SLOT",
-          doctorId: payload.doctorId,
-          startAt: payload.startAt,
-          endAt: payload.endAt,
-          reason: payload.reason,
-          notifyAffectedPatients: true,
-        };
-      } else if (cardType === "NOTIFY_STAFF") {
-        body = {
-          action: "CONFIRM_NOTIFY_STAFF",
-          recipientUserIds: payload.recipientUserIds,
-          message: payload.message,
-          sourcePage: payload.sourcePage || "Doctor AI Copilot",
-          sourcePath: payload.sourcePath || "/dashboard/copilot",
-          patientId: payload.patientId ?? null,
-          patientName: payload.patientName ?? null,
-          patientUhid: payload.patientUhid ?? null,
-          patientPhone: payload.patientPhone ?? null,
-          appointmentId: payload.appointmentId ?? null,
-          branchId: payload.branchId ?? activeBranchId ?? null,
-          metadataJson: payload.metadataJson ?? {},
-        };
-      } else if (cardType === "REGISTER_PATIENT") {
-        body = {
-          action: "CONFIRM_REGISTER_PATIENT",
-          fullName: payload.fullName,
-          phone: payload.phone,
-          gender: payload.gender,
-          age: payload.age ?? null,
-          city: payload.city ?? null,
-          allergies: payload.allergies ?? [],
-          chronicConditions: payload.chronicConditions ?? [],
-          branchId: payload.branchId ?? activeBranchId ?? null,
-        };
-      } else if (cardType === "UPDATE_PATIENT") {
-        body = {
-          action: "CONFIRM_UPDATE_PATIENT",
-          patientId: payload.patientId,
-          updates: payload.updates,
-        };
-      } else if (cardType === "UPDATE_APPOINTMENT_STATUS") {
-        body = {
-          action: "CONFIRM_APPOINTMENT_STATUS",
-          appointmentId: payload.appointmentId,
-          nextStatus: payload.nextStatus,
-          reason: payload.reason ?? null,
-        };
-      } else if (cardType === "CREATE_ENQUIRY") {
-        body = {
-          action: "CONFIRM_CREATE_ENQUIRY",
-          patientName: payload.patientName,
-          phone: payload.phone,
-          chiefComplaint: payload.chiefComplaint ?? null,
-          preferredDate: payload.preferredDate ?? null,
-          channel: payload.channel || "WALK_IN",
-          notes: payload.notes ?? null,
-          branchId: payload.branchId ?? activeBranchId ?? null,
-        };
-      } else {
-        body = {
-          action: "CONFIRM_BOOK_FOLLOWUP",
-          patientId: payload.patientId,
-          doctorId: payload.doctorId,
-          branchId: payload.branchId ?? activeBranchId ?? null,
-          department: payload.department,
-          appointmentDate: payload.appointmentDate,
-          timeSlot: payload.timeSlot,
-          chiefComplaints: payload.chiefComplaints,
-        };
-      }
+      const body = mapActionCardToConfirmPayload(
+        { cardType, payload },
+        { fallbackBranchId: activeBranchId ?? null }
+      );
 
       const res = await fetch("/api/crm/copilot/actions/confirm", {
         method: "POST",

@@ -65,6 +65,7 @@ interface CatalogMedicineOption {
 }
 
 export interface EvaRxPrefillSeed {
+  nonce: string;
   chiefComplaint?: string;
   diagnosis?: string;
   symptoms?: string[];
@@ -156,6 +157,13 @@ export function OpdPrescriptionModal({
     : "";
 
   const isHydratingRef = React.useRef(false);
+  const appliedSeedNonceRef = React.useRef<string | null>(null);
+  const aiSeedRef = React.useRef<EvaRxPrefillSeed | null>(aiSeed);
+  const onAiSeedConsumedRef = React.useRef(onAiSeedConsumed);
+  React.useEffect(() => {
+    aiSeedRef.current = aiSeed;
+    onAiSeedConsumedRef.current = onAiSeedConsumed;
+  }, [aiSeed, onAiSeedConsumed]);
 
   // Hydrate per-patient draft Rx and DB prescription history when opened or patient changes
   React.useEffect(() => {
@@ -222,56 +230,59 @@ export function OpdPrescriptionModal({
     };
   }, [open, appointment, patient, scopeKey, initialChiefComplaint, initialDiagnosis]);
 
-  // Apply Eva AI pre-fill seed after modal opens (merges without wiping existing draft rows)
+  // Apply Eva AI pre-fill seed deterministically using nonce (no setTimeout race)
+  const aiSeedNonce = aiSeed?.nonce ?? null;
   React.useEffect(() => {
-    if (!open || !aiSeed) return;
-    const timer = window.setTimeout(() => {
-      if (aiSeed.chiefComplaint) setChiefComplaint(aiSeed.chiefComplaint);
-      if (aiSeed.diagnosis) setDiagnosis(aiSeed.diagnosis);
-      if (aiSeed.clinicalAdvice) setClinicalAdvice(aiSeed.clinicalAdvice);
-      if (aiSeed.followUpDays) setFollowUpDays(aiSeed.followUpDays);
-      if (aiSeed.followUpInstructions) setFollowUpInstructions(aiSeed.followUpInstructions);
-      if (aiSeed.remarks) setRxRemarks(aiSeed.remarks);
-      if (aiSeed.symptoms?.length) {
-        setSymptoms((prev) => Array.from(new Set([...prev, ...aiSeed.symptoms!])));
-      }
-      if (aiSeed.medicines?.length) {
-        const now = Date.now();
-        setItems((prev) => {
-          const existingNames = new Set(prev.map((i) => i.spokenName.toLowerCase()));
-          const additions: CachedRxDraftItem[] = aiSeed
-            .medicines!.filter((m) => !existingNames.has(m.brandName.toLowerCase()))
-            .map((m, idx) => ({
-              id: `eva-med-${now}-${idx}`,
-              spokenName: m.brandName,
-              dosage: m.dosage || "",
-              frequency: m.frequency || "",
-              durationDays: m.durationDays || 5,
-              instructions: m.instructions || "",
-            }));
-          return [...prev, ...additions];
-        });
-      }
-      if (aiSeed.therapies?.length) {
-        const now = Date.now();
-        setTherapies((prev) => {
-          const existingNames = new Set(prev.map((t) => t.therapyName.toLowerCase()));
-          const additions: CachedRxDraftTherapy[] = aiSeed
-            .therapies!.filter((t) => !existingNames.has(t.therapyName.toLowerCase()))
-            .map((t, idx) => ({
-              id: `eva-th-${now}-${idx}`,
-              therapyName: t.therapyName,
-              frequency: t.frequency || "",
-              duration: t.duration || "",
-              instructions: t.instructions || "",
-            }));
-          return [...prev, ...additions];
-        });
-      }
-      onAiSeedConsumed?.();
-    }, 60);
-    return () => window.clearTimeout(timer);
-  }, [open, aiSeed, onAiSeedConsumed]);
+    if (!open || !aiSeedNonce) return;
+    if (appliedSeedNonceRef.current === aiSeedNonce) return;
+    const seed = aiSeedRef.current;
+    if (!seed || seed.nonce !== aiSeedNonce) return;
+    appliedSeedNonceRef.current = aiSeedNonce;
+
+    if (seed.chiefComplaint) setChiefComplaint(seed.chiefComplaint);
+    if (seed.diagnosis) setDiagnosis(seed.diagnosis);
+    if (seed.clinicalAdvice) setClinicalAdvice(seed.clinicalAdvice);
+    if (seed.followUpDays) setFollowUpDays(seed.followUpDays);
+    if (seed.followUpInstructions) setFollowUpInstructions(seed.followUpInstructions);
+    if (seed.remarks) setRxRemarks(seed.remarks);
+    if (seed.symptoms?.length) {
+      setSymptoms((prev) => Array.from(new Set([...prev, ...seed.symptoms!])));
+    }
+    if (seed.medicines?.length) {
+      const now = Date.now();
+      setItems((prev) => {
+        const existingNames = new Set(prev.map((i) => i.spokenName.toLowerCase()));
+        const additions: CachedRxDraftItem[] = seed
+          .medicines!.filter((m) => !existingNames.has(m.brandName.toLowerCase()))
+          .map((m, idx) => ({
+            id: `eva-med-${now}-${idx}`,
+            spokenName: m.brandName,
+            dosage: m.dosage || "",
+            frequency: m.frequency || "",
+            durationDays: m.durationDays || 5,
+            instructions: m.instructions || "",
+          }));
+        return [...prev, ...additions];
+      });
+    }
+    if (seed.therapies?.length) {
+      const now = Date.now();
+      setTherapies((prev) => {
+        const existingNames = new Set(prev.map((t) => t.therapyName.toLowerCase()));
+        const additions: CachedRxDraftTherapy[] = seed
+          .therapies!.filter((t) => !existingNames.has(t.therapyName.toLowerCase()))
+          .map((t, idx) => ({
+            id: `eva-th-${now}-${idx}`,
+            therapyName: t.therapyName,
+            frequency: t.frequency || "",
+            duration: t.duration || "",
+            instructions: t.instructions || "",
+          }));
+        return [...prev, ...additions];
+      });
+    }
+    onAiSeedConsumedRef.current?.();
+  }, [open, aiSeedNonce]);
 
   // Persist unsaved Rx draft automatically per selected patient/appointment
   React.useEffect(() => {

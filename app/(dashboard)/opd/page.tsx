@@ -279,12 +279,42 @@ export default function OpdPage() {
     setDrawerCollapsed(true);
   }, []);
 
+  // Modals state (declared above useEvaPageBridge so openModal telemetry stays live)
+  const [billingModalOpen, setBillingModalOpen] = React.useState(false);
+  const [rxModalOpen, setRxModalOpen] = React.useState(false);
+  const [evaRxSeed, setEvaRxSeed] = React.useState<EvaRxPrefillSeed | null>(null);
+  const [evaBillingSeed, setEvaBillingSeed] = React.useState<EvaBillingPrefillSeed | null>(null);
+  const [rxSeedContext, setRxSeedContext] = React.useState<{
+    chiefComplaint?: string;
+    diagnosis?: string;
+  }>({});
+  const [patientRxItems, setPatientRxItems] = React.useState<PrescriptionItem[]>([]);
+  const [patientRxCount, setPatientRxCount] = React.useState(0);
+  const [patientDiagnoses, setPatientDiagnoses] = React.useState<DiagnosisEntry[]>([]);
+  const [dbInvoices, setDbInvoices] = React.useState<Array<Record<string, unknown>>>([]);
+  const [dbConsultations, setDbConsultations] = React.useState<PatientWorkupRecord[]>([]);
+  const [allergyModalOpen, setAllergyModalOpen] = React.useState(false);
+  const [reportModalOpen, setReportModalOpen] = React.useState(false);
+  const [uploadModalOpen, setUploadModalOpen] = React.useState(false);
+  const [printRxModalOpen, setPrintRxModalOpen] = React.useState(false);
+  const [printUniversalModalOpen, setPrintUniversalModalOpen] = React.useState(false);
+
+  const openModalTelemetry: "rx" | "billing" | "print" | null = rxModalOpen
+    ? "rx"
+    : billingModalOpen
+    ? "billing"
+    : printUniversalModalOpen || printRxModalOpen
+    ? "print"
+    : null;
+
   // Register live OPD page context & reversible UI actions for Eva AI
   useEvaPageBridge("opd-page", {
     pageLabel: "OPD Console",
     activeAppointmentId: selectedAppointment?.id ?? null,
     activePatientId: selectedAppointment?.patientId ?? null,
     activePatientName: selectedAppointment?.patientName ?? null,
+    activeBranchId: activeBranchId ?? null,
+    openModal: openModalTelemetry,
     onSelectPatient: ({ appointmentId, patientId, query, patientName }) => {
       let match: Appointment | undefined;
       if (appointmentId) {
@@ -334,6 +364,7 @@ export default function OpdPage() {
     onPrefillRx: (payload) => {
       if (!selectedAppointment) return false;
       setEvaRxSeed({
+        nonce: crypto.randomUUID(),
         chiefComplaint: payload.chiefComplaint,
         diagnosis: payload.diagnosis,
         symptoms: payload.symptoms,
@@ -350,6 +381,7 @@ export default function OpdPage() {
     onPrefillBilling: (payload) => {
       if (!selectedAppointment) return false;
       setEvaBillingSeed({
+        nonce: crypto.randomUUID(),
         items: payload.items,
         discountPercent: payload.discountPercent,
         paymentMode: payload.paymentMode,
@@ -360,26 +392,6 @@ export default function OpdPage() {
   });
 
   const router = useRouter();
-
-  // Modals state
-  const [billingModalOpen, setBillingModalOpen] = React.useState(false);
-  const [rxModalOpen, setRxModalOpen] = React.useState(false);
-  const [evaRxSeed, setEvaRxSeed] = React.useState<EvaRxPrefillSeed | null>(null);
-  const [evaBillingSeed, setEvaBillingSeed] = React.useState<EvaBillingPrefillSeed | null>(null);
-  const [rxSeedContext, setRxSeedContext] = React.useState<{
-    chiefComplaint?: string;
-    diagnosis?: string;
-  }>({});
-  const [patientRxItems, setPatientRxItems] = React.useState<PrescriptionItem[]>([]);
-  const [patientRxCount, setPatientRxCount] = React.useState(0);
-  const [patientDiagnoses, setPatientDiagnoses] = React.useState<DiagnosisEntry[]>([]);
-  const [dbInvoices, setDbInvoices] = React.useState<Array<Record<string, unknown>>>([]);
-  const [dbConsultations, setDbConsultations] = React.useState<PatientWorkupRecord[]>([]);
-  const [allergyModalOpen, setAllergyModalOpen] = React.useState(false);
-  const [reportModalOpen, setReportModalOpen] = React.useState(false);
-  const [uploadModalOpen, setUploadModalOpen] = React.useState(false);
-  const [printRxModalOpen, setPrintRxModalOpen] = React.useState(false);
-  const [printUniversalModalOpen, setPrintUniversalModalOpen] = React.useState(false);
   const [printOpdTemplate, setPrintOpdTemplate] =
     React.useState<PrintTemplateType>("opd_treatment");
   const [printWorkupReason, setPrintWorkupReason] =

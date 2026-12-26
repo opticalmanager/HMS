@@ -1,0 +1,362 @@
+import { z } from "zod";
+import { OPD_WORKUP_REASONS } from "@/lib/validations/opd-workup";
+
+const dateYmd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD");
+
+const medicineDraftItemSchema = z.object({
+  brandName: z.string().trim().min(1, "brandName is required").max(160),
+  dosage: z.string().trim().max(120).optional(),
+  frequency: z.string().trim().max(120).optional(),
+  durationDays: z.number().finite().positive().max(365).optional(),
+  instructions: z.string().trim().max(300).optional(),
+});
+
+const therapyDraftItemSchema = z.object({
+  therapyName: z.string().trim().min(1, "therapyName is required").max(160),
+  frequency: z.string().trim().max(120).optional(),
+  duration: z.string().trim().max(120).optional(),
+  instructions: z.string().trim().max(300).optional(),
+});
+
+const billableDraftItemSchema = z.object({
+  description: z.string().trim().min(1, "description is required").max(200),
+  quantity: z.number().finite().positive().max(1000).optional(),
+  unitPrice: z.number().finite().min(0).max(1000000).optional(),
+});
+
+export const COPILOT_TOOL_SCHEMAS = {
+  get_today_queue: z
+    .object({
+      doctorId: z.string().trim().min(1).optional(),
+    })
+    .strict(),
+
+  list_appointments: z
+    .object({
+      date: dateYmd.optional(),
+      fromDate: dateYmd.optional(),
+      toDate: dateYmd.optional(),
+      allDates: z.boolean().optional(),
+      doctorId: z.string().trim().min(1).optional(),
+      status: z
+        .enum([
+          "pending_approval",
+          "scheduled",
+          "arrived",
+          "in_consultation",
+          "completed",
+          "cancelled",
+          "no_show",
+        ])
+        .optional(),
+      limit: z.number().int().min(1).max(60).optional(),
+    })
+    .strict(),
+
+  search_patients: z
+    .object({
+      query: z.string().trim().min(1, "query is required").max(160),
+    })
+    .strict(),
+
+  get_patient_full_record: z
+    .object({
+      patientId: z.string().trim().min(1).optional(),
+      query: z.string().trim().max(160).optional(),
+    })
+    .strict(),
+
+  get_available_slots: z
+    .object({
+      doctorId: z.string().trim().min(1).optional(),
+      date: dateYmd.optional(),
+    })
+    .strict(),
+
+  search_catalog: z
+    .object({
+      query: z.string().trim().min(1, "query is required").max(160),
+      type: z.enum(["medicines", "tariffs", "all"]).optional(),
+    })
+    .strict(),
+
+  list_enquiries: z
+    .object({
+      status: z
+        .enum([
+          "OPEN",
+          "CALLBACK_DUE",
+          "IN_PROGRESS",
+          "CONVERTED",
+          "WAITLISTED",
+          "CLOSED_LOST",
+        ])
+        .optional(),
+      limit: z.number().int().min(1).max(20).optional(),
+    })
+    .strict(),
+
+  list_waitlist: z
+    .object({
+      status: z
+        .enum(["WAITING", "OFFERED", "CONFIRMED", "EXPIRED", "CANCELLED"])
+        .optional(),
+      limit: z.number().int().min(1).max(20).optional(),
+    })
+    .strict(),
+
+  list_patient_invoices: z
+    .object({
+      patientId: z.string().trim().min(1).optional(),
+      paymentStatus: z
+        .enum(["pending", "partially_paid", "paid", "refunded"])
+        .optional(),
+      limit: z.number().int().min(1).max(20).optional(),
+    })
+    .strict(),
+
+  get_clinic_summary: z.object({}).strict(),
+
+  list_staff_members: z
+    .object({
+      query: z.string().trim().max(120).optional(),
+    })
+    .strict(),
+
+  patch_active_draft: z
+    .object({
+      summary: z.string().trim().max(300).optional(),
+      chiefComplaint: z.string().max(1000).optional(),
+      diagnosis: z.string().max(1000).optional(),
+      clinicalAdvice: z.string().max(2000).optional(),
+      followUpDays: z.number().finite().min(0).max(365).optional(),
+      followUpInstructions: z.string().max(1000).optional(),
+      addSymptoms: z.array(z.string().trim().min(1).max(160)).max(30).optional(),
+      removeSymptoms: z.array(z.string().trim().min(1).max(160)).max(30).optional(),
+      addMedicines: z.array(medicineDraftItemSchema).max(25).optional(),
+      removeMedicines: z.array(z.string().trim().min(1).max(160)).max(25).optional(),
+      addTherapies: z.array(therapyDraftItemSchema).max(20).optional(),
+      removeTherapies: z.array(z.string().trim().min(1).max(160)).max(20).optional(),
+      addBillableItems: z.array(billableDraftItemSchema).max(25).optional(),
+      removeBillableItems: z.array(z.string().trim().min(1).max(200)).max(25).optional(),
+    })
+    .strict(),
+
+  prepare_followup_booking: z
+    .object({
+      patientId: z.string().trim().min(1).optional(),
+      doctorId: z.string().trim().min(1).optional(),
+      date: dateYmd.optional(),
+      appointmentDate: dateYmd.optional(),
+      timeSlot: z.string().regex(/^\d{1,2}:\d{2}$/, "timeSlot must be HH:mm").optional(),
+      chiefComplaints: z.string().max(500).optional(),
+    })
+    .strict(),
+
+  prepare_appointment_status_update: z
+    .object({
+      appointmentId: z.string().trim().min(1).optional(),
+      status: z.enum(["arrived", "in_consultation", "completed", "cancelled"]),
+      reason: z.string().trim().max(300).optional(),
+    })
+    .strict(),
+
+  preview_block_doctor_slot: z
+    .object({
+      doctorId: z.string().trim().min(1).optional(),
+      startAt: z.string().trim().min(1).optional(),
+      endAt: z.string().trim().min(1).optional(),
+      reason: z.string().trim().max(300).optional(),
+    })
+    .strict(),
+
+  prepare_register_patient: z
+    .object({
+      fullName: z.string().trim().min(2, "fullName is required").max(160),
+      phone: z.string().trim().min(7, "phone is required").max(32),
+      gender: z.enum(["male", "female", "other"]),
+      age: z.number().finite().min(0).max(120).optional(),
+      city: z.string().trim().max(120).optional(),
+      allergies: z.array(z.string().trim().min(1)).max(30).optional(),
+      chronicConditions: z.array(z.string().trim().min(1)).max(30).optional(),
+    })
+    .strict(),
+
+  prepare_update_patient: z
+    .object({
+      patientId: z.string().trim().min(1).optional(),
+      phone: z.string().trim().min(7).max(32).optional(),
+      city: z.string().trim().max(120).optional(),
+      address: z.string().trim().max(300).optional(),
+      allergies: z.array(z.string().trim().min(1)).max(30).optional(),
+      chronicConditions: z.array(z.string().trim().min(1)).max(30).optional(),
+    })
+    .strict(),
+
+  prepare_create_enquiry: z
+    .object({
+      patientName: z.string().trim().min(2, "patientName is required").max(160),
+      phone: z.string().trim().min(7, "phone is required").max(32),
+      chiefComplaint: z.string().trim().max(500).optional(),
+      preferredDate: dateYmd.optional(),
+      channel: z
+        .enum([
+          "WALK_IN",
+          "WHATSAPP",
+          "PHONE_IVR",
+          "WEBSITE",
+          "GOOGLE",
+          "JUSTDIAL",
+          "SOCIAL_MEDIA",
+        ])
+        .optional(),
+      notes: z.string().trim().max(1000).optional(),
+    })
+    .strict(),
+
+  prepare_staff_notification: z
+    .object({
+      recipientNames: z.union([z.array(z.string()), z.string()]).optional(),
+      recipientQuery: z.string().trim().max(120).optional(),
+      staffName: z.string().trim().max(120).optional(),
+      role: z.string().trim().max(80).optional(),
+      recipientUserIds: z.union([z.array(z.string()), z.string()]).optional(),
+      message: z.string().trim().min(1, "Notification message is required").max(2000),
+      targetModule: z.enum(["copilot", "opd", "patient", "billing"]).optional(),
+      includePatientContext: z.boolean().optional(),
+    })
+    .strict(),
+
+  navigate_to_page: z
+    .object({
+      page: z.string().trim().min(1, "page is required").max(100),
+    })
+    .strict(),
+
+  select_opd_patient: z
+    .object({
+      query: z.string().trim().max(160).optional(),
+      appointmentId: z.string().trim().min(1).optional(),
+      patientId: z.string().trim().min(1).optional(),
+    })
+    .strict(),
+
+  switch_or_add_opd_workup: z
+    .object({
+      workupReason: z
+        .string()
+        .trim()
+        .transform((v) => v.toUpperCase())
+        .pipe(z.enum(OPD_WORKUP_REASONS)),
+    })
+    .strict(),
+
+  patch_opd_workup: z
+    .object({
+      workupReason: z
+        .string()
+        .trim()
+        .transform((v) => v.toUpperCase())
+        .pipe(z.enum(OPD_WORKUP_REASONS))
+        .optional(),
+      summary: z.string().trim().max(300).optional(),
+      patch: z
+        .record(z.string(), z.unknown())
+        .refine((obj) => Object.keys(obj).length > 0, "Non-empty patch object is required."),
+    })
+    .strict(),
+
+  open_opd_modal: z
+    .object({
+      modal: z
+        .string()
+        .trim()
+        .transform((v) => v.toLowerCase())
+        .pipe(z.enum(["rx", "billing", "print"])),
+    })
+    .strict(),
+
+  prefill_opd_prescription: z
+    .object({
+      summary: z.string().trim().max(300).optional(),
+      chiefComplaint: z.string().max(1000).optional(),
+      diagnosis: z.string().max(1000).optional(),
+      symptoms: z.array(z.string().trim().min(1).max(160)).max(30).optional(),
+      clinicalAdvice: z.string().max(2000).optional(),
+      followUpDays: z.union([z.string(), z.number()]).optional().nullable(),
+      followUpInstructions: z.string().max(1000).optional(),
+      remarks: z.string().max(1000).optional(),
+      medicines: z.array(medicineDraftItemSchema).max(25).optional(),
+      therapies: z.array(therapyDraftItemSchema).max(20).optional(),
+    })
+    .strict(),
+
+  prefill_opd_billing: z
+    .object({
+      summary: z.string().trim().max(300).optional(),
+      items: z
+        .array(
+          z.object({
+            description: z.string().trim().min(1, "Item description is required").max(200),
+            category: z
+              .enum(["consultation", "procedure", "diagnostic", "optical", "pharmacy"])
+              .optional(),
+            quantity: z.number().finite().positive().max(1000).optional(),
+            unitPrice: z.number().finite().min(0).max(1000000).optional(),
+          })
+        )
+        .min(1, "At least one billable item is required."),
+      discountPercent: z.number().finite().min(0).max(100).optional(),
+      paymentMode: z
+        .enum(["cash", "upi", "card", "insurance", "netbanking"])
+        .optional(),
+    })
+    .strict(),
+} as const;
+
+export type CopilotToolName = keyof typeof COPILOT_TOOL_SCHEMAS;
+
+export interface ToolArgsValidationSuccess {
+  success: true;
+  data: Record<string, unknown>;
+}
+
+export interface ToolArgsValidationFailure {
+  success: false;
+  error: string;
+  issues: Array<{ path: string; message: string }>;
+}
+
+/**
+ * Validates raw tool args against the tool's strict Zod schema.
+ */
+export function validateCopilotToolArgs(
+  toolName: string,
+  rawArgs: unknown
+): ToolArgsValidationSuccess | ToolArgsValidationFailure {
+  const schema = COPILOT_TOOL_SCHEMAS[toolName as CopilotToolName];
+  if (!schema) {
+    return {
+      success: false,
+      error: `Unknown tool: ${toolName}`,
+      issues: [{ path: "tool", message: `Unknown tool '${toolName}'` }],
+    };
+  }
+  const parsed = schema.safeParse(rawArgs ?? {});
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue) => ({
+      path: issue.path.join(".") || "args",
+      message: issue.message,
+    }));
+    const first = issues[0];
+    return {
+      success: false,
+      error: `Invalid args for '${toolName}': ${first ? `${first.path} — ${first.message}` : "Validation failed"}`,
+      issues,
+    };
+  }
+  return {
+    success: true,
+    data: parsed.data as Record<string, unknown>,
+  };
+}

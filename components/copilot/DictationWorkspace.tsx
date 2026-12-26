@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { cn } from "@/lib/utils";
 
 export interface DictationWorkspaceRef {
@@ -62,142 +63,88 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
     },
     ref
   ) {
-    const [isRecording, setIsRecording] = React.useState(false);
-    const [recordingSeconds, setRecordingSeconds] = React.useState(0);
     const [textInput, setTextInput] = React.useState("");
     const [showTextInput, setShowTextInput] = React.useState(false);
-    const [micError, setMicError] = React.useState<string | null>(null);
     const [internalExpanded, setInternalExpanded] = React.useState(false);
+    const [showPermissionHelp, setShowPermissionHelp] = React.useState(false);
+    const [showPermissionSuccess, setShowPermissionSuccess] = React.useState(false);
+    const [audioVolume, setAudioVolume] = React.useState(0);
 
-  // Permission Lifecycle State: 'granted' | 'prompt' | 'denied' | 'unsupported' | 'unknown'
-  const [micPermission, setMicPermission] = React.useState<
-    "granted" | "prompt" | "denied" | "unsupported" | "unknown"
-  >("unknown");
-  const [isRequestingPermission, setIsRequestingPermission] = React.useState(false);
-  const [showPermissionHelp, setShowPermissionHelp] = React.useState(false);
-  const [showPermissionSuccess, setShowPermissionSuccess] = React.useState(false);
-  const [audioVolume, setAudioVolume] = React.useState(0);
+    const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+    const animationFrameRef = React.useRef<number | null>(null);
+    const frameCountRef = React.useRef(0);
 
-  const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
-  const streamRef = React.useRef<MediaStream | null>(null);
-  const audioSourceRef = React.useRef<MediaStreamAudioSourceNode | null>(null);
-  const audioChunksRef = React.useRef<Blob[]>([]);
-  const timerRef = React.useRef<NodeJS.Timeout | null>(null);
-  const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
-  const animationFrameRef = React.useRef<number | null>(null);
-  const audioContextRef = React.useRef<AudioContext | null>(null);
-  const analyserRef = React.useRef<AnalyserNode | null>(null);
-  const frameCountRef = React.useRef(0);
-  const isRecordingRef = React.useRef(false);
+    // 3-minute hard ceiling (180s)
+    const MAX_RECORDING_SECS = 180;
 
-  // 3-minute hard ceiling (180s)
-  const MAX_RECORDING_SECS = 180;
+    const recorder = useEvaAudioRecorder({
+      timesliceMs: 500,
+      minBlobBytes: 1,
+      maxSeconds: MAX_RECORDING_SECS,
+      fftSize: 128,
+      smoothingTimeConstant: 0.75,
+      watchPermissions: true,
+      onAudioCaptured: async (fullBlob) => {
+        if (animationFrameRef.current) {
+          cancelAnimationFrame(animationFrameRef.current);
+          animationFrameRef.current = null;
+        }
+        setAudioVolume(0);
+        await onDictateAudio(fullBlob);
+      },
+      onError: (_msg, errName) => {
+        if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
+          setShowPermissionHelp(true);
+        }
+      },
+    });
 
-  // Dedicated, industrial-grade hardware teardown ensuring microphone is released immediately
-  const stopHardwareStream = React.useCallback(() => {
-    isRecordingRef.current = false;
+    const {
+      isRecording,
+      isRequestingPermission,
+      seconds: recordingSeconds,
+      micPermission,
+      error: micError,
+      setError: setMicError,
+      analyserRef,
+      isRecordingRef,
+    } = recorder;
 
-    // 1. Immediately terminate and disable every hardware audio track
-    if (streamRef.current) {
-      try {
-        const tracks = streamRef.current.getTracks();
-        tracks.forEach((track) => {
-          track.stop();
-          track.enabled = false;
-        });
-      } catch (err) {
-        console.error("Failed to stop media track:", err);
+    const stopHardwareStream = React.useCallback(() => {
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
       }
-      streamRef.current = null;
-    }
+      recorder.cleanup();
+      setAudioVolume(0);
+    }, [recorder.cleanup]);
 
-    // 2. Disconnect Web Audio graph to break browser hardware consumer bindings
-    if (audioSourceRef.current) {
-      try {
-        audioSourceRef.current.disconnect();
-      } catch (err) {}
-      audioSourceRef.current = null;
-    }
+    // Cleanup animation loop on unmount or patient switch
+    React.useEffect(() => {
+      return () => {
+        if (animationFrameRef.current) {
+          cancelAnimationFrame(animationFrameRef.current);
+          animationFrameRef.current = null;
+        }
+      };
+    }, [patientName]);
 
-    if (analyserRef.current) {
-      try {
-        analyserRef.current.disconnect();
-      } catch (err) {}
-      analyserRef.current = null;
-    }
-
-    if (audioContextRef.current && audioContextRef.current.state !== "closed") {
-      try {
-        audioContextRef.current.close().catch(() => {});
-      } catch (err) {}
-      audioContextRef.current = null;
-    }
-
-    // 3. Stop animations & countdown timers
-    if (animationFrameRef.current) {
-      cancelAnimationFrame(animationFrameRef.current);
-      animationFrameRef.current = null;
-    }
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    setAudioVolume(0);
-  }, []);
-
-  // Cleanup all audio hardware on unmount or patient switch
-  React.useEffect(() => {
-    return () => {
-      stopHardwareStream();
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        try {
-          mediaRecorderRef.current.onstop = null;
-          mediaRecorderRef.current.stop();
-        } catch (e) {}
+    // Sync permission help/success banners with shared hook permission state
+    const prevPermissionRef = React.useRef(micPermission);
+    React.useEffect(() => {
+      const prev = prevPermissionRef.current;
+      prevPermissionRef.current = micPermission;
+      if (micPermission === "granted") {
+        setShowPermissionHelp(false);
+        if (prev === "denied" || prev === "prompt") {
+          setShowPermissionSuccess(true);
+          const t = window.setTimeout(() => setShowPermissionSuccess(false), 4500);
+          return () => window.clearTimeout(t);
+        }
+      } else if (micPermission === "denied") {
+        setShowPermissionHelp(true);
       }
-    };
-  }, [stopHardwareStream, patientName]);
-
-  // Check initial browser microphone permission state & listen for changes
-  React.useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    if (!navigator?.mediaDevices?.getUserMedia) {
-      setMicPermission("unsupported");
-      return;
-    }
-
-    if (navigator.permissions && navigator.permissions.query) {
-      navigator.permissions
-        .query({ name: "microphone" as any })
-        .then((permissionStatus) => {
-          setMicPermission(permissionStatus.state);
-          if (permissionStatus.state === "granted") {
-            setMicError(null);
-            setShowPermissionHelp(false);
-          } else if (permissionStatus.state === "denied") {
-            setShowPermissionHelp(true);
-          }
-
-          // Live reactive update when user toggles permission in browser address bar
-          permissionStatus.onchange = () => {
-            setMicPermission(permissionStatus.state);
-            if (permissionStatus.state === "granted") {
-              setMicError(null);
-              setShowPermissionHelp(false);
-              setShowPermissionSuccess(true);
-              setTimeout(() => setShowPermissionSuccess(false), 4500);
-            } else if (permissionStatus.state === "denied") {
-              setMicError("Microphone permission was denied by the browser.");
-              setShowPermissionHelp(true);
-            }
-          };
-        })
-        .catch(() => {
-          setMicPermission("unknown");
-        });
-    }
-  }, []);
+    }, [micPermission]);
 
   // Start or stop canvas visualizer reactively whenever isRecording state transitions
   React.useEffect(() => {
@@ -304,197 +251,37 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
 
   // Direct user-gesture triggered permission request (used for recovery when permission was denied)
   const requestMicPermission = async () => {
-    setIsRequestingPermission(true);
-    setMicError(null);
-
-    try {
-      if (
-        typeof window !== "undefined" &&
-        !window.isSecureContext &&
-        window.location.hostname !== "localhost" &&
-        window.location.hostname !== "127.0.0.1"
-      ) {
-        throw new Error(
-          "Microphone recording requires a secure origin (HTTPS or localhost). Please access the clinic portal via HTTPS."
-        );
-      }
-
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      // Immediately terminate test hardware tracks so the mic is not held active in browser
-      stream.getTracks().forEach((track) => {
-        track.stop();
-        track.enabled = false;
-      });
-      setMicPermission("granted");
+    const granted = await recorder.requestPermission();
+    if (granted) {
       setShowPermissionHelp(false);
       setShowPermissionSuccess(true);
       setTimeout(() => setShowPermissionSuccess(false), 3000);
-    } catch (err: any) {
-      const errName = err?.name || "";
-      const errMsg = err?.message || "";
-      if (
-        errName === "NotAllowedError" ||
-        errName === "PermissionDeniedError" ||
-        errMsg.toLowerCase().includes("permission denied")
-      ) {
-        setMicPermission("denied");
-        setShowPermissionHelp(true);
-      } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
-        setMicError("No microphone detected. Please plug in a microphone or headset.");
-      } else if (errName === "NotReadableError" || errName === "TrackStartError") {
-        setMicError("Microphone is locked by another application (e.g. Teams, Zoom, Discord).");
-      } else {
-        setMicError(errMsg || "Could not access microphone.");
-      }
-    } finally {
-      setIsRequestingPermission(false);
     }
   };
 
-  const startRecording = async () => {
-    setMicError(null);
-    audioChunksRef.current = [];
-    setIsRequestingPermission(true);
+  const startRecording = React.useCallback(async () => {
+    frameCountRef.current = 0;
+    setAudioVolume(0);
+    setShowPermissionHelp(false);
+    await recorder.startRecording();
+  }, [recorder.startRecording]);
 
-    // Safety: ensure any previous lingering audio streams are completely closed
-    stopHardwareStream();
-
-    try {
-      if (
-        typeof window !== "undefined" &&
-        !window.isSecureContext &&
-        window.location.hostname !== "localhost" &&
-        window.location.hostname !== "127.0.0.1"
-      ) {
-        throw new Error(
-          "Microphone recording requires a secure origin (HTTPS or localhost). Please access the clinic portal via HTTPS."
-        );
-      }
-
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-
-      // Permission successfully confirmed
-      setMicPermission("granted");
-      setShowPermissionHelp(false);
-      setMicError(null);
-
-      // Setup Web Audio API Analyser
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      const audioCtx = new AudioCtx();
-      audioContextRef.current = audioCtx;
-      const source = audioCtx.createMediaStreamSource(stream);
-      audioSourceRef.current = source;
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 128;
-      analyser.smoothingTimeConstant = 0.75;
-      source.connect(analyser);
-      analyserRef.current = analyser;
-
-      // Setup MediaRecorder
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : "audio/mp4";
-
-      const recorder = new MediaRecorder(stream, { mimeType });
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-
-      recorder.onstop = async () => {
-        // Immediately cut hardware stream so browser mic indicator turns off
-        stopHardwareStream();
-
-        const fullBlob = new Blob(audioChunksRef.current, { type: mimeType });
-        if (fullBlob.size > 0) {
-          await onDictateAudio(fullBlob);
-        }
-      };
-
-      recorder.start(500); // 500ms chunks
-      isRecordingRef.current = true;
-      setIsRecording(true);
-      setRecordingSeconds(0);
-      setAudioVolume(0);
-      frameCountRef.current = 0;
-
-      // Countdown timer
-      timerRef.current = setInterval(() => {
-        setRecordingSeconds((prev) => {
-          if (prev + 1 >= MAX_RECORDING_SECS) {
-            stopRecording();
-            return MAX_RECORDING_SECS;
-          }
-          return prev + 1;
-        });
-      }, 1000);
-    } catch (err: any) {
-      stopHardwareStream();
-      setIsRecording(false);
-      const errName = err?.name || "";
-      const errMsg = err?.message || "";
-
-      if (
-        errName === "NotAllowedError" ||
-        errName === "PermissionDeniedError" ||
-        errMsg.toLowerCase().includes("permission denied")
-      ) {
-        setMicPermission("denied");
-        setMicError("Microphone permission was denied by your browser.");
-        setShowPermissionHelp(true);
-      } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
-        setMicError("No microphone detected. Please plug in a microphone or headset.");
-      } else if (errName === "NotReadableError" || errName === "TrackStartError") {
-        setMicError("Microphone is currently locked by another application (e.g. Teams, Zoom, Discord).");
-      } else {
-        setMicError(errMsg || "Could not access microphone.");
-      }
-    } finally {
-      setIsRequestingPermission(false);
+  const stopRecording = React.useCallback(() => {
+    if (animationFrameRef.current) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
     }
-  };
+    recorder.stopRecording();
+  }, [recorder.stopRecording]);
 
-  const stopRecording = () => {
-    isRecordingRef.current = false;
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") {
-      try {
-        // Flush any buffered audio before stopping; onstop will cut the hardware stream cleanly.
-        if (typeof recorder.requestData === "function") {
-          recorder.requestData();
-        }
-        recorder.stop();
-      } catch {
-        stopHardwareStream();
-      }
-    } else {
-      // No active recorder — cut hardware audio tracks immediately
-      stopHardwareStream();
+  const discardRecording = React.useCallback(() => {
+    if (animationFrameRef.current) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
     }
-    setIsRecording(false);
-  };
-
-  const discardRecording = () => {
-    isRecordingRef.current = false;
-    if (mediaRecorderRef.current) {
-      try {
-        mediaRecorderRef.current.onstop = null;
-        if (mediaRecorderRef.current.state !== "inactive") {
-          mediaRecorderRef.current.stop();
-        }
-      } catch (err) {}
-    }
-    stopHardwareStream();
-    audioChunksRef.current = [];
-    setIsRecording(false);
-    setRecordingSeconds(0);
-  };
+    recorder.discardRecording();
+    setAudioVolume(0);
+  }, [recorder.discardRecording]);
 
   const handleMicButtonClick = () => {
     if (isRecording) {

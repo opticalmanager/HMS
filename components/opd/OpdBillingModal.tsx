@@ -18,6 +18,7 @@ import type { Appointment, Invoice, InvoiceItem, PaymentMode } from "@/types/hms
 import { Receipt, Printer, Plus, Trash2, Check, CreditCard, Banknote, Smartphone } from "lucide-react";
 
 export interface EvaBillingPrefillSeed {
+  nonce: string;
   items: Array<{
     description: string;
     category?: "consultation" | "procedure" | "diagnostic" | "optical" | "pharmacy";
@@ -63,11 +64,21 @@ export function OpdBillingModal({
   const [newPrice, setNewPrice] = React.useState("");
   const [newCat, setNewCat] = React.useState<InvoiceItem["category"]>("procedure");
 
+  const appliedSeedNonceRef = React.useRef<string | null>(null);
+  const aiSeedRef = React.useRef<EvaBillingPrefillSeed | null>(aiSeed);
+  const onAiSeedConsumedRef = React.useRef(onAiSeedConsumed);
+  React.useEffect(() => {
+    aiSeedRef.current = aiSeed;
+    onAiSeedConsumedRef.current = onAiSeedConsumed;
+  }, [aiSeed, onAiSeedConsumed]);
+
   React.useEffect(() => {
     if (!open || !appointment) return;
-    const timer = window.setTimeout(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
       const initialFee = appointment.consultationFee || 500;
-      const initialItems: InvoiceItem[] = [
+      const baseItems: InvoiceItem[] = [
         {
           id: "item-consult",
           description: `OPD Consultation - ${appointment.doctorName}`,
@@ -78,48 +89,80 @@ export function OpdBillingModal({
           amount: initialFee,
         },
       ];
-      setItems(initialItems);
-      setDiscountPercent(0);
-      setAmountPaid(initialFee);
-    }, 0);
-    return () => window.clearTimeout(timer);
+      const seed = aiSeedRef.current;
+      if (seed && seed.nonce !== appliedSeedNonceRef.current) {
+        appliedSeedNonceRef.current = seed.nonce;
+        const now = Date.now();
+        const added: InvoiceItem[] = seed.items.map((it, idx) => {
+          const qty = it.quantity ?? 1;
+          const unitPrice = it.unitPrice ?? 0;
+          return {
+            id: `eva-bill-${now}-${idx}`,
+            description: it.description,
+            category: (it.category || "procedure") as InvoiceItem["category"],
+            quantity: qty,
+            unitPrice,
+            gstRate: 0,
+            amount: qty * unitPrice,
+          };
+        });
+        const nextItems = [...baseItems, ...added];
+        const sum = nextItems.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0);
+        const disc = seed.discountPercent ?? 0;
+        setItems(nextItems);
+        setDiscountPercent(disc);
+        setAmountPaid(Math.max(0, sum - (sum * disc) / 100));
+        if (seed.paymentMode) setPaymentMode(seed.paymentMode);
+        onAiSeedConsumedRef.current?.();
+      } else {
+        setItems(baseItems);
+        setDiscountPercent(0);
+        setAmountPaid(initialFee);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [open, appointment]);
 
-  // Apply Eva AI billing pre-fill items cleanly after modal hydration
+  // Apply Eva AI billing pre-fill items deterministically via nonce (no setTimeout race)
+  const aiSeedNonce = aiSeed?.nonce ?? null;
   React.useEffect(() => {
-    if (!open || !aiSeed) return;
-    const timer = window.setTimeout(() => {
-      const now = Date.now();
-      const added: InvoiceItem[] = aiSeed.items.map((it, idx) => {
-        const qty = it.quantity ?? 1;
-        const unitPrice = it.unitPrice ?? 0;
-        return {
-          id: `eva-bill-${now}-${idx}`,
-          description: it.description,
-          category: (it.category || "procedure") as InvoiceItem["category"],
-          quantity: qty,
-          unitPrice,
-          gstRate: 0,
-          amount: qty * unitPrice,
-        };
-      });
-      setItems((prev) => {
-        const next = [...prev, ...added];
-        const sum = next.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0);
-        const disc = aiSeed.discountPercent ?? 0;
-        setAmountPaid(Math.max(0, sum - (sum * disc) / 100));
-        return next;
-      });
-      if (typeof aiSeed.discountPercent === "number") {
-        setDiscountPercent(aiSeed.discountPercent);
-      }
-      if (aiSeed.paymentMode) {
-        setPaymentMode(aiSeed.paymentMode);
-      }
-      onAiSeedConsumed?.();
-    }, 60);
-    return () => window.clearTimeout(timer);
-  }, [open, aiSeed, onAiSeedConsumed]);
+    if (!open || !aiSeedNonce) return;
+    if (appliedSeedNonceRef.current === aiSeedNonce) return;
+    const seed = aiSeedRef.current;
+    if (!seed || seed.nonce !== aiSeedNonce) return;
+    appliedSeedNonceRef.current = aiSeedNonce;
+
+    const now = Date.now();
+    const added: InvoiceItem[] = seed.items.map((it, idx) => {
+      const qty = it.quantity ?? 1;
+      const unitPrice = it.unitPrice ?? 0;
+      return {
+        id: `eva-bill-${now}-${idx}`,
+        description: it.description,
+        category: (it.category || "procedure") as InvoiceItem["category"],
+        quantity: qty,
+        unitPrice,
+        gstRate: 0,
+        amount: qty * unitPrice,
+      };
+    });
+    setItems((prev) => {
+      const next = [...prev, ...added];
+      const sum = next.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0);
+      const disc = seed.discountPercent ?? 0;
+      setAmountPaid(Math.max(0, sum - (sum * disc) / 100));
+      return next;
+    });
+    if (typeof seed.discountPercent === "number") {
+      setDiscountPercent(seed.discountPercent);
+    }
+    if (seed.paymentMode) {
+      setPaymentMode(seed.paymentMode);
+    }
+    onAiSeedConsumedRef.current?.();
+  }, [open, aiSeedNonce]);
 
   // Recalculate totals
   const subtotal = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);

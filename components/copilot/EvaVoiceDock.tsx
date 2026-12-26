@@ -16,7 +16,14 @@ import {
   GripHorizontal,
 } from "lucide-react";
 import { EvaAvatar, type EvaAvatarState } from "./EvaAvatar";
-import { useEvaAssistant } from "./EvaAssistantProvider";
+import { useEvaBridgeActions } from "./EvaAssistantProvider";
+import {
+  evaStoreActions,
+  useEvaMode,
+  useEvaPageContext,
+  useEvaVoiceStatus,
+} from "@/lib/eva/eva-store";
+import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { cn } from "@/lib/utils";
 
 const BAR_COUNT = 24;
@@ -27,14 +34,14 @@ const BAR_COUNT = 24;
  * aurora recording halo, smooth exponential falloff, and direct in-page control.
  */
 export function EvaVoiceDock() {
-  const { mode, setMode, pageContext, executePageAction, setMessages } = useEvaAssistant();
+  const mode = useEvaMode();
+  const pageContext = useEvaPageContext();
+  const phase = useEvaVoiceStatus();
+  const { setMode, setMessages, setVoiceStatus, setLastError } = evaStoreActions;
+  const { executePageAction } = useEvaBridgeActions();
   const isOpen = mode === "dictate";
 
-  const [phase, setPhase] = React.useState<
-    "idle" | "listening" | "transcribing" | "executing" | "done" | "error"
-  >("idle");
-  const [seconds, setSeconds] = React.useState(0);
-  const [levels, setLevels] = React.useState<number[]>(() => Array(BAR_COUNT).fill(0.14));
+  const setPhase = setVoiceStatus;
   const [transcript, setTranscript] = React.useState("");
   const [statusText, setStatusText] = React.useState("");
   const [appliedChips, setAppliedChips] = React.useState<string[]>([]);
@@ -106,41 +113,16 @@ export function EvaVoiceDock() {
     setIsDragging(false);
   };
 
-  const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
-  const streamRef = React.useRef<MediaStream | null>(null);
-  const chunksRef = React.useRef<Blob[]>([]);
-  const timerRef = React.useRef<number | null>(null);
+  const barRefs = React.useRef<(HTMLSpanElement | null)[]>([]);
   const rafRef = React.useRef<number | null>(null);
-  const audioCtxRef = React.useRef<AudioContext | null>(null);
   const smoothedRef = React.useRef<number[]>(Array(BAR_COUNT).fill(0.14));
 
-  const stopHardware = React.useCallback(() => {
-    if (timerRef.current) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (rafRef.current) {
+  const stopWaveformLoop = React.useCallback(() => {
+    if (rafRef.current !== null) {
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
-    if (audioCtxRef.current) {
-      void audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    mediaRecorderRef.current = null;
   }, []);
-
-  React.useEffect(() => {
-    if (!isOpen) {
-      stopHardware();
-      return;
-    }
-    return () => stopHardware();
-  }, [isOpen, stopHardware]);
 
   const runCommandText = React.useCallback(
     async (text: string) => {
@@ -232,7 +214,7 @@ export function EvaVoiceDock() {
         setStatusText(err instanceof Error ? err.message : "Command failed.");
       }
     },
-    [executePageAction, pageContext, setMessages, setMode]
+    [executePageAction, pageContext, setMessages, setMode, setPhase]
   );
 
   const transcribeAndRun = React.useCallback(
@@ -253,116 +235,129 @@ export function EvaVoiceDock() {
         const spoken = String(data.transcript || "").trim();
         await runCommandText(spoken);
       } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to transcribe audio.";
+        setLastError(msg);
         setPhase("error");
-        setStatusText(err instanceof Error ? err.message : "Failed to transcribe audio.");
+        setStatusText(msg);
       }
     },
-    [runCommandText]
+    [runCommandText, setLastError, setPhase]
   );
+
+  const recorder = useEvaAudioRecorder({
+    timesliceMs: 250,
+    minBlobBytes: 400,
+    fftSize: 128,
+    smoothingTimeConstant: 0.78,
+    onAudioCaptured: (blob) => {
+      stopWaveformLoop();
+      void transcribeAndRun(blob);
+    },
+    onTooShort: () => {
+      stopWaveformLoop();
+      setPhase("idle");
+      setStatusText("Tap mic to speak or type a command below.");
+    },
+    onError: (msg) => {
+      stopWaveformLoop();
+      setLastError(msg);
+      setPhase("error");
+      setStatusText(
+        msg.toLowerCase().includes("denied")
+          ? "Microphone permission denied. Type your command below."
+          : msg
+      );
+    },
+  });
+
+  const {
+    seconds,
+    analyserRef,
+    isRecordingRef,
+    cleanup: cleanupRecorder,
+    startRecording: startRecorder,
+  } = recorder;
+
+  const stopHardware = React.useCallback(() => {
+    stopWaveformLoop();
+    cleanupRecorder();
+  }, [stopWaveformLoop, cleanupRecorder]);
+
+  React.useEffect(() => {
+    if (!isOpen) {
+      stopHardware();
+      return;
+    }
+    return () => stopHardware();
+  }, [isOpen, stopHardware]);
+
+  // Zero-rerender 24-bar symmetrical waveform driven directly via DOM scaleY transforms
+  React.useEffect(() => {
+    if (phase !== "listening" || !isOpen) {
+      stopWaveformLoop();
+      return;
+    }
+
+    const half = BAR_COUNT / 2;
+    let dataArr: Uint8Array<ArrayBuffer> | null = null;
+
+    const tick = (now: number) => {
+      if (!isRecordingRef.current) return;
+      const analyser = analyserRef.current;
+      if (analyser) {
+        if (!dataArr || dataArr.length !== analyser.frequencyBinCount) {
+          dataArr = new Uint8Array(analyser.frequencyBinCount);
+        }
+        analyser.getByteFrequencyData(dataArr);
+      }
+
+      const idleRipple = Math.sin(now * 0.005) * 0.05;
+      for (let i = 0; i < half; i++) {
+        const freqIdx = dataArr
+          ? Math.min(dataArr.length - 1, Math.floor((i / half) * 20) + 1)
+          : 0;
+        const raw = dataArr ? (dataArr[freqIdx] || 0) / 255 : 0;
+        const envelope = 0.55 + 0.45 * Math.cos((i / half) * (Math.PI / 2));
+        const target = Math.max(
+          0.14,
+          Math.min(1, raw * 1.45 * envelope + Math.abs(idleRipple))
+        );
+        const leftIdx = half - 1 - i;
+        const rightIdx = half + i;
+
+        const prevL = smoothedRef.current[leftIdx] ?? 0.14;
+        const prevR = smoothedRef.current[rightIdx] ?? 0.14;
+        const nextL = prevL + (target - prevL) * (target > prevL ? 0.48 : 0.18);
+        const nextR = prevR + (target - prevR) * (target > prevR ? 0.48 : 0.18);
+        smoothedRef.current[leftIdx] = nextL;
+        smoothedRef.current[rightIdx] = nextR;
+
+        const leftEl = barRefs.current[leftIdx];
+        const rightEl = barRefs.current[rightIdx];
+        if (leftEl) leftEl.style.transform = `scaleY(${nextL.toFixed(3)})`;
+        if (rightEl) rightEl.style.transform = `scaleY(${nextR.toFixed(3)})`;
+      }
+
+      rafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    rafRef.current = window.requestAnimationFrame(tick);
+    return () => stopWaveformLoop();
+  }, [phase, isOpen, analyserRef, isRecordingRef, stopWaveformLoop]);
 
   const startListening = React.useCallback(async () => {
     setTranscript("");
     setAppliedChips([]);
-    setSeconds(0);
+    setLastError(null);
     smoothedRef.current = Array(BAR_COUNT).fill(0.14);
-    setLevels(Array(BAR_COUNT).fill(0.14));
+    for (let i = 0; i < BAR_COUNT; i++) {
+      const el = barRefs.current[i];
+      if (el) el.style.transform = "scaleY(0.14)";
+    }
     setPhase("listening");
     setStatusText("Listening... speak naturally (Hindi, English or shorthand)");
-    chunksRef.current = [];
-
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setPhase("error");
-      setStatusText("Microphone unavailable here. Type your command below.");
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : "";
-
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: mimeType || "audio/webm" });
-        stopHardware();
-        if (blob.size > 400) {
-          void transcribeAndRun(blob);
-        } else {
-          setPhase("idle");
-          setStatusText("Tap mic to speak or type a command below.");
-        }
-      };
-
-      recorder.start(250);
-
-      timerRef.current = window.setInterval(() => {
-        setSeconds((s) => s + 1);
-      }, 1000);
-
-      // Symmetrical center-weighted brushed waveform visualizer
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        audioCtxRef.current = ctx;
-        const src = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.78;
-        src.connect(analyser);
-        const dataArr = new Uint8Array(analyser.frequencyBinCount);
-        const half = BAR_COUNT / 2;
-
-        const tick = (now: number) => {
-          analyser.getByteFrequencyData(dataArr);
-          const next = new Array<number>(BAR_COUNT);
-          const idleRipple = Math.sin(now * 0.005) * 0.05;
-
-          for (let i = 0; i < half; i++) {
-            const freqIdx = Math.min(dataArr.length - 1, Math.floor((i / half) * 20) + 1);
-            const raw = (dataArr[freqIdx] || 0) / 255;
-            const envelope = 0.55 + 0.45 * Math.cos((i / half) * (Math.PI / 2));
-            const target = Math.max(
-              0.14,
-              Math.min(1, raw * 1.45 * envelope + Math.abs(idleRipple))
-            );
-            const leftIdx = half - 1 - i;
-            const rightIdx = half + i;
-
-            const prevL = smoothedRef.current[leftIdx] ?? 0.14;
-            const prevR = smoothedRef.current[rightIdx] ?? 0.14;
-            // Fast attack, smooth brushed release
-            const factorL = target > prevL ? 0.48 : 0.18;
-            const factorR = target > prevR ? 0.48 : 0.18;
-            next[leftIdx] = prevL + (target - prevL) * factorL;
-            next[rightIdx] = prevR + (target - prevR) * factorR;
-          }
-
-          smoothedRef.current = next;
-          setLevels(next);
-          rafRef.current = window.requestAnimationFrame(tick);
-        };
-        rafRef.current = window.requestAnimationFrame(tick);
-      }
-    } catch {
-      stopHardware();
-      setPhase("error");
-      setStatusText("Microphone permission denied. Type your command below.");
-    }
-  }, [stopHardware, transcribeAndRun]);
+    await startRecorder();
+  }, [startRecorder, setLastError, setPhase]);
 
   // Auto-start listening when the dock opens
   React.useEffect(() => {
@@ -389,9 +384,8 @@ export function EvaVoiceDock() {
     : "idle";
 
   const handleStopAndRun = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
-    }
+    stopWaveformLoop();
+    recorder.stopRecording();
   };
 
   const handleClose = () => {
@@ -450,7 +444,7 @@ export function EvaVoiceDock() {
               : "bg-gradient-to-r from-sky-200 via-indigo-200 to-violet-200 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.24)]"
           )}
         >
-          <div className="flex items-center gap-2 rounded-full bg-white/95 py-1.5 pl-2 pr-1.5 backdrop-blur-2xl">
+          <div className="flex items-center gap-2 rounded-full bg-white py-1.5 pl-2 pr-1.5 shadow-sm">
             <div className="relative flex h-8 w-8 shrink-0 items-center justify-center">
               {isListening && (
                 <span
@@ -561,12 +555,12 @@ export function EvaVoiceDock() {
             : "bg-gradient-to-r from-sky-200/90 via-indigo-200/80 to-violet-200/90 shadow-[0_18px_50px_-12px_rgba(15,23,42,0.22)]"
         )}
       >
-        <div className="relative overflow-hidden rounded-[22.5px] bg-white/95 p-3.5 backdrop-blur-2xl space-y-3">
-          {/* Subtle ambient radial glow while recording/processing */}
+        <div className="relative overflow-hidden rounded-[22.5px] bg-white p-3.5 shadow-lg space-y-3">
+          {/* Subtle top accent bar while recording/processing */}
           {isActiveHalo && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-12 left-1/2 h-28 w-[80%] -translate-x-1/2 rounded-full bg-gradient-to-r from-sky-400/20 via-blue-500/20 to-violet-500/20 blur-2xl"
+              className="pointer-events-none absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-sky-400 via-[#2563EB] to-indigo-500"
             />
           )}
 
@@ -621,19 +615,19 @@ export function EvaVoiceDock() {
                 )}
               </div>
 
-              {/* Brushed Symmetrical Live Waveform */}
+              {/* GPU-accelerated Symmetrical Live Waveform (0 React re-renders/frame) */}
               {isListening ? (
-                <div className="relative mt-2 flex h-8 items-center justify-center gap-[3px] rounded-xl bg-gradient-to-r from-sky-50/60 via-blue-50/90 to-violet-50/60 px-3 ring-1 ring-inset ring-sky-200/50">
-                  {levels.map((lv, i) => {
-                    const heightPx = Math.max(4, Math.round(lv * 24));
-                    return (
-                      <span
-                        key={i}
-                        className="w-[3px] rounded-full bg-gradient-to-t from-[#2563EB] via-sky-400 to-violet-500 shadow-[0_0_8px_rgba(56,189,248,0.5)] transition-[height] duration-75 ease-out"
-                        style={{ height: `${heightPx}px` }}
-                      />
-                    );
-                  })}
+                <div className="relative mt-2 flex h-8 items-center justify-center gap-[3px] rounded-xl bg-slate-50 px-3 ring-1 ring-inset ring-sky-200/70">
+                  {Array.from({ length: BAR_COUNT }).map((_, i) => (
+                    <span
+                      key={i}
+                      ref={(el) => {
+                        barRefs.current[i] = el;
+                      }}
+                      className="h-6 w-[3px] origin-center rounded-full bg-gradient-to-t from-[#2563EB] via-sky-400 to-indigo-500 will-change-transform"
+                      style={{ transform: "scaleY(0.14)" }}
+                    />
+                  ))}
                 </div>
               ) : isBusy ? (
                 <div className="mt-2 flex h-8 items-center gap-2.5 rounded-xl bg-gradient-to-r from-sky-50/70 via-indigo-50/70 to-violet-50/70 px-3 ring-1 ring-inset ring-indigo-200/50">

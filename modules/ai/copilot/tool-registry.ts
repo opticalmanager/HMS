@@ -14,6 +14,7 @@ import { ScheduleService } from "@/services/domain/schedule-service";
 import { fuzzyMatchMedicines, fuzzyMatchTariffs } from "@/lib/fuzzy-search";
 import { clinicRoles, type ClinicRole, type ClinicPermissionStatement } from "@/lib/auth-permissions";
 import { OPD_WORKUP_REASONS, type OpdWorkupReason } from "@/lib/validations/opd-workup";
+import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
 
 export type EvaPageAction =
   | {
@@ -90,6 +91,11 @@ export interface EvaPageContext {
   activeWorkupReason?: OpdWorkupReason | null;
   availableWorkupReasons?: OpdWorkupReason[];
   activeWorkupSummary?: Record<string, unknown> | null;
+  activeBranchId?: string | null;
+  activeWorkupStatus?: "DRAFT" | "FINALIZED" | null;
+  dirtyWorkups?: OpdWorkupReason[];
+  openModal?: "rx" | "billing" | "print" | null;
+  filledFieldKeys?: string[];
 }
 
 const EVA_ROUTE_MAP: Array<{ key: string; label: string; href: string; aliases: string[] }> = [
@@ -445,7 +451,7 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     argsHint:
       '{"summary": string, "items": [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}',
     isAllowed: (role) =>
-      hasRolePermission(role, "billing", "issue") || hasRolePermission(role, "billing", "read"),
+      hasRolePermission(role, "billing", "draft") || hasRolePermission(role, "billing", "issue"),
   },
 ];
 
@@ -478,6 +484,17 @@ export async function executeCopilotTool(
       },
     };
   }
+
+  const validatedArgs = validateCopilotToolArgs(name, args);
+  if (!validatedArgs.success) {
+    return {
+      result: {
+        error: validatedArgs.error,
+        validationErrors: validatedArgs.issues,
+      },
+    };
+  }
+  args = validatedArgs.data;
 
   const effectiveBranchFilter = (column: typeof appointments.branchId | typeof patients.branchId | typeof invoices.branchId | typeof enquiryTickets.branchId | typeof waitlistEntries.branchId) => {
     const conds = [];
@@ -1158,6 +1175,9 @@ export async function executeCopilotTool(
       if (nextStatus === "cancelled" && !hasRolePermission(actorRole, "appointment", "cancel")) {
         return { result: { error: `Permission denied: role '${actorRole}' cannot cancel appointments.` } };
       }
+      if (nextStatus !== "cancelled" && !hasRolePermission(actorRole, "appointment", "update")) {
+        return { result: { error: `Permission denied: role '${actorRole}' cannot update appointments.` } };
+      }
 
       const [appt] = await db
         .select({
@@ -1767,10 +1787,10 @@ export async function executeCopilotTool(
 
     case "prefill_opd_billing": {
       if (
-        !hasRolePermission(actorRole, "billing", "issue") &&
-        !hasRolePermission(actorRole, "billing", "read")
+        !hasRolePermission(actorRole, "billing", "draft") &&
+        !hasRolePermission(actorRole, "billing", "issue")
       ) {
-        return { result: { error: "Forbidden: Your role does not have billing access." } };
+        return { result: { error: "Forbidden: Your role cannot draft or issue bills." } };
       }
       const rawItems = Array.isArray(args.items) ? args.items : [];
       const validCats = new Set(["consultation", "procedure", "diagnostic", "optical", "pharmacy"]);

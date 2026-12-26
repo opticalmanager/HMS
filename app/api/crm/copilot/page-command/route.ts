@@ -13,6 +13,7 @@ import {
   getAuthorizedToolPromptList,
   type EvaPageAction,
 } from "@/modules/ai/copilot/tool-registry";
+import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
 import { defaultChatOrchestrator } from "@/modules/ai/copilot/chat-orchestrator";
 import { OPD_WORKUP_REASONS } from "@/lib/validations/opd-workup";
 
@@ -30,6 +31,11 @@ const pageCommandSchema = z.object({
       activeWorkupReason: z.enum(OPD_WORKUP_REASONS).optional().nullable(),
       availableWorkupReasons: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
       activeWorkupSummary: z.record(z.string(), z.unknown()).optional().nullable(),
+      activeBranchId: z.string().uuid().optional().nullable(),
+      activeWorkupStatus: z.enum(["DRAFT", "FINALIZED"]).optional().nullable(),
+      dirtyWorkups: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
+      openModal: z.enum(["rx", "billing", "print"]).optional().nullable(),
+      filledFieldKeys: z.array(z.string().max(120)).max(200).optional(),
     })
     .optional()
     .nullable(),
@@ -58,7 +64,7 @@ const parsedPlanSchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     const { clinicId, user, role } = await requireApiAccess(
-      { appointment: ["read"] },
+      { clinic: ["read"] },
       {
         headers: request.headers,
         redirectIfUnauthorized: false,
@@ -242,11 +248,23 @@ ${authorizedTools.join("\n")}`;
     const pageActions: EvaPageAction[] = [];
     const actionCards: Array<{ cardType: string; payload: Record<string, unknown> }> = [];
     const toolErrors: string[] = [];
+    const validationErrors: Array<{ tool: string; error: string; issues: Array<{ path: string; message: string }> }> = [];
 
     for (const cmd of plan.commands) {
-      const execRes = await executeCopilotTool(cmd.tool, cmd.args, {
+      const checkedArgs = validateCopilotToolArgs(cmd.tool, cmd.args);
+      if (!checkedArgs.success) {
+        validationErrors.push({
+          tool: cmd.tool,
+          error: checkedArgs.error,
+          issues: checkedArgs.issues,
+        });
+        toolErrors.push(checkedArgs.error);
+        continue;
+      }
+
+      const execRes = await executeCopilotTool(cmd.tool, checkedArgs.data, {
         organizationId: clinicId,
-        branchId: null,
+        branchId: pageCtx?.activeBranchId ?? null,
         allowedBranchIds: branchScope.isRestricted ? branchScope.allowedBranchIds : undefined,
         actorUserId: user.id,
         actorRole: role,
@@ -284,6 +302,7 @@ ${authorizedTools.join("\n")}`;
       pageActions,
       actionCards,
       errors: toolErrors,
+      ...(validationErrors.length > 0 ? { validationErrors } : {}),
     });
   } catch (error) {
     return handleAuthError(error);

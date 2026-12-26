@@ -14,7 +14,18 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { EvaAvatar } from "./EvaAvatar";
-import { useEvaAssistant, type EvaChatActionCard } from "./EvaAssistantProvider";
+import {
+  useEvaBridgeActions,
+  type EvaChatActionCard,
+} from "./EvaAssistantProvider";
+import {
+  evaStoreActions,
+  useEvaMode,
+  useEvaMessages,
+  useEvaStreaming,
+  useEvaPageContext,
+} from "@/lib/eva/eva-store";
+import { mapActionCardToConfirmPayload } from "@/modules/ai/copilot/confirm-contract";
 import type { CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -27,17 +38,12 @@ import { toast } from "sonner";
  */
 export function EvaFloatingChatCard() {
   const router = useRouter();
-  const {
-    mode,
-    setMode,
-    messages,
-    setMessages,
-    isStreaming,
-    setIsStreaming,
-    pageContext,
-    executePageAction,
-    clearChat,
-  } = useEvaAssistant();
+  const mode = useEvaMode();
+  const messages = useEvaMessages();
+  const isStreaming = useEvaStreaming();
+  const pageContext = useEvaPageContext();
+  const { setMode, setMessages, setIsStreaming, clearChat } = evaStoreActions;
+  const { executePageAction } = useEvaBridgeActions();
 
   const [input, setInput] = React.useState("");
   const [statusLabel, setStatusLabel] = React.useState("");
@@ -219,26 +225,16 @@ export function EvaFloatingChatCard() {
       )
     );
 
-    const actionName =
-      card.cardType === "BLOCK_SLOT"
-        ? "CONFIRM_BLOCK_SLOT"
-        : card.cardType === "BOOK_FOLLOWUP"
-        ? "CONFIRM_BOOK_FOLLOWUP"
-        : card.cardType === "NOTIFY_STAFF"
-        ? "CONFIRM_NOTIFY_STAFF"
-        : card.cardType === "REGISTER_PATIENT"
-        ? "CONFIRM_REGISTER_PATIENT"
-        : card.cardType === "UPDATE_PATIENT"
-        ? "CONFIRM_UPDATE_PATIENT"
-        : card.cardType === "UPDATE_APPOINTMENT_STATUS"
-        ? "CONFIRM_UPDATE_APPOINTMENT_STATUS"
-        : "CONFIRM_CREATE_ENQUIRY";
+    const body = mapActionCardToConfirmPayload(
+      { cardType: card.cardType, payload: card.payload },
+      { fallbackBranchId: pageContext.activeBranchId ?? null }
+    );
 
     try {
       const res = await fetch("/api/crm/copilot/actions/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: actionName, payload: card.payload }),
+        body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.success) {

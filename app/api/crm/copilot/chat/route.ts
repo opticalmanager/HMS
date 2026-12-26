@@ -63,6 +63,11 @@ const chatSchema = z.object({
       activeWorkupReason: z.enum(OPD_WORKUP_REASONS).optional().nullable(),
       availableWorkupReasons: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
       activeWorkupSummary: z.record(z.string(), z.unknown()).optional().nullable(),
+      activeBranchId: z.string().uuid().optional().nullable(),
+      activeWorkupStatus: z.enum(["DRAFT", "FINALIZED"]).optional().nullable(),
+      dirtyWorkups: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
+      openModal: z.enum(["rx", "billing", "print"]).optional().nullable(),
+      filledFieldKeys: z.array(z.string().max(120)).max(200).optional(),
     })
     .optional()
     .nullable(),
@@ -79,7 +84,7 @@ const chatSchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     const { clinicId, user, role } = await requireApiAccess(
-      { appointment: ["read"] },
+      { clinic: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canUseAiCopilot" }
     );
     const [branchScope, staffAccess] = await Promise.all([

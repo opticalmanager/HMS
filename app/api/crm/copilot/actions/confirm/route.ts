@@ -1,5 +1,4 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { z } from "zod";
 import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { doctors } from "@/db/schema/doctors";
@@ -16,106 +15,7 @@ import { AppointmentDomainService } from "@/services/domain/appointment-service"
 import { PatientDomainService } from "@/services/domain/patient-service";
 import { EnquiryService } from "@/services/domain/enquiry-service";
 import { hasRolePermission } from "@/modules/ai/copilot/tool-registry";
-
-const confirmBlockSlotSchema = z.object({
-  action: z.literal("CONFIRM_BLOCK_SLOT"),
-  doctorId: z.string().uuid("Invalid doctor UUID"),
-  startAt: z.string(),
-  endAt: z.string(),
-  reason: z.string().optional().nullable(),
-  notifyAffectedPatients: z.boolean().optional().default(true),
-});
-
-const confirmBookFollowupSchema = z.object({
-  action: z.literal("CONFIRM_BOOK_FOLLOWUP"),
-  patientId: z.string().uuid("Invalid patient UUID"),
-  doctorId: z.string().uuid("Invalid doctor UUID"),
-  branchId: z.string().uuid().optional().nullable(),
-  department: z.string().default("General Medicine"),
-  appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format must be YYYY-MM-DD"),
-  timeSlot: z.string().regex(/^\d{1,2}:\d{2}$/, "Format must be HH:mm"),
-  chiefComplaints: z.string().optional().nullable(),
-});
-
-const confirmRegisterPatientSchema = z.object({
-  action: z.literal("CONFIRM_REGISTER_PATIENT"),
-  fullName: z.string().trim().min(2).max(160),
-  phone: z.string().trim().min(7).max(32),
-  gender: z.enum(["male", "female", "other"]),
-  age: z.number().int().min(0).max(120).optional().nullable(),
-  city: z.string().trim().max(120).optional().nullable(),
-  allergies: z.array(z.string()).optional().default([]),
-  chronicConditions: z.array(z.string()).optional().default([]),
-  branchId: z.string().uuid().optional().nullable(),
-});
-
-const confirmUpdatePatientSchema = z.object({
-  action: z.literal("CONFIRM_UPDATE_PATIENT"),
-  patientId: z.string().uuid("Invalid patient UUID"),
-  updates: z.object({
-    phone: z.string().trim().min(7).max(32).optional(),
-    city: z.string().trim().max(120).optional(),
-    address: z.string().trim().max(300).optional(),
-    allergies: z.array(z.string()).optional(),
-    chronicConditions: z.array(z.string()).optional(),
-  }),
-});
-
-const confirmAppointmentStatusSchema = z.object({
-  action: z.literal("CONFIRM_APPOINTMENT_STATUS"),
-  appointmentId: z.string().uuid("Invalid appointment UUID"),
-  nextStatus: z.enum(["arrived", "in_consultation", "completed", "cancelled"]),
-  reason: z.string().trim().max(300).optional().nullable(),
-});
-
-const confirmCreateEnquirySchema = z.object({
-  action: z.literal("CONFIRM_CREATE_ENQUIRY"),
-  patientName: z.string().trim().min(2).max(160),
-  phone: z.string().trim().min(7).max(32),
-  chiefComplaint: z.string().trim().max(500).optional().nullable(),
-  preferredDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
-  channel: z
-    .enum(["WALK_IN", "WHATSAPP", "PHONE_IVR", "WEBSITE", "GOOGLE", "JUSTDIAL", "SOCIAL_MEDIA"])
-    .optional()
-    .default("WALK_IN"),
-  notes: z.string().trim().max(1000).optional().nullable(),
-  branchId: z.string().uuid().optional().nullable(),
-});
-
-const confirmNotifyStaffSchema = z.object({
-  action: z.literal("CONFIRM_NOTIFY_STAFF"),
-  recipientUserIds: z.array(z.string().min(1)).min(1).max(20),
-  message: z.string().trim().min(1, "Notification message is required").max(2000),
-  sourcePage: z.string().trim().min(1).max(80).default("Doctor AI Copilot"),
-  sourcePath: z.string().trim().min(1).max(300).default("/dashboard/copilot"),
-  patientId: z.string().uuid().optional().nullable(),
-  patientName: z.string().trim().max(160).optional().nullable(),
-  patientUhid: z.string().trim().max(64).optional().nullable(),
-  patientPhone: z.string().trim().max(32).optional().nullable(),
-  appointmentId: z.string().uuid().optional().nullable(),
-  branchId: z.string().uuid().optional().nullable(),
-  metadataJson: z
-    .object({
-      doctorName: z.string().nullable().optional(),
-      department: z.string().nullable().optional(),
-      tokenNumber: z.number().int().nullable().optional(),
-      appointmentDate: z.string().nullable().optional(),
-      timeSlot: z.string().nullable().optional(),
-      extraNote: z.string().nullable().optional(),
-    })
-    .optional()
-    .nullable(),
-});
-
-const confirmActionSchema = z.discriminatedUnion("action", [
-  confirmBlockSlotSchema,
-  confirmBookFollowupSchema,
-  confirmNotifyStaffSchema,
-  confirmRegisterPatientSchema,
-  confirmUpdatePatientSchema,
-  confirmAppointmentStatusSchema,
-  confirmCreateEnquirySchema,
-]);
+import { confirmActionSchema } from "@/modules/ai/copilot/confirm-contract";
 
 export async function POST(request: NextRequest) {
   try {

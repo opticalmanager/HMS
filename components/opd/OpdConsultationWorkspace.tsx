@@ -34,10 +34,17 @@ import { RgpLensForm } from "@/components/opd/workups/RgpLensForm";
 import { ScleralLensForm } from "@/components/opd/workups/ScleralLensForm";
 import { SoftContactLensForm } from "@/components/opd/workups/SoftContactLensForm";
 import { GeneralOpdForm } from "@/components/opd/workups/GeneralOpdForm";
+import { z } from "zod";
 import {
   OPD_WORKUP_REASONS,
   OPD_WORKUP_META,
   createEmptyWorkupData,
+  orthopticsBvSchema,
+  myopiaCaseSheetSchema,
+  rgpLensSchema,
+  scleralLensSchema,
+  softContactLensSchema,
+  generalOpdSchema,
   type OpdWorkupReason,
   type AnyOpdWorkupData,
   type OrthopticsBvData,
@@ -73,6 +80,103 @@ interface OpdConsultationWorkspaceProps {
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+const WORKUP_SCHEMA_BY_REASON: Record<OpdWorkupReason, z.ZodTypeAny> = {
+  ORTHOPTICS_BV: orthopticsBvSchema,
+  MYOPIA_CASE_SHEET: myopiaCaseSheetSchema,
+  RGP_LENS: rgpLensSchema,
+  SCLERAL_LENS: scleralLensSchema,
+  SOFT_CONTACT_LENS: softContactLensSchema,
+  GENERAL_OPD: generalOpdSchema,
+};
+
+function unwrapZodObjectSchema(schema: z.ZodTypeAny): z.ZodObject<z.ZodRawShape> | null {
+  let current: z.ZodTypeAny = schema;
+  while (current) {
+    if (current instanceof z.ZodObject) return current;
+    if (
+      current instanceof z.ZodDefault ||
+      current instanceof z.ZodOptional ||
+      current instanceof z.ZodNullable
+    ) {
+      current = current._def.innerType;
+      continue;
+    }
+    break;
+  }
+  return null;
+}
+
+/**
+ * Recursively strips unknown/hallucinated keys from incoming AI workup patches
+ * using the target OpdWorkupReason Zod schema so invalid keys are never merged
+ * into React state or localStorage.
+ */
+function filterPatchByZodSchema(
+  schema: z.ZodTypeAny,
+  patch: Record<string, unknown>,
+  pathPrefix: string,
+  strippedKeys: string[]
+): Record<string, unknown> {
+  const objectSchema = unwrapZodObjectSchema(schema);
+  if (!objectSchema) return patch;
+
+  const shape = objectSchema.shape;
+  const filtered: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    const fieldSchema = shape[key];
+    const fullPath = pathPrefix ? `${pathPrefix}.${key}` : key;
+    if (!fieldSchema) {
+      strippedKeys.push(fullPath);
+      continue;
+    }
+    if (isPlainRecord(value)) {
+      const nestedObj = unwrapZodObjectSchema(fieldSchema);
+      if (nestedObj) {
+        const nestedFiltered = filterPatchByZodSchema(nestedObj, value, fullPath, strippedKeys);
+        if (Object.keys(nestedFiltered).length > 0) {
+          filtered[key] = nestedFiltered;
+        }
+        continue;
+      }
+    }
+    filtered[key] = value;
+  }
+  return filtered;
+}
+
+function collectFilledFieldKeys(
+  obj: unknown,
+  prefix = "",
+  out: string[] = []
+): string[] {
+  if (!isPlainRecord(obj)) return out;
+  for (const [key, value] of Object.entries(obj)) {
+    if (value === null || value === undefined) continue;
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (typeof value === "string") {
+      if (value.trim().length > 0) out.push(path);
+    } else if (typeof value === "number" || typeof value === "boolean") {
+      if (value !== false && value !== 0) out.push(path);
+    } else if (Array.isArray(value)) {
+      if (value.length > 0) {
+        const hasNonEmpty = value.some((item) => {
+          if (typeof item === "string") return item.trim().length > 0;
+          if (typeof item === "boolean") return item;
+          if (isPlainRecord(item)) {
+            return collectFilledFieldKeys(item, "", []).length > 0;
+          }
+          return item !== null && item !== undefined;
+        });
+        if (hasNonEmpty) out.push(path);
+      }
+    } else if (isPlainRecord(value)) {
+      collectFilledFieldKeys(value, path, out);
+    }
+  }
+  return out;
 }
 
 function deepMergeWorkupPatch<T>(base: T, patch: Record<string, unknown>): T {
@@ -126,12 +230,16 @@ export function OpdConsultationWorkspace({
   const selectedReasonRef = React.useRef<OpdWorkupReason>(selectedReason);
   const workupsRef = React.useRef<Record<OpdWorkupReason, AnyOpdWorkupData>>(workupsByReason);
   const dirtyReasonsRef = React.useRef<OpdWorkupReason[]>(dirtyReasons);
+  const statusByReasonRef = React.useRef<Partial<Record<OpdWorkupReason, "DRAFT" | "FINALIZED">>>(
+    statusByReason
+  );
   React.useEffect(() => {
     addedPagesRef.current = addedPages;
     selectedReasonRef.current = selectedReason;
     workupsRef.current = workupsByReason;
     dirtyReasonsRef.current = dirtyReasons;
-  }, [addedPages, selectedReason, workupsByReason, dirtyReasons]);
+    statusByReasonRef.current = statusByReason;
+  }, [addedPages, selectedReason, workupsByReason, dirtyReasons, statusByReason]);
 
   const [isLoading, setIsLoading] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
@@ -347,6 +455,11 @@ export function OpdConsultationWorkspace({
     });
   };
 
+  const activeFilledFieldKeys = React.useMemo(
+    () => collectFilledFieldKeys(workupsByReason[selectedReason]),
+    [workupsByReason, selectedReason]
+  );
+
   // Expose live workup tabs & non-destructive atomic deep-patch capability to Eva AI
   useEvaPageBridge("opd-workspace", {
     pageLabel: "OPD Console",
@@ -355,6 +468,9 @@ export function OpdConsultationWorkspace({
     activePatientName: patient?.fullName || appointment.patientName || null,
     activeWorkupReason: selectedReason,
     availableWorkupReasons: [...OPD_WORKUP_REASONS],
+    activeWorkupStatus: statusByReason[selectedReason] || "DRAFT",
+    dirtyWorkups: dirtyReasons,
+    filledFieldKeys: activeFilledFieldKeys,
     onSwitchOrAddWorkup: (reason) => {
       if (!OPD_WORKUP_REASONS.includes(reason)) return false;
       const curAdded = addedPagesRef.current;
@@ -377,8 +493,26 @@ export function OpdConsultationWorkspace({
         workupReason && OPD_WORKUP_REASONS.includes(workupReason)
           ? workupReason
           : selectedReasonRef.current;
-      if (statusByReason[targetReason] === "FINALIZED") {
+      if (statusByReasonRef.current[targetReason] === "FINALIZED") {
         const msg = `${OPD_WORKUP_META[targetReason].shortLabel} is finalized and locked. Add a new form tab to record more findings.`;
+        toast.error(msg);
+        return { ok: false, error: msg };
+      }
+      const strippedKeys: string[] = [];
+      const sanitizedPatch = filterPatchByZodSchema(
+        WORKUP_SCHEMA_BY_REASON[targetReason],
+        patch,
+        "",
+        strippedKeys
+      );
+      if (strippedKeys.length > 0) {
+        console.warn(
+          `[Eva OPD] Stripped unknown patch keys for ${targetReason}:`,
+          strippedKeys
+        );
+      }
+      if (Object.keys(sanitizedPatch).length === 0) {
+        const msg = `No valid fields matched for ${OPD_WORKUP_META[targetReason].shortLabel}.`;
         toast.error(msg);
         return { ok: false, error: msg };
       }
@@ -391,8 +525,8 @@ export function OpdConsultationWorkspace({
       const nextAddedPages = curAdded.includes(targetReason)
         ? curAdded
         : [...curAdded, targetReason];
-      const mergedData = deepMergeWorkupPatch(prevWorkup, patch);
-      if (targetReason === "GENERAL_OPD" && "clinicalHistoryTags" in patch) {
+      const mergedData = deepMergeWorkupPatch(prevWorkup, sanitizedPatch);
+      if (targetReason === "GENERAL_OPD" && "clinicalHistoryTags" in sanitizedPatch) {
         const canonicalTags = [
           "No prior ocular surgery",
           "Spectacle wearer",
@@ -402,7 +536,7 @@ export function OpdConsultationWorkspace({
           "Diabetic",
           "No known drug allergies",
         ];
-        const rawTags = patch.clinicalHistoryTags;
+        const rawTags = sanitizedPatch.clinicalHistoryTags;
         const incoming = Array.isArray(rawTags)
           ? rawTags.map((t) => String(t).trim()).filter(Boolean)
           : typeof rawTags === "string" && rawTags.trim()

@@ -5,23 +5,36 @@ import { useRouter, usePathname } from "next/navigation";
 import { toast } from "sonner";
 import type { EvaPageAction, EvaPageContext } from "@/modules/ai/copilot/tool-registry";
 import type { OpdWorkupReason } from "@/lib/validations/opd-workup";
+import {
+  evaStoreActions,
+  useEvaMode,
+  useEvaMessages,
+  useEvaStreaming,
+  useEvaVoiceStatus,
+  useEvaPageContext,
+  useEvaLastError,
+  type EvaAssistantMode,
+  type EvaVoiceStatus,
+  type EvaChatActionCard,
+  type EvaChatMessage,
+} from "@/lib/eva/eva-store";
 
-export type EvaAssistantMode = "closed" | "menu" | "dictate" | "chat";
+export type {
+  EvaAssistantMode,
+  EvaVoiceStatus,
+  EvaChatActionCard,
+  EvaChatMessage,
+};
 
-export interface EvaChatActionCard {
-  id: string;
-  cardType: string;
-  payload: Record<string, unknown>;
-  status: "pending" | "confirming" | "confirmed" | "cancelled";
-}
-
-export interface EvaChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  actionCards?: EvaChatActionCard[];
-  appliedActions?: string[];
-}
+export {
+  useEvaMode,
+  useEvaMessages,
+  useEvaStreaming,
+  useEvaVoiceStatus,
+  useEvaPageContext,
+  useEvaLastError,
+  evaStoreActions,
+};
 
 export interface EvaPageBridge {
   pageLabel?: string;
@@ -30,6 +43,11 @@ export interface EvaPageBridge {
   activePatientName?: string | null;
   activeWorkupReason?: OpdWorkupReason | null;
   availableWorkupReasons?: OpdWorkupReason[];
+  activeBranchId?: string | null;
+  activeWorkupStatus?: "DRAFT" | "FINALIZED" | null;
+  dirtyWorkups?: OpdWorkupReason[];
+  openModal?: "rx" | "billing" | "print" | null;
+  filledFieldKeys?: string[];
   onSelectPatient?: (args: {
     appointmentId?: string;
     patientId?: string;
@@ -49,20 +67,13 @@ export interface EvaPageBridge {
   ) => boolean | void;
 }
 
-interface EvaAssistantContextValue {
-  mode: EvaAssistantMode;
-  setMode: (mode: EvaAssistantMode) => void;
-  messages: EvaChatMessage[];
-  setMessages: React.Dispatch<React.SetStateAction<EvaChatMessage[]>>;
-  isStreaming: boolean;
-  setIsStreaming: React.Dispatch<React.SetStateAction<boolean>>;
-  pageContext: EvaPageContext;
+interface EvaBridgeContextValue {
   registerPageBridge: (id: string, bridge: EvaPageBridge) => () => void;
+  unregisterPageBridge: (id: string) => void;
   executePageAction: (action: EvaPageAction) => Promise<string | null>;
-  clearChat: () => void;
 }
 
-const EvaAssistantContext = React.createContext<EvaAssistantContextValue | null>(null);
+const EvaBridgeContext = React.createContext<EvaBridgeContextValue | null>(null);
 
 function mergeBridges(map: Map<string, EvaPageBridge>): EvaPageBridge {
   const merged: EvaPageBridge = {};
@@ -73,6 +84,11 @@ function mergeBridges(map: Map<string, EvaPageBridge>): EvaPageBridge {
     if (b.activePatientName !== undefined) merged.activePatientName = b.activePatientName;
     if (b.activeWorkupReason !== undefined) merged.activeWorkupReason = b.activeWorkupReason;
     if (b.availableWorkupReasons !== undefined) merged.availableWorkupReasons = b.availableWorkupReasons;
+    if (b.activeBranchId !== undefined) merged.activeBranchId = b.activeBranchId;
+    if (b.activeWorkupStatus !== undefined) merged.activeWorkupStatus = b.activeWorkupStatus;
+    if (b.dirtyWorkups !== undefined) merged.dirtyWorkups = b.dirtyWorkups;
+    if (b.openModal !== undefined) merged.openModal = b.openModal;
+    if (b.filledFieldKeys !== undefined) merged.filledFieldKeys = b.filledFieldKeys;
     if (b.onSelectPatient) merged.onSelectPatient = b.onSelectPatient;
     if (b.onSwitchOrAddWorkup) merged.onSwitchOrAddWorkup = b.onSwitchOrAddWorkup;
     if (b.onPatchWorkup) merged.onPatchWorkup = b.onPatchWorkup;
@@ -83,59 +99,70 @@ function mergeBridges(map: Map<string, EvaPageBridge>): EvaPageBridge {
   return merged;
 }
 
+function buildPageContext(pathname: string, mergedBridge: EvaPageBridge): EvaPageContext {
+  return {
+    pathname,
+    pageLabel: mergedBridge.pageLabel,
+    activeAppointmentId: mergedBridge.activeAppointmentId ?? null,
+    activePatientId: mergedBridge.activePatientId ?? null,
+    activePatientName: mergedBridge.activePatientName ?? null,
+    activeWorkupReason: mergedBridge.activeWorkupReason ?? null,
+    availableWorkupReasons: mergedBridge.availableWorkupReasons,
+    activeBranchId: mergedBridge.activeBranchId ?? null,
+    activeWorkupStatus: mergedBridge.activeWorkupStatus ?? null,
+    dirtyWorkups: mergedBridge.dirtyWorkups,
+    openModal: mergedBridge.openModal ?? null,
+    filledFieldKeys: mergedBridge.filledFieldKeys,
+  };
+}
+
+/**
+ * EvaAssistantProvider
+ * Zero-state, ref-backed bridge registry. Volatile UI/chat/voice state lives in
+ * `lib/eva/eva-store.ts` via `useSyncExternalStore` so streaming chat tokens or
+ * voice dock status updates never re-render DashboardShell, AppSidebar, AppTopbar,
+ * or active page routes.
+ */
 export function EvaAssistantProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname() || "/dashboard";
-  const [mode, setMode] = React.useState<EvaAssistantMode>("closed");
-  const [messages, setMessages] = React.useState<EvaChatMessage[]>([]);
-  const [isStreaming, setIsStreaming] = React.useState(false);
 
-  const [bridges, setBridges] = React.useState<Map<string, EvaPageBridge>>(() => new Map());
-  const bridgesRef = React.useRef<Map<string, EvaPageBridge>>(bridges);
+  const routerRef = React.useRef(router);
+  const pathnameRef = React.useRef(pathname);
+  const bridgesRef = React.useRef<Map<string, EvaPageBridge>>(new Map());
+
   React.useEffect(() => {
-    bridgesRef.current = bridges;
-  }, [bridges]);
+    routerRef.current = router;
+  }, [router]);
 
-  const registerPageBridge = React.useCallback((id: string, bridge: EvaPageBridge) => {
-    setBridges((prev) => {
-      const existing = prev.get(id);
-      if (
-        existing &&
-        existing.pageLabel === bridge.pageLabel &&
-        existing.activeAppointmentId === bridge.activeAppointmentId &&
-        existing.activePatientId === bridge.activePatientId &&
-        existing.activePatientName === bridge.activePatientName &&
-        existing.activeWorkupReason === bridge.activeWorkupReason
-      ) {
-        return prev;
-      }
-      const next = new Map(prev);
-      next.set(id, bridge);
-      return next;
-    });
-    return () => {
-      setBridges((prev) => {
-        if (!prev.has(id)) return prev;
-        const next = new Map(prev);
-        next.delete(id);
-        return next;
-      });
-    };
+  const syncPageContext = React.useCallback(() => {
+    const merged = mergeBridges(bridgesRef.current);
+    evaStoreActions.setPageContext(buildPageContext(pathnameRef.current, merged));
   }, []);
 
-  const mergedBridge = React.useMemo<EvaPageBridge>(() => mergeBridges(bridges), [bridges]);
+  React.useEffect(() => {
+    pathnameRef.current = pathname;
+    syncPageContext();
+  }, [pathname, syncPageContext]);
 
-  const pageContext = React.useMemo<EvaPageContext>(
-    () => ({
-      pathname,
-      pageLabel: mergedBridge.pageLabel,
-      activeAppointmentId: mergedBridge.activeAppointmentId ?? null,
-      activePatientId: mergedBridge.activePatientId ?? null,
-      activePatientName: mergedBridge.activePatientName ?? null,
-      activeWorkupReason: mergedBridge.activeWorkupReason ?? null,
-      availableWorkupReasons: mergedBridge.availableWorkupReasons,
-    }),
-    [pathname, mergedBridge]
+  const unregisterPageBridge = React.useCallback(
+    (id: string) => {
+      if (!bridgesRef.current.has(id)) return;
+      bridgesRef.current.delete(id);
+      syncPageContext();
+    },
+    [syncPageContext]
+  );
+
+  const registerPageBridge = React.useCallback(
+    (id: string, bridge: EvaPageBridge) => {
+      bridgesRef.current.set(id, bridge);
+      syncPageContext();
+      return () => {
+        unregisterPageBridge(id);
+      };
+    },
+    [syncPageContext, unregisterPageBridge]
   );
 
   const executePageAction = React.useCallback(
@@ -144,10 +171,10 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
 
       switch (action.type) {
         case "NAVIGATE": {
-          if (action.href === pathname) {
+          if (action.href === pathnameRef.current) {
             return null;
           }
-          router.push(action.href);
+          routerRef.current.push(action.href);
           toast.success(`Eva AI opened ${action.label}`);
           return `Opened ${action.label}`;
         }
@@ -235,48 +262,78 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           return null;
       }
     },
-    [router, pathname]
+    []
   );
 
-  const clearChat = React.useCallback(() => {
-    setMessages([]);
-  }, []);
-
-  const value = React.useMemo<EvaAssistantContextValue>(
+  // Stable context object: never changes identity across chats, voice states, or page transitions.
+  const bridgeApi = React.useMemo<EvaBridgeContextValue>(
     () => ({
-      mode,
-      setMode,
-      messages,
-      setMessages,
-      isStreaming,
-      setIsStreaming,
-      pageContext,
       registerPageBridge,
+      unregisterPageBridge,
       executePageAction,
-      clearChat,
     }),
-    [mode, messages, isStreaming, pageContext, registerPageBridge, executePageAction, clearChat]
+    [registerPageBridge, unregisterPageBridge, executePageAction]
   );
 
   return (
-    <EvaAssistantContext.Provider value={value}>{children}</EvaAssistantContext.Provider>
+    <EvaBridgeContext.Provider value={bridgeApi}>{children}</EvaBridgeContext.Provider>
   );
 }
 
-export function useEvaAssistant() {
-  const ctx = React.useContext(EvaAssistantContext);
+/**
+ * Stable bridge-only hook for components that need `executePageAction` or
+ * `registerPageBridge` without subscribing to chat/voice state changes.
+ */
+export function useEvaBridgeActions(): EvaBridgeContextValue {
+  const ctx = React.useContext(EvaBridgeContext);
   if (!ctx) {
-    throw new Error("useEvaAssistant must be used within EvaAssistantProvider");
+    throw new Error("useEvaBridgeActions must be used within EvaAssistantProvider");
   }
   return ctx;
 }
 
 /**
+ * Backwards-compatible hook subscribing to Eva store slices + stable bridge API.
+ * Prefer granular hooks (`useEvaMode`, `useEvaMessages`, `useEvaStreaming`,
+ * `useEvaPageContext`, `useEvaBridgeActions`) in hot leaf components.
+ */
+export function useEvaAssistant() {
+  const bridge = useEvaBridgeActions();
+  const mode = useEvaMode();
+  const messages = useEvaMessages();
+  const isStreaming = useEvaStreaming();
+  const voiceStatus = useEvaVoiceStatus();
+  const pageContext = useEvaPageContext();
+  const lastError = useEvaLastError();
+
+  return React.useMemo(
+    () => ({
+      mode,
+      setMode: evaStoreActions.setMode,
+      messages,
+      setMessages: evaStoreActions.setMessages,
+      isStreaming,
+      setIsStreaming: evaStoreActions.setIsStreaming,
+      voiceStatus,
+      setVoiceStatus: evaStoreActions.setVoiceStatus,
+      lastError,
+      setLastError: evaStoreActions.setLastError,
+      pageContext,
+      registerPageBridge: bridge.registerPageBridge,
+      unregisterPageBridge: bridge.unregisterPageBridge,
+      executePageAction: bridge.executePageAction,
+      clearChat: evaStoreActions.clearChat,
+    }),
+    [mode, messages, isStreaming, voiceStatus, lastError, pageContext, bridge]
+  );
+}
+
+/**
  * Allows any CRM page or workspace component to expose live context & reversible UI actions
- * to the floating Eva AI voice dock and chat card.
+ * to the floating Eva AI voice dock and chat card without triggering shell re-renders.
  */
 export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
-  const ctx = React.useContext(EvaAssistantContext);
+  const ctx = React.useContext(EvaBridgeContext);
   const registerPageBridge = ctx?.registerPageBridge ?? null;
   const latestRef = React.useRef<EvaPageBridge | null>(bridge);
   React.useEffect(() => {
@@ -289,6 +346,12 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
   const activePatientId = bridge?.activePatientId;
   const activePatientName = bridge?.activePatientName;
   const activeWorkupReason = bridge?.activeWorkupReason;
+  const activeBranchId = bridge?.activeBranchId;
+  const activeWorkupStatus = bridge?.activeWorkupStatus;
+  const openModal = bridge?.openModal;
+  const dirtyWorkupsKey = bridge?.dirtyWorkups?.join(",") ?? "";
+  const availableWorkupReasonsKey = bridge?.availableWorkupReasons?.join(",") ?? "";
+  const filledFieldKeysKey = bridge?.filledFieldKeys?.join(",") ?? "";
   const hasSelectPatient = Boolean(bridge?.onSelectPatient);
   const hasSwitchOrAddWorkup = Boolean(bridge?.onSwitchOrAddWorkup);
   const hasPatchWorkup = Boolean(bridge?.onPatchWorkup);
@@ -304,8 +367,17 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
       ...(activePatientId !== undefined ? { activePatientId } : {}),
       ...(activePatientName !== undefined ? { activePatientName } : {}),
       ...(activeWorkupReason !== undefined ? { activeWorkupReason } : {}),
+      ...(activeBranchId !== undefined ? { activeBranchId } : {}),
+      ...(activeWorkupStatus !== undefined ? { activeWorkupStatus } : {}),
+      ...(openModal !== undefined ? { openModal } : {}),
       ...(latestRef.current?.availableWorkupReasons !== undefined
         ? { availableWorkupReasons: latestRef.current.availableWorkupReasons }
+        : {}),
+      ...(latestRef.current?.dirtyWorkups !== undefined
+        ? { dirtyWorkups: latestRef.current.dirtyWorkups }
+        : {}),
+      ...(latestRef.current?.filledFieldKeys !== undefined
+        ? { filledFieldKeys: latestRef.current.filledFieldKeys }
         : {}),
       ...(hasSelectPatient
         ? { onSelectPatient: (...args) => latestRef.current?.onSelectPatient?.(...args) ?? false }
@@ -338,6 +410,12 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
     activePatientId,
     activePatientName,
     activeWorkupReason,
+    activeBranchId,
+    activeWorkupStatus,
+    openModal,
+    dirtyWorkupsKey,
+    availableWorkupReasonsKey,
+    filledFieldKeysKey,
     hasSelectPatient,
     hasSwitchOrAddWorkup,
     hasPatchWorkup,
