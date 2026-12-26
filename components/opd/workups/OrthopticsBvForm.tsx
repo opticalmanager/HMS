@@ -72,6 +72,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
         <div>
           <FieldLabel>Chief Complaints</FieldLabel>
           <CompactTextarea
+            fieldPath="chiefComplaints"
             value={data.chiefComplaints}
             onChange={(val) => onChange({ ...data, chiefComplaints: val })}
             placeholder="Asthenopia, headache, diplopia, blur at near, suppression..."
@@ -87,6 +88,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               <div>
                 <FieldLabel>Right</FieldLabel>
                 <CompactSelect
+                  fieldPath="distanceBcva.right"
                   value={data.distanceBcva.right}
                   onChange={(v) => onChange({ ...data, distanceBcva: { ...data.distanceBcva, right: v } })}
                   options={VA_OPTIONS}
@@ -96,6 +98,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               <div>
                 <FieldLabel>Left</FieldLabel>
                 <CompactSelect
+                  fieldPath="distanceBcva.left"
                   value={data.distanceBcva.left}
                   onChange={(v) => onChange({ ...data, distanceBcva: { ...data.distanceBcva, left: v } })}
                   options={VA_OPTIONS}

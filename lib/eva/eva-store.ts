@@ -2,6 +2,9 @@
 
 import * as React from "react";
 import type { EvaPageContext } from "@/modules/ai/copilot/tool-registry";
+import type { EvaPendingClarification } from "@/modules/ai/copilot/voice-planner";
+
+export type { EvaPendingClarification };
 
 export type EvaAssistantMode = "closed" | "menu" | "dictate" | "chat";
 
@@ -10,8 +13,14 @@ export type EvaVoiceStatus =
   | "listening"
   | "transcribing"
   | "executing"
+  | "needs_input"
   | "done"
   | "error";
+
+export interface EvaVoiceTurn {
+  role: "user" | "assistant";
+  text: string;
+}
 
 export interface EvaChatActionCard {
   id: string;
@@ -35,6 +44,15 @@ export interface EvaStoreState {
   voiceStatus: EvaVoiceStatus;
   pageContext: EvaPageContext;
   lastError: string | null;
+  pendingClarification: EvaPendingClarification | null;
+  recentVoiceTurns: EvaVoiceTurn[];
+  voiceScopeKey: string;
+}
+
+const MAX_RECENT_VOICE_TURNS = 4;
+
+function computeVoiceScopeKey(ctx: EvaPageContext): string {
+  return `${ctx.pathname}::${ctx.activePatientId ?? ""}`;
 }
 
 const DEFAULT_PAGE_CONTEXT: EvaPageContext = {
@@ -57,6 +75,9 @@ const INITIAL_STATE: EvaStoreState = {
   voiceStatus: "idle",
   pageContext: DEFAULT_PAGE_CONTEXT,
   lastError: null,
+  pendingClarification: null,
+  recentVoiceTurns: [],
+  voiceScopeKey: computeVoiceScopeKey(DEFAULT_PAGE_CONTEXT),
 };
 
 let state: EvaStoreState = INITIAL_STATE;
@@ -133,12 +154,53 @@ export const evaStoreActions = {
   },
   setPageContext(nextContext: EvaPageContext) {
     if (isEvaPageContextEqual(state.pageContext, nextContext)) return;
-    state = { ...state, pageContext: nextContext };
+    const nextScopeKey = computeVoiceScopeKey(nextContext);
+    const scopeChanged = nextScopeKey !== state.voiceScopeKey;
+    state = {
+      ...state,
+      pageContext: nextContext,
+      voiceScopeKey: nextScopeKey,
+      ...(scopeChanged
+        ? {
+            pendingClarification: null,
+            recentVoiceTurns: [],
+          }
+        : {}),
+    };
     emit();
   },
   setLastError(lastError: string | null) {
     if (state.lastError === lastError) return;
     state = { ...state, lastError };
+    emit();
+  },
+  setPendingClarification(pendingClarification: EvaPendingClarification | null) {
+    if (state.pendingClarification === pendingClarification) return;
+    state = { ...state, pendingClarification };
+    emit();
+  },
+  appendVoiceTurn(turn: EvaVoiceTurn) {
+    const trimmed = turn.text.trim();
+    if (!trimmed) return;
+    const next = [
+      ...state.recentVoiceTurns,
+      { role: turn.role, text: trimmed.slice(0, 600) },
+    ].slice(-MAX_RECENT_VOICE_TURNS);
+    state = { ...state, recentVoiceTurns: next };
+    emit();
+  },
+  clearVoiceSession() {
+    if (
+      state.pendingClarification === null &&
+      state.recentVoiceTurns.length === 0
+    ) {
+      return;
+    }
+    state = {
+      ...state,
+      pendingClarification: null,
+      recentVoiceTurns: [],
+    };
     emit();
   },
   clearChat() {
@@ -193,6 +255,22 @@ export function useEvaLastError(): string | null {
     subscribe,
     () => state.lastError,
     () => INITIAL_STATE.lastError
+  );
+}
+
+export function useEvaPendingClarification(): EvaPendingClarification | null {
+  return React.useSyncExternalStore(
+    subscribe,
+    () => state.pendingClarification,
+    () => INITIAL_STATE.pendingClarification
+  );
+}
+
+export function useEvaRecentVoiceTurns(): EvaVoiceTurn[] {
+  return React.useSyncExternalStore(
+    subscribe,
+    () => state.recentVoiceTurns,
+    () => INITIAL_STATE.recentVoiceTurns
   );
 }
 

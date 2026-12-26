@@ -85,6 +85,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
         <div>
           <FieldLabel>Notes</FieldLabel>
           <CompactTextarea
+            fieldPath="notes"
             value={data.notes}
             onChange={(v) => onChange({ ...data, notes: v })}
             placeholder="Baseline clinical notes..."
@@ -97,6 +98,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Age of apparent onset of Myopia</FieldLabel>
             <CompactInput
+              fieldPath="ageOfApparentOnsetYears"
               value={data.ageOfApparentOnsetYears}
               onChange={(v) => onChange({ ...data, ageOfApparentOnsetYears: v })}
               unit="yrs"

@@ -34,6 +34,7 @@ import { RgpLensForm } from "@/components/opd/workups/RgpLensForm";
 import { ScleralLensForm } from "@/components/opd/workups/ScleralLensForm";
 import { SoftContactLensForm } from "@/components/opd/workups/SoftContactLensForm";
 import { GeneralOpdForm } from "@/components/opd/workups/GeneralOpdForm";
+import { OpdAiHighlightProvider } from "@/components/opd/workups/OpdAiHighlightContext";
 import { z } from "zod";
 import {
   OPD_WORKUP_REASONS,
@@ -179,6 +180,68 @@ function collectFilledFieldKeys(
   return out;
 }
 
+interface FieldConflict {
+  path: string;
+  existingValue: string;
+  proposedValue: string;
+}
+
+function partitionPatchConflicts(
+  base: unknown,
+  patch: Record<string, unknown>,
+  pathPrefix = "",
+  conflicts: FieldConflict[] = [],
+  appliedPaths: string[] = []
+): { safePatch: Record<string, unknown>; conflicts: FieldConflict[]; appliedPaths: string[] } {
+  const safePatch: Record<string, unknown> = {};
+  const baseRec = isPlainRecord(base) ? base : {};
+
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    const fullPath = pathPrefix ? `${pathPrefix}.${key}` : key;
+    const prevVal = baseRec[key];
+
+    if (isPlainRecord(value) && isPlainRecord(prevVal)) {
+      const nested = partitionPatchConflicts(prevVal, value, fullPath, conflicts, appliedPaths);
+      if (Object.keys(nested.safePatch).length > 0) {
+        safePatch[key] = nested.safePatch;
+      }
+      continue;
+    }
+
+    if (typeof value === "string" && typeof prevVal === "string") {
+      const existingTrim = prevVal.trim();
+      const nextTrim = value.trim();
+      if (existingTrim.length > 0 && nextTrim.length > 0 && existingTrim !== nextTrim) {
+        conflicts.push({
+          path: fullPath,
+          existingValue: existingTrim,
+          proposedValue: nextTrim,
+        });
+        continue;
+      }
+    }
+
+    safePatch[key] = value;
+    appliedPaths.push(fullPath);
+  }
+
+  return { safePatch, conflicts, appliedPaths };
+}
+
+function collectLeafPaths(patch: Record<string, unknown>, prefix = "", out: string[] = []): string[] {
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    const fullPath = prefix ? `${prefix}.${key}` : key;
+    if (isPlainRecord(value)) {
+      collectLeafPaths(value, fullPath, out);
+    } else {
+      out.push(fullPath);
+    }
+  }
+  return out;
+}
+
 function deepMergeWorkupPatch<T>(base: T, patch: Record<string, unknown>): T {
   const result: Record<string, unknown> = isPlainRecord(base) ? { ...base } : {};
   for (const [key, value] of Object.entries(patch)) {
@@ -224,6 +287,54 @@ export function OpdConsultationWorkspace({
   const [appointmentTypeName, setAppointmentTypeName] = React.useState<string | null>(null);
   const [workupsByReason, setWorkupsByReason] =
     React.useState<Record<OpdWorkupReason, AnyOpdWorkupData>>(buildEmptyWorkupMap);
+  const [highlightedByReason, setHighlightedByReason] = React.useState<
+    Partial<Record<OpdWorkupReason, string[]>>
+  >({});
+  const highlightTimersRef = React.useRef<Partial<Record<OpdWorkupReason, number>>>({});
+
+  const addHighlights = React.useCallback((reason: OpdWorkupReason, paths: string[]) => {
+    if (paths.length === 0) return;
+    setHighlightedByReason((prev) => ({
+      ...prev,
+      [reason]: Array.from(new Set([...(prev[reason] || []), ...paths])),
+    }));
+    const existingTimer = highlightTimersRef.current[reason];
+    if (existingTimer) window.clearTimeout(existingTimer);
+    highlightTimersRef.current[reason] = window.setTimeout(() => {
+      setHighlightedByReason((prev) => {
+        if (!prev[reason]) return prev;
+        const next = { ...prev };
+        delete next[reason];
+        return next;
+      });
+      delete highlightTimersRef.current[reason];
+    }, 5000);
+  }, []);
+
+  const clearFieldHighlight = React.useCallback((fieldPath: string) => {
+    setHighlightedByReason((prev) => {
+      const current = prev[selectedReasonRef.current];
+      if (!current || !current.includes(fieldPath)) return prev;
+      return {
+        ...prev,
+        [selectedReasonRef.current]: current.filter((p) => p !== fieldPath),
+      };
+    });
+  }, []);
+
+  React.useEffect(() => {
+    const timers = highlightTimersRef.current;
+    return () => {
+      for (const id of Object.values(timers)) {
+        if (id) window.clearTimeout(id);
+      }
+    };
+  }, []);
+
+  const activeHighlightedFields = React.useMemo(
+    () => new Set(highlightedByReason[selectedReason] || []),
+    [highlightedByReason, selectedReason]
+  );
 
   // Live refs keep sequential Eva AI actions in the same tick atomic (no stale closure clobber)
   const addedPagesRef = React.useRef<OpdWorkupReason[]>(addedPages);
@@ -521,64 +632,125 @@ export function OpdConsultationWorkspace({
       const prevSelectedReason = selectedReasonRef.current;
       const prevDirtyReasons = dirtyReasonsRef.current;
 
-      const curAdded = prevAddedPages;
-      const nextAddedPages = curAdded.includes(targetReason)
-        ? curAdded
-        : [...curAdded, targetReason];
-      const mergedData = deepMergeWorkupPatch(prevWorkup, sanitizedPatch);
-      if (targetReason === "GENERAL_OPD" && "clinicalHistoryTags" in sanitizedPatch) {
-        const canonicalTags = [
-          "No prior ocular surgery",
-          "Spectacle wearer",
-          "Contact lens wearer",
-          "Family history of glaucoma",
-          "Hypertensive",
-          "Diabetic",
-          "No known drug allergies",
-        ];
-        const rawTags = sanitizedPatch.clinicalHistoryTags;
-        const incoming = Array.isArray(rawTags)
-          ? rawTags.map((t) => String(t).trim()).filter(Boolean)
-          : typeof rawTags === "string" && rawTags.trim()
-          ? rawTags.split(",").map((t) => t.trim()).filter(Boolean)
-          : [];
-        const normalizedIncoming = incoming.map((tag) => {
-          const lower = tag.toLowerCase();
-          return canonicalTags.find((c) => c.toLowerCase() === lower) || tag;
+      const applyPatchData = (patchToApply: Record<string, unknown>, highlightPaths: string[]) => {
+        const curAdded = addedPagesRef.current;
+        const nextAddedPages = curAdded.includes(targetReason)
+          ? curAdded
+          : [...curAdded, targetReason];
+        const mergedData = deepMergeWorkupPatch(workupsRef.current[targetReason], patchToApply);
+        if (targetReason === "GENERAL_OPD" && "clinicalHistoryTags" in patchToApply) {
+          const canonicalTags = [
+            "No prior ocular surgery",
+            "Spectacle wearer",
+            "Contact lens wearer",
+            "Family history of glaucoma",
+            "Hypertensive",
+            "Diabetic",
+            "No known drug allergies",
+          ];
+          const rawTags = patchToApply.clinicalHistoryTags;
+          const incoming = Array.isArray(rawTags)
+            ? rawTags.map((t) => String(t).trim()).filter(Boolean)
+            : typeof rawTags === "string" && rawTags.trim()
+            ? rawTags.split(",").map((t) => t.trim()).filter(Boolean)
+            : [];
+          const normalizedIncoming = incoming.map((tag) => {
+            const lower = tag.toLowerCase();
+            return canonicalTags.find((c) => c.toLowerCase() === lower) || tag;
+          });
+          const existing = Array.isArray(
+            (workupsRef.current.GENERAL_OPD as GeneralOpdData).clinicalHistoryTags
+          )
+            ? (workupsRef.current.GENERAL_OPD as GeneralOpdData).clinicalHistoryTags
+            : [];
+          (mergedData as GeneralOpdData).clinicalHistoryTags = Array.from(
+            new Set([...existing, ...normalizedIncoming])
+          );
+        }
+        const nextWorkups = {
+          ...workupsRef.current,
+          [targetReason]: mergedData,
+        };
+        const curDirty = dirtyReasonsRef.current;
+        const nextDirtyReasons = curDirty.includes(targetReason)
+          ? curDirty
+          : [...curDirty, targetReason];
+
+        addedPagesRef.current = nextAddedPages;
+        selectedReasonRef.current = targetReason;
+        workupsRef.current = nextWorkups;
+        dirtyReasonsRef.current = nextDirtyReasons;
+
+        setAddedPages(nextAddedPages);
+        setSelectedReason(targetReason);
+        setWorkupsByReason(nextWorkups);
+        setDirtyReasons(nextDirtyReasons);
+        setFeedback(null);
+        addHighlights(targetReason, highlightPaths);
+
+        persistSnapshot({
+          nextAddedPages,
+          nextSelectedReason: targetReason,
+          nextWorkups,
+          nextDirtyReasons,
         });
-        const existing = Array.isArray((workupsRef.current.GENERAL_OPD as GeneralOpdData).clinicalHistoryTags)
-          ? (workupsRef.current.GENERAL_OPD as GeneralOpdData).clinicalHistoryTags
-          : [];
-        (mergedData as GeneralOpdData).clinicalHistoryTags = Array.from(
-          new Set([...existing, ...normalizedIncoming])
-        );
-      }
-      const nextWorkups = {
-        ...workupsRef.current,
-        [targetReason]: mergedData,
       };
-      const curDirty = prevDirtyReasons;
-      const nextDirtyReasons = curDirty.includes(targetReason)
-        ? curDirty
-        : [...curDirty, targetReason];
 
-      addedPagesRef.current = nextAddedPages;
-      selectedReasonRef.current = targetReason;
-      workupsRef.current = nextWorkups;
-      dirtyReasonsRef.current = nextDirtyReasons;
+      const { safePatch, conflicts, appliedPaths } = partitionPatchConflicts(
+        prevWorkup,
+        sanitizedPatch
+      );
 
-      setAddedPages(nextAddedPages);
-      setSelectedReason(targetReason);
-      setWorkupsByReason(nextWorkups);
-      setDirtyReasons(nextDirtyReasons);
-      setFeedback(null);
+      if (Object.keys(safePatch).length > 0) {
+        applyPatchData(safePatch, appliedPaths);
+      }
 
-      persistSnapshot({
-        nextAddedPages,
-        nextSelectedReason: targetReason,
-        nextWorkups,
-        nextDirtyReasons,
-      });
+      if (conflicts.length > 0) {
+        const preview = conflicts
+          .slice(0, 2)
+          .map((c) => `${c.path}: "${c.existingValue}" → "${c.proposedValue}"`)
+          .join("; ");
+        toast.warning(
+          `Skipped ${conflicts.length} existing field(s) to protect your notes (${preview})`,
+          {
+            duration: 10000,
+            action: {
+              label: `Overwrite (${conflicts.length})`,
+              onClick: () => {
+                applyPatchData(sanitizedPatch, collectLeafPaths(sanitizedPatch));
+                toast.success(`Eva updated ${OPD_WORKUP_META[targetReason].shortLabel}`, {
+                  action: {
+                    label: "Undo",
+                    onClick: () => {
+                      const restoredWorkups = { ...workupsRef.current, [targetReason]: prevWorkup };
+                      addedPagesRef.current = prevAddedPages;
+                      selectedReasonRef.current = prevSelectedReason;
+                      workupsRef.current = restoredWorkups;
+                      dirtyReasonsRef.current = prevDirtyReasons;
+                      setAddedPages(prevAddedPages);
+                      setSelectedReason(prevSelectedReason);
+                      setWorkupsByReason(restoredWorkups);
+                      setDirtyReasons(prevDirtyReasons);
+                      persistSnapshot({
+                        nextAddedPages: prevAddedPages,
+                        nextSelectedReason: prevSelectedReason,
+                        nextWorkups: restoredWorkups,
+                        nextDirtyReasons: prevDirtyReasons,
+                      });
+                    },
+                  },
+                });
+              },
+            },
+          }
+        );
+        return Object.keys(safePatch).length > 0
+          ? true
+          : {
+              ok: false,
+              error: `Skipped ${conflicts.length} field(s) that already have doctor-entered values. Click Overwrite on the warning toast to replace them.`,
+            };
+      }
 
       toast.info(`Eva updated ${OPD_WORKUP_META[targetReason].shortLabel}`, {
         action: {
@@ -915,7 +1087,10 @@ export function OpdConsultationWorkspace({
             <span>Loading patient workup pages...</span>
           </div>
         ) : (
-          <>
+          <OpdAiHighlightProvider
+            highlightedFields={activeHighlightedFields}
+            clearFieldHighlight={clearFieldHighlight}
+          >
             {selectedReason === "ORTHOPTICS_BV" && (
               <OrthopticsBvForm
                 data={workupsByReason.ORTHOPTICS_BV as OrthopticsBvData}
@@ -963,7 +1138,7 @@ export function OpdConsultationWorkspace({
                 consultationDate={appointment.appointmentDate}
               />
             )}
-          </>
+          </OpdAiHighlightProvider>
         )}
       </div>
 

@@ -5,6 +5,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useOpdFieldHighlight } from "./OpdAiHighlightContext";
 
 export function FormSection({
   title,
@@ -74,6 +75,7 @@ export function CompactInput({
   prefix,
   disabled,
   type = "text",
+  fieldPath,
   className,
 }: {
   value: string;
@@ -83,12 +85,18 @@ export function CompactInput({
   prefix?: string;
   disabled?: boolean;
   type?: string;
+  fieldPath?: string;
   className?: string;
 }) {
+  const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   return (
     <div
+      data-eva-field={fieldPath}
+      data-eva-highlighted={isHighlighted ? "true" : undefined}
       className={cn(
         "relative flex items-center rounded-md border border-slate-300/90 bg-white shadow-2xs transition-colors hover:border-slate-400 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15 overflow-hidden",
+        isHighlighted &&
+          "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
         disabled && "bg-slate-50 border-slate-200 opacity-85",
         className
       )}
@@ -101,7 +109,10 @@ export function CompactInput({
       <Input
         type={type}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          clear();
+          onChange(e.target.value);
+        }}
         placeholder={placeholder}
         disabled={disabled}
         className="h-8 text-xs border-0 shadow-none rounded-none bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 px-2.5 tabular-nums flex-1 min-w-0"
@@ -121,6 +132,7 @@ export function CompactSelect({
   options,
   placeholder = "- Select -",
   disabled,
+  fieldPath,
   className,
 }: {
   value: string;
@@ -128,15 +140,24 @@ export function CompactSelect({
   options: readonly string[];
   placeholder?: string;
   disabled?: boolean;
+  fieldPath?: string;
   className?: string;
 }) {
+  const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   return (
     <select
+      data-eva-field={fieldPath}
+      data-eva-highlighted={isHighlighted ? "true" : undefined}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={(e) => {
+        clear();
+        onChange(e.target.value);
+      }}
       disabled={disabled}
       className={cn(
         "h-8 w-full rounded-md border border-slate-300/90 bg-white px-2.5 text-xs text-slate-800 shadow-2xs transition-colors hover:border-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-500",
+        isHighlighted &&
+          "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
         className
       )}
     >
@@ -156,6 +177,7 @@ export function CompactTextarea({
   placeholder,
   disabled,
   rows = 2,
+  fieldPath,
   className,
 }: {
   value: string;
@@ -163,17 +185,26 @@ export function CompactTextarea({
   placeholder?: string;
   disabled?: boolean;
   rows?: number;
+  fieldPath?: string;
   className?: string;
 }) {
+  const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   return (
     <textarea
+      data-eva-field={fieldPath}
+      data-eva-highlighted={isHighlighted ? "true" : undefined}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={(e) => {
+        clear();
+        onChange(e.target.value);
+      }}
       placeholder={placeholder}
       disabled={disabled}
       rows={rows}
       className={cn(
         "w-full rounded-md border border-slate-300/90 bg-white px-2.5 py-1.5 text-xs text-slate-800 shadow-2xs placeholder:text-slate-400 transition-colors hover:border-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50 disabled:border-slate-200",
+        isHighlighted &&
+          "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
         className
       )}
     />

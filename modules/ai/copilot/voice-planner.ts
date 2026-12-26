@@ -32,6 +32,36 @@ export const recentTurnSchema = z.object({
   text: z.string().max(600),
 });
 
+export const voiceClarificationSchema = z.object({
+  question: z.string(),
+  missingFields: z.array(z.string()).default([]),
+  quickReplies: z
+    .array(
+      z.object({
+        label: z.string(),
+        value: z.string(),
+      })
+    )
+    .max(5)
+    .default([]),
+  pendingIntentTool: z.string().default(""),
+  pendingIntentArgsJson: z.string().default("{}"),
+});
+
+export type EvaPendingClarification = {
+  question: string;
+  missingFields: string[];
+  quickReplies: Array<{ label: string; value: string }>;
+  pendingIntentTool: string;
+  pendingIntentArgsJson: string;
+};
+
+export const pendingIntentSchema = z.object({
+  tool: z.string().max(120).default(""),
+  argsJson: z.string().max(4000).default("{}"),
+  question: z.string().max(500).optional(),
+});
+
 /**
  * Gemini OpenAPI-3-safe structured plan schema.
  * Uses `argsJson: z.string()` instead of arbitrary `z.record(z.string(), z.unknown())`
@@ -50,9 +80,16 @@ export const voicePlanSchema = z.object({
     .max(10)
     .default([]),
   needsFullContextRetry: z.boolean().default(false),
+  clarification: voiceClarificationSchema.nullable().default(null),
 });
 
-export type VoicePlan = z.infer<typeof voicePlanSchema>;
+export type VoicePlan = {
+  transcript: string;
+  summary: string;
+  commands: Array<{ tool: string; argsJson: string }>;
+  needsFullContextRetry: boolean;
+  clarification: EvaPendingClarification | null;
+};
 
 export type VoiceCommandStreamEvent =
   | {
@@ -66,6 +103,7 @@ export type VoiceCommandStreamEvent =
       type: "action_card";
       card: { cardType: string; payload: Record<string, unknown> };
     }
+  | { type: "clarification"; clarification: EvaPendingClarification }
   | { type: "error"; message: string }
   | {
       type: "done";
@@ -112,8 +150,18 @@ export function buildVoicePlannerSystemPrompt(params: {
   includeTranscriptionRules: boolean;
   tier: "fast" | "standard" | "full";
   recentTurns?: Array<{ role: "user" | "assistant"; text: string }>;
+  pendingIntent?: { tool: string; argsJson: string; question?: string } | null;
 }): string {
-  const { role, ctx, pageCtx, authorizedTools, includeTranscriptionRules, tier, recentTurns } = params;
+  const {
+    role,
+    ctx,
+    pageCtx,
+    authorizedTools,
+    includeTranscriptionRules,
+    tier,
+    recentTurns,
+    pendingIntent,
+  } = params;
 
   const workupSection = buildActiveWorkupPromptSection(
     pageCtx?.activeWorkupReason ?? null,
@@ -146,6 +194,11 @@ export function buildVoicePlannerSystemPrompt(params: {
       ? `\nRECENT TURNS:\n${recentTurns.map((t) => `${t.role}: ${t.text}`).join("\n")}`
       : "";
 
+  const pendingIntentSection =
+    pendingIntent && (pendingIntent.tool || pendingIntent.question)
+      ? `\nPENDING INTENT (merge the speaker's short follow-up reply into this intent and execute without asking them to repeat earlier details):\n- Previous Question: ${pendingIntent.question || "(none)"}\n- Pending Tool: ${pendingIntent.tool || "(infer from context)"}\n- Pending Args JSON: ${pendingIntent.argsJson || "{}"}`
+      : "";
+
   return `You are Eva AI, an ultra-accurate, zero-hallucination clinical CRM voice agent.
 ${
   includeTranscriptionRules
@@ -167,7 +220,10 @@ STRICT RULES:
    - Open print preview -> "open_opd_modal" with argsJson '{"modal":"print"}'
    - DB-saving actions (book/cancel/reschedule appointment, block slot, register/update patient, create enquiry, notify staff) -> emit matching prepare_* / preview_* tool for 1-click confirmation.
 5. TIER UPGRADE: If current context tier is 'fast' and fulfilling the speaker's request requires today's patient queue, switching patients, checking slots, or looking up/notifying staff, set "needsFullContextRetry": true and still fill "transcript" verbatim.
-6. CLINICAL NORMALIZATION: "right eye"/"OD" -> rightEye/Od; "left eye"/"OS" -> leftEye/Os; "minus 2" -> "-2.00", "plus 1" -> "+1.00"; "four months" -> durationValue: "4", durationUnit: "months".
+6. PARTIAL EXECUTION + CLARIFY: Execute all unambiguous, reversible actions immediately (e.g., filling known OPD/Rx fields), and ALSO emit a concise "clarification" object when critical clinical/billing details are genuinely missing (e.g., medicine dosage/frequency/duration, procedure/consultation fee, ambiguous patient, missing follow-up date) instead of guessing prices/dosages or failing. Populate "quickReplies" (up to 5 crisp options), "pendingIntentTool", and "pendingIntentArgsJson" so the user can tap or reply briefly.
+7. PENDING INTENT MERGE: If PENDING INTENT is present below, merge the user's short reply (e.g., "BD for 5 days, 500 fee") into the pending tool/args and emit the completed command(s) with "clarification": null (unless something critical is still missing).
+8. FINALIZED SHEET AWARENESS: If active OPD workup status is "FINALIZED" and the user asks to edit that locked sheet, DO NOT emit "patch_opd_workup" for it. Instead return "commands": [] and emit a "clarification" explaining the sheet is finalized/locked with quickReplies such as: [{"label":"Open Prescription","value":"Open Prescription modal"},{"label":"Open Billing","value":"Open Billing modal"},{"label":"Add another workup sheet","value":"Add a General OPD form"}].
+9. CLINICAL NORMALIZATION: "right eye"/"OD" -> rightEye/Od; "left eye"/"OS" -> leftEye/Os; "minus 2" -> "-2.00", "plus 1" -> "+1.00"; "four months" -> durationValue: "4", durationUnit: "months".
 
 ${workupSection}
 
@@ -178,7 +234,7 @@ Active Patient: ${pageCtx?.activePatientName || "none"}
 Active OPD Form: ${pageCtx?.activeWorkupReason || "none"} (status: ${pageCtx?.activeWorkupStatus || "none"})
 Already-Filled Keys: ${filledLine}
 Queue Patients: ${queueLine}
-Staff Directory: ${staffLine}${turnsSection}
+Staff Directory: ${staffLine}${turnsSection}${pendingIntentSection}
 
 AUTHORIZED TOOLS:
 ${authorizedTools.join("\n")}`;

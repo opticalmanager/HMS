@@ -126,6 +126,8 @@ export class GeminiProvider implements LLMProvider {
       "billableItems",
       "missingInfoWarnings",
       "commands",
+      "missingFields",
+      "quickReplies",
     ]) {
       if (key in obj && obj[key] === null) {
         obj[key] = [];

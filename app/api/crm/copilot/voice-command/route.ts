@@ -24,6 +24,7 @@ import {
 import {
   evaPageContextSchema,
   recentTurnSchema,
+  pendingIntentSchema,
   voicePlanSchema,
   safeParseToolArgsJson,
   buildVoicePlannerSystemPrompt,
@@ -39,6 +40,7 @@ const jsonBodySchema = z.object({
   text: z.string().trim().min(1, "Command cannot be empty").max(3000),
   pageContext: evaPageContextSchema.optional().nullable(),
   recentTurns: z.array(recentTurnSchema).max(4).optional(),
+  pendingIntent: pendingIntentSchema.optional().nullable(),
 });
 
 /**
@@ -54,6 +56,22 @@ const normalizePlan = (raw: z.input<typeof voicePlanSchema>): VoicePlan => ({
     argsJson: c.argsJson ?? "{}",
   })),
   needsFullContextRetry: raw.needsFullContextRetry ?? false,
+  clarification:
+    raw.clarification && raw.clarification.question?.trim()
+      ? {
+          question: raw.clarification.question.trim(),
+          missingFields: Array.isArray(raw.clarification.missingFields)
+            ? raw.clarification.missingFields.filter(Boolean)
+            : [],
+          quickReplies: Array.isArray(raw.clarification.quickReplies)
+            ? raw.clarification.quickReplies
+                .filter((qr) => qr.label && qr.value)
+                .slice(0, 5)
+            : [],
+          pendingIntentTool: raw.clarification.pendingIntentTool ?? "",
+          pendingIntentArgsJson: raw.clarification.pendingIntentArgsJson ?? "{}",
+        }
+      : null,
 });
 
 export async function POST(request: NextRequest) {
@@ -83,6 +101,7 @@ export async function POST(request: NextRequest) {
     let commandText = "";
     let pageCtx: EvaPageContext | null = null;
     let recentTurns: Array<{ role: "user" | "assistant"; text: string }> = [];
+    let pendingIntent: { tool: string; argsJson: string; question?: string } | null = null;
 
     if (contentType.includes("multipart/form-data")) {
       inputMode = "audio";
@@ -122,6 +141,21 @@ export async function POST(request: NextRequest) {
           // ignore malformed optional recentTurns JSON
         }
       }
+      const rawPending = formData.get("pendingIntent");
+      if (typeof rawPending === "string" && rawPending.trim()) {
+        try {
+          const checkedPending = pendingIntentSchema.safeParse(JSON.parse(rawPending));
+          if (checkedPending.success) {
+            pendingIntent = {
+              tool: checkedPending.data.tool ?? "",
+              argsJson: checkedPending.data.argsJson ?? "{}",
+              question: checkedPending.data.question,
+            };
+          }
+        } catch {
+          // ignore malformed optional pendingIntent JSON
+        }
+      }
       const buffer = Buffer.from(await audioFile.arrayBuffer());
       audioBase64 = buffer.toString("base64");
       audioMimeType = (audioFile.type || "audio/webm").split(";")[0].trim() || "audio/webm";
@@ -148,6 +182,13 @@ export async function POST(request: NextRequest) {
       commandText = parsed.data.text;
       pageCtx = parsed.data.pageContext ?? null;
       recentTurns = parsed.data.recentTurns ?? [];
+      pendingIntent = parsed.data.pendingIntent
+        ? {
+            tool: parsed.data.pendingIntent.tool ?? "",
+            argsJson: parsed.data.pendingIntent.argsJson ?? "{}",
+            question: parsed.data.pendingIntent.question,
+          }
+        : null;
     }
 
     const authorizedTools = getAuthorizedToolPromptList(role);
@@ -199,6 +240,7 @@ export async function POST(request: NextRequest) {
             includeTranscriptionRules: inputMode === "audio",
             tier: activeTier,
             recentTurns,
+            pendingIntent,
           });
 
           const llmStart = Date.now();
@@ -289,6 +331,7 @@ export async function POST(request: NextRequest) {
               includeTranscriptionRules: false,
               tier: "full",
               recentTurns,
+              pendingIntent,
             });
             const retryStart = Date.now();
             const retryStructured = await defaultLlmClient.generateStructured(
@@ -370,6 +413,13 @@ export async function POST(request: NextRequest) {
             }
           }
           toolExecMs = Date.now() - execStart;
+
+          if (plan.clarification?.question) {
+            send({
+              type: "clarification",
+              clarification: plan.clarification,
+            });
+          }
 
           const totalMs = Date.now() - startedAt;
           void recordAiAudit({

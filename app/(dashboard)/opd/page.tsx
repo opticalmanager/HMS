@@ -315,7 +315,7 @@ export default function OpdPage() {
     activePatientName: selectedAppointment?.patientName ?? null,
     activeBranchId: activeBranchId ?? null,
     openModal: openModalTelemetry,
-    onSelectPatient: ({ appointmentId, patientId, query, patientName }) => {
+    onSelectPatient: async ({ appointmentId, patientId, query, patientName }) => {
       let match: Appointment | undefined;
       if (appointmentId) {
         match = mergedAppointments.find((a) => a.id === appointmentId);
@@ -323,7 +323,8 @@ export default function OpdPage() {
       if (!match && patientId) {
         match = mergedAppointments.find((a) => a.patientId === patientId);
       }
-      const q = (query || patientName || "").trim().toLowerCase();
+      const qRaw = (query || patientName || "").trim();
+      const q = qRaw.toLowerCase();
       if (!match && q) {
         match =
           mergedAppointments.find(
@@ -340,6 +341,60 @@ export default function OpdPage() {
         handleSelectPatientFromQueue(match);
         if (match.appointmentDate) setSelectedDate(match.appointmentDate);
         return true;
+      }
+
+      // Server-backed fallback when patient/appointment is outside the loaded 200 rows
+      try {
+        if (appointmentId) {
+          const res = await fetch(`/api/crm/appointments/${encodeURIComponent(appointmentId)}`);
+          const data = await res.json().catch(() => ({}));
+          if (data?.success && data.appointment) {
+            const mapped = mapDbAppointmentToUi(data.appointment);
+            setDbAppointments((prev) =>
+              prev.some((a) => a.id === mapped.id) ? prev : [mapped, ...prev]
+            );
+            handleSelectPatientFromQueue(mapped);
+            if (mapped.appointmentDate) setSelectedDate(mapped.appointmentDate);
+            return true;
+          }
+        }
+
+        let resolvedPatientId = patientId;
+        if (!resolvedPatientId && qRaw) {
+          const patRes = await fetch(
+            `/api/crm/patients?query=${encodeURIComponent(qRaw)}&limit=5&compact=true`
+          );
+          const patData = await patRes.json().catch(() => ({}));
+          if (patData?.success && Array.isArray(patData.patients) && patData.patients.length > 0) {
+            const first = patData.patients[0] as Patient;
+            resolvedPatientId = first.id;
+            setDbPatients((prev) =>
+              prev.some((p) => p.id === first.id) ? prev : [first, ...prev]
+            );
+          }
+        }
+
+        if (resolvedPatientId) {
+          const apptRes = await fetch(
+            `/api/crm/appointments?patientId=${encodeURIComponent(resolvedPatientId)}&limit=5&sort=recent`
+          );
+          const apptData = await apptRes.json().catch(() => ({}));
+          if (
+            apptData?.success &&
+            Array.isArray(apptData.appointments) &&
+            apptData.appointments.length > 0
+          ) {
+            const mapped = mapDbAppointmentToUi(apptData.appointments[0]);
+            setDbAppointments((prev) =>
+              prev.some((a) => a.id === mapped.id) ? prev : [mapped, ...prev]
+            );
+            handleSelectPatientFromQueue(mapped);
+            if (mapped.appointmentDate) setSelectedDate(mapped.appointmentDate);
+            return true;
+          }
+        }
+      } catch {
+        // Fall through to false if server lookup fails
       }
       return false;
     },

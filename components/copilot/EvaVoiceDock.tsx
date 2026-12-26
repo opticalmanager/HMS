@@ -22,6 +22,9 @@ import {
   useEvaMode,
   useEvaPageContext,
   useEvaVoiceStatus,
+  useEvaPendingClarification,
+  useEvaRecentVoiceTurns,
+  type EvaPendingClarification,
 } from "@/lib/eva/eva-store";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
@@ -39,7 +42,16 @@ export function EvaVoiceDock() {
   const mode = useEvaMode();
   const pageContext = useEvaPageContext();
   const phase = useEvaVoiceStatus();
-  const { setMode, setMessages, setVoiceStatus, setLastError } = evaStoreActions;
+  const pendingClarification = useEvaPendingClarification();
+  const recentVoiceTurns = useEvaRecentVoiceTurns();
+  const {
+    setMode,
+    setMessages,
+    setVoiceStatus,
+    setLastError,
+    setPendingClarification,
+    appendVoiceTurn,
+  } = evaStoreActions;
   const { executePageAction } = useEvaBridgeActions();
   const isOpen = mode === "dictate";
 
@@ -178,6 +190,7 @@ export function EvaVoiceDock() {
       let latestTranscript = fallbackTranscript || "";
       let summaryText = "";
       let sawPageAction = false;
+      const clarificationRef: { current: EvaPendingClarification | null } = { current: null };
 
       try {
         const res = await fetch("/api/crm/copilot/voice-command", {
@@ -216,6 +229,9 @@ export function EvaVoiceDock() {
             }
           } else if (ev.type === "action_card") {
             cards.push(ev.card);
+          } else if (ev.type === "clarification") {
+            clarificationRef.current = ev.clarification;
+            setPendingClarification(ev.clarification);
           } else if (ev.type === "error") {
             actionErrors.push(ev.message);
           } else if (ev.type === "done") {
@@ -251,7 +267,17 @@ export function EvaVoiceDock() {
           await processLine(buffer);
         }
 
+        if (latestTranscript) {
+          appendVoiceTurn({ role: "user", text: latestTranscript });
+        }
+        const assistantNote =
+          clarificationRef.current?.question || summaryText || "";
+        if (assistantNote) {
+          appendVoiceTurn({ role: "assistant", text: assistantNote });
+        }
+
         if (cards.length > 0) {
+          setPendingClarification(null);
           setMessages((prev) => [
             ...prev,
             { id: `u-${Date.now()}`, role: "user", content: latestTranscript || "Voice command" },
@@ -271,6 +297,14 @@ export function EvaVoiceDock() {
           return;
         }
 
+        if (clarificationRef.current) {
+          setAppliedChips(chips);
+          setStatusText(clarificationRef.current.question);
+          setPhase("needs_input");
+          return;
+        }
+
+        setPendingClarification(null);
         setAppliedChips(chips);
         if (actionErrors.length > 0 && chips.length === 0) {
           setStatusText(actionErrors[0]);
@@ -307,7 +341,15 @@ export function EvaVoiceDock() {
         }
       }
     },
-    [executePageAction, setLastError, setMessages, setMode, setPhase]
+    [
+      appendVoiceTurn,
+      executePageAction,
+      setLastError,
+      setMessages,
+      setMode,
+      setPendingClarification,
+      setPhase,
+    ]
   );
 
   const runCommandText = React.useCallback(
@@ -318,13 +360,25 @@ export function EvaVoiceDock() {
         setStatusText("No speech detected. Try again or type a command.");
         return;
       }
+      const pendingIntent = pendingClarification
+        ? {
+            tool: pendingClarification.pendingIntentTool,
+            argsJson: pendingClarification.pendingIntentArgsJson,
+            question: pendingClarification.question,
+          }
+        : undefined;
       await consumeVoiceCommandStream(
-        JSON.stringify({ text: cleaned, pageContext }),
+        JSON.stringify({
+          text: cleaned,
+          pageContext,
+          recentTurns: recentVoiceTurns,
+          ...(pendingIntent ? { pendingIntent } : {}),
+        }),
         { "Content-Type": "application/json" },
         cleaned
       );
     },
-    [consumeVoiceCommandStream, pageContext, setPhase]
+    [consumeVoiceCommandStream, pageContext, pendingClarification, recentVoiceTurns, setPhase]
   );
 
   const sendAudioSinglePass = React.useCallback(
@@ -332,9 +386,22 @@ export function EvaVoiceDock() {
       const fd = new FormData();
       fd.append("audio", blob, "eva-voice.webm");
       fd.append("pageContext", JSON.stringify(pageContext));
+      if (recentVoiceTurns.length > 0) {
+        fd.append("recentTurns", JSON.stringify(recentVoiceTurns));
+      }
+      if (pendingClarification) {
+        fd.append(
+          "pendingIntent",
+          JSON.stringify({
+            tool: pendingClarification.pendingIntentTool,
+            argsJson: pendingClarification.pendingIntentArgsJson,
+            question: pendingClarification.question,
+          })
+        );
+      }
       await consumeVoiceCommandStream(fd, {});
     },
-    [consumeVoiceCommandStream, pageContext]
+    [consumeVoiceCommandStream, pageContext, pendingClarification, recentVoiceTurns]
   );
 
   const recorder = useEvaAudioRecorder({
@@ -833,6 +900,45 @@ export function EvaVoiceDock() {
               </button>
             </div>
           </div>
+
+          {/* Multi-Turn Clarification Tray */}
+          {pendingClarification && !isListening && !isBusy && (
+            <div className="rounded-xl border border-indigo-200/90 bg-indigo-50/70 px-3 py-2.5 text-xs space-y-2 animate-in fade-in duration-200">
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-indigo-950 font-medium leading-snug">
+                  {pendingClarification.question}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingClarification(null);
+                    setPhase("idle");
+                    setStatusText("Tap mic to speak or type a command below.");
+                  }}
+                  className="text-[10.5px] font-semibold text-indigo-600 hover:text-indigo-900 shrink-0 cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+              {pendingClarification.quickReplies.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {pendingClarification.quickReplies.map((qr) => (
+                    <button
+                      key={`${qr.label}-${qr.value}`}
+                      type="button"
+                      onClick={() => {
+                        stopHardware();
+                        void runCommandText(qr.value);
+                      }}
+                      className="inline-flex items-center rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-indigo-700 shadow-2xs transition-colors hover:border-indigo-400 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      {qr.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Transcript & Applied Action Chips */}
           {(transcript || appliedChips.length > 0) && (
