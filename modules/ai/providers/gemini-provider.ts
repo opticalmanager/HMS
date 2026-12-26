@@ -222,13 +222,10 @@ export class GeminiProvider implements LLMProvider {
             responseSchema: rawJsonSchema,
             temperature: req.temperature ?? 0.1,
             ...(req.maxOutputTokens ? { maxOutputTokens: req.maxOutputTokens } : {}),
-            ...(typeof req.thinkingBudget === "number"
-              ? { thinkingConfig: { thinkingBudget: req.thinkingBudget } }
-              : {}),
             abortSignal: combinedSignal,
           },
         });
-      }, combinedSignal, typeof req.thinkingBudget === "number" && req.thinkingBudget === 0 ? 0 : 1);
+      }, combinedSignal, req.maxOutputTokens ? 0 : 1);
 
       const latencyMs = Date.now() - startTime;
       const rawText = result.text || "{}";
@@ -322,13 +319,10 @@ export class GeminiProvider implements LLMProvider {
             responseSchema: rawJsonSchema,
             temperature: req.temperature ?? 0.1,
             ...(req.maxOutputTokens ? { maxOutputTokens: req.maxOutputTokens } : {}),
-            ...(typeof req.thinkingBudget === "number"
-              ? { thinkingConfig: { thinkingBudget: req.thinkingBudget } }
-              : {}),
             abortSignal: combinedSignal,
           },
         });
-      }, combinedSignal, typeof req.thinkingBudget === "number" && req.thinkingBudget === 0 ? 0 : 1);
+      }, combinedSignal, req.maxOutputTokens ? 0 : 1);
 
       const latencyMs = Date.now() - startTime;
       const rawText = result.text || "{}";
