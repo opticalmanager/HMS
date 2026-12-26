@@ -440,6 +440,7 @@ export function EvaVoiceDock({
   });
 
   const {
+    isRecording,
     seconds,
     analyserRef,
     isRecordingRef,
@@ -466,42 +467,55 @@ export function EvaVoiceDock({
 
   // Zero-rerender 24-bar symmetrical waveform driven directly via DOM scaleY transforms
   React.useEffect(() => {
-    if (phase !== "listening" || !isOpen) {
+    if (!isRecording || !isOpen) {
       stopWaveformLoop();
       return;
     }
 
     const half = BAR_COUNT / 2;
     let dataArr: Uint8Array<ArrayBuffer> | null = null;
+    let timeArr: Uint8Array<ArrayBuffer> | null = null;
 
     const tick = (now: number) => {
       if (!isRecordingRef.current) return;
       const analyser = analyserRef.current;
+      let rmsBoost = 0;
       if (analyser) {
         if (!dataArr || dataArr.length !== analyser.frequencyBinCount) {
           dataArr = new Uint8Array(analyser.frequencyBinCount);
         }
+        if (!timeArr || timeArr.length !== analyser.fftSize) {
+          timeArr = new Uint8Array(analyser.fftSize);
+        }
         analyser.getByteFrequencyData(dataArr);
+        analyser.getByteTimeDomainData(timeArr);
+        let sumSq = 0;
+        for (let j = 0; j < timeArr.length; j++) {
+          const n = (timeArr[j] - 128) / 128;
+          sumSq += n * n;
+        }
+        rmsBoost = Math.min(1, Math.sqrt(sumSq / timeArr.length) * 3.8);
       }
 
-      const idleRipple = Math.sin(now * 0.005) * 0.05;
+      const idleRipple = 0.06 + Math.sin(now * 0.006) * 0.05;
       for (let i = 0; i < half; i++) {
         const freqIdx = dataArr
-          ? Math.min(dataArr.length - 1, Math.floor((i / half) * 20) + 1)
+          ? Math.min(dataArr.length - 1, Math.floor((i / half) * 18) + 1)
           : 0;
-        const raw = dataArr ? (dataArr[freqIdx] || 0) / 255 : 0;
-        const envelope = 0.55 + 0.45 * Math.cos((i / half) * (Math.PI / 2));
+        const freqVal = dataArr ? (dataArr[freqIdx] || 0) / 255 : 0;
+        const raw = Math.max(freqVal, rmsBoost * 0.9);
+        const envelope = 0.5 + 0.5 * Math.cos((i / half) * (Math.PI / 2));
         const target = Math.max(
-          0.14,
-          Math.min(1, raw * 1.45 * envelope + Math.abs(idleRipple))
+          0.16,
+          Math.min(1, raw * 1.65 * envelope + Math.abs(idleRipple))
         );
         const leftIdx = half - 1 - i;
         const rightIdx = half + i;
 
-        const prevL = smoothedRef.current[leftIdx] ?? 0.14;
-        const prevR = smoothedRef.current[rightIdx] ?? 0.14;
-        const nextL = prevL + (target - prevL) * (target > prevL ? 0.48 : 0.18);
-        const nextR = prevR + (target - prevR) * (target > prevR ? 0.48 : 0.18);
+        const prevL = smoothedRef.current[leftIdx] ?? 0.16;
+        const prevR = smoothedRef.current[rightIdx] ?? 0.16;
+        const nextL = prevL + (target - prevL) * (target > prevL ? 0.52 : 0.2);
+        const nextR = prevR + (target - prevR) * (target > prevR ? 0.52 : 0.2);
         smoothedRef.current[leftIdx] = nextL;
         smoothedRef.current[rightIdx] = nextR;
 
@@ -516,20 +530,23 @@ export function EvaVoiceDock({
 
     rafRef.current = window.requestAnimationFrame(tick);
     return () => stopWaveformLoop();
-  }, [phase, isOpen, analyserRef, isRecordingRef, stopWaveformLoop]);
+  }, [isRecording, isOpen, analyserRef, isRecordingRef, stopWaveformLoop]);
 
   const startListening = React.useCallback(async () => {
     setTranscript("");
     setAppliedChips([]);
     setLastError(null);
-    smoothedRef.current = Array(BAR_COUNT).fill(0.14);
+    smoothedRef.current = Array(BAR_COUNT).fill(0.16);
     for (let i = 0; i < BAR_COUNT; i++) {
       const el = barRefs.current[i];
-      if (el) el.style.transform = "scaleY(0.14)";
+      if (el) el.style.transform = "scaleY(0.16)";
     }
-    setPhase("listening");
-    setStatusText("Listening... speak naturally (Hindi, English or shorthand)");
-    await startRecorder();
+    setStatusText("Opening microphone...");
+    const ok = await startRecorder();
+    if (ok) {
+      setPhase("listening");
+      setStatusText("Listening... speak naturally (Hindi, English or shorthand)");
+    }
   }, [startRecorder, setLastError, setPhase]);
 
   // Auto-start listening when the dock opens

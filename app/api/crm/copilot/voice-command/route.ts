@@ -262,7 +262,7 @@ export async function POST(request: NextRequest) {
                 userPrompt:
                   "Transcribe verbatim and plan the matching tool commands using argsJson strings.",
                 temperature: 0,
-                timeoutMs: 30000,
+                timeoutMs: 18000,
               },
               voicePlanSchema
             );
@@ -279,7 +279,7 @@ export async function POST(request: NextRequest) {
                 systemPrompt,
                 userPrompt: commandText,
                 temperature: 0,
-                timeoutMs: 25000,
+                timeoutMs: 12000,
               },
               voicePlanSchema
             );
@@ -348,7 +348,7 @@ export async function POST(request: NextRequest) {
                 systemPrompt: upgradedPrompt,
                 userPrompt: transcript,
                 temperature: 0,
-                timeoutMs: 25000,
+                timeoutMs: 12000,
               },
               voicePlanSchema
             );
