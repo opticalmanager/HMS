@@ -20,16 +20,28 @@ import {
   type SharedPhonePatientCandidate,
 } from "@/components/appointments/SharedPhonePromptDialog";
 
+export interface EvaPatientRegisterSeed {
+  nonce: string;
+  fullName?: string;
+  phone?: string;
+  age?: string;
+  gender?: PatientGender;
+}
+
 interface QuickPatientRegistrationModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPatientCreated?: (patient: Patient) => void;
+  aiSeed?: EvaPatientRegisterSeed | null;
+  onAiSeedConsumed?: () => void;
 }
 
 export function QuickPatientRegistrationModal({
   open,
   onOpenChange,
   onPatientCreated,
+  aiSeed = null,
+  onAiSeedConsumed,
 }: QuickPatientRegistrationModalProps) {
   const { activeBranchId } = useActiveBranch();
   const [activeTab, setActiveTab] = React.useState<"basic" | "kin">("basic");
@@ -86,6 +98,34 @@ export function QuickPatientRegistrationModal({
     if (resolvedAge >= 60) return "SENIOR (60+)";
     return "ADULT (18–59)";
   }, [form.age, form.dateOfBirth]);
+
+  const appliedSeedNonceRef = React.useRef<string | null>(null);
+  const aiSeedRef = React.useRef<EvaPatientRegisterSeed | null>(aiSeed);
+  const onAiSeedConsumedRef = React.useRef(onAiSeedConsumed);
+  React.useEffect(() => {
+    aiSeedRef.current = aiSeed;
+    onAiSeedConsumedRef.current = onAiSeedConsumed;
+  }, [aiSeed, onAiSeedConsumed]);
+
+  const aiSeedNonce = aiSeed?.nonce ?? null;
+  React.useEffect(() => {
+    if (!open || !aiSeedNonce) return;
+    if (appliedSeedNonceRef.current === aiSeedNonce) return;
+    const seed = aiSeedRef.current;
+    if (!seed || seed.nonce !== aiSeedNonce) return;
+    appliedSeedNonceRef.current = aiSeedNonce;
+
+    void Promise.resolve().then(() => {
+      setForm((prev) => ({
+        ...prev,
+        ...(seed.fullName ? { fullName: seed.fullName } : {}),
+        ...(seed.phone ? { phone: seed.phone } : {}),
+        ...(seed.age ? { age: seed.age } : {}),
+        ...(seed.gender ? { gender: seed.gender } : {}),
+      }));
+      onAiSeedConsumedRef.current?.();
+    });
+  }, [open, aiSeedNonce]);
 
   React.useEffect(() => {
     if (!open) return;

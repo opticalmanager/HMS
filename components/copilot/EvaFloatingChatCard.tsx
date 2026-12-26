@@ -6,6 +6,7 @@ import {
   X,
   ArrowUp,
   Mic,
+  Square,
   Maximize2,
   Trash2,
   CheckCircle2,
@@ -24,7 +25,11 @@ import {
   useEvaMessages,
   useEvaStreaming,
   useEvaPageContext,
+  useEvaPendingClarification,
 } from "@/lib/eva/eva-store";
+import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
+import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
+import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import { mapActionCardToConfirmPayload } from "@/modules/ai/copilot/confirm-contract";
 import type { CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
 import { cn } from "@/lib/utils";
@@ -36,18 +41,56 @@ import { toast } from "sonner";
  * across CRM page navigation, supporting SSE streaming, reversible page actions,
  * and 1-click confirmation cards for DB-saving writes.
  */
-export function EvaFloatingChatCard() {
+export function EvaFloatingChatCard({
+  role,
+  allowedPages,
+}: {
+  role?: string | null;
+  allowedPages?: string[];
+} = {}) {
   const router = useRouter();
   const mode = useEvaMode();
   const messages = useEvaMessages();
   const isStreaming = useEvaStreaming();
   const pageContext = useEvaPageContext();
-  const { setMode, setMessages, setIsStreaming, clearChat } = evaStoreActions;
+  const pendingClarification = useEvaPendingClarification();
+  const { setMode, setMessages, setIsStreaming, clearChat, setPendingClarification } = evaStoreActions;
   const { executePageAction } = useEvaBridgeActions();
 
   const [input, setInput] = React.useState("");
   const [statusLabel, setStatusLabel] = React.useState("");
+  const [isTranscribingMic, setIsTranscribingMic] = React.useState(false);
   const bottomRef = React.useRef<HTMLDivElement>(null);
+
+  const inlineRecorder = useEvaAudioRecorder({
+    timesliceMs: 250,
+    minBlobBytes: 400,
+    onAudioCaptured: async (blob) => {
+      setIsTranscribingMic(true);
+      try {
+        const fd = new FormData();
+        fd.append("audio", blob, "eva-chat-mic.webm");
+        const res = await fetch("/api/crm/copilot/transcribe", {
+          method: "POST",
+          body: fd,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.success && data.transcript) {
+          const text = String(data.transcript).trim();
+          setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+        } else {
+          toast.error(data?.error || "Could not transcribe audio.");
+        }
+      } catch {
+        toast.error("Failed to transcribe voice note.");
+      } finally {
+        setIsTranscribingMic(false);
+      }
+    },
+    onError: (msg) => {
+      toast.error(msg);
+    },
+  });
 
   React.useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -285,20 +328,108 @@ export function EvaFloatingChatCard() {
     );
   };
 
-  const quickPrompts = pageContext.pathname.startsWith("/opd")
-    ? [
-        "Add a Myopia Case Sheet",
-        "Add Orthoptics / BV form",
-        "Open Prescription modal",
-        "Open Billing modal",
-      ]
-    : [
-        "Show all appointments by date",
-        "Open OPD console",
-        "Check tomorrow's slots",
-        "Open Billing",
-      ];
+  const runClarificationReply = async (replyText: string) => {
+    const activeClarification = pendingClarification;
+    setPendingClarification(null);
+    if (!activeClarification?.pendingIntentTool) {
+      await sendMessage(replyText);
+      return;
+    }
 
+    const userMsgId = `u-${Date.now()}`;
+    const assistantMsgId = `a-${Date.now() + 1}`;
+    setMessages((prev) => [
+      ...prev,
+      { id: userMsgId, role: "user", content: replyText },
+      { id: assistantMsgId, role: "assistant", content: "", actionCards: [], appliedActions: [] },
+    ]);
+    setIsStreaming(true);
+    setStatusLabel("Applying your reply...");
+
+    try {
+      const res = await fetch("/api/crm/copilot/voice-command", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: replyText,
+          pageContext,
+          pendingIntent: {
+            tool: activeClarification.pendingIntentTool,
+            argsJson: activeClarification.pendingIntentArgsJson,
+            question: activeClarification.question,
+          },
+        }),
+      });
+      if (!res.ok || !res.body) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson?.error || "Could not apply reply.");
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      const processLine = async (rawLine: string) => {
+        const trimmed = rawLine.trim();
+        if (!trimmed) return;
+        try {
+          const ev = JSON.parse(trimmed) as VoiceCommandStreamEvent;
+          if (ev.type === "status") {
+            setStatusLabel(ev.label);
+          } else if (ev.type === "page_action") {
+            const label = await executePageAction(ev.action);
+            if (label && !label.startsWith("LOCKED:")) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? { ...m, appliedActions: [...(m.appliedActions || []), label] }
+                    : m
+                )
+              );
+            }
+          } else if (ev.type === "clarification") {
+            setPendingClarification(ev.clarification);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId ? { ...m, content: ev.clarification.question } : m
+              )
+            );
+          } else if (ev.type === "done") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? { ...m, content: m.content || ev.summary || "Done." }
+                  : m
+              )
+            );
+          }
+        } catch {
+          // ignore malformed partial line
+        }
+      };
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) await processLine(line);
+      }
+      if (buffer.trim()) await processLine(buffer);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to apply reply.");
+    } finally {
+      setIsStreaming(false);
+      setStatusLabel("");
+    }
+  };
+
+  const quickPrompts = getEvaStarterPrompts({
+    pathname: pageContext.pathname,
+    pageContext,
+    role,
+    allowedPages,
+  });
+
+  const isOpdPage = pageContext.pathname.startsWith("/opd");
   const lastMsg = messages[messages.length - 1];
   const showTypingDots =
     isStreaming && lastMsg?.role === "assistant" && !lastMsg.content;
@@ -307,7 +438,10 @@ export function EvaFloatingChatCard() {
     <aside
       data-eva-chat-card
       aria-label="Eva AI Assistant Chat"
-      className="fixed bottom-4 right-4 z-50 flex h-[min(590px,calc(100vh-84px))] w-[min(390px,calc(100vw-24px))] flex-col overflow-hidden rounded-[22px] border border-sky-200/80 bg-white/95 shadow-[0_22px_65px_-12px_rgba(15,23,42,0.28),0_0_0_1px_rgba(56,189,248,0.12)] backdrop-blur-2xl print:hidden animate-in fade-in slide-in-from-bottom-4 duration-250"
+      className={cn(
+        "fixed right-4 z-50 flex h-[min(590px,calc(100vh-84px))] w-[min(390px,calc(100vw-24px))] flex-col overflow-hidden rounded-[22px] border border-slate-200/90 bg-white shadow-2xl print:hidden animate-in fade-in slide-in-from-bottom-4 duration-250",
+        isOpdPage ? "bottom-16" : "bottom-4"
+      )}
     >
       {/* Top Aurora Accent Strip */}
       <div
@@ -408,13 +542,13 @@ export function EvaFloatingChatCard() {
             <div className="flex flex-wrap justify-center gap-1.5 pt-1">
               {quickPrompts.map((p) => (
                 <button
-                  key={p}
+                  key={p.label}
                   type="button"
-                  onClick={() => void sendMessage(p)}
+                  onClick={() => void sendMessage(p.prompt)}
                   className="inline-flex items-center gap-1.5 rounded-full border border-sky-200/90 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-2xs transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
                 >
                   <Sparkles className="h-2.5 w-2.5 text-sky-500" />
-                  {p}
+                  {p.label}
                 </button>
               ))}
             </div>
@@ -556,23 +690,79 @@ export function EvaFloatingChatCard() {
         <div ref={bottomRef} />
       </div>
 
-      {/* Modern Pill Composer */}
+      {/* Shared Multi-Turn Clarification Tray */}
+      {pendingClarification && (
+        <div className="border-t border-indigo-200/80 bg-indigo-50/80 px-3 py-2 text-xs space-y-1.5 shrink-0">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-indigo-950 font-medium leading-snug">
+              {pendingClarification.question}
+            </p>
+            <button
+              type="button"
+              onClick={() => setPendingClarification(null)}
+              className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-900 shrink-0 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+          {pendingClarification.quickReplies.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {pendingClarification.quickReplies.map((qr) => (
+                <button
+                  key={`${qr.label}-${qr.value}`}
+                  type="button"
+                  disabled={isStreaming}
+                  onClick={() => void runClarificationReply(qr.value)}
+                  className="inline-flex items-center rounded-full border border-indigo-200 bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-indigo-700 hover:border-indigo-400 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                >
+                  {qr.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Modern Pill Composer with Inline Voice-to-Chat Mic */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void sendMessage();
         }}
-        className="border-t border-slate-200/70 bg-white/95 p-2.5 shrink-0"
+        className="border-t border-slate-200/70 bg-white p-2.5 shrink-0"
       >
         <div className="flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-50/90 p-1 pl-1.5 transition-all focus-within:border-sky-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-sky-500/12">
           <button
             type="button"
-            onClick={() => setMode("dictate")}
-            title="Switch to voice dictation"
-            aria-label="Switch to voice dictation"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-slate-600 shadow-2xs ring-1 ring-slate-200/80 transition-colors hover:bg-sky-50 hover:text-[#2563EB] hover:ring-sky-300 cursor-pointer"
+            disabled={isTranscribingMic || isStreaming}
+            onClick={() => {
+              if (inlineRecorder.isRecording) {
+                inlineRecorder.stopRecording();
+              } else {
+                void inlineRecorder.startRecording();
+              }
+            }}
+            title={inlineRecorder.isRecording ? "Stop & transcribe" : "Voice to text"}
+            aria-label={inlineRecorder.isRecording ? "Stop & transcribe" : "Voice to text"}
+            className={cn(
+              "inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2 shadow-2xs ring-1 transition-colors cursor-pointer disabled:opacity-50",
+              inlineRecorder.isRecording
+                ? "bg-rose-600 text-white ring-rose-500"
+                : "bg-white text-slate-600 ring-slate-200/80 hover:bg-sky-50 hover:text-[#2563EB] hover:ring-sky-300"
+            )}
           >
-            <Mic className="h-3.5 w-3.5" />
+            {isTranscribingMic ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : inlineRecorder.isRecording ? (
+              <>
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span className="font-mono text-[10px] font-bold tabular-nums">
+                  {inlineRecorder.seconds}s
+                </span>
+              </>
+            ) : (
+              <Mic className="h-3.5 w-3.5" />
+            )}
           </button>
           <input
             type="text"

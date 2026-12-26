@@ -17,6 +17,7 @@ import { useActiveBranch } from "@/hooks/useActiveBranch";
 import type { InventoryItem } from "@/types/hms";
 import { GrnModal } from "@/components/inventory/GrnModal";
 import { StockAdjustmentModal } from "@/components/inventory/StockAdjustmentModal";
+import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { formatCurrencyINR } from "@/utils/formatting";
 import {
   Boxes,
@@ -71,6 +72,23 @@ export default function InventoryPage() {
 
   const [grnModalOpen, setGrnModalOpen] = useState(false);
   const [adjustItem, setAdjustItem] = useState<InventoryItem | null>(null);
+
+  useEvaPageBridge("inventory-page", {
+    pageLabel: "Optical Stock",
+    activeBranchId: activeBranchId ?? null,
+    moduleState: {
+      searchTerm,
+      categoryFilter,
+      stockFilter,
+    },
+    onInventoryControl: (payload) => {
+      if (payload.searchTerm !== undefined) setSearchTerm(payload.searchTerm);
+      if (payload.categoryFilter) setCategoryFilter(payload.categoryFilter);
+      if (payload.stockFilter) setStockFilter(payload.stockFilter as StockFilter);
+      if (payload.openGrn) setGrnModalOpen(true);
+      return true;
+    },
+  });
 
   const loading = loadedState.branchKey !== currentKey;
   const items = loadedState.items;

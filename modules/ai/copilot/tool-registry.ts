@@ -80,6 +80,52 @@ export type EvaPageAction =
       }>;
       discountPercent?: number;
       paymentMode?: "cash" | "upi" | "card" | "insurance" | "netbanking";
+    }
+  | {
+      type: "APPOINTMENTS_CONTROL";
+      workspaceTab?: "calendar" | "enquiries" | "waitlist" | "therapy";
+      therapySubView?: "grid" | "plans";
+      selectedDate?: string;
+      doctorId?: string;
+      openBooking?: {
+        patientQuery?: string;
+        doctorId?: string;
+        timeSlot?: string;
+        date?: string;
+      };
+    }
+  | {
+      type: "PATIENTS_CONTROL";
+      searchQuery?: string;
+      kpiFilter?: string;
+      openRegister?: {
+        fullName?: string;
+        phone?: string;
+        age?: string;
+        gender?: string;
+      };
+    }
+  | {
+      type: "BILLING_CONTROL";
+      activeTab?: "create" | "history";
+      statusFilter?: "all" | "paid" | "partially_paid" | "pending";
+      search?: string;
+      prefillInvoice?: {
+        patientQuery?: string;
+        items?: Array<{
+          description: string;
+          quantity?: number;
+          unitPrice?: number;
+        }>;
+        paymentMode?: string;
+      };
+    }
+  | {
+      type: "INVENTORY_CONTROL";
+      searchTerm?: string;
+      categoryFilter?: string;
+      stockFilter?: string;
+      openGrn?: boolean;
     };
 
 export interface EvaPageContext {
@@ -96,6 +142,7 @@ export interface EvaPageContext {
   dirtyWorkups?: OpdWorkupReason[];
   openModal?: "rx" | "billing" | "print" | null;
   filledFieldKeys?: string[];
+  moduleState?: Record<string, string | number | boolean | null>;
 }
 
 const EVA_ROUTE_MAP: Array<{ key: string; label: string; href: string; aliases: string[] }> = [
@@ -452,6 +499,38 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
       '{"summary": string, "items": [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}',
     isAllowed: (role) =>
       hasRolePermission(role, "billing", "draft") || hasRolePermission(role, "billing", "issue"),
+  },
+  {
+    name: "control_appointments_page",
+    description:
+      "Control the Appointments module (switches tab/date/doctor or opens the booking modal pre-filled). Auto-navigates to /appointments if called from another page.",
+    argsHint:
+      '{"workspaceTab"?: "calendar"|"enquiries"|"waitlist"|"therapy", "therapySubView"?: "grid"|"plans", "selectedDate"?: "YYYY-MM-DD", "doctorId"?: string, "openBooking"?: {"patientQuery"?: string, "doctorId"?: string, "timeSlot"?: "HH:mm", "date"?: "YYYY-MM-DD"}}',
+    isAllowed: (role) => hasRolePermission(role, "appointment", "read"),
+  },
+  {
+    name: "control_patients_page",
+    description:
+      "Control the Patients directory (filter/search or open Quick Patient Registration modal pre-filled). Auto-navigates to /patients if called from another page.",
+    argsHint:
+      '{"searchQuery"?: string, "kpiFilter"?: string, "openRegister"?: {"fullName"?: string, "phone"?: string, "age"?: string, "gender"?: "male"|"female"|"other"}}',
+    isAllowed: (role) => hasRolePermission(role, "patient", "read"),
+  },
+  {
+    name: "control_billing_page",
+    description:
+      "Control the Billing module (switch Create/History tab, filter invoice status/search, or prefill a new invoice). Auto-navigates to /billing if called from another page.",
+    argsHint:
+      '{"activeTab"?: "create"|"history", "statusFilter"?: "all"|"paid"|"partially_paid"|"pending", "search"?: string, "prefillInvoice"?: {"patientQuery"?: string, "items"?: [{"description": string, "quantity"?: number, "unitPrice"?: number}], "paymentMode"?: string}}',
+    isAllowed: (role) => hasRolePermission(role, "billing", "read"),
+  },
+  {
+    name: "control_inventory_page",
+    description:
+      "Control the Optical Stock / Inventory module (search, category/stock filter, or open GRN stock-in modal). Auto-navigates to /inventory if called from another page.",
+    argsHint:
+      '{"searchTerm"?: string, "categoryFilter"?: string, "stockFilter"?: string, "openGrn"?: boolean}',
+    isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
   },
 ];
 
@@ -1846,6 +1925,136 @@ export async function executeCopilotTool(
             paymentMode: validModes.has(rawMode)
               ? (rawMode as "cash" | "upi" | "card" | "insurance" | "netbanking")
               : undefined,
+          },
+        },
+      };
+    }
+
+    case "control_appointments_page": {
+      if (
+        actorRole !== "owner" &&
+        Array.isArray(options.allowedPages) &&
+        !options.allowedPages.includes("appointments")
+      ) {
+        return { result: { error: "Forbidden: Your account does not have access to Appointments." } };
+      }
+      const openBooking = args.openBooking as
+        | { patientQuery?: string; doctorId?: string; timeSlot?: string; date?: string }
+        | undefined;
+      if (openBooking && !hasRolePermission(actorRole, "appointment", "create")) {
+        return { result: { error: "Forbidden: Your role cannot book appointments." } };
+      }
+      return {
+        result: { applied: true, module: "appointments" },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "APPOINTMENTS_CONTROL",
+            workspaceTab: args.workspaceTab as "calendar" | "enquiries" | "waitlist" | "therapy" | undefined,
+            therapySubView: args.therapySubView as "grid" | "plans" | undefined,
+            selectedDate: typeof args.selectedDate === "string" ? args.selectedDate : undefined,
+            doctorId: typeof args.doctorId === "string" ? args.doctorId : undefined,
+            openBooking,
+          },
+        },
+      };
+    }
+
+    case "control_patients_page": {
+      if (
+        actorRole !== "owner" &&
+        Array.isArray(options.allowedPages) &&
+        !options.allowedPages.includes("patients")
+      ) {
+        return { result: { error: "Forbidden: Your account does not have access to Patients." } };
+      }
+      const openRegister = args.openRegister as
+        | { fullName?: string; phone?: string; age?: string; gender?: string }
+        | undefined;
+      if (openRegister && !hasRolePermission(actorRole, "patient", "create")) {
+        return { result: { error: "Forbidden: Your role cannot register patients." } };
+      }
+      return {
+        result: { applied: true, module: "patients" },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "PATIENTS_CONTROL",
+            searchQuery: typeof args.searchQuery === "string" ? args.searchQuery : undefined,
+            kpiFilter: typeof args.kpiFilter === "string" ? args.kpiFilter : undefined,
+            openRegister,
+          },
+        },
+      };
+    }
+
+    case "control_billing_page": {
+      if (
+        actorRole !== "owner" &&
+        Array.isArray(options.allowedPages) &&
+        !options.allowedPages.includes("billing")
+      ) {
+        return { result: { error: "Forbidden: Your account does not have access to Billing." } };
+      }
+      const prefillInvoice = args.prefillInvoice as
+        | {
+            patientQuery?: string;
+            items?: Array<{ description: string; quantity?: number; unitPrice?: number }>;
+            paymentMode?: string;
+          }
+        | undefined;
+      if (
+        (args.activeTab === "create" || prefillInvoice) &&
+        !hasRolePermission(actorRole, "billing", "draft") &&
+        !hasRolePermission(actorRole, "billing", "issue")
+      ) {
+        return { result: { error: "Forbidden: Your role cannot draft or issue invoices." } };
+      }
+      return {
+        result: { applied: true, module: "billing" },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "BILLING_CONTROL",
+            activeTab: args.activeTab as "create" | "history" | undefined,
+            statusFilter: args.statusFilter as
+              | "all"
+              | "paid"
+              | "partially_paid"
+              | "pending"
+              | undefined,
+            search: typeof args.search === "string" ? args.search : undefined,
+            prefillInvoice,
+          },
+        },
+      };
+    }
+
+    case "control_inventory_page": {
+      if (
+        actorRole !== "owner" &&
+        Array.isArray(options.allowedPages) &&
+        !options.allowedPages.includes("inventory")
+      ) {
+        return { result: { error: "Forbidden: Your account does not have access to Inventory." } };
+      }
+      if (
+        args.openGrn &&
+        !hasRolePermission(actorRole, "clinic", "update") &&
+        !hasRolePermission(actorRole, "branch", "manage")
+      ) {
+        return { result: { error: "Forbidden: Your role cannot open stock-in (GRN) receiving." } };
+      }
+      return {
+        result: { applied: true, module: "inventory" },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "INVENTORY_CONTROL",
+            searchTerm: typeof args.searchTerm === "string" ? args.searchTerm : undefined,
+            categoryFilter: typeof args.categoryFilter === "string" ? args.categoryFilter : undefined,
+            stockFilter: typeof args.stockFilter === "string" ? args.stockFilter : undefined,
+            openGrn: Boolean(args.openGrn),
           },
         },
       };

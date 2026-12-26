@@ -27,6 +27,7 @@ import {
   type EvaPendingClarification,
 } from "@/lib/eva/eva-store";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
+import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
 import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import { cn } from "@/lib/utils";
 
@@ -38,7 +39,13 @@ const AUTO_SEND_STORAGE_KEY = "eva_voice_auto_send_v1";
  * Bottom-anchored brushed-glass voice dock with symmetrical live waveform,
  * aurora recording halo, smooth exponential falloff, and direct in-page control.
  */
-export function EvaVoiceDock() {
+export function EvaVoiceDock({
+  role,
+  allowedPages,
+}: {
+  role?: string | null;
+  allowedPages?: string[];
+} = {}) {
   const mode = useEvaMode();
   const pageContext = useEvaPageContext();
   const phase = useEvaVoiceStatus();
@@ -580,6 +587,36 @@ export function EvaVoiceDock() {
     ? { left: dragPos.x, top: dragPos.y, bottom: "auto", transform: "none" }
     : undefined;
 
+  const isOpdPage = pageContext.pathname.startsWith("/opd");
+  const bottomOffsetClass = isOpdPage ? "bottom-16" : "bottom-4";
+
+  const handleContinueInChat = () => {
+    stopHardware();
+    const summaryLine = pendingClarification?.question || statusText || "";
+    const trimmedTranscript = transcript.trim();
+    if (trimmedTranscript || summaryLine) {
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        const next = [...prev];
+        if (trimmedTranscript && last?.content !== trimmedTranscript) {
+          next.push({ id: `u-vo-${Date.now()}`, role: "user", content: trimmedTranscript });
+        }
+        if (summaryLine && (next[next.length - 1]?.role !== "assistant" || next[next.length - 1]?.content !== summaryLine)) {
+          next.push({ id: `a-vo-${Date.now() + 1}`, role: "assistant", content: summaryLine });
+        }
+        return next;
+      });
+    }
+    setMode("chat");
+  };
+
+  const quickChips = getEvaStarterPrompts({
+    pathname: pageContext.pathname,
+    pageContext,
+    role,
+    allowedPages,
+  });
+
   if (minimized) {
     return (
       <div
@@ -595,7 +632,7 @@ export function EvaVoiceDock() {
         onPointerCancel={handleDragPointerUp}
         className={cn(
           "fixed z-50 print:hidden touch-none select-none",
-          !dragPos && "bottom-4 left-1/2 -translate-x-1/2",
+          !dragPos && `${bottomOffsetClass} left-1/2 -translate-x-1/2`,
           isDragging ? "cursor-grabbing scale-[1.03]" : "cursor-grab transition-shadow duration-200"
         )}
       >
@@ -705,7 +742,7 @@ export function EvaVoiceDock() {
       style={positionStyle}
       className={cn(
         "fixed z-50 w-[min(650px,calc(100vw-24px))] print:hidden",
-        !dragPos && "bottom-4 left-1/2 -translate-x-1/2 animate-in fade-in slide-in-from-bottom-5 duration-300",
+        !dragPos && `${bottomOffsetClass} left-1/2 -translate-x-1/2 animate-in fade-in slide-in-from-bottom-5 duration-300`,
         isDragging && "scale-[1.01] select-none"
       )}
     >
@@ -768,10 +805,20 @@ export function EvaVoiceDock() {
                   Eva AI
                   <Sparkles className="h-3 w-3 text-[#2563EB]" />
                 </span>
-                {pageContext.pageLabel && (
-                  <span className="inline-flex items-center rounded-full border border-sky-200/80 bg-sky-50/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700 truncate max-w-[220px]">
-                    {pageContext.pageLabel}
-                    {pageContext.activePatientName ? ` · ${pageContext.activePatientName}` : ""}
+                {(pageContext.pageLabel || pageContext.activePatientName) && (
+                  <span className="inline-flex items-center rounded-full border border-sky-200/80 bg-sky-50/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700 truncate max-w-[230px]">
+                    {isOpdPage && pageContext.activePatientName
+                      ? `${pageContext.activePatientName}${
+                          pageContext.activeWorkupReason
+                            ? ` · ${pageContext.activeWorkupReason.replace(/_/g, " ")}`
+                            : ""
+                        }`
+                      : pageContext.pageLabel}
+                  </span>
+                )}
+                {isOpdPage && pageContext.activeWorkupStatus === "FINALIZED" && (
+                  <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-amber-800 shrink-0">
+                    Locked
                   </span>
                 )}
                 {isListening && (
@@ -869,15 +916,13 @@ export function EvaVoiceDock() {
 
               <button
                 type="button"
-                onClick={() => {
-                  stopHardware();
-                  setMode("chat");
-                }}
-                title="Switch to Eva AI Chat"
-                aria-label="Switch to Eva AI Chat"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
+                onClick={handleContinueInChat}
+                title="Continue in Eva AI Chat"
+                aria-label="Continue in Eva AI Chat"
+                className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
               >
-                <MessageSquare className="h-4 w-4" />
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Chat</span>
               </button>
 
               <button
@@ -964,28 +1009,16 @@ export function EvaVoiceDock() {
             </div>
           )}
 
-          {/* Page-Aware Quick Command Chips */}
-          {!isListening && !isBusy && (
+          {/* Role- & Page-Aware Quick Command Chips */}
+          {!isListening && !isBusy && quickChips.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              {(pageContext.pathname.startsWith("/opd")
-                ? [
-                    { label: "Add Myopia Sheet", cmd: "Add Myopia Case Sheet" },
-                    { label: "Add Orthoptics", cmd: "Add Orthoptics BV form" },
-                    { label: "Open Rx", cmd: "Open Prescription modal" },
-                    { label: "Open Bill", cmd: "Open Billing modal" },
-                  ]
-                : [
-                    { label: "Open OPD", cmd: "Open OPD console" },
-                    { label: "Open Appointments", cmd: "Open Appointments page" },
-                    { label: "Open Billing", cmd: "Open Billing page" },
-                  ]
-              ).map((chip) => (
+              {quickChips.map((chip) => (
                 <button
                   key={chip.label}
                   type="button"
                   onClick={() => {
                     stopHardware();
-                    void runCommandText(chip.cmd);
+                    void runCommandText(chip.prompt);
                   }}
                   className="inline-flex items-center gap-1 rounded-full border border-sky-200/80 bg-sky-50/70 px-2.5 py-0.5 text-[10.5px] font-medium text-sky-800 transition-colors hover:border-sky-300 hover:bg-sky-100 cursor-pointer"
                 >

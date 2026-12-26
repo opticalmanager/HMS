@@ -69,6 +69,10 @@ export function DashboardShell({
     return first?.href || "/dashboard";
   }, [initialAccess]);
 
+  const canUseAiCopilot = initialAccess?.controls?.canUseAiCopilot !== false;
+  const evaRole = initialAccess?.role ?? null;
+  const evaAllowedPages = initialAccess?.allowedPages ?? [];
+
   return (
     <EvaAssistantProvider>
     <div className="flex min-h-screen bg-[#EDF1F6] w-full overflow-x-clip min-w-0">
@@ -127,9 +131,13 @@ export function DashboardShell({
         </main>
       </div>
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
-      <EvaVoiceDock />
-      <EvaFloatingChatCard />
-      <EvaFloatingLauncher />
+      {canUseAiCopilot && (
+        <>
+          <EvaVoiceDock role={evaRole} allowedPages={evaAllowedPages} />
+          <EvaFloatingChatCard role={evaRole} allowedPages={evaAllowedPages} />
+          <EvaFloatingLauncher />
+        </>
+      )}
     </div>
     </EvaAssistantProvider>
   );

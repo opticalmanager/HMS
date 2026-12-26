@@ -49,7 +49,8 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { QuickPatientRegistrationModal } from "@/components/appointments/QuickPatientRegistrationModal";
+import { QuickPatientRegistrationModal, type EvaPatientRegisterSeed } from "@/components/appointments/QuickPatientRegistrationModal";
+import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { SendPatientWhatsAppModal } from "@/components/patients/SendPatientWhatsAppModal";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
@@ -130,6 +131,36 @@ export default function PatientsDirectoryPage() {
 
   // Register Modal
   const [registerOpen, setRegisterOpen] = React.useState(false);
+  const [evaRegisterSeed, setEvaRegisterSeed] = React.useState<EvaPatientRegisterSeed | null>(null);
+
+  useEvaPageBridge("patients-page", {
+    pageLabel: "Patients Directory",
+    activeBranchId: activeBranchId ?? null,
+    moduleState: {
+      searchQuery,
+      kpiFilter,
+      period,
+    },
+    onPatientsControl: (payload) => {
+      if (payload.searchQuery !== undefined) setSearchQuery(payload.searchQuery);
+      if (payload.kpiFilter) setKpiFilter(payload.kpiFilter as KpiFilterKey);
+      if (payload.openRegister) {
+        const reg = payload.openRegister;
+        setEvaRegisterSeed({
+          nonce: crypto.randomUUID(),
+          fullName: reg.fullName,
+          phone: reg.phone,
+          age: reg.age,
+          gender:
+            reg.gender === "male" || reg.gender === "female" || reg.gender === "other"
+              ? reg.gender
+              : undefined,
+        });
+        setRegisterOpen(true);
+      }
+      return true;
+    },
+  });
 
   // WhatsApp Send Modal
   const [waPatient, setWaPatient] = React.useState<DirectoryPatient | null>(null);
@@ -665,6 +696,8 @@ export default function PatientsDirectoryPage() {
       <QuickPatientRegistrationModal
         open={registerOpen}
         onOpenChange={setRegisterOpen}
+        aiSeed={evaRegisterSeed}
+        onAiSeedConsumed={() => setEvaRegisterSeed(null)}
         onPatientCreated={() => {
           void loadPatients();
         }}

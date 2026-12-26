@@ -312,6 +312,75 @@ export const COPILOT_TOOL_SCHEMAS = {
         .optional(),
     })
     .strict(),
+
+  control_appointments_page: z
+    .object({
+      workspaceTab: z
+        .enum(["calendar", "enquiries", "waitlist", "therapy"])
+        .optional(),
+      therapySubView: z.enum(["grid", "plans"]).optional(),
+      selectedDate: dateYmd.optional(),
+      doctorId: z.string().trim().min(1).optional(),
+      openBooking: z
+        .object({
+          patientQuery: z.string().trim().max(160).optional(),
+          doctorId: z.string().trim().min(1).optional(),
+          timeSlot: z.string().regex(/^\d{1,2}:\d{2}$/, "timeSlot must be HH:mm").optional(),
+          date: dateYmd.optional(),
+        })
+        .optional(),
+    })
+    .strict(),
+
+  control_patients_page: z
+    .object({
+      searchQuery: z.string().trim().max(160).optional(),
+      kpiFilter: z.string().trim().max(60).optional(),
+      openRegister: z
+        .object({
+          fullName: z.string().trim().max(160).optional(),
+          phone: z.string().trim().max(32).optional(),
+          age: z.union([z.string(), z.number()]).transform((v) => String(v)).optional(),
+          gender: z.enum(["male", "female", "other"]).optional(),
+        })
+        .optional(),
+    })
+    .strict(),
+
+  control_billing_page: z
+    .object({
+      activeTab: z.enum(["create", "history"]).optional(),
+      statusFilter: z.enum(["all", "paid", "partially_paid", "pending"]).optional(),
+      search: z.string().trim().max(160).optional(),
+      prefillInvoice: z
+        .object({
+          patientQuery: z.string().trim().max(160).optional(),
+          items: z
+            .array(
+              z.object({
+                description: z.string().trim().min(1).max(200),
+                quantity: z.number().finite().positive().max(1000).optional(),
+                unitPrice: z.number().finite().min(0).max(1000000).optional(),
+              })
+            )
+            .max(20)
+            .optional(),
+          paymentMode: z
+            .enum(["cash", "upi", "card", "insurance", "netbanking"])
+            .optional(),
+        })
+        .optional(),
+    })
+    .strict(),
+
+  control_inventory_page: z
+    .object({
+      searchTerm: z.string().trim().max(160).optional(),
+      categoryFilter: z.string().trim().max(80).optional(),
+      stockFilter: z.string().trim().max(40).optional(),
+      openGrn: z.boolean().optional(),
+    })
+    .strict(),
 } as const;
 
 export type CopilotToolName = keyof typeof COPILOT_TOOL_SCHEMAS;

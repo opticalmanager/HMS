@@ -25,6 +25,9 @@ export const evaPageContextSchema = z.object({
   dirtyWorkups: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
   openModal: z.enum(["rx", "billing", "print"]).optional().nullable(),
   filledFieldKeys: z.array(z.string().max(120)).max(200).optional(),
+  moduleState: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+    .optional(),
 });
 
 export const recentTurnSchema = z.object({
@@ -189,6 +192,13 @@ export function buildVoicePlannerSystemPrompt(params: {
       ? pageCtx.filledFieldKeys.slice(0, 30).join(", ")
       : "none";
 
+  const moduleStateEntries = pageCtx?.moduleState
+    ? Object.entries(pageCtx.moduleState)
+        .filter(([, v]) => v !== undefined && v !== null && v !== "")
+        .map(([k, v]) => `${k}=${String(v)}`)
+        .join(", ")
+    : "";
+
   const turnsSection =
     recentTurns && recentTurns.length > 0
       ? `\nRECENT TURNS:\n${recentTurns.map((t) => `${t.role}: ${t.text}`).join("\n")}`
@@ -219,6 +229,7 @@ STRICT RULES:
    - Switch patient -> "select_opd_patient"
    - Open print preview -> "open_opd_modal" with argsJson '{"modal":"print"}'
    - DB-saving actions (book/cancel/reschedule appointment, block slot, register/update patient, create enquiry, notify staff) -> emit matching prepare_* / preview_* tool for 1-click confirmation.
+   - Module controls (Appointments tabs/booking, Patients search/register, Billing tabs/filters/prefill, Inventory search/filters/GRN) -> emit control_appointments_page / control_patients_page / control_billing_page / control_inventory_page directly (they auto-navigate cross-page without needing a separate navigate_to_page call).
 5. TIER UPGRADE: If current context tier is 'fast' and fulfilling the speaker's request requires today's patient queue, switching patients, checking slots, or looking up/notifying staff, set "needsFullContextRetry": true and still fill "transcript" verbatim.
 6. PARTIAL EXECUTION + CLARIFY: Execute all unambiguous, reversible actions immediately (e.g., filling known OPD/Rx fields), and ALSO emit a concise "clarification" object when critical clinical/billing details are genuinely missing (e.g., medicine dosage/frequency/duration, procedure/consultation fee, ambiguous patient, missing follow-up date) instead of guessing prices/dosages or failing. Populate "quickReplies" (up to 5 crisp options), "pendingIntentTool", and "pendingIntentArgsJson" so the user can tap or reply briefly.
 7. PENDING INTENT MERGE: If PENDING INTENT is present below, merge the user's short reply (e.g., "BD for 5 days, 500 fee") into the pending tool/args and emit the completed command(s) with "clarification": null (unless something critical is still missing).
@@ -232,7 +243,7 @@ Date: ${ctx.todayDateStr} (${ctx.timezone}) | Role: ${role}
 Active Page: ${pageCtx?.pathname || "unknown"} | Open Modal: ${pageCtx?.openModal || "none"}
 Active Patient: ${pageCtx?.activePatientName || "none"}
 Active OPD Form: ${pageCtx?.activeWorkupReason || "none"} (status: ${pageCtx?.activeWorkupStatus || "none"})
-Already-Filled Keys: ${filledLine}
+Already-Filled Keys: ${filledLine}${moduleStateEntries ? `\nActive Screen State: ${moduleStateEntries}` : ""}
 Queue Patients: ${queueLine}
 Staff Directory: ${staffLine}${turnsSection}${pendingIntentSection}
 

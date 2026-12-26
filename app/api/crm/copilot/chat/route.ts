@@ -68,6 +68,9 @@ const chatSchema = z.object({
       dirtyWorkups: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
       openModal: z.enum(["rx", "billing", "print"]).optional().nullable(),
       filledFieldKeys: z.array(z.string().max(120)).max(200).optional(),
+      moduleState: z
+        .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+        .optional(),
     })
     .optional()
     .nullable(),

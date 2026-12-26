@@ -106,6 +106,21 @@ function shallowStringArrayEqual(a?: readonly string[], b?: readonly string[]): 
   return true;
 }
 
+function shallowModuleStateEqual(
+  a?: Record<string, string | number | boolean | null>,
+  b?: Record<string, string | number | boolean | null>
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return (!a || Object.keys(a).length === 0) && (!b || Object.keys(b).length === 0);
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
 export function isEvaPageContextEqual(a: EvaPageContext, b: EvaPageContext): boolean {
   return (
     a.pathname === b.pathname &&
@@ -119,7 +134,8 @@ export function isEvaPageContextEqual(a: EvaPageContext, b: EvaPageContext): boo
     (a.openModal ?? null) === (b.openModal ?? null) &&
     shallowStringArrayEqual(a.availableWorkupReasons, b.availableWorkupReasons) &&
     shallowStringArrayEqual(a.dirtyWorkups, b.dirtyWorkups) &&
-    shallowStringArrayEqual(a.filledFieldKeys, b.filledFieldKeys)
+    shallowStringArrayEqual(a.filledFieldKeys, b.filledFieldKeys) &&
+    shallowModuleStateEqual(a.moduleState, b.moduleState)
   );
 }
 

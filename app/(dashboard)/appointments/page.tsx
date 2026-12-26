@@ -46,6 +46,7 @@ import { DoctorBreakBlockModal } from "@/components/appointments/DoctorBreakBloc
 import { DoctorAvailabilityModal } from "@/components/appointments/DoctorAvailabilityModal";
 import { QuickPatientRegistrationModal } from "@/components/appointments/QuickPatientRegistrationModal";
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
+import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { PrintDayScheduleModal } from "@/components/appointments/PrintDayScheduleModal";
 import { AppointmentDetailsPopover } from "@/components/appointments/AppointmentDetailsPopover";
@@ -368,6 +369,46 @@ export default function AppointmentsPage() {
   const [detailsPopoverOpen, setDetailsPopoverOpen] = React.useState(false);
   const [editingAppointment, setEditingAppointment] = React.useState<Appointment | null>(null);
   const [editModalOpen, setEditModalOpen] = React.useState(false);
+
+  useEvaPageBridge("appointments-page", {
+    pageLabel: "Appointments",
+    activeBranchId: activeBranchId ?? null,
+    moduleState: {
+      workspaceTab,
+      therapySubView,
+      selectedDate,
+      selectedDoctorId,
+    },
+    onAppointmentsControl: async (payload) => {
+      if (payload.workspaceTab) setWorkspaceTab(payload.workspaceTab);
+      if (payload.therapySubView) setTherapySubView(payload.therapySubView);
+      if (payload.selectedDate) setSelectedDate(payload.selectedDate);
+      if (payload.doctorId) setSelectedDoctorId(payload.doctorId);
+
+      if (payload.openBooking) {
+        const ob = payload.openBooking;
+        if (ob.date) setSelectedDate(ob.date);
+        if (ob.doctorId) setInitialDoctorIdForBooking(ob.doctorId);
+        if (ob.timeSlot) setInitialTimeSlotForBooking(ob.timeSlot);
+        if (ob.patientQuery?.trim()) {
+          const q = ob.patientQuery.trim();
+          try {
+            const res = await fetch(
+              `/api/crm/patients?query=${encodeURIComponent(q)}&limit=5&compact=true`
+            );
+            const data = await res.json().catch(() => ({}));
+            if (data?.success && Array.isArray(data.patients) && data.patients.length > 0) {
+              setSelectedPatientForBooking(data.patients[0] as Patient);
+            }
+          } catch {
+            // open booking modal even if search fails
+          }
+        }
+        setBookingModalOpen(true);
+      }
+      return true;
+    },
+  });
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
 
   // Format header strings

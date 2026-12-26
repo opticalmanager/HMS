@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -360,6 +361,55 @@ function BillingPageContent() {
   const [waPhone, setWaPhone] = React.useState<string>("");
   const [waSending, setWaSending] = React.useState(false);
   const [waFeedback, setWaFeedback] = React.useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  useEvaPageBridge("billing-page", {
+    pageLabel: "Billing & Invoicing",
+    activeBranchId: activeBranchId ?? null,
+    moduleState: {
+      activeTab,
+      statusFilter,
+      search,
+    },
+    onBillingControl: async (payload) => {
+      if (payload.activeTab) setActiveTab(payload.activeTab);
+      if (payload.statusFilter) setStatusFilter(payload.statusFilter);
+      if (payload.search !== undefined) setSearch(payload.search);
+      if (payload.prefillInvoice) {
+        setActiveTab("create");
+        if (payload.prefillInvoice.patientQuery?.trim()) {
+          try {
+            const res = await fetch(
+              `/api/crm/patients?query=${encodeURIComponent(payload.prefillInvoice.patientQuery.trim())}&limit=5&compact=true`
+            );
+            const data = await res.json().catch(() => ({}));
+            if (data?.success && Array.isArray(data.patients) && data.patients.length > 0) {
+              const p = data.patients[0] as {
+                id: string;
+                fullName: string;
+                phone?: string;
+                uhid?: string;
+                age?: number;
+                gender?: string;
+                address?: string;
+              };
+              setPrefillPatient({
+                patientId: p.id,
+                patientName: p.fullName,
+                patientPhone: p.phone || "",
+                uhid: p.uhid || "",
+                patientAge: p.age,
+                patientGender: p.gender,
+                patientAddress: p.address,
+              });
+            }
+          } catch {
+            // proceed with create tab open
+          }
+        }
+      }
+      return true;
+    },
+  });
 
   const openWaModal = (inv: Invoice) => {
     setWaModalInv(inv);

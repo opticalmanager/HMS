@@ -2,9 +2,14 @@
 
 import * as React from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { Mic, MessageSquare, Maximize2, X } from "lucide-react";
+import { Mic, MessageSquare, Maximize2 } from "lucide-react";
 import { EvaAvatar } from "./EvaAvatar";
-import { evaStoreActions, useEvaMode } from "@/lib/eva/eva-store";
+import {
+  evaStoreActions,
+  useEvaMode,
+  useEvaVoiceStatus,
+  useEvaPendingClarification,
+} from "@/lib/eva/eva-store";
 import { cn } from "@/lib/utils";
 
 const LAUNCHER_POS_STORAGE_KEY = "eva_ai_launcher_pos_v1";
@@ -30,7 +35,10 @@ export function EvaFloatingLauncher() {
   const router = useRouter();
   const pathname = usePathname();
   const mode = useEvaMode();
+  const voiceStatus = useEvaVoiceStatus();
+  const pendingClarification = useEvaPendingClarification();
   const { setMode } = evaStoreActions;
+  const isOpdPage = pathname === "/opd" || Boolean(pathname?.startsWith("/opd/"));
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);
@@ -82,6 +90,33 @@ export function EvaFloatingLauncher() {
     pathname === "/dashboard/copilot" ||
     pathname?.startsWith("/dashboard/copilot/") ||
     pathname === "/copilot";
+
+  // Global Keyboard Shortcuts: Alt+E toggles quick dictate, Escape closes active dock/chat
+  React.useEffect(() => {
+    if (isCopilotPage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (mode === "dictate" || mode === "chat") {
+          setMode("closed");
+        } else if (menuOpen) {
+          setMenuOpen(false);
+        }
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "e" || e.key === "E")) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
+          return;
+        }
+        e.preventDefault();
+        setMenuOpen(false);
+        setMode(mode === "dictate" ? "closed" : "dictate");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isCopilotPage, mode, menuOpen, setMode]);
 
   // Close menu on outside click or Escape
   React.useEffect(() => {
@@ -178,6 +213,23 @@ export function EvaFloatingLauncher() {
     return "top-16 left-0 origin-top-left";
   })();
 
+  const statusRingClass = pendingClarification || voiceStatus === "needs_input"
+    ? "bg-amber-500"
+    : voiceStatus === "listening"
+    ? "bg-rose-500 animate-pulse"
+    : voiceStatus === "transcribing" || voiceStatus === "executing"
+    ? "bg-indigo-500 animate-pulse"
+    : "bg-emerald-500";
+
+  const avatarVisualState =
+    voiceStatus === "listening"
+      ? "listening"
+      : voiceStatus === "transcribing" || voiceStatus === "executing"
+      ? "thinking"
+      : menuOpen
+      ? "success"
+      : "idle";
+
   return (
     <div
       ref={containerRef}
@@ -185,82 +237,51 @@ export function EvaFloatingLauncher() {
       style={dragPos ? { left: dragPos.x, top: dragPos.y } : undefined}
       className={cn(
         "fixed z-40 print:hidden",
-        !dragPos && "bottom-5 right-5",
+        !dragPos && (isOpdPage ? "bottom-20 right-5" : "bottom-5 right-5"),
         isDragging && "scale-105 select-none"
       )}
     >
-      {/* Quick-Action Popup Menu */}
+      {/* Sleek Horizontal Micro-Bar */}
       {menuOpen && (
         <div
           role="menu"
           aria-label="Eva AI Quick Actions"
           className={cn(
-            "absolute w-56 overflow-hidden rounded-2xl border border-sky-200/80 bg-white/95 p-1.5 shadow-xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-150",
+            "absolute flex items-center gap-1 whitespace-nowrap rounded-full border border-slate-200/90 bg-white p-1 shadow-xl animate-in fade-in zoom-in-95 duration-150",
             dynamicPopupClass
           )}
         >
-          <div className="flex items-center justify-between px-2.5 py-2 border-b border-slate-100 mb-1">
-            <div className="flex items-center gap-2">
-              <EvaAvatar size="xs" state="idle" interactive={false} />
-              <div>
-                <div className="text-xs font-bold text-slate-900 leading-none">Eva AI</div>
-                <div className="text-[10px] text-slate-500 mt-0.5">Clinical Assistant</div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setMenuOpen(false)}
-              aria-label="Close Eva AI menu"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
           <button
             type="button"
             role="menuitem"
             onClick={() => openMode("dictate")}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-slate-800 transition-colors hover:bg-sky-50 hover:text-blue-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-blue-100 cursor-pointer"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-[#2563EB]">
-              <Mic className="h-3.5 w-3.5" />
-            </span>
-            <div>
-              <div>Dictate Note</div>
-              <div className="text-[10px] font-normal text-slate-500">Live voice control &amp; fill</div>
-            </div>
+            <Mic className="h-3.5 w-3.5" />
+            Dictate
           </button>
-
           <button
             type="button"
             role="menuitem"
             onClick={() => openMode("chat")}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-slate-800 transition-colors hover:bg-violet-50 hover:text-violet-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
-              <MessageSquare className="h-3.5 w-3.5" />
-            </span>
-            <div>
-              <div>Ask Eva AI</div>
-              <div className="text-[10px] font-normal text-slate-500">In-page assistant chat</div>
-            </div>
+            <MessageSquare className="h-3.5 w-3.5 text-violet-600" />
+            Chat
           </button>
-
           <button
             type="button"
             role="menuitem"
             onClick={() => navigate("/dashboard/copilot")}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-slate-800 transition-colors hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
+            title="Open Full Eva AI Workspace"
+            aria-label="Open Full Eva AI Workspace"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
-              <Maximize2 className="h-3.5 w-3.5" />
-            </span>
-            <div>
-              <div>Open Full Workspace</div>
-              <div className="text-[10px] font-normal text-slate-500">Full screen Eva AI desk</div>
-            </div>
+            <Maximize2 className="h-3.5 w-3.5" />
           </button>
+          <span className="ml-0.5 mr-1.5 hidden sm:inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-slate-500">
+            Alt+E
+          </span>
         </div>
       )}
 
@@ -281,22 +302,25 @@ export function EvaFloatingLauncher() {
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         aria-label="Open Eva AI quick actions"
-        title="Eva AI — Click for menu or hold & drag to move"
+        title="Eva AI — Click for menu, Alt+E to dictate, or hold & drag to move"
         className={cn(
-          "group relative flex h-14 w-14 touch-none select-none items-center justify-center rounded-full border border-sky-200/90 bg-white/95 shadow-[0_8px_28px_rgba(37,99,235,0.22)] backdrop-blur-md transition-shadow duration-200 hover:shadow-[0_12px_34px_rgba(37,99,235,0.34)] hover:border-sky-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]",
+          "group relative flex h-14 w-14 touch-none select-none items-center justify-center rounded-full border border-sky-200/90 bg-white shadow-[0_8px_28px_rgba(37,99,235,0.22)] transition-shadow duration-200 hover:shadow-[0_12px_34px_rgba(37,99,235,0.34)] hover:border-sky-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]",
           isDragging ? "cursor-grabbing shadow-[0_18px_42px_rgba(37,99,235,0.42)]" : "cursor-grab",
           menuOpen && "ring-4 ring-sky-400/25 border-sky-400"
         )}
       >
         <EvaAvatar
           size="lg"
-          state={menuOpen ? "success" : "idle"}
+          state={avatarVisualState}
           interactive={true}
           showAura={true}
         />
         <span
           aria-hidden="true"
-          className="absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-500 ring-2 ring-white"
+          className={cn(
+            "absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-white",
+            statusRingClass
+          )}
         />
       </button>
     </div>

@@ -196,6 +196,15 @@ export function selectVoiceContextTier(
   if (onOpd && hasActivePatient && hasActiveWorkup && isDraft) {
     return "fast";
   }
+  const onModulePage = Boolean(
+    pageContext?.pathname?.startsWith("/appointments") ||
+      pageContext?.pathname?.startsWith("/patients") ||
+      pageContext?.pathname?.startsWith("/billing") ||
+      pageContext?.pathname?.startsWith("/inventory")
+  );
+  if (onModulePage) {
+    return "fast";
+  }
   return "standard";
 }
 
@@ -536,6 +545,13 @@ Chronic Conditions: ${JSON.stringify(ctx.selectedPatient.chronicConditions || []
         }${
           pageContext.availableWorkupReasons?.length
             ? ` | Available Workup Forms: ${pageContext.availableWorkupReasons.join(", ")}`
+            : ""
+        }${
+          pageContext.moduleState && Object.keys(pageContext.moduleState).length > 0
+            ? ` | Active Screen State: ${Object.entries(pageContext.moduleState)
+                .filter(([, v]) => v !== undefined && v !== null && v !== "")
+                .map(([k, v]) => `${k}=${String(v)}`)
+                .join(", ")}`
             : ""
         }`
       : "Unknown / Full Eva AI Workspace";
