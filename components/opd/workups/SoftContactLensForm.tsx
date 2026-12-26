@@ -278,6 +278,7 @@ export function SoftContactLensForm({ data, onChange, readOnly }: SoftContactLen
           <div>
             <FieldLabel>Advice to Patient</FieldLabel>
             <CompactTextarea
+              fieldPath="adviceToPatient"
               value={data.adviceToPatient}
               onChange={(v) => onChange({ ...data, adviceToPatient: v })}
               placeholder="Solution hygiene, replacement schedule, wearing hours..."

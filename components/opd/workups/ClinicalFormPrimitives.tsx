@@ -216,18 +216,25 @@ export function SegmentedChoice({
   onChange,
   options,
   disabled,
+  fieldPath,
   className,
 }: {
   value: string;
   onChange: (val: string) => void;
   options: readonly string[];
   disabled?: boolean;
+  fieldPath?: string;
   className?: string;
 }) {
+  const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   return (
     <div
+      data-eva-field={fieldPath}
+      data-eva-highlighted={isHighlighted ? "true" : undefined}
       className={cn(
-        "inline-flex flex-wrap gap-1 rounded-lg bg-slate-100 p-0.5 border border-slate-300/80",
+        "inline-flex flex-wrap gap-1 rounded-lg bg-slate-100 p-0.5 border border-slate-300/80 transition-colors",
+        isHighlighted &&
+          "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
         className
       )}
     >
@@ -238,7 +245,10 @@ export function SegmentedChoice({
             key={opt}
             type="button"
             disabled={disabled}
-            onClick={() => onChange(active ? "" : opt)}
+            onClick={() => {
+              clear();
+              onChange(active ? "" : opt);
+            }}
             className={cn(
               "px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer disabled:cursor-not-allowed",
               active

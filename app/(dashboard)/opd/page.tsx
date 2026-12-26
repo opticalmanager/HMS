@@ -42,6 +42,7 @@ import type { PrintTemplateType } from "@/db/schema/print-settings";
 import { useClinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
+import { evaStoreActions } from "@/lib/eva/eva-store";
 import { readSwrCache, fetchWithSwr, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
 import { getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/utils/appointment-time";
 import type { Appointment, Patient, VitalRecord, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
@@ -366,7 +367,29 @@ export default function OpdPage() {
           );
           const patData = await patRes.json().catch(() => ({}));
           if (patData?.success && Array.isArray(patData.patients) && patData.patients.length > 0) {
-            const first = patData.patients[0] as Patient;
+            const matches = patData.patients as Patient[];
+            const qDigits = qRaw.replace(/\D/g, "");
+            const exactMatch = matches.find(
+              (p) =>
+                (p.uhid || "").toLowerCase() === q ||
+                (qDigits.length >= 7 && (p.phone || "").replace(/\D/g, "").endsWith(qDigits))
+            );
+            if (!exactMatch && matches.length >= 2) {
+              const top = matches.slice(0, 4);
+              evaStoreActions.setPendingClarification({
+                question: `Found ${matches.length} patients matching "${qRaw}". Which patient should I open?`,
+                missingFields: ["patientId"],
+                quickReplies: top.map((p) => ({
+                  label: p.uhid ? `${p.fullName} (${p.uhid})` : p.fullName,
+                  value: p.uhid ? `Select patient ${p.uhid}` : `Select patient ${p.fullName}`,
+                })),
+                pendingIntentTool: "select_opd_patient",
+                pendingIntentArgsJson: JSON.stringify({ query: qRaw }),
+              });
+              evaStoreActions.setVoiceStatus("needs_input");
+              return false;
+            }
+            const first = exactMatch || matches[0];
             resolvedPatientId = first.id;
             setDbPatients((prev) =>
               prev.some((p) => p.id === first.id) ? prev : [first, ...prev]

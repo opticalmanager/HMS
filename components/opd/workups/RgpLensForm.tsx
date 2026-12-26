@@ -304,6 +304,7 @@ export function RgpLensForm({ data, onChange, readOnly }: RgpLensFormProps) {
           <div>
             <FieldLabel>Advice to Patient</FieldLabel>
             <CompactTextarea
+              fieldPath="adviceToPatient"
               value={data.adviceToPatient}
               onChange={(v) => onChange({ ...data, adviceToPatient: v })}
               placeholder="Cleaning solution, wearing schedule, follow-up instructions..."

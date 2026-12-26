@@ -97,6 +97,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
           <div>
             <FieldLabel>Average Wearing Time</FieldLabel>
             <CompactSelect
+              fieldPath="averageWearingTimeHrs"
               value={data.averageWearingTimeHrs}
               onChange={(v) => onChange({ ...data, averageWearingTimeHrs: v })}
               options={WEARING_HRS_OPTIONS}
@@ -107,6 +108,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
           <div>
             <FieldLabel>Waking Wearing Time</FieldLabel>
             <CompactSelect
+              fieldPath="wakingWearingTimeHrs"
               value={data.wakingWearingTimeHrs}
               onChange={(v) => onChange({ ...data, wakingWearingTimeHrs: v })}
               options={WEARING_HRS_OPTIONS}
@@ -118,12 +120,14 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
             <FieldLabel>Age of Contact Lens</FieldLabel>
             <div className="grid grid-cols-2 gap-2">
               <CompactInput
+                fieldPath="ageOfContactLensYears"
                 value={data.ageOfContactLensYears}
                 onChange={(v) => onChange({ ...data, ageOfContactLensYears: v })}
                 unit="Yrs"
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="ageOfContactLensMonths"
                 value={data.ageOfContactLensMonths}
                 onChange={(v) => onChange({ ...data, ageOfContactLensMonths: v })}
                 unit="Mos"
@@ -135,6 +139,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
           <div>
             <FieldLabel>Usage of Saline</FieldLabel>
             <SegmentedChoice
+              fieldPath="usageOfSaline"
               value={data.usageOfSaline}
               onChange={(v) => onChange({ ...data, usageOfSaline: v })}
               options={["Yes", "No"]}
@@ -144,6 +149,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
           <div>
             <FieldLabel>Daily Cleaner</FieldLabel>
             <CompactInput
+              fieldPath="dailyCleaner"
               value={data.dailyCleaner}
               onChange={(v) => onChange({ ...data, dailyCleaner: v })}
               placeholder="e.g. Menicon Progent / Boston..."
@@ -153,6 +159,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
           <div>
             <FieldLabel>H/O Sleeping With CL</FieldLabel>
             <SegmentedChoice
+              fieldPath="historySleepingWithCl"
               value={data.historySleepingWithCl}
               onChange={(v) => onChange({ ...data, historySleepingWithCl: v })}
               options={["Yes", "No"]}
@@ -164,6 +171,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
         <div>
           <FieldLabel>Wearing Remarks</FieldLabel>
           <CompactTextarea
+            fieldPath="wearingRemarks"
             value={data.wearingRemarks}
             onChange={(v) => onChange({ ...data, wearingRemarks: v })}
             disabled={readOnly}

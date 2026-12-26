@@ -555,6 +555,7 @@ export function GeneralOpdForm({
           <div className="lg:col-span-3">
             <FieldLabel>Ref by:</FieldLabel>
             <CompactInput
+              fieldPath="referredBy"
               value={data.referredBy ?? ""}
               onChange={(v) => onChange({ ...data, referredBy: v })}
               placeholder="Referring doctor / source..."
@@ -570,6 +571,7 @@ export function GeneralOpdForm({
           <div className="lg:col-span-2">
             <FieldLabel>Place:</FieldLabel>
             <CompactInput
+              fieldPath="place"
               value={data.place ?? ""}
               onChange={(v) => onChange({ ...data, place: v })}
               placeholder={patientPlace || "City / Area"}
@@ -606,6 +608,7 @@ export function GeneralOpdForm({
                 C/O:
               </FieldLabel>
               <CompactTextarea
+                fieldPath="chiefComplaint"
                 value={data.chiefComplaint ?? ""}
                 onChange={(v) => onChange({ ...data, chiefComplaint: v })}
                 placeholder="Chief complaints, onset, duration, laterality..."
@@ -788,6 +791,7 @@ export function GeneralOpdForm({
                   {isOthersChecked ? (
                     <div className="ml-5 space-y-1.5">
                       <CompactInput
+                        fieldPath="historyOthers"
                         value={data.historyOthers ?? ""}
                         onChange={(v) => {
                           const nextList =
@@ -1443,6 +1447,7 @@ export function GeneralOpdForm({
                   REMARKS:
                 </FieldLabel>
                 <CompactTextarea
+                  fieldPath="remarks"
                   value={data.remarks ?? ""}
                   onChange={(v) => onChange({ ...data, remarks: v })}
                   placeholder="Lens design (Progressive / Bifocal / Anti-glare / Blue-cut), IPD, fitting notes..."
@@ -1465,6 +1470,7 @@ export function GeneralOpdForm({
                   </span>
                   <div className="w-36">
                     <CompactInput
+                      fieldPath="followUpDate"
                       type="date"
                       value={data.followUpDate ?? ""}
                       onChange={(v) => onChange({ ...data, followUpDate: v })}
@@ -1474,6 +1480,7 @@ export function GeneralOpdForm({
                 </div>
               </div>
               <CompactTextarea
+                fieldPath="advice"
                 value={data.advice ?? ""}
                 onChange={(v) => onChange({ ...data, advice: v })}
                 placeholder="Clinical advice, eye drops/medication guidance, visual hygiene, follow-up plan..."
