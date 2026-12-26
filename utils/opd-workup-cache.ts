@@ -78,6 +78,7 @@ export function buildEmptyWorkupMap(): Record<OpdWorkupReason, AnyOpdWorkupData>
     SCLERAL_LENS: createEmptyWorkupData("SCLERAL_LENS"),
     SOFT_CONTACT_LENS: createEmptyWorkupData("SOFT_CONTACT_LENS"),
     GENERAL_OPD: createEmptyWorkupData("GENERAL_OPD"),
+    REFRACTION: createEmptyWorkupData("REFRACTION"),
   };
 }
 

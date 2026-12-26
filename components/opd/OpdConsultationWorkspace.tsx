@@ -36,6 +36,7 @@ import { SoftContactLensForm } from "@/components/opd/workups/SoftContactLensFor
 import { GeneralOpdForm } from "@/components/opd/workups/GeneralOpdForm";
 import { OpdAiHighlightProvider } from "@/components/opd/workups/OpdAiHighlightContext";
 import { z } from "zod";
+import { RefractionForm } from "@/components/opd/workups/RefractionForm";
 import {
   OPD_WORKUP_REASONS,
   OPD_WORKUP_META,
@@ -46,6 +47,7 @@ import {
   scleralLensSchema,
   softContactLensSchema,
   generalOpdSchema,
+  refractionSchema,
   type OpdWorkupReason,
   type AnyOpdWorkupData,
   type OrthopticsBvData,
@@ -54,6 +56,7 @@ import {
   type ScleralLensData,
   type SoftContactLensData,
   type GeneralOpdData,
+  type RefractionData,
 } from "@/lib/validations/opd-workup";
 import {
   buildEmptyWorkupMap,
@@ -90,6 +93,7 @@ const WORKUP_SCHEMA_BY_REASON: Record<OpdWorkupReason, z.ZodTypeAny> = {
   SCLERAL_LENS: scleralLensSchema,
   SOFT_CONTACT_LENS: softContactLensSchema,
   GENERAL_OPD: generalOpdSchema,
+  REFRACTION: refractionSchema,
 };
 
 function unwrapZodObjectSchema(schema: z.ZodTypeAny): z.ZodObject<z.ZodRawShape> | null {
@@ -1012,6 +1016,7 @@ export function OpdConsultationWorkspace({
 
   const handleOpenPrescription = () => {
     const generalData = workupsByReason.GENERAL_OPD as GeneralOpdData | undefined;
+    const refractionData = workupsByReason.REFRACTION as RefractionData | undefined;
     const myopiaData = workupsByReason.MYOPIA_CASE_SHEET as MyopiaCaseSheetData | undefined;
     const chiefComplaint =
       generalData?.chiefComplaint ||
@@ -1020,6 +1025,7 @@ export function OpdConsultationWorkspace({
       "";
     const diagnosis =
       generalData?.diagnosisSummary ||
+      refractionData?.refractionDiagnosis ||
       myopiaData?.antiMyopiaStrategy ||
       appointment.diagnosisSummary ||
       "";
@@ -1139,6 +1145,13 @@ export function OpdConsultationWorkspace({
                 patientGender={patient?.gender}
                 patientPlace={patient?.city || patient?.address || ""}
                 consultationDate={appointment.appointmentDate}
+              />
+            )}
+            {selectedReason === "REFRACTION" && (
+              <RefractionForm
+                data={workupsByReason.REFRACTION as RefractionData}
+                onChange={updateCurrentWorkup}
+                readOnly={isReadOnly}
               />
             )}
           </OpdAiHighlightProvider>

@@ -7,6 +7,7 @@ export const OPD_WORKUP_REASONS = [
   "SCLERAL_LENS",
   "SOFT_CONTACT_LENS",
   "GENERAL_OPD",
+  "REFRACTION",
 ] as const;
 
 export type OpdWorkupReason = (typeof OPD_WORKUP_REASONS)[number];
@@ -65,6 +66,13 @@ export const OPD_WORKUP_META: Record<
     description: "Chief complaints, history, examination, diagnosis & clinical plan",
     badgeColor: "bg-slate-100 text-slate-700 border-slate-200",
   },
+  REFRACTION: {
+    code: "REFRACTION",
+    label: "Refraction",
+    shortLabel: "Refraction",
+    description: "Visual acuity, PGP, retinoscopy cross, subjective refraction, glasses Rx & dispensing remarks",
+    badgeColor: "bg-sky-50 text-sky-700 border-sky-200",
+  },
 };
 
 export function inferWorkupReasonFromAppointmentType(
@@ -98,6 +106,9 @@ export function inferWorkupReasonFromAppointmentType(
   }
   if (haystack.includes("SPECIALTY_CONTACT_LENS") || haystack.includes("CONTACT_LENS")) {
     return "SCLERAL_LENS";
+  }
+  if (haystack.includes("REFRACT")) {
+    return "REFRACTION";
   }
   return "GENERAL_OPD";
 }
@@ -605,13 +616,181 @@ export const generalOpdSchema = z.object({
 
 export type GeneralOpdData = z.infer<typeof generalOpdSchema>;
 
+// =============================================================================
+// 7. Refraction Clinical Form (emr_refraction_clinical_form.html)
+// =============================================================================
+const refractionEyeVaSchema = z.object({
+  unaidedDist: str,
+  unaidedNear: str,
+  aidedGlassesDist: str,
+  aidedGlassesNear: str,
+  aidedClDist: str,
+  aidedClNear: str,
+  pinhole: str,
+  nvVal: str,
+  nvRs: str,
+  nvCms: str,
+  nvChart: str,
+  colorVision: str,
+  tac: str,
+  stereopsis: str,
+  amsler: str,
+  misc: str,
+});
+
+const refractionPgpEntrySchema = z.object({
+  id: str,
+  reSph: str,
+  reCyl: str,
+  reAxis: str,
+  reAdd: str,
+  leSph: str,
+  leCyl: str,
+  leAxis: str,
+  leAdd: str,
+  lensType: str,
+  remarks: str,
+});
+
+const refractionRetinoEyeSchema = z.object({
+  vPower: str,
+  hPower: str,
+  vAxis: str,
+  hAxis: str,
+  method: str,
+  sph: str,
+  cyl: str,
+  axis: str,
+  notes: str,
+});
+
+const refractionRetinoBlockSchema = z.object({
+  id: str,
+  re: refractionRetinoEyeSchema,
+  le: refractionRetinoEyeSchema,
+});
+
+const refractionTableEyeSchema = z.object({
+  sph: str,
+  cyl: str,
+  axis: str,
+  prism: str,
+  base: str,
+  bcva: str,
+  addVal: str,
+  addNv: str,
+  remarks: str,
+});
+
+const EMPTY_REFRACTION_EYE_VA = {
+  unaidedDist: "",
+  unaidedNear: "",
+  aidedGlassesDist: "",
+  aidedGlassesNear: "",
+  aidedClDist: "",
+  aidedClNear: "",
+  pinhole: "",
+  nvVal: "",
+  nvRs: "",
+  nvCms: "",
+  nvChart: "",
+  colorVision: "",
+  tac: "",
+  stereopsis: "",
+  amsler: "",
+  misc: "",
+};
+
+const EMPTY_REFRACTION_RETINO_EYE = {
+  vPower: "",
+  hPower: "",
+  vAxis: "",
+  hAxis: "",
+  method: "",
+  sph: "",
+  cyl: "",
+  axis: "",
+  notes: "",
+};
+
+const EMPTY_REFRACTION_TABLE_EYE = {
+  sph: "",
+  cyl: "",
+  axis: "",
+  prism: "",
+  base: "",
+  bcva: "",
+  addVal: "",
+  addNv: "",
+  remarks: "",
+};
+
+export const refractionSchema = z.object({
+  vaUnit: z.enum(["Meter", "Feet", "LogMAR"]).default("Meter"),
+  vaRe: refractionEyeVaSchema.default({ ...EMPTY_REFRACTION_EYE_VA }),
+  vaLe: refractionEyeVaSchema.default({ ...EMPTY_REFRACTION_EYE_VA }),
+  ishiharaRe: str,
+  ishiharaLe: str,
+  pgpDistanceType: z.enum(["Distance", "Near", "Bifocal", "Progressive"]).default("Distance"),
+  pgpEntries: z.array(refractionPgpEntrySchema).default([
+    {
+      id: "pgp-1",
+      reSph: "",
+      reCyl: "",
+      reAxis: "",
+      reAdd: "",
+      leSph: "",
+      leCyl: "",
+      leAxis: "",
+      leAdd: "",
+      lensType: "",
+      remarks: "",
+    },
+  ]),
+  retinoscopyBlocks: z.array(refractionRetinoBlockSchema).default([
+    {
+      id: "retino-1",
+      re: { ...EMPTY_REFRACTION_RETINO_EYE },
+      le: { ...EMPTY_REFRACTION_RETINO_EYE },
+    },
+    {
+      id: "retino-2",
+      re: { ...EMPTY_REFRACTION_RETINO_EYE },
+      le: { ...EMPTY_REFRACTION_RETINO_EYE },
+    },
+  ]),
+  fsrRe: refractionTableEyeSchema.default({ ...EMPTY_REFRACTION_TABLE_EYE }),
+  fsrLe: refractionTableEyeSchema.default({ ...EMPTY_REFRACTION_TABLE_EYE }),
+  gpRe: refractionTableEyeSchema.default({ ...EMPTY_REFRACTION_TABLE_EYE, addVal: "0.00" }),
+  gpLe: refractionTableEyeSchema.default({ ...EMPTY_REFRACTION_TABLE_EYE, addVal: "0.00" }),
+  intermediateVisionOpen: z.boolean().default(false),
+  ivReAdd: str,
+  ivLeAdd: str,
+  ivWorkingDistanceCm: str,
+  ivNotes: str,
+  lensMaterial: str,
+  lensType: str,
+  lensTint: str,
+  lensSurfaceCoating: str,
+  modeOfWear: str,
+  frameMaterial: str,
+  specialityLens: str,
+  specialInstruction: str,
+  dispensingRemarks: str,
+  refractionDiagnosis: str,
+  refractionDiagnosisNotes: str,
+});
+
+export type RefractionData = z.infer<typeof refractionSchema>;
+
 export type AnyOpdWorkupData =
   | OrthopticsBvData
   | MyopiaCaseSheetData
   | RgpLensData
   | ScleralLensData
   | SoftContactLensData
-  | GeneralOpdData;
+  | GeneralOpdData
+  | RefractionData;
 
 export function validateWorkupData(
   reason: OpdWorkupReason,
@@ -629,6 +808,8 @@ export function validateWorkupData(
       return scleralLensSchema.safeParse(input);
     case "SOFT_CONTACT_LENS":
       return softContactLensSchema.safeParse(input);
+    case "REFRACTION":
+      return refractionSchema.safeParse(input);
     case "GENERAL_OPD":
     default:
       return generalOpdSchema.safeParse(input);
@@ -798,6 +979,62 @@ export function createEmptyWorkupData(reason: OpdWorkupReason): AnyOpdWorkupData
         finalParametersOs: { baseCurveMm: "", sph: "", cyl: "", axis: "", diameterMm: "", bcva: "", addNearValue: "", addNearSelect: "", remarks: "", notes: "" },
         careRegimenExplained: false,
         adviceToPatient: "",
+      };
+    case "REFRACTION":
+      return {
+        vaUnit: "Meter",
+        vaRe: { ...EMPTY_REFRACTION_EYE_VA },
+        vaLe: { ...EMPTY_REFRACTION_EYE_VA },
+        ishiharaRe: "",
+        ishiharaLe: "",
+        pgpDistanceType: "Distance",
+        pgpEntries: [
+          {
+            id: "pgp-1",
+            reSph: "",
+            reCyl: "",
+            reAxis: "",
+            reAdd: "",
+            leSph: "",
+            leCyl: "",
+            leAxis: "",
+            leAdd: "",
+            lensType: "",
+            remarks: "",
+          },
+        ],
+        retinoscopyBlocks: [
+          {
+            id: "retino-1",
+            re: { ...EMPTY_REFRACTION_RETINO_EYE },
+            le: { ...EMPTY_REFRACTION_RETINO_EYE },
+          },
+          {
+            id: "retino-2",
+            re: { ...EMPTY_REFRACTION_RETINO_EYE },
+            le: { ...EMPTY_REFRACTION_RETINO_EYE },
+          },
+        ],
+        fsrRe: { ...EMPTY_REFRACTION_TABLE_EYE },
+        fsrLe: { ...EMPTY_REFRACTION_TABLE_EYE },
+        gpRe: { ...EMPTY_REFRACTION_TABLE_EYE, addVal: "0.00" },
+        gpLe: { ...EMPTY_REFRACTION_TABLE_EYE, addVal: "0.00" },
+        intermediateVisionOpen: false,
+        ivReAdd: "",
+        ivLeAdd: "",
+        ivWorkingDistanceCm: "",
+        ivNotes: "",
+        lensMaterial: "",
+        lensType: "",
+        lensTint: "",
+        lensSurfaceCoating: "",
+        modeOfWear: "",
+        frameMaterial: "",
+        specialityLens: "",
+        specialInstruction: "",
+        dispensingRemarks: "",
+        refractionDiagnosis: "",
+        refractionDiagnosisNotes: "",
       };
     case "GENERAL_OPD":
     default:
