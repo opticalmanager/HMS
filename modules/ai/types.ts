@@ -87,6 +87,8 @@ export interface GenerateStructuredRequest {
   systemPrompt?: string;
   userPrompt: string;
   temperature?: number;
+  maxOutputTokens?: number;
+  thinkingBudget?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -107,6 +109,8 @@ export interface GenerateFromAudioRequest {
   systemPrompt?: string;
   userPrompt?: string;
   temperature?: number;
+  maxOutputTokens?: number;
+  thinkingBudget?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
 }

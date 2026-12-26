@@ -28,6 +28,8 @@ export interface LlmCallOptions {
   systemPrompt?: string;
   userPrompt: string;
   temperature?: number;
+  maxOutputTokens?: number;
+  thinkingBudget?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -44,6 +46,8 @@ export interface LlmAudioCallOptions {
   systemPrompt?: string;
   userPrompt?: string;
   temperature?: number;
+  maxOutputTokens?: number;
+  thinkingBudget?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -244,6 +248,8 @@ export class LlmClient {
             systemPrompt: options.systemPrompt,
             userPrompt: options.userPrompt,
             temperature: options.temperature,
+            maxOutputTokens: options.maxOutputTokens,
+            thinkingBudget: options.thinkingBudget,
             timeoutMs: primaryTimeout,
             signal: options.signal,
           },
@@ -252,13 +258,15 @@ export class LlmClient {
       } catch (err: any) {
         if (isEligibleForFallback(err)) {
           fallbackUsed = true;
-          const remainingTimeout = Math.max(15000, totalTimeout - (Date.now() - startMs));
+          const remainingTimeout = Math.max(5000, totalTimeout - (Date.now() - startMs));
           res = await this.provider.generateStructured(
             {
               model: resolution.fallbackModel,
               systemPrompt: options.systemPrompt,
               userPrompt: options.userPrompt,
               temperature: options.temperature,
+              maxOutputTokens: options.maxOutputTokens,
+              thinkingBudget: options.thinkingBudget,
               timeoutMs: remainingTimeout,
               signal: options.signal,
             },
@@ -335,6 +343,8 @@ export class LlmClient {
             systemPrompt: options.systemPrompt,
             userPrompt: options.userPrompt,
             temperature: options.temperature,
+            maxOutputTokens: options.maxOutputTokens,
+            thinkingBudget: options.thinkingBudget,
             timeoutMs: primaryTimeout,
             signal: options.signal,
           },
@@ -343,7 +353,7 @@ export class LlmClient {
       } catch (err: any) {
         if (isEligibleForFallback(err)) {
           fallbackUsed = true;
-          const remainingTimeout = Math.max(15000, totalTimeout - (Date.now() - startMs));
+          const remainingTimeout = Math.max(5000, totalTimeout - (Date.now() - startMs));
           res = await this.provider.generateStructuredFromAudio(
             {
               model: resolution.fallbackModel,
@@ -352,6 +362,8 @@ export class LlmClient {
               systemPrompt: options.systemPrompt,
               userPrompt: options.userPrompt,
               temperature: options.temperature,
+              maxOutputTokens: options.maxOutputTokens,
+              thinkingBudget: options.thinkingBudget,
               timeoutMs: remainingTimeout,
               signal: options.signal,
             },
