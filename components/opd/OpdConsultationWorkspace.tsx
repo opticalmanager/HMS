@@ -311,16 +311,19 @@ export function OpdConsultationWorkspace({
     }, 5000);
   }, []);
 
-  const clearFieldHighlight = React.useCallback((fieldPath: string) => {
-    setHighlightedByReason((prev) => {
-      const current = prev[selectedReasonRef.current];
-      if (!current || !current.includes(fieldPath)) return prev;
-      return {
-        ...prev,
-        [selectedReasonRef.current]: current.filter((p) => p !== fieldPath),
-      };
-    });
-  }, []);
+  const clearFieldHighlight = React.useCallback(
+    (fieldPath: string) => {
+      setHighlightedByReason((prev) => {
+        const current = prev[selectedReason];
+        if (!current || !current.includes(fieldPath)) return prev;
+        return {
+          ...prev,
+          [selectedReason]: current.filter((p) => p !== fieldPath),
+        };
+      });
+    },
+    [selectedReason]
+  );
 
   React.useEffect(() => {
     const timers = highlightTimersRef.current;
