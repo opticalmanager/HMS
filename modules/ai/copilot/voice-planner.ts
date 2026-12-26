@@ -35,6 +35,28 @@ export const recentTurnSchema = z.object({
   text: z.string().max(600),
 });
 
+export const voiceClarificationQuestionSchema = z.object({
+  id: z.string(),
+  prompt: z.string(),
+  selectionType: z.enum(["single", "multiple"]).default("single"),
+  options: z
+    .array(
+      z.object({
+        label: z.string(),
+        value: z.string(),
+      })
+    )
+    .max(6)
+    .default([]),
+});
+
+export type EvaClarificationQuestion = {
+  id: string;
+  prompt: string;
+  selectionType: "single" | "multiple";
+  options: Array<{ label: string; value: string }>;
+};
+
 export const voiceClarificationSchema = z.object({
   question: z.string(),
   missingFields: z.array(z.string()).default([]),
@@ -47,6 +69,7 @@ export const voiceClarificationSchema = z.object({
     )
     .max(5)
     .default([]),
+  questions: z.array(voiceClarificationQuestionSchema).max(3).default([]),
   pendingIntentTool: z.string().default(""),
   pendingIntentArgsJson: z.string().default("{}"),
 });
@@ -55,6 +78,7 @@ export type EvaPendingClarification = {
   question: string;
   missingFields: string[];
   quickReplies: Array<{ label: string; value: string }>;
+  questions?: EvaClarificationQuestion[];
   pendingIntentTool: string;
   pendingIntentArgsJson: string;
 };
@@ -170,7 +194,8 @@ export function buildVoicePlannerSystemPrompt(params: {
 
   const workupSection = buildActiveWorkupPromptSection(
     pageCtx?.activeWorkupReason ?? null,
-    pageCtx?.availableWorkupReasons
+    pageCtx?.availableWorkupReasons,
+    pageCtx?.pathname ?? null
   );
 
   const queueLine =
@@ -233,7 +258,7 @@ STRICT RULES:
    - DB-saving actions (book/cancel/reschedule appointment, block slot, register/update patient, create enquiry, notify staff) -> emit matching prepare_* / preview_* tool for 1-click confirmation.
    - Module controls (Appointments tabs/booking, Patients search/register, Billing tabs/filters/prefill, Inventory search/filters/GRN) -> emit control_appointments_page / control_patients_page / control_billing_page / control_inventory_page directly (they auto-navigate cross-page without needing a separate navigate_to_page call).
 5. TIER UPGRADE: If current context tier is 'fast' and fulfilling the speaker's request requires today's patient queue, switching patients, checking slots, or looking up/notifying staff, set "needsFullContextRetry": true and still fill "transcript" verbatim.
-6. PARTIAL EXECUTION + CLARIFY: For simple UI commands (switching/adding a workup tab, opening a modal, navigating, filtering, selecting a clear patient), ALWAYS execute immediately with "clarification": null. Only emit a concise "clarification" object when critical clinical/billing values are genuinely missing (e.g., medicine dosage/frequency/duration, procedure/consultation fee, ambiguous patient, missing follow-up date) instead of guessing prices/dosages or failing. Populate "quickReplies" (up to 5 crisp options), "pendingIntentTool", and "pendingIntentArgsJson".
+6. PARTIAL EXECUTION + CLARIFY: For simple UI commands (switching/adding a workup tab, opening a modal, navigating, filtering, selecting a clear patient), ALWAYS execute immediately with "clarification": null. Only emit a concise "clarification" object when critical clinical/billing values are genuinely missing (e.g., medicine dosage/frequency/duration, procedure/consultation fee, ambiguous patient, missing follow-up date). Whenever clarifying, populate crisp structured "questions" (each with id, prompt, selectionType "single"|"multiple", and tappable options) plus "quickReplies" instead of prose paragraphs.
 7. PENDING INTENT MERGE: If PENDING INTENT is present below, merge the user's short reply (e.g., "BD for 5 days, 500 fee") into the pending tool/args and emit the completed command(s) with "clarification": null (unless something critical is still missing).
 8. FINALIZED SHEET AWARENESS: If active OPD workup status is "FINALIZED" and the user asks to edit that locked sheet, DO NOT emit "patch_opd_workup" for it. Instead return "commands": [] and emit a "clarification" explaining the sheet is finalized/locked with quickReplies such as: [{"label":"Open Prescription","value":"Open Prescription modal"},{"label":"Open Billing","value":"Open Billing modal"},{"label":"Add another workup sheet","value":"Add a General OPD form"}].
 9. CLINICAL NORMALIZATION: "right eye"/"OD" -> rightEye/Od; "left eye"/"OS" -> leftEye/Os; "minus 2" -> "-2.00", "plus 1" -> "+1.00"; "four months" -> durationValue: "4", durationUnit: "months".

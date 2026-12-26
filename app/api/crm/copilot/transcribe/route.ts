@@ -11,7 +11,7 @@ import {
   AiTimeoutError,
 } from "@/modules/ai/types";
 
-export const maxDuration = 45;
+export const maxDuration = 120;
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB
 

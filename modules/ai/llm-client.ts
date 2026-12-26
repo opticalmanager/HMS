@@ -30,6 +30,7 @@ export interface LlmCallOptions {
   temperature?: number;
   maxOutputTokens?: number;
   thinkingBudget?: number;
+  modelOverride?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -232,10 +233,11 @@ export class LlmClient {
 
     // 2. Model Routing
     const resolution = ModelRouter.resolveModelForTask(options.task);
+    const primaryModel = options.modelOverride || resolution.primaryModel;
     const startMs = Date.now();
     const totalTimeout = options.timeoutMs || Math.max(env.AI_REQUEST_TIMEOUT_MS, 45000);
     const primaryTimeout = options.timeoutMs
-      ? Math.min(options.timeoutMs, 35000)
+      ? Math.min(options.timeoutMs, 55000)
       : Math.min(totalTimeout, 32000);
     let fallbackUsed = false;
 
@@ -244,7 +246,7 @@ export class LlmClient {
       try {
         res = await this.provider.generateStructured(
           {
-            model: resolution.primaryModel,
+            model: primaryModel,
             systemPrompt: options.systemPrompt,
             userPrompt: options.userPrompt,
             temperature: options.temperature,
@@ -326,8 +328,14 @@ export class LlmClient {
     const channel = options.channel || "WEB_COPILOT";
     const resolution = ModelRouter.resolveModelForTask(options.task);
     const startMs = Date.now();
-    const totalTimeout = options.timeoutMs || Math.max(env.AI_REQUEST_TIMEOUT_MS, 45000);
-    const primaryTimeout = options.timeoutMs
+    const approxBytes = Math.ceil((options.audioBase64.length * 3) / 4);
+    const isLargeAudio = approxBytes > 250 * 1024;
+    const totalTimeout = isLargeAudio
+      ? Math.max(options.timeoutMs || 0, 90000)
+      : options.timeoutMs || Math.max(env.AI_REQUEST_TIMEOUT_MS, 45000);
+    const primaryTimeout = isLargeAudio
+      ? 55000
+      : options.timeoutMs
       ? Math.min(options.timeoutMs, 35000)
       : Math.min(totalTimeout, 32000);
     let fallbackUsed = false;

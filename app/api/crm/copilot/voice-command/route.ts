@@ -10,6 +10,7 @@ import {
 import { validateAiInput } from "@/modules/ai/guardrails";
 import { defaultLlmClient } from "@/modules/ai/llm-client";
 import { recordAiAudit } from "@/modules/ai/telemetry";
+import { env } from "@/lib/env";
 import {
   executeCopilotTool,
   getAuthorizedToolPromptList,
@@ -32,9 +33,13 @@ import {
   type VoicePlan,
 } from "@/modules/ai/copilot/voice-planner";
 
-export const maxDuration = 45;
+export const maxDuration = 120;
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB
+
+const verbatimSttSchema = z.object({
+  transcript: z.string().default(""),
+});
 
 const jsonBodySchema = z.object({
   text: z.string().trim().min(1, "Command cannot be empty").max(3000),
@@ -67,6 +72,19 @@ const normalizePlan = (raw: z.input<typeof voicePlanSchema>): VoicePlan => ({
             ? raw.clarification.quickReplies
                 .filter((qr) => qr.label && qr.value)
                 .slice(0, 5)
+            : [],
+          questions: Array.isArray(raw.clarification.questions)
+            ? raw.clarification.questions
+                .filter((q) => q.prompt?.trim())
+                .slice(0, 3)
+                .map((q, idx) => ({
+                  id: q.id || `q-${idx + 1}`,
+                  prompt: q.prompt.trim(),
+                  selectionType: q.selectionType === "multiple" ? "multiple" : "single",
+                  options: Array.isArray(q.options)
+                    ? q.options.filter((o) => o.label && o.value).slice(0, 6)
+                    : [],
+                }))
             : [],
           pendingIntentTool: raw.clarification.pendingIntentTool ?? "",
           pendingIntentArgsJson: raw.clarification.pendingIntentArgsJson ?? "{}",
@@ -233,22 +251,18 @@ export async function POST(request: NextRequest) {
             skipPatientLookup: activeTier === "fast" && Boolean(pageCtx?.activePatientName),
           });
 
-          const systemPrompt = buildVoicePlannerSystemPrompt({
-            role,
-            allowedPages: staffAccess.allowedPages,
-            ctx,
-            pageCtx,
-            authorizedTools,
-            includeTranscriptionRules: inputMode === "audio",
-            tier: activeTier,
-            recentTurns,
-            pendingIntent,
-          });
-
+          let transcript = commandText.trim();
           const llmStart = Date.now();
-          let plan: VoicePlan;
+
+          // Step 1 (Audio only): Pure verbatim STT with zero tool/schema instructions
+          // Guarantees 0% planning-thought leakage and preserves full 2-3 min dictations.
           if (inputMode === "audio" && audioBase64) {
-            const structured = await defaultLlmClient.generateStructuredFromAudio(
+            send({
+              type: "status",
+              stage: "understanding",
+              label: "Transcribing voice note…",
+            });
+            const sttResult = await defaultLlmClient.generateStructuredFromAudio(
               {
                 organizationId: clinicId,
                 traceId,
@@ -258,43 +272,35 @@ export async function POST(request: NextRequest) {
                 task: "voice_turn",
                 audioBase64,
                 mimeType: audioMimeType,
-                systemPrompt,
-                userPrompt:
-                  "Transcribe verbatim and plan the matching tool commands using argsJson strings.",
+                systemPrompt:
+                  "You are a verbatim clinical speech-to-text transcriber for an eye clinic CRM. " +
+                  "Transcribe EXACTLY what the speaker said into plain English/Roman-Hindi text without summarizing, explaining, reasoning, or inventing anything. " +
+                  "Preserve numbers, signs (+/-), durations, optometry terms (SPH, CYL, AXIS, BCVA, NPA, NPC, NRA, PRA, OD, OS, OU, RGP, Scleral, Soft Lens, Myopia, Orthoptics, BV, Thorington, axial length, prism, vault, haptic, base curve), medicines, dosages, fees, and patient names verbatim. " +
+                  "If silent or unintelligible, return {\"transcript\": \"\"}.",
+                userPrompt: "Transcribe this audio verbatim into JSON.",
                 temperature: 0,
-                maxOutputTokens: 700,
-                timeoutMs: 20000,
+                maxOutputTokens: 2048,
+                timeoutMs: 55000,
               },
-              voicePlanSchema
+              verbatimSttSchema
             );
-            plan = normalizePlan(structured.data);
-          } else {
-            const structured = await defaultLlmClient.generateStructured(
-              {
-                organizationId: clinicId,
-                traceId,
-                channel: "WEB_COPILOT",
-                actorRole: role,
-                actorId: user.id,
-                task: "voice_turn",
-                systemPrompt,
-                userPrompt: commandText,
-                temperature: 0,
-                maxOutputTokens: 700,
-                timeoutMs: 12000,
-              },
-              voicePlanSchema
-            );
-            plan = normalizePlan(structured.data);
-          }
-          llmMs += Date.now() - llmStart;
-
-          const transcript = (plan.transcript || commandText || "").trim();
-          if (transcript) {
-            send({ type: "transcript", transcript });
+            transcript = (sttResult.data.transcript || "").trim();
+            if (transcript) {
+              send({ type: "transcript", transcript });
+            } else {
+              llmMs += Date.now() - llmStart;
+              send({
+                type: "done",
+                summary: "No speech detected. Try speaking closer to the mic.",
+                errors: [],
+                meta: { tier: activeTier, llmMs, toolExecMs: 0, totalMs: Date.now() - startedAt },
+              });
+              controller.close();
+              return;
+            }
           }
 
-          // Guardrail check on transcribed audio text before running tools
+          // Guardrail check on transcribed audio text before running planner/tools
           if (inputMode === "audio" && transcript) {
             const audioGuardrail = validateAiInput(transcript, "WEB_COPILOT");
             if (!audioGuardrail.allowed) {
@@ -309,6 +315,48 @@ export async function POST(request: NextRequest) {
               return;
             }
           }
+
+          // Step 2: Structured Planner from clean transcript text
+          send({
+            type: "status",
+            stage: "understanding",
+            label: "Planning actions…",
+          });
+          const plannerSystemPrompt = buildVoicePlannerSystemPrompt({
+            role,
+            allowedPages: staffAccess.allowedPages,
+            ctx,
+            pageCtx,
+            authorizedTools,
+            includeTranscriptionRules: false,
+            tier: activeTier,
+            recentTurns,
+            pendingIntent,
+          });
+          const isLongDictation = transcript.length > 350;
+          const plannerModel = isLongDictation ? env.AI_MODEL_REASONING : env.AI_MODEL_FAST;
+          const structured = await defaultLlmClient.generateStructured(
+            {
+              organizationId: clinicId,
+              traceId,
+              channel: "WEB_COPILOT",
+              actorRole: role,
+              actorId: user.id,
+              task: "voice_turn",
+              modelOverride: plannerModel,
+              systemPrompt: plannerSystemPrompt,
+              userPrompt: transcript,
+              temperature: 0,
+              maxOutputTokens: 8192,
+              timeoutMs: isLongDictation ? 45000 : 18000,
+            },
+            voicePlanSchema
+          );
+          let plan: VoicePlan = {
+            ...normalizePlan(structured.data),
+            transcript,
+          };
+          llmMs += Date.now() - llmStart;
 
           // Automatic Tier 0 -> Tier 2 upgrade when model needs queue/staff context (no 2nd audio upload!)
           if (plan.needsFullContextRetry && activeTier === "fast" && transcript) {
@@ -347,11 +395,12 @@ export async function POST(request: NextRequest) {
                 actorRole: role,
                 actorId: user.id,
                 task: "voice_turn",
+                modelOverride: transcript.length > 350 ? env.AI_MODEL_REASONING : env.AI_MODEL_FAST,
                 systemPrompt: upgradedPrompt,
                 userPrompt: transcript,
                 temperature: 0,
-                maxOutputTokens: 700,
-                timeoutMs: 12000,
+                maxOutputTokens: 8192,
+                timeoutMs: 25000,
               },
               voicePlanSchema
             );

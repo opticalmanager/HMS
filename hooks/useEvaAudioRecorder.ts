@@ -130,7 +130,7 @@ export function useEvaAudioRecorder(
   const {
     timesliceMs = 250,
     minBlobBytes = 1,
-    maxSeconds,
+    maxSeconds = 210,
     fftSize = 128,
     smoothingTimeConstant = 0.78,
     watchPermissions = false,
@@ -312,6 +312,7 @@ export function useEvaAudioRecorder(
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
+          channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
@@ -341,8 +342,8 @@ export function useEvaAudioRecorder(
 
       const mimeType = getPreferredMimeType();
       const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
+        : new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
       mediaRecorderRef.current = recorder;
 
       recorder.ondataavailable = (ev) => {

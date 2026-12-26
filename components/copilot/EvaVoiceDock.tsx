@@ -28,6 +28,7 @@ import {
 } from "@/lib/eva/eva-store";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
+import { EvaQuestionCard } from "./EvaQuestionCard";
 import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
 import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import { cn } from "@/lib/utils";
@@ -68,6 +69,7 @@ export function EvaVoiceDock({
   const [typedCmd, setTypedCmd] = React.useState("");
   const [minimized, setMinimized] = React.useState(false);
   const [autoSendOnPause, setAutoSendOnPause] = React.useState(false);
+  const [showFullTranscript, setShowFullTranscript] = React.useState(false);
   const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);
   const abortRef = React.useRef<AbortController | null>(null);
@@ -316,7 +318,11 @@ export function EvaVoiceDock({
           setStatusText(actionErrors[0]);
           setPhase("error");
         } else if (chips.length > 0) {
-          setStatusText(summaryText || "Applied successfully.");
+          const cleanSummary =
+            summaryText && summaryText !== "Done."
+              ? summaryText
+              : chips.join(" · ");
+          setStatusText(cleanSummary);
           setPhase("done");
         } else if (sawPageAction) {
           setStatusText(
@@ -327,9 +333,12 @@ export function EvaVoiceDock({
         } else if (!latestTranscript) {
           setStatusText("No speech detected. Try again or type a command.");
           setPhase("error");
+        } else if (summaryText && summaryText !== "Done.") {
+          setStatusText(summaryText);
+          setPhase("done");
         } else {
           setStatusText(
-            summaryText || "No form changes were matched. Please try phrasing it clearly."
+            "No form changes were matched. Please try phrasing it clearly."
           );
           setPhase("error");
         }
@@ -767,6 +776,8 @@ export function EvaVoiceDock({
           "rounded-[24px] p-[1.5px] transition-all duration-500",
           isActiveHalo
             ? "eva-aurora-border shadow-[0_20px_60px_-12px_rgba(37,99,235,0.42),0_0_28px_-6px_rgba(124,58,237,0.28)]"
+            : phase === "needs_input" || pendingClarification
+            ? "bg-gradient-to-r from-indigo-300 via-sky-300 to-indigo-300 shadow-[0_16px_48px_-12px_rgba(79,70,229,0.22)]"
             : phase === "done"
             ? "bg-gradient-to-r from-emerald-300 via-sky-300 to-teal-300 shadow-[0_16px_48px_-12px_rgba(16,185,129,0.28)]"
             : phase === "error"
@@ -897,6 +908,18 @@ export function EvaVoiceDock({
                     <AlertCircle className="h-3.5 w-3.5 text-rose-500 shrink-0" />
                   )}
                   <span className="truncate">{statusText}</span>
+                  {phase === "error" && transcript.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopHardware();
+                        void runCommandText(transcript);
+                      }}
+                      className="ml-1 shrink-0 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -961,65 +984,60 @@ export function EvaVoiceDock({
             </div>
           </div>
 
-          {/* Multi-Turn Clarification Tray */}
+          {/* Multi-Turn Interactive Question / Clarification Card */}
           {pendingClarification && !isListening && !isBusy && (
-            <div className="rounded-xl border border-indigo-200/90 bg-indigo-50/70 px-3 py-2.5 text-xs space-y-2 animate-in fade-in duration-200">
-              <div className="flex items-start justify-between gap-2">
-                <p className="text-indigo-950 font-medium leading-snug">
-                  {pendingClarification.question}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingClarification(null);
-                    setPhase("idle");
-                    setStatusText("Tap mic to speak or type a command below.");
-                  }}
-                  className="text-[10.5px] font-semibold text-indigo-600 hover:text-indigo-900 shrink-0 cursor-pointer"
-                >
-                  Dismiss
-                </button>
-              </div>
-              {pendingClarification.quickReplies.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {pendingClarification.quickReplies.map((qr) => (
-                    <button
-                      key={`${qr.label}-${qr.value}`}
-                      type="button"
-                      onClick={() => {
-                        stopHardware();
-                        void runCommandText(qr.value);
-                      }}
-                      className="inline-flex items-center rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-indigo-700 shadow-2xs transition-colors hover:border-indigo-400 hover:bg-indigo-100 cursor-pointer"
-                    >
-                      {qr.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <EvaQuestionCard
+              clarification={pendingClarification}
+              disabled={isBusy}
+              onSubmitAnswer={(answer) => {
+                stopHardware();
+                void runCommandText(answer);
+              }}
+              onDismiss={() => {
+                setPendingClarification(null);
+                setPhase("idle");
+                setStatusText("Tap mic to speak or type a command below.");
+              }}
+            />
           )}
 
-          {/* Transcript & Applied Action Chips */}
+          {/* Compact User Transcript Strip + Completed Checklist */}
           {(transcript || appliedChips.length > 0) && (
-            <div className="rounded-xl border border-slate-200/70 bg-slate-50/90 px-3 py-2 text-xs space-y-1.5 animate-in fade-in duration-200">
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 text-xs space-y-1.5 animate-in fade-in duration-200">
               {transcript && (
-                <p className="text-slate-700 leading-snug font-medium">
-                  &ldquo;{transcript}&rdquo;
-                </p>
+                <div className="space-y-0.5">
+                  <p
+                    className={cn(
+                      "text-slate-700 leading-snug",
+                      !showFullTranscript && "line-clamp-2"
+                    )}
+                  >
+                    <span className="font-semibold text-slate-500 mr-1">You said:</span>
+                    {transcript}
+                  </p>
+                  {transcript.length > 120 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowFullTranscript((v) => !v)}
+                      className="text-[10px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                    >
+                      {showFullTranscript ? "Show less" : "Show full"}
+                    </button>
+                  )}
+                </div>
               )}
               {appliedChips.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
+                <ul className="space-y-1 pt-0.5">
                   {appliedChips.map((chip, i) => (
-                    <span
+                    <li
                       key={i}
-                      className="inline-flex items-center gap-1 rounded-full border border-emerald-200/90 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 shadow-2xs"
+                      className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700"
                     >
-                      <CheckCircle2 className="h-2.5 w-2.5" />
-                      {chip}
-                    </span>
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      <span>{chip}</span>
+                    </li>
                   ))}
-                </div>
+                </ul>
               )}
             </div>
           )}

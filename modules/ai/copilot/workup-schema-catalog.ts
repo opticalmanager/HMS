@@ -6,107 +6,51 @@ import {
 
 /**
  * Compact, exact field-path specifications matching `lib/validations/opd-workup.ts`.
- * Used for dynamic active-form schema injection so Eva AI only receives the full
- * nested schema of the sheet currently on screen (saving ~60%+ prompt tokens).
+ * When on `/opd`, ALL 6 compact schemas are injected (active sheet marked) so
+ * cross-sheet commands like "Add Myopia sheet and mark suffering from myopia for
+ * 24 years and wearing spectacles for 2 years" succeed in a single shot.
+ * Outside `/opd`, 0 workup schemas are injected to keep prompts minimal.
  */
 export const WORKUP_SCHEMA_SPECS: Record<OpdWorkupReason, string> = {
-  GENERAL_OPD: `GENERAL_OPD:
-  referredBy (string), place (string), chiefComplaint (string),
-  durationValue (string, digits only e.g. "4"), durationUnit ("days"|"weeks"|"months"),
-  historyChecklist (string[] — e.g. "DM", "HTN", "Thyroid", "Migraine", "TBI", "Stroke", "Learning Issues", "Surgery", "Others"),
-  customHistoryItems (string[]), historyDetails (Record<string, string[]>), historyOthers (string),
-  clinicalHistoryTags (string[] — exact chip names: "No prior ocular surgery", "Spectacle wearer", "Contact lens wearer", "Family history of glaucoma", "Hypertensive", "Diabetic", "No known drug allergies"),
-  investigations ([{ checked: boolean, name: string }]),
-  unaided: { odDistance, odPh, odNear, osDistance, osPh, osNear },
-  aidedPgp: { odSph, odCyl, odAxis, odVa, osSph, osCyl, osAxis, osVa, addPower, addVa, wfdt, coverTest, stereoacuity, pupillaryResponse },
-  prescription: { odSph, odCyl, odAxis, odBcva, osSph, osCyl, osAxis, osBcva, addPower, addBcva },
-  remarks (string), ocularExamination (string), diagnosisSummary (string), advice (string), followUpDate ("YYYY-MM-DD")`,
+  GENERAL_OPD: `GENERAL_OPD: referredBy, place, chiefComplaint, durationValue (digits e.g. "4"), durationUnit ("days"|"weeks"|"months"), historyChecklist (string[]), historyOthers, clinicalHistoryTags (string[]), investigations ([{checked,name}]), unaided:{odDistance,odPh,odNear,osDistance,osPh,osNear}, aidedPgp:{odSph,odCyl,odAxis,odVa,osSph,osCyl,osAxis,osVa,addPower,addVa,wfdt,coverTest,stereoacuity,pupillaryResponse}, prescription:{odSph,odCyl,odAxis,odBcva,osSph,osCyl,osAxis,osBcva,addPower,addBcva}, remarks, ocularExamination, diagnosisSummary, advice, followUpDate ("YYYY-MM-DD")`,
 
-  ORTHOPTICS_BV: `ORTHOPTICS_BV:
-  chiefComplaints (string),
-  distanceBcva: { right, left, both }, nearBcva: { right, left, both },
-  retinoscopyEntries: [{ id, rightEye: { top, bottom, left, right, method, sph, cyl, axis, notes }, leftEye: { top, bottom, left, right, method, sph, cyl, axis, notes } }],
-  npa: { method, odCm, osCm, ouCm },
-  npc: { ouCm1, target1, ouCm2, target2 },
-  accommodativeFacility: { odCpm, osCpm, ouCpm, flipperUsedD },
-  vergenceFacility: { ouCpm, flipperUsedPrism },
-  fusionVergenceRange: { withPrismBar, nfvBlur, nfvBreak, nfvRecovery, pfvBlur, pfvBreak, pfvRecovery },
-  vts: { workingDistanceInches, biBreak, biRecovery, boBreak, boRecovery, notes },
-  nra (string), pra (string),
-  sphericalAdds: { odPlus, odMinus, osPlus, osMinus },
-  otherInvestigations (string), otherComments (string)`,
+  ORTHOPTICS_BV: `ORTHOPTICS_BV: chiefComplaints, distanceBcva:{right,left,both}, nearBcva:{right,left,both}, retinoscopyEntries:[{id,rightEye:{top,bottom,left,right,method,sph,cyl,axis,notes},leftEye:{top,bottom,left,right,method,sph,cyl,axis,notes}}], npa:{method,odCm,osCm,ouCm}, npc:{ouCm1,target1,ouCm2,target2}, accommodativeFacility:{odCpm,osCpm,ouCpm,flipperUsedD}, vergenceFacility:{ouCpm,flipperUsedPrism}, fusionVergenceRange:{withPrismBar,nfvBlur,nfvBreak,nfvRecovery,pfvBlur,pfvBreak,pfvRecovery}, vts:{workingDistanceInches,biBreak,biRecovery,boBreak,boRecovery,notes}, nra, pra, sphericalAdds:{odPlus,odMinus,osPlus,osMinus}, otherInvestigations, otherComments`,
 
-  MYOPIA_CASE_SHEET: `MYOPIA_CASE_SHEET:
-  notes (string), ageOfApparentOnsetYears (string), usingSpectaclesSinceYears (string), usingContactLensYears (string),
-  currentSpectaclePower: { date, rightEye: { sph, cyl, axis, prism, base, bcva, addNear, remarks }, leftEye: { sph, cyl, axis, prism, base, bcva, addNear, remarks } },
-  historicalSpectaclePowers: [{ id, date, rightSph, rightCyl, rightAxis, rightRemarks, leftSph, leftCyl, leftAxis, leftRemarks }],
-  antiMyopiaStrategy (string), antiMyopiaComments (string),
-  familyHistory: { myopicParentsCount, myopicParentsType, myopicParentsNotes, myopicSiblingsCount, myopicSiblingsType, myopicSiblingsNotes },
-  lifestyle: { outdoorWeekdaysValue, outdoorWeekdaysUnit, outdoorWeekdaysNotes, outdoorWeekendsValue, outdoorWeekendsUnit, outdoorWeekendsNotes, nearWorkWeekdaysValue, nearWorkdaysUnit, nearWorkdaysNotes, nearWorkWeekendsValue, nearWorkWeekendsUnit, nearWorkWeekendsNotes, viewingDistanceType, viewingDistanceCm, hobbyOfReading, sleepQuality, readsWritesBeforeBed, usesSmartphoneBeforeSleep, bedLightOnWhileSleeping },
-  axialLengthEntries: [{ id, rightEye, leftEye, date, comments }],
-  relativePeripheralRefraction: { temporalRight, temporalLeft, nasalRight, nasalLeft },
-  others: { leadLagType, leadLagValue, leadLagUnit, leadLagNotes, phoriaDistanceType, phoriaDistanceNotes, phoriaNearType, phoriaNearNotes, miscellaneous }`,
+  MYOPIA_CASE_SHEET: `MYOPIA_CASE_SHEET: notes, ageOfApparentOnsetYears (string, digits e.g. "24"), usingSpectaclesSinceYears (string, digits e.g. "2"), usingContactLensYears (string), currentSpectaclePower:{date,rightEye:{sph,cyl,axis,prism,base,bcva,addNear,remarks},leftEye:{sph,cyl,axis,prism,base,bcva,addNear,remarks}}, historicalSpectaclePowers:[{id,date,rightSph,rightCyl,rightAxis,rightRemarks,leftSph,leftCyl,leftAxis,leftRemarks}], antiMyopiaStrategy, antiMyopiaComments, familyHistory:{myopicParentsCount,myopicParentsType,myopicParentsNotes,myopicSiblingsCount,myopicSiblingsType,myopicSiblingsNotes}, lifestyle:{outdoorWeekdaysValue,outdoorWeekdaysUnit,outdoorWeekdaysNotes,outdoorWeekendsValue,outdoorWeekendsUnit,outdoorWeekendsNotes,nearWorkWeekdaysValue,nearWorkWeekdaysUnit,nearWorkWeekdaysNotes,nearWorkWeekendsValue,nearWorkWeekendsUnit,nearWorkWeekendsNotes,viewingDistanceType,viewingDistanceCm,hobbyOfReading,sleepQuality,readsWritesBeforeBed,usesSmartphoneBeforeSleep,bedLightOnWhileSleeping}, axialLengthEntries:[{id,rightEye,leftEye,date,comments}], relativePeripheralRefraction:{temporalRight,temporalLeft,nasalRight,nasalLeft}, others:{leadLagType,leadLagValue,leadLagUnit,leadLagNotes,phoriaDistanceType,phoriaDistanceNotes,phoriaNearType,phoriaNearNotes,miscellaneous}`,
 
-  RGP_LENS: `RGP_LENS:
-  insertedTrialsOd/Os: [{ id, baseCurveMm, sph, cyl, axis, diameterMm, remarks, result }],
-  fittingAssessmentOd/Os: { mode ("dynamic"|"static"), position, stability, centration, movementType, movementAmountMm, movementSpeed, movementDirection, opticZoneCoveringPupil },
-  overRefractionOd/Os: { sph, cyl, axis },
-  overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision },
-  sphericalEquivalenceOd/Os: { sph, bcva, nearVision },
-  finalParametersOd/Os: { baseCurveMm, power, diaMm, ozMm, tint, pcr1, pcr2, bcva, addNearValue, addNearSelect, remarks, notes },
-  careRegimenExplained (boolean), adviceToPatient (string)`,
+  RGP_LENS: `RGP_LENS: insertedTrialsOd/Os:[{id,baseCurveMm,sph,cyl,axis,diameterMm,remarks,result}], fittingAssessmentOd/Os:{mode("dynamic"|"static"),position,stability,centration,movementType,movementAmountMm,movementSpeed,movementDirection,opticZoneCoveringPupil}, overRefractionOd/Os:{sph,cyl,axis}, overAcceptanceOd/Os:{sph,cyl,axis,bcva,nearVision}, sphericalEquivalenceOd/Os:{sph,bcva,nearVision}, finalParametersOd/Os:{baseCurveMm,power,diaMm,ozMm,tint,pcr1,pcr2,bcva,addNearValue,addNearSelect,remarks,notes}, careRegimenExplained(boolean), adviceToPatient`,
 
-  SCLERAL_LENS: `SCLERAL_LENS:
-  averageWearingTimeHrs, wearingRemarks, ageOfContactLensYears, ageOfContactLensMonths, wakingWearingTimeHrs, usageOfSaline, dailyCleaner, historySleepingWithCl,
-  parameterTrials: [{ id, od: { lensNumber, vault, dia, baseCurve, power, eccentricity, hapticInnerSurface, hapticOuterSurface, toricity, impression }, os: { lensNumber, vault, dia, baseCurve, power, eccentricity, hapticInnerSurface, hapticOuterSurface, toricity, impression } }],
-  visionUnit, distanceVisionOd, distanceVisionOs, nearVisionOd, nearVisionOs,
-  overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision, addNear },
-  fittingAssessmentOd/Os: { vault, haptic, mhc, edgeLift, impingement, lensMovement, conjunctivalCrowding, frontSurfaceDebris, debriCollection },
-  corneaOdNotes, corneaOsNotes, impressionOfFitOd, impressionOfFitOs, finalAdjustmentOd, finalAdjustmentOs, remarksOd, remarksOs, preOrderTrainingSession, advice`,
+  SCLERAL_LENS: `SCLERAL_LENS: averageWearingTimeHrs, wearingRemarks, ageOfContactLensYears, ageOfContactLensMonths, wakingWearingTimeHrs, usageOfSaline, dailyCleaner, historySleepingWithCl, parameterTrials:[{id,od/os:{lensNumber,vault,dia,baseCurve,power,eccentricity,hapticInnerSurface,hapticOuterSurface,toricity,impression}}], visionUnit, distanceVisionOd/Os, nearVisionOd/Os, overAcceptanceOd/Os:{sph,cyl,axis,bcva,nearVision,addNear}, fittingAssessmentOd/Os:{vault,haptic,mhc,edgeLift,impingement,lensMovement,conjunctivalCrowding,frontSurfaceDebris,debriCollection}, corneaOdNotes, corneaOsNotes, impressionOfFitOd/Os, finalAdjustmentOd/Os, remarksOd/Os, preOrderTrainingSession, advice`,
 
-  SOFT_CONTACT_LENS: `SOFT_CONTACT_LENS:
-  insertedTrialsOd/Os: [{ id, baseCurveMm, sph, cyl, axis, diameterMm, remarks, result }],
-  fittingAssessmentOd/Os: { coverage, centrationXMm, centrationYMm, displacement, movementAmountMm, lagType, lagMm, tightnessPercent, fluting, rotationDeg, rotationDirection, impression },
-  overRefractionOd/Os: { sph, cyl, axis },
-  overAcceptanceOd/Os: { sph, cyl, axis, bcva, nearVision },
-  sphericalEquivalenceOd/Os: { sph, cyl, axis },
-  finalParametersOd/Os: { baseCurveMm, sph, cyl, axis, diameterMm, bcva, addNearValue, addNearSelect, remarks, notes },
-  careRegimenExplained (boolean), adviceToPatient (string)`,
+  SOFT_CONTACT_LENS: `SOFT_CONTACT_LENS: insertedTrialsOd/Os:[{id,baseCurveMm,sph,cyl,axis,diameterMm,remarks,result}], fittingAssessmentOd/Os:{coverage,centrationXMm,centrationYMm,displacement,movementAmountMm,lagType,lagMm,tightnessPercent,fluting,rotationDeg,rotationDirection,impression}, overRefractionOd/Os:{sph,cyl,axis}, overAcceptanceOd/Os:{sph,cyl,axis,bcva,nearVision}, sphericalEquivalenceOd/Os:{sph,cyl,axis}, finalParametersOd/Os:{baseCurveMm,sph,cyl,axis,diameterMm,bcva,addNearValue,addNearSelect,remarks,notes}, careRegimenExplained(boolean), adviceToPatient`,
 };
 
 /**
- * Builds the dynamic OPD workup schema prompt section.
- * - When `activeReason` is provided: injects ONLY that sheet's full nested field map
- *   plus a 1-line roster of the other available workup reasons.
- * - When `activeReason` is null/absent: injects only the compact 1-line roster.
+ * Builds the dynamic OPD workup schema prompt section:
+ * - On `/opd` (or when `activeReason` is present): injects ALL 6 compact specs
+ *   (marking `[ACTIVE]` on the open sheet) for accurate 1-shot cross-sheet patching.
+ * - Outside `/opd`: injects 0 workup schemas (returns empty string).
  */
 export function buildActiveWorkupPromptSection(
   activeReason?: OpdWorkupReason | null,
-  availableReasons?: OpdWorkupReason[]
+  availableReasons?: OpdWorkupReason[],
+  pathname?: string | null
 ): string {
-  const rosterSource =
-    availableReasons && availableReasons.length > 0 ? availableReasons : [...OPD_WORKUP_REASONS];
-
-  if (activeReason && WORKUP_SCHEMA_SPECS[activeReason]) {
-    const otherReasons = rosterSource.filter((r) => r !== activeReason);
-    const otherLine = otherReasons
-      .map((r) => `${r} (${OPD_WORKUP_META[r].shortLabel})`)
-      .join(", ");
-
-    return [
-      `ACTIVE OPD WORKUP SCHEMA (use ONLY these exact keys for patch_opd_workup):`,
-      `* ${WORKUP_SCHEMA_SPECS[activeReason]}`,
-      otherLine
-        ? `OTHER WORKUP FORMS (if the speaker dictates findings for another form, call switch_or_add_opd_workup first): ${otherLine}.`
-        : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
+  const onOpd = Boolean(pathname?.startsWith("/opd")) || Boolean(activeReason);
+  if (!onOpd) {
+    return "";
   }
 
-  const compactRoster = rosterSource
-    .map((r) => `${r} (${OPD_WORKUP_META[r].shortLabel})`)
-    .join(", ");
+  const reasons =
+    availableReasons && availableReasons.length > 0 ? availableReasons : [...OPD_WORKUP_REASONS];
 
-  return `AVAILABLE OPD WORKUP FORMS (call switch_or_add_opd_workup to open a sheet before patching fields): ${compactRoster}.`;
+  const lines = reasons.map((r) => {
+    const tag = r === activeReason ? "[ACTIVE] " : "";
+    return `* ${tag}${OPD_WORKUP_META[r].shortLabel} — ${WORKUP_SCHEMA_SPECS[r]}`;
+  });
+
+  return [
+    `OPD WORKUP SCHEMAS (use ONLY these exact keys for patch_opd_workup; when targeting a non-active sheet, emit switch_or_add_opd_workup first AND patch_opd_workup with explicit workupReason):`,
+    ...lines,
+  ].join("\n");
 }

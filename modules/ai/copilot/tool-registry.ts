@@ -1113,7 +1113,11 @@ export async function executeCopilotTool(
       }
 
       let pendingBillingSummary: { count: number; totalDue: number } | null = null;
-      if (hasRolePermission(actorRole, "billing", "read")) {
+      const canSeeFinancials =
+        staffAccess && staffAccess.role !== "owner"
+          ? staffAccess.controls?.canViewFinancials === true
+          : hasRolePermission(actorRole, "billing", "read");
+      if (canSeeFinancials) {
         const unpaid = await db
           .select({ balanceDue: invoices.balanceDue })
           .from(invoices)

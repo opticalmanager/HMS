@@ -29,6 +29,7 @@ import {
 } from "@/lib/eva/eva-store";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
+import { EvaQuestionCard } from "./EvaQuestionCard";
 import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
 import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import { mapActionCardToConfirmPayload } from "@/modules/ai/copilot/confirm-contract";
@@ -688,36 +689,15 @@ export function EvaFloatingChatCard({
         <div ref={bottomRef} />
       </div>
 
-      {/* Shared Multi-Turn Clarification Tray */}
+      {/* Shared Multi-Turn Interactive Question / Clarification Card */}
       {pendingClarification && (
-        <div className="border-t border-indigo-200/80 bg-indigo-50/80 px-3 py-2 text-xs space-y-1.5 shrink-0">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-indigo-950 font-medium leading-snug">
-              {pendingClarification.question}
-            </p>
-            <button
-              type="button"
-              onClick={() => setPendingClarification(null)}
-              className="text-[10px] font-semibold text-indigo-600 hover:text-indigo-900 shrink-0 cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-          {pendingClarification.quickReplies.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {pendingClarification.quickReplies.map((qr) => (
-                <button
-                  key={`${qr.label}-${qr.value}`}
-                  type="button"
-                  disabled={isStreaming}
-                  onClick={() => void runClarificationReply(qr.value)}
-                  className="inline-flex items-center rounded-full border border-indigo-200 bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-indigo-700 hover:border-indigo-400 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
-                >
-                  {qr.label}
-                </button>
-              ))}
-            </div>
-          )}
+        <div className="border-t border-slate-200/70 bg-white px-2.5 pt-2 shrink-0">
+          <EvaQuestionCard
+            clarification={pendingClarification}
+            disabled={isStreaming}
+            onSubmitAnswer={(answer) => void runClarificationReply(answer)}
+            onDismiss={() => setPendingClarification(null)}
+          />
         </div>
       )}
 

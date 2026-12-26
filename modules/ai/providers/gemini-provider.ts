@@ -128,15 +128,55 @@ export class GeminiProvider implements LLMProvider {
       "commands",
       "missingFields",
       "quickReplies",
+      "questions",
+      "options",
     ]) {
       if (key in obj && obj[key] === null) {
         obj[key] = [];
       }
     }
+    if (obj.clarification && typeof obj.clarification === "object" && !Array.isArray(obj.clarification)) {
+      const clar = { ...(obj.clarification as Record<string, unknown>) };
+      for (const k of ["missingFields", "quickReplies", "questions"]) {
+        if (k in clar && clar[k] === null) clar[k] = [];
+      }
+      if (Array.isArray(clar.questions)) {
+        clar.questions = clar.questions.map((q) => {
+          if (!q || typeof q !== "object" || Array.isArray(q)) return q;
+          const qObj = { ...(q as Record<string, unknown>) };
+          if (qObj.options === null || qObj.options === undefined) qObj.options = [];
+          return qObj;
+        });
+      }
+      obj.clarification = clar;
+    }
     if (obj.transcript === null || obj.transcript === undefined) {
       obj.transcript = "";
     }
     return obj;
+  }
+
+  /**
+   * Extracts model text while strictly stripping any `part.thought === true`
+   * reasoning parts so internal model thinking can never leak into transcripts or JSON.
+   */
+  private extractResponseText(result: unknown): string {
+    const rec = result as {
+      text?: string;
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{ text?: string; thought?: boolean }>;
+        };
+      }>;
+    };
+    const parts = rec?.candidates?.[0]?.content?.parts;
+    if (Array.isArray(parts) && parts.length > 0) {
+      return parts
+        .filter((p) => p && p.thought !== true && typeof p.text === "string")
+        .map((p) => p.text!)
+        .join("");
+    }
+    return rec?.text || "";
   }
 
   async generateText(req: GenerateTextRequest): Promise<GenerateTextResponse> {
@@ -169,7 +209,7 @@ export class GeminiProvider implements LLMProvider {
       }, combinedSignal);
 
       const latencyMs = Date.now() - startTime;
-      const text = result.text || "";
+      const text = this.extractResponseText(result);
       const usage = {
         tokensIn: (result as any).usageMetadata?.promptTokenCount ?? 0,
         tokensOut: (result as any).usageMetadata?.candidatesTokenCount ?? 0,
@@ -221,14 +261,14 @@ export class GeminiProvider implements LLMProvider {
             responseMimeType: "application/json",
             responseSchema: rawJsonSchema,
             temperature: req.temperature ?? 0.1,
-            ...(req.maxOutputTokens ? { maxOutputTokens: req.maxOutputTokens } : {}),
+            maxOutputTokens: req.maxOutputTokens ?? 8192,
             abortSignal: combinedSignal,
           },
         });
       }, combinedSignal, req.maxOutputTokens ? 0 : 1);
 
       const latencyMs = Date.now() - startTime;
-      const rawText = result.text || "{}";
+      const rawText = this.extractResponseText(result) || "{}";
 
       let parsed: unknown;
       try {
@@ -274,7 +314,8 @@ export class GeminiProvider implements LLMProvider {
 
     const ai = this.ensureClient();
     const model = req.model || env.AI_MODEL_REASONING;
-    const timeoutMs = req.timeoutMs || env.AI_REQUEST_TIMEOUT_MS;
+    const isLargeAudio = approximateBytes > 250 * 1024;
+    const timeoutMs = req.timeoutMs || (isLargeAudio ? 55000 : env.AI_REQUEST_TIMEOUT_MS);
 
     const rawJsonSchema = zodToJsonSchema(zodSchema, {
       target: "openApi3",
@@ -318,14 +359,14 @@ export class GeminiProvider implements LLMProvider {
             responseMimeType: "application/json",
             responseSchema: rawJsonSchema,
             temperature: req.temperature ?? 0.1,
-            ...(req.maxOutputTokens ? { maxOutputTokens: req.maxOutputTokens } : {}),
+            maxOutputTokens: req.maxOutputTokens ?? 8192,
             abortSignal: combinedSignal,
           },
         });
       }, combinedSignal, req.maxOutputTokens ? 0 : 1);
 
       const latencyMs = Date.now() - startTime;
-      const rawText = result.text || "{}";
+      const rawText = this.extractResponseText(result) || "{}";
 
       let parsed: unknown;
       try {
