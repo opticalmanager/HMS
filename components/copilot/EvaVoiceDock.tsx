@@ -286,6 +286,11 @@ export function EvaVoiceDock({
 
         if (cards.length > 0) {
           setPendingClarification(null);
+          setAppliedChips(chips);
+          setStatusText(summaryText || "Please confirm this action:");
+          // Must settle the phase before handing off to chat — otherwise the dock
+          // reopens stuck in "transcribing" and the auto-start mic never fires again.
+          setPhase("done");
           setMessages((prev) => [
             ...prev,
             { id: `u-${Date.now()}`, role: "user", content: latestTranscript || "Voice command" },
@@ -322,7 +327,11 @@ export function EvaVoiceDock({
             summaryText && summaryText !== "Done."
               ? summaryText
               : chips.join(" · ");
-          setStatusText(cleanSummary);
+          setStatusText(
+            actionErrors.length > 0
+              ? `${cleanSummary} · ${actionErrors.length} step(s) skipped: ${actionErrors[0]}`
+              : cleanSummary
+          );
           setPhase("done");
         } else if (sawPageAction) {
           setStatusText(
@@ -558,14 +567,21 @@ export function EvaVoiceDock({
     }
   }, [startRecorder, setLastError, setPhase]);
 
-  // Auto-start listening when the dock opens
+  // Auto-start listening exactly once per dock open. Without the guard, a
+  // too-short recording resets phase to "idle" and immediately re-opens the mic
+  // in a loop, making it impossible to cancel a recording.
+  const autoStartedRef = React.useRef(false);
   React.useEffect(() => {
-    if (isOpen && phase === "idle") {
-      const t = window.setTimeout(() => {
-        void startListening();
-      }, 120);
-      return () => window.clearTimeout(t);
+    if (!isOpen) {
+      autoStartedRef.current = false;
+      return;
     }
+    if (autoStartedRef.current || phase !== "idle") return;
+    autoStartedRef.current = true;
+    const t = window.setTimeout(() => {
+      void startListening();
+    }, 120);
+    return () => window.clearTimeout(t);
   }, [isOpen, phase, startListening]);
 
   if (!isOpen) return null;

@@ -56,14 +56,25 @@ const EMERGENCY_NOTICE =
 
 /**
  * Validates inbound user input for prompt injection, length bounds, and malicious instructions.
+ *
+ * `maxLengthOverride` lets callers that legitimately carry long verbatim payloads
+ * (e.g. multi-minute clinical voice dictation transcripts) raise the channel cap
+ * without weakening prompt-injection screening.
  */
-export function validateAiInput(input: string, channel: AiChannel = "WEB_COPILOT"): InputValidationResult {
+export function validateAiInput(
+  input: string,
+  channel: AiChannel = "WEB_COPILOT",
+  maxLengthOverride?: number
+): InputValidationResult {
   if (!input || typeof input !== "string") {
     return { allowed: true, sanitizedInput: "" };
   }
 
   const trimmed = input.trim();
-  const maxLen = CHANNEL_LENGTH_LIMITS[channel] || 2500;
+  const maxLen =
+    typeof maxLengthOverride === "number" && maxLengthOverride > 0
+      ? maxLengthOverride
+      : CHANNEL_LENGTH_LIMITS[channel] || 2500;
 
   // 1. Length enforcement
   if (trimmed.length > maxLen) {

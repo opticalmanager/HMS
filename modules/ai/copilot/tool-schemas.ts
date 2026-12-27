@@ -398,6 +398,13 @@ export interface ToolArgsValidationFailure {
 
 /**
  * Validates raw tool args against the tool's strict Zod schema.
+ *
+ * LLM planners occasionally add stray top-level keys (for example `workupReason`
+ * on `prefill_opd_prescription`, or `summary` on `switch_or_add_opd_workup`).
+ * A `.strict()` schema would reject the entire command and the doctor's dictation
+ * would silently produce zero form changes. We therefore strip ONLY the keys Zod
+ * explicitly reports as unrecognized and re-validate once — every known field is
+ * still validated strictly, so no unsafe value can slip through.
  */
 export function validateCopilotToolArgs(
   toolName: string,
@@ -411,7 +418,38 @@ export function validateCopilotToolArgs(
       issues: [{ path: "tool", message: `Unknown tool '${toolName}'` }],
     };
   }
-  const parsed = schema.safeParse(rawArgs ?? {});
+
+  let candidate: unknown = rawArgs ?? {};
+  let parsed = schema.safeParse(candidate);
+
+  if (!parsed.success) {
+    const unknownKeys = new Set<string>();
+    for (const issue of parsed.error.issues) {
+      if (issue.code === "unrecognized_keys" && Array.isArray(issue.keys)) {
+        for (const key of issue.keys) unknownKeys.add(key);
+      }
+    }
+    if (
+      unknownKeys.size > 0 &&
+      candidate &&
+      typeof candidate === "object" &&
+      !Array.isArray(candidate)
+    ) {
+      const cleaned: Record<string, unknown> = { ...(candidate as Record<string, unknown>) };
+      let removed = false;
+      for (const key of unknownKeys) {
+        if (key in cleaned) {
+          delete cleaned[key];
+          removed = true;
+        }
+      }
+      if (removed) {
+        candidate = cleaned;
+        parsed = schema.safeParse(candidate);
+      }
+    }
+  }
+
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue) => ({
       path: issue.path.join(".") || "args",

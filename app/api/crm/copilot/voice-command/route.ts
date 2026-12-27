@@ -29,6 +29,9 @@ import {
   voicePlanSchema,
   safeParseToolArgsJson,
   buildVoicePlannerSystemPrompt,
+  coercePatchOpdWorkupArgs,
+  resolveClarificationQuestion,
+  type EvaPendingClarification,
   type VoiceCommandStreamEvent,
   type VoicePlan,
 } from "@/modules/ai/copilot/voice-planner";
@@ -36,6 +39,12 @@ import {
 export const maxDuration = 120;
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB
+
+/**
+ * Multi-minute clinical dictations legitimately exceed the default 4000-char
+ * WEB_COPILOT guardrail cap. Prompt-injection screening still applies.
+ */
+const MAX_VOICE_TRANSCRIPT_CHARS = 12000;
 
 const verbatimSttSchema = z.object({
   transcript: z.string().default(""),
@@ -53,44 +62,53 @@ const jsonBodySchema = z.object({
  * Single-pass multimodal voice/text command planner with NDJSON streaming.
  * Replaces the legacy 2-hop `/transcribe` -> `/page-command` pipeline.
  */
-const normalizePlan = (raw: z.input<typeof voicePlanSchema>): VoicePlan => ({
-  transcript: raw.transcript ?? "",
-  summary: raw.summary ?? "",
-  commands: (raw.commands ?? []).map((c) => ({
-    tool: c.tool,
-    argsJson: c.argsJson ?? "{}",
-  })),
-  needsFullContextRetry: raw.needsFullContextRetry ?? false,
-  clarification:
-    raw.clarification && raw.clarification.question?.trim()
-      ? {
-          question: raw.clarification.question.trim(),
-          missingFields: Array.isArray(raw.clarification.missingFields)
-            ? raw.clarification.missingFields.filter(Boolean)
+const normalizePlan = (raw: z.input<typeof voicePlanSchema>): VoicePlan => {
+  const rawClarification = raw.clarification;
+  const questions = Array.isArray(rawClarification?.questions)
+    ? rawClarification.questions
+        .filter((q) => q.prompt?.trim())
+        .slice(0, 3)
+        .map((q, idx) => ({
+          id: q.id || `q-${idx + 1}`,
+          prompt: q.prompt.trim(),
+          selectionType: q.selectionType === "multiple" ? ("multiple" as const) : ("single" as const),
+          options: Array.isArray(q.options)
+            ? q.options.filter((o) => o.label && o.value).slice(0, 6)
             : [],
-          quickReplies: Array.isArray(raw.clarification.quickReplies)
-            ? raw.clarification.quickReplies
+        }))
+    : [];
+
+  const builtClarification: EvaPendingClarification | null =
+    rawClarification && (rawClarification.question?.trim() || questions.length > 0)
+      ? {
+          question: (rawClarification.question ?? "").trim(),
+          missingFields: Array.isArray(rawClarification.missingFields)
+            ? rawClarification.missingFields.filter(Boolean)
+            : [],
+          quickReplies: Array.isArray(rawClarification.quickReplies)
+            ? rawClarification.quickReplies
                 .filter((qr) => qr.label && qr.value)
                 .slice(0, 5)
             : [],
-          questions: Array.isArray(raw.clarification.questions)
-            ? raw.clarification.questions
-                .filter((q) => q.prompt?.trim())
-                .slice(0, 3)
-                .map((q, idx) => ({
-                  id: q.id || `q-${idx + 1}`,
-                  prompt: q.prompt.trim(),
-                  selectionType: q.selectionType === "multiple" ? "multiple" : "single",
-                  options: Array.isArray(q.options)
-                    ? q.options.filter((o) => o.label && o.value).slice(0, 6)
-                    : [],
-                }))
-            : [],
-          pendingIntentTool: raw.clarification.pendingIntentTool ?? "",
-          pendingIntentArgsJson: raw.clarification.pendingIntentArgsJson ?? "{}",
+          questions,
+          pendingIntentTool: rawClarification.pendingIntentTool ?? "",
+          pendingIntentArgsJson: rawClarification.pendingIntentArgsJson ?? "{}",
         }
-      : null,
-});
+      : null;
+
+  return {
+    transcript: raw.transcript ?? "",
+    summary: raw.summary ?? "",
+    commands: (raw.commands ?? []).map((c) => ({
+      tool: c.tool,
+      argsJson: c.argsJson ?? "{}",
+    })),
+    needsFullContextRetry: raw.needsFullContextRetry ?? false,
+    // Guarantees a clarification is never dropped just because the model only
+    // populated the structured `questions[]` array.
+    clarification: resolveClarificationQuestion(builtClarification),
+  };
+};
 
 export async function POST(request: NextRequest) {
   const startedAt = Date.now();
@@ -272,6 +290,9 @@ export async function POST(request: NextRequest) {
                 task: "voice_turn",
                 audioBase64,
                 mimeType: audioMimeType,
+                // Verbatim clinical dictation must NOT run on the flash-lite fast tier:
+                // SPH/CYL/AXIS/BCVA values, drug names and dosages need the reasoning model.
+                modelOverride: env.AI_MODEL_REASONING,
                 systemPrompt:
                   "You are a verbatim clinical speech-to-text transcriber for an eye clinic CRM. " +
                   "Transcribe EXACTLY what the speaker said into plain English/Roman-Hindi text without summarizing, explaining, reasoning, or inventing anything. " +
@@ -280,7 +301,7 @@ export async function POST(request: NextRequest) {
                 userPrompt: "Transcribe this audio verbatim into JSON.",
                 temperature: 0,
                 maxOutputTokens: 2048,
-                timeoutMs: 55000,
+                timeoutMs: 45000,
               },
               verbatimSttSchema
             );
@@ -302,7 +323,11 @@ export async function POST(request: NextRequest) {
 
           // Guardrail check on transcribed audio text before running planner/tools
           if (inputMode === "audio" && transcript) {
-            const audioGuardrail = validateAiInput(transcript, "WEB_COPILOT");
+            const audioGuardrail = validateAiInput(
+              transcript,
+              "WEB_COPILOT",
+              MAX_VOICE_TRANSCRIPT_CHARS
+            );
             if (!audioGuardrail.allowed) {
               send({ type: "error", message: "Blocked by AI safety guardrails." });
               send({
@@ -348,7 +373,8 @@ export async function POST(request: NextRequest) {
               userPrompt: transcript,
               temperature: 0,
               maxOutputTokens: 8192,
-              timeoutMs: isLongDictation ? 45000 : 18000,
+              maxInputChars: MAX_VOICE_TRANSCRIPT_CHARS,
+              timeoutMs: isLongDictation ? 30000 : 15000,
             },
             voicePlanSchema
           );
@@ -400,7 +426,8 @@ export async function POST(request: NextRequest) {
                 userPrompt: transcript,
                 temperature: 0,
                 maxOutputTokens: 8192,
-                timeoutMs: 25000,
+                maxInputChars: MAX_VOICE_TRANSCRIPT_CHARS,
+                timeoutMs: 20000,
               },
               voicePlanSchema
             );
@@ -426,7 +453,11 @@ export async function POST(request: NextRequest) {
               toolErrors.push(`Invalid args for '${cmd.tool}': ${parsedArgs.error}`);
               continue;
             }
-            const checkedArgs = validateCopilotToolArgs(cmd.tool, parsedArgs.data);
+            const normalizedArgs =
+              cmd.tool === "patch_opd_workup"
+                ? coercePatchOpdWorkupArgs(parsedArgs.data)
+                : parsedArgs.data;
+            const checkedArgs = validateCopilotToolArgs(cmd.tool, normalizedArgs);
             if (!checkedArgs.success) {
               toolErrors.push(checkedArgs.error);
               continue;

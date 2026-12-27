@@ -50,7 +50,7 @@ export function buildActiveWorkupPromptSection(
   });
 
   return [
-    `OPD WORKUP SCHEMAS (use ONLY these exact keys for patch_opd_workup; when targeting a non-active sheet, emit switch_or_add_opd_workup first AND patch_opd_workup with explicit workupReason):`,
+    `OPD WORKUP SCHEMAS (use ONLY these exact keys, and place them INSIDE the "patch" object of patch_opd_workup — e.g. {"workupReason":"GENERAL_OPD","summary":"...","patch":{"chiefComplaint":"...","prescription":{"odSph":"-2.00"}}}. When targeting a non-active sheet, emit switch_or_add_opd_workup first AND patch_opd_workup with an explicit workupReason):`,
     ...lines,
   ].join("\n");
 }

@@ -33,6 +33,11 @@ export interface LlmCallOptions {
   modelOverride?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /**
+   * Raises the inbound guardrail character cap for callers that legitimately
+   * carry long verbatim payloads (e.g. multi-minute voice dictation transcripts).
+   */
+  maxInputChars?: number;
 }
 
 export interface LlmAudioCallOptions {
@@ -49,6 +54,7 @@ export interface LlmAudioCallOptions {
   temperature?: number;
   maxOutputTokens?: number;
   thinkingBudget?: number;
+  modelOverride?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -108,7 +114,7 @@ export class LlmClient {
     const channel = options.channel || "WEB_COPILOT";
 
     // 1. Inbound Guardrail
-    const inputCheck = validateAiInput(options.userPrompt, channel);
+    const inputCheck = validateAiInput(options.userPrompt, channel, options.maxInputChars);
     if (!inputCheck.allowed) {
       await recordAiAudit({
         organizationId: options.organizationId,
@@ -216,7 +222,7 @@ export class LlmClient {
     const channel = options.channel || "WEB_COPILOT";
 
     // 1. Inbound Guardrail
-    const inputCheck = validateAiInput(options.userPrompt, channel);
+    const inputCheck = validateAiInput(options.userPrompt, channel, options.maxInputChars);
     if (!inputCheck.allowed) {
       await recordAiAudit({
         organizationId: options.organizationId,
@@ -327,14 +333,19 @@ export class LlmClient {
     const traceId = options.traceId || crypto.randomUUID();
     const channel = options.channel || "WEB_COPILOT";
     const resolution = ModelRouter.resolveModelForTask(options.task);
+    const primaryModel = options.modelOverride || resolution.primaryModel;
     const startMs = Date.now();
     const approxBytes = Math.ceil((options.audioBase64.length * 3) / 4);
     const isLargeAudio = approxBytes > 250 * 1024;
-    const totalTimeout = isLargeAudio
-      ? Math.max(options.timeoutMs || 0, 90000)
-      : options.timeoutMs || Math.max(env.AI_REQUEST_TIMEOUT_MS, 45000);
+    // An explicit caller budget is a hard ceiling so a streaming route can never
+    // overrun its own `maxDuration`; otherwise allow extra headroom for large audio.
+    const totalTimeout = options.timeoutMs
+      ? options.timeoutMs
+      : isLargeAudio
+      ? 90000
+      : Math.max(env.AI_REQUEST_TIMEOUT_MS, 45000);
     const primaryTimeout = isLargeAudio
-      ? 55000
+      ? Math.min(55000, totalTimeout)
       : options.timeoutMs
       ? Math.min(options.timeoutMs, 35000)
       : Math.min(totalTimeout, 32000);
@@ -345,7 +356,7 @@ export class LlmClient {
       try {
         res = await this.provider.generateStructuredFromAudio(
           {
-            model: resolution.primaryModel,
+            model: primaryModel,
             audioBase64: options.audioBase64,
             mimeType: options.mimeType,
             systemPrompt: options.systemPrompt,
@@ -410,7 +421,7 @@ export class LlmClient {
         actorRole: options.actorRole,
         actorId: options.actorId,
         actionType: options.task,
-        model: resolution.primaryModel,
+        model: primaryModel,
         latencyMs: Date.now() - startMs,
         fallbackUsed,
         status: "ERROR",
@@ -429,7 +440,7 @@ export class LlmClient {
     const channel = options.channel || "WEB_COPILOT";
 
     // 1. Inbound Guardrail
-    const inputCheck = validateAiInput(options.userPrompt, channel);
+    const inputCheck = validateAiInput(options.userPrompt, channel, options.maxInputChars);
     if (!inputCheck.allowed) {
       await recordAiAudit({
         organizationId: options.organizationId,

@@ -169,6 +169,57 @@ export function safeParseToolArgsJson(
   }
 }
 
+const PATCH_WORKUP_RESERVED_KEYS = new Set(["workupReason", "summary", "patch"]);
+
+/**
+ * Defensive coercion for `patch_opd_workup` args.
+ *
+ * Some model responses place the workup field keys at the top level of `argsJson`
+ * instead of nesting them under `patch`. Wrapping them keeps the doctor's dictation
+ * from being discarded by strict tool-arg validation.
+ */
+export function coercePatchOpdWorkupArgs(
+  args: Record<string, unknown>
+): Record<string, unknown> {
+  const existingPatch = args.patch;
+  const hasUsablePatch =
+    Boolean(existingPatch) &&
+    typeof existingPatch === "object" &&
+    !Array.isArray(existingPatch) &&
+    Object.keys(existingPatch as Record<string, unknown>).length > 0;
+  if (hasUsablePatch) return args;
+
+  const flat: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (PATCH_WORKUP_RESERVED_KEYS.has(key)) continue;
+    if (value === undefined || value === null || value === "") continue;
+    flat[key] = value;
+  }
+  if (Object.keys(flat).length === 0) return args;
+
+  return {
+    ...(typeof args.workupReason === "string" ? { workupReason: args.workupReason } : {}),
+    ...(typeof args.summary === "string" ? { summary: args.summary } : {}),
+    patch: flat,
+  };
+}
+
+/**
+ * Guarantees a clarification always carries a human-readable `question`, even when
+ * the model only populated the structured `questions[]` array. Without this the
+ * clarification would be dropped and the user would see a generic "no changes" error.
+ */
+export function resolveClarificationQuestion(
+  clarification: EvaPendingClarification | null | undefined
+): EvaPendingClarification | null {
+  if (!clarification) return null;
+  const question = clarification.question?.trim();
+  if (question) return clarification;
+  const firstPrompt = clarification.questions?.[0]?.prompt?.trim();
+  if (!firstPrompt) return null;
+  return { ...clarification, question: firstPrompt };
+}
+
 export function buildVoicePlannerSystemPrompt(params: {
   role: ClinicRole;
   allowedPages?: string[];
@@ -250,7 +301,7 @@ STRICT RULES:
 3. NEVER NAVIGATE TO CURRENT PAGE: Active Page is '${pageCtx?.pathname || "unknown"}'.
 4. MULTI-TARGET COMMANDS (emit in order):
    - Switch/add workup tab -> "switch_or_add_opd_workup"
-   - Fill active workup form fields -> "patch_opd_workup" (always include explicit "workupReason")
+   - Fill active workup form fields -> "patch_opd_workup" with argsJson {"workupReason":"<REASON>","summary":"...","patch":{ ...only the spoken field keys... }}. ALL workup field keys MUST be nested INSIDE "patch" — never place them at the top level of argsJson. Always include an explicit "workupReason".
    - Medicines / eye drops / tablets / Rx / dosage / therapy -> "prefill_opd_prescription"
    - Bill / invoice / charges / fee / ₹ / discount / UPI / cash / card -> "prefill_opd_billing"
    - Switch patient -> "select_opd_patient"
