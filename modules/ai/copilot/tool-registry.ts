@@ -471,8 +471,8 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   {
     name: "switch_or_add_opd_workup",
     description:
-      "Switch to or add a medical workup form tab on the /opd page (ORTHOPTICS_BV, MYOPIA_CASE_SHEET, RGP_LENS, SCLERAL_LENS, SOFT_CONTACT_LENS, GENERAL_OPD).",
-    argsHint: '{"workupReason": "ORTHOPTICS_BV"|"MYOPIA_CASE_SHEET"|"RGP_LENS"|"SCLERAL_LENS"|"SOFT_CONTACT_LENS"|"GENERAL_OPD"}',
+      "Switch to or add a medical workup form tab on the /opd page (ORTHOPTICS_BV, MYOPIA_CASE_SHEET, RGP_LENS, SCLERAL_LENS, SOFT_CONTACT_LENS, GENERAL_OPD, REFRACTION).",
+    argsHint: '{"workupReason": "ORTHOPTICS_BV"|"MYOPIA_CASE_SHEET"|"RGP_LENS"|"SCLERAL_LENS"|"SOFT_CONTACT_LENS"|"GENERAL_OPD"|"REFRACTION"}',
     isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
   },
   {
