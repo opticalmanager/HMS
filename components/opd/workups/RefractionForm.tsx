@@ -249,7 +249,7 @@ function TableCellSelect({
   value,
   onChange,
   options,
-  placeholder = "-Select-",
+  placeholder = "Type...",
   disabled,
   fieldPath,
   ariaLabel,
@@ -264,32 +264,17 @@ function TableCellSelect({
   ariaLabel?: string;
   className?: string;
 }) {
-  const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   return (
-    <select
-      data-eva-field={fieldPath}
-      data-eva-highlighted={isHighlighted ? "true" : undefined}
+    <CompactSelect
+      fieldPath={fieldPath}
       value={value}
       disabled={disabled}
-      aria-label={ariaLabel}
-      onChange={(e) => {
-        clear();
-        onChange(e.target.value);
-      }}
-      className={cn(
-        "h-7 w-full rounded-md border border-slate-300/90 bg-white px-2 text-xs text-slate-800 shadow-2xs transition-colors hover:border-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-500 cursor-pointer",
-        isHighlighted &&
-          "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
-        className
-      )}
-    >
-      <option value="">{placeholder}</option>
-      {options.map((o) => (
-        <option key={o} value={o}>
-          {o}
-        </option>
-      ))}
-    </select>
+      ariaLabel={ariaLabel}
+      onChange={onChange}
+      options={options}
+      placeholder={placeholder}
+      className={cn("h-7", className)}
+    />
   );
 }
 
@@ -924,23 +909,21 @@ export function RefractionForm({
               <span className="text-[11px] font-semibold text-slate-600">
                 Unit:
               </span>
-              <select
-                data-eva-field="vaUnit"
+              <CompactSelect
+                fieldPath="vaUnit"
                 value={formData.vaUnit}
                 disabled={readOnly}
-                aria-label="Visual Acuity Unit"
-                onChange={(e) =>
+                ariaLabel="Visual Acuity Unit"
+                onChange={(v) =>
                   onChange({
                     ...formData,
-                    vaUnit: (e.target.value || "Meter") as RefractionData["vaUnit"],
+                    vaUnit: (v || "Meter") as RefractionData["vaUnit"],
                   })
                 }
-                className="h-7 rounded-md border border-slate-300/90 bg-white px-2 text-xs font-medium text-slate-800 shadow-2xs cursor-pointer focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50"
-              >
-                <option value="Meter">Meter</option>
-                <option value="Feet">Feet</option>
-                <option value="LogMAR">LogMAR</option>
-              </select>
+                options={["Meter", "Feet", "LogMAR"]}
+                placeholder="Unit"
+                className="h-7 w-28"
+              />
             </div>
             <Button
               type="button"
@@ -976,25 +959,22 @@ export function RefractionForm({
               <span className="text-[11px] font-semibold text-slate-600">
                 Distance:
               </span>
-              <select
-                data-eva-field="pgpDistanceType"
+              <CompactSelect
+                fieldPath="pgpDistanceType"
                 value={formData.pgpDistanceType}
                 disabled={readOnly}
-                aria-label="PGP Distance Type"
-                onChange={(e) =>
+                ariaLabel="PGP Distance Type"
+                onChange={(v) =>
                   onChange({
                     ...formData,
-                    pgpDistanceType: (e.target.value ||
+                    pgpDistanceType: (v ||
                       "Distance") as RefractionData["pgpDistanceType"],
                   })
                 }
-                className="h-7 rounded-md border border-slate-300/90 bg-white px-2 text-xs font-medium text-slate-800 shadow-2xs cursor-pointer focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50"
-              >
-                <option value="Distance">Distance</option>
-                <option value="Near">Near</option>
-                <option value="Bifocal">Bifocal</option>
-                <option value="Progressive">Progressive</option>
-              </select>
+                options={["Distance", "Near", "Bifocal", "Progressive"]}
+                placeholder="Distance"
+                className="h-7 w-32"
+              />
             </div>
             <AddRowButton
               label="Add PGP"

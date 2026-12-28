@@ -176,7 +176,6 @@ export function CaseSheetForm({
   readOnly,
 }: CaseSheetFormProps) {
   const [resetOpen, setResetOpen] = React.useState(false);
-  const complaintDatalistId = React.useId();
 
   const defaults = React.useMemo(
     () => createEmptyWorkupData("CASE_SHEET") as CaseSheetData,
@@ -445,38 +444,26 @@ export function CaseSheetForm({
             >
               <div>
                 <FieldLabel>Complaints</FieldLabel>
-                <input
-                  type="text"
-                  list={complaintDatalistId}
+                <CompactSelect
+                  fieldPath={`chiefComplaints.${idx}.complaint`}
                   value={row.complaint}
-                  onChange={(e) =>
-                    updateComplaintRow(idx, { complaint: e.target.value })
-                  }
+                  onChange={(v) => updateComplaintRow(idx, { complaint: v })}
+                  options={COMPLAINT_SUGGESTIONS}
                   placeholder="e.g., Watering, Diminution of vision"
                   disabled={readOnly}
-                  data-eva-field={`chiefComplaints.${idx}.complaint`}
-                  className="h-8 w-full rounded-md border border-slate-300/90 bg-white px-2.5 text-xs text-slate-800 shadow-2xs placeholder:text-slate-400 transition-colors hover:border-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-500"
                 />
               </div>
 
               <div>
                 <FieldLabel>Eye</FieldLabel>
-                <select
+                <CompactSelect
+                  fieldPath={`chiefComplaints.${idx}.eye`}
                   value={row.eye}
-                  onChange={(e) =>
-                    updateComplaintRow(idx, { eye: e.target.value })
-                  }
+                  onChange={(v) => updateComplaintRow(idx, { eye: v })}
+                  options={EYE_OPTIONS_VERBOSE}
+                  placeholder="RE / LE / BE"
                   disabled={readOnly}
-                  data-eva-field={`chiefComplaints.${idx}.eye`}
-                  className="h-8 w-full rounded-md border border-slate-300/90 bg-white px-2.5 text-xs text-slate-800 shadow-2xs transition-colors hover:border-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-500"
-                >
-                  <option value="">Select</option>
-                  {EYE_OPTIONS_VERBOSE.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               <div>
@@ -516,12 +503,6 @@ export function CaseSheetForm({
             </div>
           ))}
         </div>
-
-        <datalist id={complaintDatalistId}>
-          {COMPLAINT_SUGGESTIONS.map((item) => (
-            <option key={item} value={item} />
-          ))}
-        </datalist>
 
         <div>
           <CompactTextarea

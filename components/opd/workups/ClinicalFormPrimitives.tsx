@@ -1,11 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useOpdFieldHighlight } from "./OpdAiHighlightContext";
+import { filterComboOptions, type ComboOption } from "./combobox-utils";
 
 export function FormSection({
   title,
@@ -130,44 +132,288 @@ export function CompactSelect({
   value,
   onChange,
   options,
-  placeholder = "- Select -",
+  placeholder = "Type or select...",
   disabled,
   fieldPath,
+  ariaLabel,
   className,
 }: {
   value: string;
   onChange: (val: string) => void;
-  options: readonly string[];
+  options: readonly ComboOption[];
   placeholder?: string;
   disabled?: boolean;
   fieldPath?: string;
+  ariaLabel?: string;
   className?: string;
 }) {
   const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
+  const listboxId = React.useId();
+
+  const [open, setOpen] = React.useState(false);
+  const [hasTyped, setHasTyped] = React.useState(false);
+  const [activeIndex, setActiveIndex] = React.useState(-1);
+  const [popoverRect, setPopoverRect] = React.useState<{
+    left: number;
+    top: number;
+    width: number;
+    openUp: boolean;
+  } | null>(null);
+
+  const filtered = React.useMemo(
+    () => filterComboOptions(options, value, !hasTyped),
+    [options, value, hasTyped]
+  );
+
+  const hasExactMatch = React.useMemo(() => {
+    const q = value.trim().toLowerCase();
+    if (!q) return true;
+    return filtered.some(
+      (opt) =>
+        opt.value.toLowerCase() === q || opt.label.toLowerCase() === q
+    );
+  }, [filtered, value]);
+
+  const updatePos = React.useCallback(() => {
+    const el = containerRef.current;
+    if (!el || typeof window === "undefined") return;
+    const r = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - r.bottom;
+    const openUp = spaceBelow < 220 && r.top > 220;
+    const width = Math.min(320, Math.max(r.width, 168));
+    const clampedLeft = Math.min(
+      Math.max(8, r.left),
+      Math.max(8, window.innerWidth - width - 8)
+    );
+    setPopoverRect({
+      left: clampedLeft,
+      top: openUp ? r.top - 4 : r.bottom + 4,
+      width,
+      openUp,
+    });
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onMove = () => updatePos();
+    window.addEventListener("scroll", onMove, true);
+    window.addEventListener("resize", onMove);
+    return () => {
+      window.removeEventListener("scroll", onMove, true);
+      window.removeEventListener("resize", onMove);
+    };
+  }, [open, updatePos]);
+
+  React.useEffect(() => {
+    if (!open || activeIndex < 0 || !listRef.current) return;
+    const activeEl = listRef.current.querySelector<HTMLElement>(
+      `[data-combo-idx="${activeIndex}"]`
+    );
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [open, activeIndex]);
+
+  const openMenu = (showAllOptions: boolean) => {
+    if (disabled) return;
+    setHasTyped(!showAllOptions);
+    updatePos();
+    setOpen(true);
+    const currentIdx = showAllOptions
+      ? filtered.findIndex((o) => o.value === value)
+      : 0;
+    setActiveIndex(currentIdx >= 0 ? currentIdx : filtered.length > 0 ? 0 : -1);
+  };
+
+  const selectOption = (nextVal: string) => {
+    clear();
+    onChange(nextVal);
+    setHasTyped(false);
+    setOpen(false);
+    setActiveIndex(-1);
+  };
+
   return (
-    <select
-      data-eva-field={fieldPath}
-      data-eva-highlighted={isHighlighted ? "true" : undefined}
-      value={value}
-      onChange={(e) => {
-        clear();
-        onChange(e.target.value);
-      }}
-      disabled={disabled}
+    <div
+      ref={containerRef}
       className={cn(
-        "h-8 w-full rounded-md border border-slate-300/90 bg-white px-2.5 text-xs text-slate-800 shadow-2xs transition-colors hover:border-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-500",
+        "relative inline-flex items-center h-8 w-full rounded-md border border-slate-300/90 bg-white shadow-2xs transition-colors hover:border-slate-400 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15",
+        disabled && "bg-slate-50 border-slate-200 opacity-85",
         isHighlighted &&
           "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
         className
       )}
     >
-      <option value="">{placeholder}</option>
-      {options.map((opt) => (
-        <option key={opt} value={opt}>
-          {opt}
-        </option>
-      ))}
-    </select>
+      <input
+        ref={inputRef}
+        type="text"
+        size={1}
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listboxId}
+        aria-autocomplete="list"
+        aria-label={ariaLabel}
+        autoComplete="off"
+        data-eva-field={fieldPath}
+        data-eva-highlighted={isHighlighted ? "true" : undefined}
+        value={value}
+        disabled={disabled}
+        placeholder={placeholder}
+        onFocus={() => {
+          openMenu(true);
+        }}
+        onBlur={() => {
+          window.setTimeout(() => {
+            setOpen(false);
+            setHasTyped(false);
+            setActiveIndex(-1);
+          }, 140);
+        }}
+        onChange={(e) => {
+          clear();
+          const next = e.target.value;
+          onChange(next);
+          setHasTyped(true);
+          if (!disabled) {
+            updatePos();
+            setOpen(true);
+            setActiveIndex(0);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            if (!open) {
+              openMenu(true);
+              return;
+            }
+            if (filtered.length > 0) {
+              setActiveIndex((prev) => (prev + 1) % filtered.length);
+            }
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            if (!open) {
+              openMenu(true);
+              return;
+            }
+            if (filtered.length > 0) {
+              setActiveIndex((prev) =>
+                prev <= 0 ? filtered.length - 1 : prev - 1
+              );
+            }
+          } else if (e.key === "Enter") {
+            if (open && activeIndex >= 0 && filtered[activeIndex]) {
+              e.preventDefault();
+              selectOption(filtered[activeIndex].value);
+            } else if (open) {
+              setOpen(false);
+            }
+          } else if (e.key === "Escape") {
+            if (open) {
+              e.preventDefault();
+              setOpen(false);
+              setActiveIndex(-1);
+            }
+          } else if (e.key === "Tab") {
+            setOpen(false);
+            setActiveIndex(-1);
+          }
+        }}
+        className="h-full w-full min-w-0 flex-1 bg-transparent pl-2.5 pr-1 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed disabled:text-slate-500"
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        disabled={disabled}
+        aria-label="Toggle suggestions"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          if (disabled) return;
+          if (open) {
+            setOpen(false);
+          } else {
+            inputRef.current?.focus();
+            openMenu(true);
+          }
+        }}
+        className="h-full px-1.5 flex items-center justify-center text-slate-400 hover:text-slate-600 disabled:cursor-not-allowed shrink-0 cursor-pointer"
+      >
+        <ChevronDown
+          className={cn(
+            "h-3.5 w-3.5 transition-transform",
+            open && "rotate-180 text-blue-600"
+          )}
+        />
+      </button>
+
+      {typeof document !== "undefined" &&
+        open &&
+        popoverRect &&
+        (filtered.length > 0 || value.trim().length > 0) &&
+        createPortal(
+          <div
+            ref={listRef}
+            id={listboxId}
+            role="listbox"
+            style={{
+              position: "fixed",
+              left: popoverRect.left,
+              top: popoverRect.openUp ? undefined : popoverRect.top,
+              bottom: popoverRect.openUp
+                ? window.innerHeight - popoverRect.top
+                : undefined,
+              minWidth: popoverRect.width,
+              maxWidth: 320,
+              zIndex: 80,
+            }}
+            className="rounded-lg border border-slate-200 bg-white shadow-xl py-1 max-h-56 overflow-y-auto"
+          >
+            {filtered.map((opt, idx) => {
+              const isSelected = value === opt.value;
+              const isActive = idx === activeIndex;
+              return (
+                <button
+                  key={`${opt.value}-${idx}`}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  data-combo-idx={idx}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectOption(opt.value);
+                  }}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  className={cn(
+                    "w-full text-left px-2.5 py-1.5 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer",
+                    isActive
+                      ? "bg-blue-50 text-blue-800 font-semibold"
+                      : isSelected
+                        ? "bg-slate-50 text-blue-700 font-medium"
+                        : "text-slate-700 hover:bg-slate-50"
+                  )}
+                >
+                  <span className="truncate">{opt.label}</span>
+                  {opt.label !== opt.value && (
+                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                      {opt.value}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            {value.trim() && !hasExactMatch && (
+              <div className="px-2.5 py-1.5 text-[11px] text-slate-500 border-t border-slate-100 bg-slate-50/70">
+                Custom entry:{" "}
+                <span className="font-semibold text-slate-800">
+                  &ldquo;{value.trim()}&rdquo;
+                </span>
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
+    </div>
   );
 }
 
