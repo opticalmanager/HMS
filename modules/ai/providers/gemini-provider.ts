@@ -8,6 +8,7 @@ import {
   type GenerateStructuredRequest,
   type GenerateStructuredResponse,
   type GenerateFromAudioRequest,
+  type GenerateFromDocumentsRequest,
   type StreamTextRequest,
   AiNotConfiguredError,
   AiRateLimitError,
@@ -18,6 +19,7 @@ import {
 import { env } from "@/lib/env";
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 Megabytes
+const MAX_DOCUMENTS_BYTES = 15 * 1024 * 1024; // 15 Megabytes total across images/PDFs
 
 export class GeminiProvider implements LLMProvider {
   readonly name = "gemini";
@@ -400,6 +402,128 @@ export class GeminiProvider implements LLMProvider {
         model,
         mimeType: req.mimeType,
         audioBytes: approximateBytes,
+        latencyMs: Date.now() - startTime,
+        status: err?.status ?? err?.code ?? null,
+        name: err?.name ?? null,
+      });
+      throw err;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  async generateStructuredFromDocuments<T>(
+    req: GenerateFromDocumentsRequest,
+    zodSchema: z.ZodType<T>
+  ): Promise<GenerateStructuredResponse<T>> {
+    const totalBytes = req.documents.reduce(
+      (sum, doc) => sum + Math.ceil((doc.dataBase64.length * 3) / 4),
+      0
+    );
+    if (req.documents.length === 0 || totalBytes > MAX_DOCUMENTS_BYTES) {
+      throw new AiPayloadTooLargeError(
+        req.documents.length === 0
+          ? "At least one scanned document or image is required."
+          : "Uploaded pages exceed the 15 MB total scan limit."
+      );
+    }
+
+    const ai = this.ensureClient();
+    const model = req.model || env.AI_MODEL_REASONING;
+    const timeoutMs = req.timeoutMs || 60000;
+
+    const rawJsonSchema = zodToJsonSchema(zodSchema, {
+      target: "openApi3",
+      $refStrategy: "none",
+    }) as any;
+    delete rawJsonSchema["$schema"];
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    const signals: AbortSignal[] = [controller.signal];
+    if (req.signal) signals.push(req.signal);
+    const combinedSignal = (AbortSignal as any).any ? (AbortSignal as any).any(signals) : controller.signal;
+    if (req.signal && !(AbortSignal as any).any) {
+      req.signal.addEventListener("abort", () => controller.abort(), { once: true });
+    }
+
+    const parts: Array<
+      | { inlineData: { data: string; mimeType: string } }
+      | { text: string }
+    > = [];
+    req.documents.forEach((doc, idx) => {
+      parts.push({
+        text: doc.label ? `Page ${idx + 1} (${doc.label}):` : `Page ${idx + 1}:`,
+      });
+      parts.push({
+        inlineData: {
+          data: doc.dataBase64,
+          mimeType: doc.mimeType,
+        },
+      });
+    });
+    parts.push({
+      text: req.userPrompt || "Extract clinical records from the scanned pages into structured JSON.",
+    });
+
+    const startTime = Date.now();
+    try {
+      const result = await this.executeWithRetry(async () => {
+        return ai.models.generateContent({
+          model,
+          contents: [
+            {
+              role: "user",
+              parts,
+            },
+          ],
+          config: {
+            systemInstruction: req.systemPrompt,
+            responseMimeType: "application/json",
+            responseSchema: rawJsonSchema,
+            temperature: req.temperature ?? 0.1,
+            maxOutputTokens: req.maxOutputTokens ?? 8192,
+            abortSignal: combinedSignal,
+          },
+        });
+      }, combinedSignal, 1);
+
+      const latencyMs = Date.now() - startTime;
+      const rawText = this.extractResponseText(result) || "{}";
+
+      let parsed: unknown;
+      try {
+        parsed = this.normalizeNullCollections(this.parseJsonSafely(rawText));
+      } catch (e: any) {
+        throw new AiSchemaValidationError(`Invalid JSON returned by Gemini: ${e?.message}`);
+      }
+
+      const validation = zodSchema.safeParse(parsed);
+      if (!validation.success) {
+        throw new AiSchemaValidationError(
+          `Gemini document extraction failed Zod schema validation: ${validation.error.message}`,
+          validation.error.issues
+        );
+      }
+
+      const usage = {
+        tokensIn: (result as any).usageMetadata?.promptTokenCount ?? 0,
+        tokensOut: (result as any).usageMetadata?.candidatesTokenCount ?? 0,
+      };
+
+      return {
+        data: validation.data,
+        usage,
+        model,
+        latencyMs,
+        rawText,
+      };
+    } catch (err: any) {
+      console.warn("[GEMINI_DOCUMENT_SCAN_ERROR]", {
+        model,
+        pageCount: req.documents.length,
+        totalBytes,
         latencyMs: Date.now() - startTime,
         status: err?.status ?? err?.code ?? null,
         name: err?.name ?? null,

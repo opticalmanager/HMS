@@ -115,6 +115,23 @@ export interface GenerateFromAudioRequest {
   signal?: AbortSignal;
 }
 
+export interface DocumentPartInput {
+  dataBase64: string;
+  mimeType: string;
+  label?: string;
+}
+
+export interface GenerateFromDocumentsRequest {
+  model?: string;
+  documents: DocumentPartInput[];
+  systemPrompt?: string;
+  userPrompt?: string;
+  temperature?: number;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
 export interface StreamTextRequest {
   model?: string;
   systemPrompt?: string;
@@ -133,6 +150,10 @@ export interface LLMProvider {
   ): Promise<GenerateStructuredResponse<T>>;
   generateStructuredFromAudio<T>(
     req: GenerateFromAudioRequest,
+    zodSchema: z.ZodType<T>
+  ): Promise<GenerateStructuredResponse<T>>;
+  generateStructuredFromDocuments?<T>(
+    req: GenerateFromDocumentsRequest,
     zodSchema: z.ZodType<T>
   ): Promise<GenerateStructuredResponse<T>>;
   streamText(req: StreamTextRequest): AsyncGenerator<string, void, unknown>;

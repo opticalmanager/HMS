@@ -33,6 +33,7 @@ import {
   Loader2,
   BarChart3,
   MessageSquare,
+  History,
 } from "lucide-react";
 
 interface CommandPaletteProps {
@@ -61,6 +62,7 @@ interface PatientHit {
 const QUICK_ACTIONS: QuickActionItem[] = [
   { label: "Eva AI", desc: "Voice dictation, HITL draft Rx, grounded bill & CRM chat", href: "/dashboard/copilot", category: "Clinical", accent: "bg-sky-50 text-sky-600 group-data-[active=true]:bg-sky-600 group-data-[active=true]:text-white", icon: Sparkles },
   { label: "OPD Clinical Console", desc: "Consultations, vitals, workups & e-prescriptions", href: "/opd", category: "Clinical", accent: "bg-teal-50 text-teal-600 group-data-[active=true]:bg-teal-600 group-data-[active=true]:text-white", icon: Stethoscope },
+  { label: "Historical Entry & AI Scan", desc: "Scan physical files with AI & digitize backdated OPD records", href: "/historical-entry", category: "Clinical", accent: "bg-blue-50 text-blue-600 group-data-[active=true]:bg-blue-600 group-data-[active=true]:text-white", icon: History },
   { label: "Patients Directory & Records", desc: "Search all clinic patients, clinical history & WhatsApp", href: "/patients", category: "Clinical", accent: "bg-emerald-50 text-emerald-600 group-data-[active=true]:bg-emerald-600 group-data-[active=true]:text-white", icon: Users },
   { label: "Book Patient Appointment", desc: "Doctor slots, queue board & token allocation", href: "/appointments", category: "Operations", accent: "bg-blue-50 text-blue-600 group-data-[active=true]:bg-blue-600 group-data-[active=true]:text-white", icon: Calendar },
   { label: "Enquiries & Callback SLAs", desc: "Log IVR/WhatsApp/walk-in enquiry tickets & callbacks", href: "/appointments?tab=enquiries", category: "Operations", accent: "bg-blue-50 text-blue-600 group-data-[active=true]:bg-blue-600 group-data-[active=true]:text-white", icon: CalendarCheck },

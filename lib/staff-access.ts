@@ -47,6 +47,12 @@ export const STAFF_PAGE_CATALOG: StaffPageDefinition[] = [
     description: "OPD consultations, vitals recording, and e-prescriptions",
   },
   {
+    key: "historical_entry",
+    label: "Historical Entry",
+    href: "/historical-entry",
+    description: "Scan physical files with AI, verify backdated OPD forms, and save records",
+  },
+  {
     key: "billing",
     label: "Billing & Invoicing",
     href: "/billing",
@@ -426,7 +432,11 @@ export const STAFF_API_PAGE_KEYS: StaffApiPageMapping[] = [
   },
   {
     prefix: "/api/crm/patients",
-    pages: ["patients", "appointments", "billing", "opd", "copilot"],
+    pages: ["patients", "appointments", "billing", "opd", "historical_entry", "copilot"],
+  },
+  {
+    prefix: "/api/crm/historical-entry",
+    pages: ["historical_entry"],
   },
   {
     prefix: "/api/crm/invoices",

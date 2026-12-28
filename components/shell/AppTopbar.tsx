@@ -38,6 +38,7 @@ function getRouteMeta(pathname: string | null): RouteMeta {
     return { label: "Prescription Pad", dotColor: "bg-teal-500", parent: { label: "OPD Console", href: "/opd" } };
   }
   if (p.startsWith("/opd")) return { label: "OPD Clinical Console", dotColor: "bg-teal-500" };
+  if (p.startsWith("/historical-entry")) return { label: "Historical Entry & AI Scan", dotColor: "bg-blue-600" };
   if (p.startsWith("/patients/")) {
     return { label: "Patient Chart", dotColor: "bg-emerald-500", parent: { label: "Patients", href: "/patients" } };
   }

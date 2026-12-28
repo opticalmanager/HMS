@@ -8,7 +8,8 @@ export type AiTaskType =
   | "doctor_dictation_extract"
   | "clinical_summary"
   | "schedule_conflict_chat"
-  | "copilot_chat";
+  | "copilot_chat"
+  | "historical_scan";
 
 export type ModelTier = "fast" | "reasoning";
 

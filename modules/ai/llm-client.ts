@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { z } from "zod";
 import {
   type LLMProvider,
+  type DocumentPartInput,
   type GenerateTextRequest,
   type GenerateTextResponse,
   type GenerateStructuredRequest,
@@ -54,6 +55,23 @@ export interface LlmAudioCallOptions {
   temperature?: number;
   maxOutputTokens?: number;
   thinkingBudget?: number;
+  modelOverride?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export interface LlmDocumentsCallOptions {
+  organizationId: string;
+  traceId?: string;
+  channel?: AiChannel;
+  actorRole?: string | null;
+  actorId?: string | null;
+  task: AiTaskType;
+  documents: DocumentPartInput[];
+  systemPrompt?: string;
+  userPrompt?: string;
+  temperature?: number;
+  maxOutputTokens?: number;
   modelOverride?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -394,6 +412,96 @@ export class LlmClient {
       }
 
       // Non-blocking telemetry
+      await recordAiAudit({
+        organizationId: options.organizationId,
+        traceId,
+        channel: channel as any,
+        actorRole: options.actorRole,
+        actorId: options.actorId,
+        actionType: options.task,
+        model: res.model,
+        latencyMs: Date.now() - startMs,
+        tokensIn: res.usage.tokensIn,
+        tokensOut: res.usage.tokensOut,
+        fallbackUsed,
+        status: "SUCCESS",
+      });
+
+      return {
+        ...res,
+        fallbackUsed,
+      };
+    } catch (error: any) {
+      await recordAiAudit({
+        organizationId: options.organizationId,
+        traceId,
+        channel: channel as any,
+        actorRole: options.actorRole,
+        actorId: options.actorId,
+        actionType: options.task,
+        model: primaryModel,
+        latencyMs: Date.now() - startMs,
+        fallbackUsed,
+        status: "ERROR",
+        errorCode: error?.code || error?.message,
+      });
+      throw error;
+    }
+  }
+
+  async generateStructuredFromDocuments<T>(
+    options: LlmDocumentsCallOptions,
+    schema: z.ZodType<T>
+  ): Promise<GenerateStructuredResponse<T>> {
+    if (!this.provider.generateStructuredFromDocuments) {
+      throw new Error("Active AI provider does not support document scanning.");
+    }
+    const traceId = options.traceId || crypto.randomUUID();
+    const channel = options.channel || "WEB_COPILOT";
+    const resolution = ModelRouter.resolveModelForTask(options.task);
+    const primaryModel = options.modelOverride || resolution.primaryModel;
+    const startMs = Date.now();
+    const totalTimeout = options.timeoutMs ?? 60000;
+    let fallbackUsed = false;
+
+    try {
+      let res: GenerateStructuredResponse<T>;
+      try {
+        res = await this.provider.generateStructuredFromDocuments(
+          {
+            model: primaryModel,
+            documents: options.documents,
+            systemPrompt: options.systemPrompt,
+            userPrompt: options.userPrompt,
+            temperature: options.temperature,
+            maxOutputTokens: options.maxOutputTokens,
+            timeoutMs: Math.min(45000, totalTimeout),
+            signal: options.signal,
+          },
+          schema
+        );
+      } catch (err: any) {
+        if (isEligibleForFallback(err)) {
+          fallbackUsed = true;
+          const remainingTimeout = Math.max(5000, totalTimeout - (Date.now() - startMs));
+          res = await this.provider.generateStructuredFromDocuments(
+            {
+              model: resolution.fallbackModel,
+              documents: options.documents,
+              systemPrompt: options.systemPrompt,
+              userPrompt: options.userPrompt,
+              temperature: options.temperature,
+              maxOutputTokens: options.maxOutputTokens,
+              timeoutMs: remainingTimeout,
+              signal: options.signal,
+            },
+            schema
+          );
+        } else {
+          throw err;
+        }
+      }
+
       await recordAiAudit({
         organizationId: options.organizationId,
         traceId,

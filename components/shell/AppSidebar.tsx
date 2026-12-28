@@ -19,6 +19,7 @@ import {
   ChevronRight,
   Sparkles,
   Bell,
+  History,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,7 @@ const NAV_ITEMS = [
   { key: "appointments", label: "Appointments", href: "/appointments", icon: CalendarDays },
   { key: "patients", label: "Patients", href: "/patients", icon: Contact },
   { key: "opd", label: "OPD Clinical", href: "/opd", icon: Stethoscope },
+  { key: "historical_entry", label: "Historical Entry", href: "/historical-entry", icon: History, badge: "AI" },
   { key: "billing", label: "Billing & Invoicing", href: "/billing", icon: ReceiptText },
   { key: "inventory", label: "Optical Stock", href: "/inventory", icon: Glasses },
   { key: "reports", label: "Reports & Analytics", href: "/reports", icon: BarChart3 },
