@@ -490,6 +490,16 @@ export function HistoricalEntryWorkspace() {
         return;
       }
 
+      if (data.isClinicalDocument === false) {
+        setUncertainFields(Array.isArray(data.uncertainFields) ? data.uncertainFields : []);
+        setScanSummary(
+          data.scanSummary ||
+            "No patient or clinical ophthalmology record found in this file. Upload a clinical sheet or enter manually."
+        );
+        toast.warning("This file does not appear to contain clinical patient data.");
+        return;
+      }
+
       // 1. Populate patient demographics (unless operator already locked an existing patient)
       const pScan = data.patient || {};
       if (patientMode === "new" && !matchedPatient) {

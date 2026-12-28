@@ -43,10 +43,11 @@ const scanRequestSchema = z.object({
 });
 
 const HistoricalScanEnvelopeSchema = z.object({
+  isClinicalDocument: z.boolean().default(true),
   patient: z.object({
     fullName: z.string().default(""),
     phone: z.string().default(""),
-    gender: z.enum(["male", "female", "other", ""]).default(""),
+    gender: z.enum(["male", "female", "other", "unknown"]).default("unknown"),
     age: z.string().default(""),
     dateOfBirth: z.string().default(""),
     city: z.string().default(""),
@@ -180,7 +181,8 @@ export async function POST(request: NextRequest) {
       "Read the uploaded photo(s) / PDF(s) of a patient's physical paper folder, OPD pad, refraction slip, lens sheet, or prescription.",
       "Extract ONLY data clearly visible on the pages. NEVER invent or guess numbers, +/- sphere/cylinder signs, axis values, dates, phone numbers, or visual acuity.",
       "If any handwritten field (especially +/- sign, decimal power, axis, or patient phone) is smudged or illegible, leave that field empty string \"\" and add a short human-readable note to `uncertainFields` (e.g. \"OD Cyl sign unclear on pad — verify manually\").",
-      "Dates MUST be formatted as YYYY-MM-DD (convert DD/MM/YYYY or DD-MM-YY to YYYY-MM-DD). Gender must be \"male\", \"female\", \"other\", or \"\".",
+      "If the uploaded file is NOT a medical/clinical/patient record (for example, an unrelated invoice, brochure, or random document), set `isClinicalDocument` to false, leave clinical/patient fields empty, and explain briefly in `scanSummary`.",
+      "Dates MUST be formatted as YYYY-MM-DD (convert DD/MM/YYYY or DD-MM-YY to YYYY-MM-DD). Gender must be \"male\", \"female\", \"other\", or \"unknown\".",
       "Normalize refraction values cleanly when clear (e.g. \"-1.50\", \"+2.00\", \"90\", \"6/6\", \"N6\").",
       preferredReasons && preferredReasons.length > 0
         ? `Operator hinted these OPD form(s) may be on the pages: ${preferredReasons.join(", ")}. Still detect any others clearly present.`
@@ -214,55 +216,71 @@ export async function POST(request: NextRequest) {
     );
 
     const extracted = res.data;
+    const isClinicalDocument = extracted.isClinicalDocument !== false;
     const workupsByReason: Partial<Record<OpdWorkupReason, Record<string, unknown>>> = {};
     const highlightedByReason: Partial<Record<OpdWorkupReason, string[]>> = {};
-    const resolvedReasons = new Set<OpdWorkupReason>(extracted.detectedReasons ?? []);
+    const resolvedReasons = new Set<OpdWorkupReason>(
+      isClinicalDocument ? (extracted.detectedReasons ?? []) : []
+    );
 
-    for (const item of extracted.workups ?? []) {
-      let parsedPatch: unknown = {};
-      try {
-        parsedPatch = JSON.parse(item.fieldsJson || "{}");
-      } catch {
-        continue;
-      }
-      if (!parsedPatch || typeof parsedPatch !== "object" || Array.isArray(parsedPatch)) {
-        continue;
-      }
-      const empty = createEmptyWorkupData(item.workupReason);
-      const merged = deepMergeWorkup(empty, parsedPatch);
-      const validated = validateWorkupData(item.workupReason, merged);
-      const finalData = (validated.success ? validated.data : empty) as Record<string, unknown>;
+    if (isClinicalDocument) {
+      for (const item of extracted.workups ?? []) {
+        let parsedPatch: unknown = {};
+        try {
+          parsedPatch = JSON.parse(item.fieldsJson || "{}");
+        } catch {
+          continue;
+        }
+        if (!parsedPatch || typeof parsedPatch !== "object" || Array.isArray(parsedPatch)) {
+          continue;
+        }
+        const empty = createEmptyWorkupData(item.workupReason);
+        const merged = deepMergeWorkup(empty, parsedPatch);
+        const validated = validateWorkupData(item.workupReason, merged);
+        const finalData = (validated.success ? validated.data : empty) as Record<string, unknown>;
 
-      // Track only fields actually present in AI patch so operator highlights stay exact
-      const populatedPaths = collectPopulatedPaths(parsedPatch);
-      if (populatedPaths.length > 0 || resolvedReasons.has(item.workupReason)) {
-        resolvedReasons.add(item.workupReason);
-        workupsByReason[item.workupReason] = finalData;
-        highlightedByReason[item.workupReason] = populatedPaths;
+        // Track only fields actually present in AI patch so operator highlights stay exact
+        const populatedPaths = collectPopulatedPaths(parsedPatch);
+        if (populatedPaths.length > 0 || resolvedReasons.has(item.workupReason)) {
+          resolvedReasons.add(item.workupReason);
+          workupsByReason[item.workupReason] = finalData;
+          highlightedByReason[item.workupReason] = populatedPaths;
+        }
+      }
+
+      if (resolvedReasons.size === 0) {
+        const fallbackReason = preferredReasons?.[0] ?? "GENERAL_OPD";
+        resolvedReasons.add(fallbackReason);
+        workupsByReason[fallbackReason] = createEmptyWorkupData(fallbackReason) as Record<
+          string,
+          unknown
+        >;
       }
     }
 
-    if (resolvedReasons.size === 0) {
-      const fallbackReason = preferredReasons?.[0] ?? "GENERAL_OPD";
-      resolvedReasons.add(fallbackReason);
-      workupsByReason[fallbackReason] = createEmptyWorkupData(fallbackReason) as Record<
-        string,
-        unknown
-      >;
-    }
+    const normalizedGender =
+      extracted.patient.gender === "unknown" ? "" : extracted.patient.gender;
 
     return NextResponse.json({
       success: true,
+      isClinicalDocument,
       model: res.model,
       latencyMs: res.latencyMs,
-      patient: extracted.patient,
+      patient: {
+        ...extracted.patient,
+        gender: normalizedGender,
+      },
       visit: extracted.visit,
       detectedReasons: Array.from(resolvedReasons),
       workupsByReason,
       highlightedByReason,
       prescription: extracted.prescription,
       uncertainFields: extracted.uncertainFields,
-      scanSummary: extracted.scanSummary,
+      scanSummary:
+        extracted.scanSummary ||
+        (!isClinicalDocument
+          ? "No patient or clinical ophthalmology data detected in the uploaded file."
+          : ""),
     });
   } catch (err) {
     return handleAuthError(err);
