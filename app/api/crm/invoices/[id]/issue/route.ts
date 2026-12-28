@@ -5,7 +5,6 @@ import {
   InvoiceNotFoundError,
   CannotModifyIssuedInvoiceError,
 } from "@/services/domain/billing-service";
-import { NotificationDomainService } from "@/services/domain/notification-service";
 
 export async function POST(
   request: NextRequest,
@@ -24,13 +23,6 @@ export async function POST(
         organizationId: clinicId,
         invoiceId: id,
         issuedByUserId: user.id,
-      });
-
-      void NotificationDomainService.dispatchPendingOutboxEvents({
-        organizationId: clinicId,
-        batchSize: 10,
-      }).catch((err) => {
-        console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
       });
 
       return NextResponse.json({

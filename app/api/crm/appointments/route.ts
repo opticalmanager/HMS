@@ -12,7 +12,6 @@ import {
   AppointmentReferenceError,
   SchedulingRuleError,
 } from "@/services/domain/appointment-service";
-import { NotificationDomainService } from "@/services/domain/notification-service";
 
 import { bookingChannels, referralSources } from "@/lib/validations/intake-waitlist";
 
@@ -208,25 +207,6 @@ export async function POST(request: NextRequest) {
         );
 
         const firstSeriesAppointment = seriesResult.appointments[0];
-        if (
-          !seriesResult.isDuplicate &&
-          firstSeriesAppointment &&
-          firstSeriesAppointment.approvalStatus === "APPROVED"
-        ) {
-          void NotificationDomainService.sendAppointmentApprovalWhatsAppNotifications({
-            organizationId: clinicId,
-            appointmentId: firstSeriesAppointment.id,
-          }).catch((err) => {
-            console.warn("[WHATSAPP_APPROVAL_NOTIFY_DEFERRED]", err);
-          });
-        }
-
-        void NotificationDomainService.dispatchPendingOutboxEvents({
-          organizationId: clinicId,
-          batchSize: 20,
-        }).catch((err) => {
-          console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
-        });
 
         return NextResponse.json(
           {
@@ -266,24 +246,6 @@ export async function POST(request: NextRequest) {
         userId: user.id,
         role,
         userEmail: user.email,
-      });
-
-      // Trigger non-blocking WhatsApp patient + doctor notifications when appointment is already approved (incl. walk-ins)
-      if (!result.isDuplicate && result.appointment.approvalStatus === "APPROVED") {
-        void NotificationDomainService.sendAppointmentApprovalWhatsAppNotifications({
-          organizationId: clinicId,
-          appointmentId: result.appointment.id,
-        }).catch((err) => {
-          console.warn("[WHATSAPP_APPROVAL_NOTIFY_DEFERRED]", err);
-        });
-      }
-
-      // Trigger non-blocking Hermes WhatsApp outbox dispatch after DB commit
-      void NotificationDomainService.dispatchPendingOutboxEvents({
-        organizationId: clinicId,
-        batchSize: 10,
-      }).catch((err) => {
-        console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
       });
 
       return NextResponse.json(

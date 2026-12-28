@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { useClinicalStore } from "@/services/clinical-store";
 import {
   ReportsService,
-  HEALTHRAY_REPORT_CATEGORIES,
+  CLINIC_REPORT_CATEGORIES,
   type HealthrayCategory,
   type ReportFilterOptions,
   type ReportDataResult,
@@ -31,10 +31,10 @@ export default function ReportsPage() {
 
   // Active Category & Sub-tab State
   const [activeCategory, setActiveCategory] = React.useState<HealthrayCategory>(
-    HEALTHRAY_REPORT_CATEGORIES[0]
+    CLINIC_REPORT_CATEGORIES[0]
   );
   const [activeSubTabId, setActiveSubTabId] = React.useState<string>(
-    HEALTHRAY_REPORT_CATEGORIES[0].subTabs[0].id
+    CLINIC_REPORT_CATEGORIES[0].subTabs[0].id
   );
   const [drawerCollapsed, setDrawerCollapsed] = React.useState<boolean>(false);
 

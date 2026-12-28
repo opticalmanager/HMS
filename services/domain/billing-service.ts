@@ -17,6 +17,7 @@ import { getOrSetCache } from "@/lib/server-cache";
 import { fuzzyMatchTariffs } from "@/lib/fuzzy-search";
 import { formatSequenceNumber } from "@/utils/document-series";
 import { enqueueWebhookEvent } from "./notification-service";
+import { buildPublicInvoiceUrl } from "@/lib/public-invoice-token";
 import {
   BillingEntityError,
   BillingEntityService,
@@ -637,7 +638,7 @@ export class BillingDomainService {
       ]);
 
       const appBaseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
-      const receiptUrl = `${appBaseUrl}/billing?invoiceId=${issued.id}&print=1`;
+      const receiptUrl = buildPublicInvoiceUrl(appBaseUrl, organizationId, issued.id);
 
       // Enqueue invoice.issued outbox event
       await enqueueWebhookEvent(tx, {
@@ -850,7 +851,7 @@ export class BillingDomainService {
       ]);
 
       const appBaseUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
-      const receiptUrl = `${appBaseUrl}/billing?invoiceId=${updatedInvoice.id}&receipt=${encodeURIComponent(createdPayment.receiptNumber)}&print=1`;
+      const receiptUrl = buildPublicInvoiceUrl(appBaseUrl, organizationId, updatedInvoice.id);
 
       await enqueueWebhookEvent(tx, {
         organizationId,

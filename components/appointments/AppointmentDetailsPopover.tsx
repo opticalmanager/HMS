@@ -860,12 +860,33 @@ export function AppointmentDetailsPopover({
                 <Receipt className="h-3.5 w-3.5 text-slate-500" /> Create Bill
               </a>
 
-              <a
-                href={`/whatsapp?phone=${appointment.patientPhone}`}
-                className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 h-8 gap-1.5 focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    const res = await fetch("/api/crm/whatsapp/outbox", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        action: "send_appointment_update",
+                        appointmentId: appointment.id,
+                      }),
+                    });
+                    const json = await res.json().catch(() => ({}));
+                    if (!res.ok || !json.success) {
+                      throw new Error(json.error || "Failed to send WhatsApp notification");
+                    }
+                    toast.success(`WhatsApp notification sent to ${appointment.patientName}`);
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Failed to send WhatsApp notification");
+                  }
+                }}
+                className="h-8 text-xs font-medium border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 gap-1.5 cursor-pointer focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
-                <Send className="h-3.5 w-3.5 text-emerald-600" /> WhatsApp Slip
-              </a>
+                <Send className="h-3.5 w-3.5" /> Send WhatsApp
+              </Button>
             </div>
 
             {appointment.status !== "cancelled" && (

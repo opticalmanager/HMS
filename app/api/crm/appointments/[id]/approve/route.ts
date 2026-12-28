@@ -5,7 +5,6 @@ import {
   AppointmentDomainService,
   SchedulingRuleError,
 } from "@/services/domain/appointment-service";
-import { NotificationDomainService } from "@/services/domain/notification-service";
 
 const reviewApprovalSchema = z.object({
   action: z.enum(["APPROVE", "REJECT"]),
@@ -66,22 +65,6 @@ export async function POST(request: NextRequest, context: RouteContext) {
           { status: 404 }
         );
       }
-
-      if (parsed.data.action === "APPROVE") {
-        void NotificationDomainService.sendAppointmentApprovalWhatsAppNotifications({
-          organizationId: clinicId,
-          appointmentId: updated.id,
-        }).catch((err) => {
-          console.warn("[WHATSAPP_APPROVAL_NOTIFY_DEFERRED]", err);
-        });
-      }
-
-      void NotificationDomainService.dispatchPendingOutboxEvents({
-        organizationId: clinicId,
-        batchSize: 10,
-      }).catch((err) => {
-        console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
-      });
 
       return NextResponse.json({
         success: true,

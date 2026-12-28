@@ -444,7 +444,11 @@ export function PrintoutEngine({
   };
 
   // Shared Standard Header (used by most A4/A5 clinical & billing templates)
-  const renderStandardHeader = (opts?: { showPinLine?: boolean; forceDoctorRight?: boolean }) => {
+  const renderStandardHeader = (opts?: {
+    showPinLine?: boolean;
+    forceDoctorRight?: boolean;
+    hideClinicNameWithLogo?: boolean;
+  }) => {
     if (custom.reserveHeaderSpace) {
       return (
         <div
@@ -458,12 +462,14 @@ export function PrintoutEngine({
     if (config.displayHeader === false) return null;
 
     const showDoctorRight = opts?.forceDoctorRight ?? config.displayDoctorDetails;
+    const hasHeaderLogo = config.includeLogo !== false && Boolean(activeLogoSrc);
+    const showClinicNameHeading = !(opts?.hideClinicNameWithLogo && hasHeaderLogo);
 
     return (
       <header className="pb-2.5 mb-2.5 border-b border-slate-400">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
-            {config.includeLogo !== false && activeLogoSrc && (
+            {hasHeaderLogo && (
               <img
                 src={activeLogoSrc}
                 alt={clinicNameValue || "Clinic Logo"}
@@ -472,15 +478,17 @@ export function PrintoutEngine({
               />
             )}
             <div className="space-y-0.5">
-              <div className="font-bold text-[13.5pt] leading-tight text-slate-950">
-                <EditableText
-                  textKey="clinicName"
-                  value={clinicNameValue}
-                  editable={editable}
-                  onChange={onEditableTextChange}
-                  onFocusField={onFieldFocus}
-                />
-              </div>
+              {showClinicNameHeading && (
+                <div className="font-bold text-[13.5pt] leading-tight text-slate-950">
+                  <EditableText
+                    textKey="clinicName"
+                    value={clinicNameValue}
+                    editable={editable}
+                    onChange={onEditableTextChange}
+                    onFocusField={onFieldFocus}
+                  />
+                </div>
+              )}
               <div className="text-[8.5pt] font-semibold text-slate-700 leading-snug max-w-md">
                 <EditableText
                   textKey="clinicAddress"
@@ -2179,7 +2187,11 @@ export function PrintoutEngine({
     return (
       <div id={id} data-printout-paper style={pageDimensionStyle} className={paperFrameClass}>
         <div className="space-y-3 text-[8.5pt]">
-          {renderStandardHeader({ showPinLine: true, forceDoctorRight: kind === "deposit" })}
+          {renderStandardHeader({
+            showPinLine: true,
+            forceDoctorRight: kind === "deposit",
+            hideClinicNameWithLogo: true,
+          })}
 
           {/* Shaded Banner Box */}
           <div className="bg-slate-200/80 border border-slate-700 text-center font-bold text-[10.5pt] py-1.5 tracking-wide">
@@ -2241,6 +2253,12 @@ export function PrintoutEngine({
                   onFocusField={onFieldFocus}
                 />
               </div>
+              {kind === "receipt" && s("billNo", "") && (
+                <div className="grid grid-cols-[95px_1fr]">
+                  <span className="font-bold">{t("billNoLabel", "Bill NO :")}</span>
+                  <span className="font-mono font-semibold text-slate-900">{s("billNo", "")}</span>
+                </div>
+              )}
               <div className="grid grid-cols-[95px_1fr]">
                 <span className="font-bold">
                   {kind === "bill" ? t("billDateLabel", "Bill Date :") : t("receiptDateLabel", "Receipt Date :")}

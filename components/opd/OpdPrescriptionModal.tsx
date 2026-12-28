@@ -504,7 +504,7 @@ export function OpdPrescriptionModal({
           type: "success",
           message:
             finalRecord.status === "APPROVED"
-              ? "Prescription approved & queued for WhatsApp dispatch."
+              ? "Prescription approved. Use Send via WhatsApp below if you want to notify the patient."
               : "Draft prescription saved to patient record.",
         });
       }
@@ -1044,23 +1044,72 @@ export function OpdPrescriptionModal({
                         </div>
                       </div>
 
-                      {rx.status === "DRAFT" && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {rx.status === "DRAFT" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={approvingId === rx.id}
+                            onClick={() => void handleApproveSaved(rx.id)}
+                            className="h-7 text-[11px] border-emerald-200 text-emerald-700 hover:bg-emerald-50 shrink-0 cursor-pointer"
+                          >
+                            {approvingId === rx.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <ShieldCheck className="h-3 w-3 mr-1" />
+                            )}
+                            Approve
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={approvingId === rx.id}
-                          onClick={() => void handleApproveSaved(rx.id)}
-                          className="h-7 text-[11px] border-emerald-200 text-emerald-700 hover:bg-emerald-50 shrink-0 cursor-pointer"
+                          onClick={async () => {
+                            const patId = patient?.id || appointment.patientId;
+                            const phone = (patient?.phone || appointment.patientPhone || "").trim();
+                            if (!patId || !phone || phone.replace(/\D/g, "").length < 10) {
+                              setFeedback({
+                                type: "error",
+                                message: "Valid 10-digit patient mobile number is required to send WhatsApp.",
+                              });
+                              return;
+                            }
+                            try {
+                              const res = await fetch("/api/crm/whatsapp/outbox", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  action: "send_patient_document",
+                                  patientId: patId,
+                                  recipientPhone: phone,
+                                  documentType: "prescription",
+                                  documentId: rx.id,
+                                  branchId: appointment.branchId || null,
+                                }),
+                              });
+                              const json = await res.json().catch(() => ({}));
+                              if (!res.ok || !json.success) {
+                                throw new Error(json.error || "Failed to send prescription on WhatsApp.");
+                              }
+                              setFeedback({
+                                type: "success",
+                                message: `Prescription sent to ${phone} via WhatsApp.`,
+                              });
+                            } catch (err) {
+                              setFeedback({
+                                type: "error",
+                                message:
+                                  err instanceof Error ? err.message : "Failed to send WhatsApp.",
+                              });
+                            }
+                          }}
+                          className="h-7 text-[11px] border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 shrink-0 cursor-pointer"
                         >
-                          {approvingId === rx.id ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <ShieldCheck className="h-3 w-3 mr-1" />
-                          )}
-                          Approve
+                          Send WhatsApp
                         </Button>
-                      )}
+                      </div>
                     </div>
                   ))}
                 </div>

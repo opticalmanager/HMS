@@ -246,6 +246,49 @@ export const HEALTHRAY_REPORT_CATEGORIES: HealthrayCategory[] = [
   },
 ];
 
+const EXCLUDED_CLINIC_CATEGORY_IDS = new Set([
+  "patient-deposit-refund",
+  "custom-report",
+  "otp-abdm",
+]);
+
+const EXCLUDED_CLINIC_SUBTAB_IDS = new Set([
+  "emergency-bills",
+  "procedure",
+  "coll-hospital-status",
+  "ref-diagnostics",
+  "con-speciality-census",
+  "tat-diagnostic-lab",
+]);
+
+const CLINIC_CATEGORY_TITLE_OVERRIDES: Record<string, string> = {
+  "rx-report": "Optical & Rx Report",
+  "hospital-expenses": "Clinic Expenses",
+};
+
+const CLINIC_SUBTAB_TITLE_OVERRIDES: Record<string, string> = {
+  "rx-drug-dispense": "Optical & Rx Dispense",
+};
+
+/**
+ * Curated Ophthalmology, Optometry & Optical clinic categories rendered in Reports & Analytics UI.
+ * Keeps HEALTHRAY_REPORT_CATEGORIES intact for backward compatibility.
+ */
+export const CLINIC_REPORT_CATEGORIES: HealthrayCategory[] = HEALTHRAY_REPORT_CATEGORIES
+  .filter((cat) => !EXCLUDED_CLINIC_CATEGORY_IDS.has(cat.id))
+  .map((cat, idx) => ({
+    ...cat,
+    number: idx + 1,
+    title: CLINIC_CATEGORY_TITLE_OVERRIDES[cat.id] ?? cat.title,
+    subTabs: cat.subTabs
+      .filter((tab) => !EXCLUDED_CLINIC_SUBTAB_IDS.has(tab.id))
+      .map((tab) => ({
+        ...tab,
+        title: CLINIC_SUBTAB_TITLE_OVERRIDES[tab.id] ?? tab.title,
+      })),
+  }))
+  .filter((cat) => cat.subTabs.length > 0);
+
 // Preserving legacy 16-element catalog to guarantee test suite pass
 export const REPORTS_CATALOG: ReportMeta[] = [
   {

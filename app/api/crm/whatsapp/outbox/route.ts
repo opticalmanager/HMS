@@ -15,6 +15,7 @@ import { NotificationDomainService } from "@/services/domain/notification-servic
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
 import { normalizePhoneE164 } from "@/lib/phone";
 import { env } from "@/lib/env";
+import { buildPublicInvoiceUrl } from "@/lib/public-invoice-token";
 
 const outboxPostSchema = z.discriminatedUnion("action", [
   z.object({
@@ -582,6 +583,7 @@ export async function POST(request: NextRequest) {
         const paidAmount = Number(inv.amountPaid ?? 0);
         const balanceDue = Math.max(0, grandTotal - paidAmount);
         const isPaid = inv.status === "PAID" || balanceDue <= 0.01;
+        const receiptUrl = buildPublicInvoiceUrl(env.NEXT_PUBLIC_APP_URL, clinicId, inv.id);
 
         eventType = isPaid ? "payment.received" : "invoice.issued";
         payload = {
@@ -595,6 +597,7 @@ export async function POST(request: NextRequest) {
           amountPaid: paidAmount.toFixed(2),
           balanceDue: balanceDue.toFixed(2),
           paymentMode: inv.paymentMode || "upi",
+          receiptUrl,
           documentSummary: `Invoice ${inv.invoiceNumber} ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Total ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¹${grandTotal.toFixed(2)} (${inv.status})`,
         };
       } else if (docInput.documentType === "medical_record") {

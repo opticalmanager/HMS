@@ -15,7 +15,9 @@ import {
   RefreshCw,
   Loader2,
   SlidersHorizontal,
+  MessageSquare,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -122,6 +124,7 @@ export default function InvoiceDetailPage() {
   const [collectRef, setCollectRef] = useState<string>("");
   const [collecting, setCollecting] = useState(false);
   const [collectMsg, setCollectMsg] = useState<string | null>(null);
+  const [sendingWa, setSendingWa] = useState(false);
 
   const loadInvoice = useCallback(async () => {
     if (!invoiceId) return;
@@ -148,7 +151,10 @@ export default function InvoiceDetailPage() {
   }, [invoiceId]);
 
   useEffect(() => {
-    loadInvoice();
+    const id = window.setTimeout(() => {
+      void loadInvoice();
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [loadInvoice]);
 
   useEffect(() => {
@@ -369,6 +375,52 @@ export default function InvoiceDetailPage() {
             <SlidersHorizontal className="h-3.5 w-3.5" />
             Template Settings
           </Link>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={sendingWa || !patient}
+            onClick={async () => {
+              if (!invoice || !patient) return;
+              const phone = (patient.phoneE164 || patient.phone || "").trim();
+              if (!phone || phone.replace(/\D/g, "").length < 10) {
+                toast.error("Patient mobile number is missing or invalid.");
+                return;
+              }
+              setSendingWa(true);
+              try {
+                const res = await fetch("/api/crm/whatsapp/outbox", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    action: "send_patient_document",
+                    patientId: invoice.patientId,
+                    recipientPhone: phone,
+                    documentType: "invoice",
+                    documentId: invoice.id,
+                  }),
+                });
+                const json = await res.json().catch(() => ({}));
+                if (!res.ok || !json.success) {
+                  throw new Error(json.error || "Failed to send invoice via WhatsApp.");
+                }
+                toast.success(`Invoice ${invoice.invoiceNumber} sent to ${phone} via WhatsApp.`);
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Failed to send WhatsApp notification.");
+              } finally {
+                setSendingWa(false);
+              }
+            }}
+            className="h-8 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-semibold gap-1.5 cursor-pointer"
+          >
+            {sendingWa ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <MessageSquare className="h-3.5 w-3.5" />
+            )}
+            Send via WhatsApp
+          </Button>
 
           <Button
             type="button"

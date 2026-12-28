@@ -7,7 +7,6 @@ import {
   CannotModifyIssuedInvoiceError,
   InvalidPaymentError,
 } from "@/services/domain/billing-service";
-import { NotificationDomainService } from "@/services/domain/notification-service";
 
 const recordPaymentSchema = z.object({
   amount: z.coerce.number().positive("Payment amount must be greater than zero."),
@@ -98,13 +97,6 @@ export async function POST(
         isAdvance: parsed.data.isAdvance,
         paymentDate: parsed.data.paymentDate,
         collectedByUserId: user.id,
-      });
-
-      void NotificationDomainService.dispatchPendingOutboxEvents({
-        organizationId: clinicId,
-        batchSize: 10,
-      }).catch((err) => {
-        console.warn("[OUTBOX_DISPATCH_DEFERRED]", err);
       });
 
       return NextResponse.json(

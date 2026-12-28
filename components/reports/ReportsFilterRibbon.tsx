@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { useClinicalStore } from "@/services/clinical-store";
 import type { ReportFilterOptions } from "@/services/reports.service";
 
 interface ReportsFilterRibbonProps {
@@ -35,7 +34,6 @@ export function ReportsFilterRibbon({
   onPrintPreview,
   onOpenBillingSummary,
 }: ReportsFilterRibbonProps) {
-  const store = useClinicalStore();
   const [downloadMenuOpen, setDownloadMenuOpen] = React.useState(false);
   const downloadMenuRef = React.useRef<HTMLDivElement>(null);
 
@@ -104,7 +102,7 @@ export function ReportsFilterRibbon({
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs space-y-3">
       {/* Top Filter Fields Ribbon */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 items-end">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 items-end">
         {/* 1. Duration */}
         <div>
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -139,22 +137,7 @@ export function ReportsFilterRibbon({
           />
         </div>
 
-        {/* 3. Start Time */}
-        <div>
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-            Start Time
-          </label>
-          <Input
-            type="time"
-            value={filters.startTime || "00:00"}
-            onChange={(e) =>
-              onFilterChange({ ...filters, startTime: e.target.value, duration: "custom" })
-            }
-            className="h-8 text-xs bg-slate-50/70 focus:bg-white px-2"
-          />
-        </div>
-
-        {/* 4. End Date */}
+        {/* 3. End Date */}
         <div>
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
             End Date
@@ -164,21 +147,6 @@ export function ReportsFilterRibbon({
             value={filters.endDate || "2026-11-30"}
             onChange={(e) =>
               onFilterChange({ ...filters, endDate: e.target.value, duration: "custom" })
-            }
-            className="h-8 text-xs bg-slate-50/70 focus:bg-white px-2"
-          />
-        </div>
-
-        {/* 5. End Time */}
-        <div>
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-            End Time
-          </label>
-          <Input
-            type="time"
-            value={filters.endTime || "23:59"}
-            onChange={(e) =>
-              onFilterChange({ ...filters, endTime: e.target.value, duration: "custom" })
             }
             className="h-8 text-xs bg-slate-50/70 focus:bg-white px-2"
           />
@@ -220,10 +188,10 @@ export function ReportsFilterRibbon({
             <option value="all">All Departments</option>
             <option value="OPD">OPD</option>
             <option value="Optometry">Optometry</option>
-            <option value="Cardiology">Cardiology</option>
-            <option value="Radiology">Radiology</option>
-            <option value="Pharmacy">Pharmacy</option>
-            <option value="General Medicine">General Medicine</option>
+            <option value="Optical">Optical</option>
+            <option value="Vision Therapy">Vision Therapy</option>
+            <option value="Contact Lens">Contact Lens</option>
+            <option value="Specialty Clinic">Specialty Clinic</option>
           </select>
         </div>
 
@@ -267,24 +235,6 @@ export function ReportsFilterRibbon({
               placeholder="Search Patient, UHID, or Bill No..."
               className="pl-8 h-8 text-xs bg-slate-50/70 focus:bg-white placeholder:text-slate-400"
             />
-          </div>
-
-          {/* Radio Group: All | OPD | IPD */}
-          <div className="flex items-center rounded-lg border border-slate-200 p-0.5 bg-slate-50 text-xs font-semibold">
-            {(["all", "opd", "ipd"] as const).map((enc) => (
-              <button
-                key={enc}
-                type="button"
-                onClick={() => onFilterChange({ ...filters, encounterType: enc })}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold uppercase transition-all ${
-                  (filters.encounterType || "all") === enc
-                    ? "bg-[#2563EB] text-white shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                {enc}
-              </button>
-            ))}
           </div>
 
           {/* Checkboxes: Due Only, Cancelled, Settled */}

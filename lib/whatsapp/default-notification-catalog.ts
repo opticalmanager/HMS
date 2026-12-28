@@ -474,13 +474,14 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: DefaultNotificationTemplateDef[] = 
       "Hello {{patientName}},",
       "",
       "*Invoice Issued* — {{branchName}}",
-      "• *Reference:* {{invoiceNumber}}",
+      "• *Bill No:* {{invoiceNumber}}",
       "• *Amount:* ₹{{amount}}",
+      "{{receiptUrlLine}}",
       "",
       "Thank you for choosing us.",
     ].join("\n"),
     footerText: null,
-    availableVariables: ["patientName", "branchName", "invoiceNumber", "amount", "date"],
+    availableVariables: ["patientName", "branchName", "invoiceNumber", "amount", "date", "receiptUrl"],
     sampleValues: {
       patientName: "Aarav Sharma",
       branchName: "Visual Eyez — Noida",
@@ -503,13 +504,14 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: DefaultNotificationTemplateDef[] = 
       "Hello {{patientName}},",
       "",
       "*Payment Received* — {{branchName}}",
-      "• *Invoice:* {{invoiceNumber}}",
+      "• *Bill No:* {{invoiceNumber}}",
       "• *Amount Paid:* ₹{{amount}}",
+      "{{receiptUrlLine}}",
       "",
       "Thank you for your payment.",
     ].join("\n"),
     footerText: null,
-    availableVariables: ["patientName", "branchName", "invoiceNumber", "amount", "date"],
+    availableVariables: ["patientName", "branchName", "invoiceNumber", "amount", "date", "receiptUrl"],
     sampleValues: {
       patientName: "Aarav Sharma",
       branchName: "Visual Eyez — Noida",
@@ -1147,6 +1149,9 @@ export function renderNotificationTemplate(
     : "";
   enriched.pdfUrlLine = enriched.pdfUrl
     ? `• *Download:* ${enriched.pdfUrl}`
+    : "";
+  enriched.receiptUrlLine = enriched.receiptUrl
+    ? `• *View Invoice:* ${enriched.receiptUrl}`
     : "";
 
   const replaced = templateText.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key) => {

@@ -307,6 +307,8 @@ export function buildNotificationTemplatePayload(
     case "payment.received":
     case "invoice.voided": {
       const invoiceNumber = asText(payload.invoiceNumber, "Invoice");
+      const receiptNumber = asText(payload.receiptNumber);
+      const receiptUrl = asText(payload.receiptUrl || payload.invoiceUrl);
       const amount = asText(payload.amountPaid ?? payload.grandTotal ?? payload.amount);
       const statusText =
         eventType === "payment.received"
@@ -318,14 +320,18 @@ export function buildNotificationTemplatePayload(
       templateVariables = {
         ...templateVariables,
         invoiceNumber,
+        receiptNumber,
+        receiptUrl,
         amount,
       };
       messageText = buildLines([
         `Hello ${patientName},`,
         "",
         `*${statusText}* — ${branchName}`,
-        `• *Reference:* ${invoiceNumber}`,
+        `• *Bill No:* ${invoiceNumber}`,
+        receiptNumber && `• *Receipt No:* ${receiptNumber}`,
         amount && `• *Amount:* ₹${amount}`,
+        receiptUrl && `• *View Invoice:* ${receiptUrl}`,
         "",
         "Thank you for choosing us.",
       ]);
@@ -441,6 +447,7 @@ export function buildNotificationTemplatePayload(
       amount: asText(payload.amountPaid ?? payload.grandTotal ?? payload.amount),
       documentSummary: asText(payload.documentSummary),
       pdfUrl: asText(payload.pdfUrl),
+      receiptUrl: asText(payload.receiptUrl || payload.invoiceUrl),
     };
     const renderedBody = renderNotificationTemplate(customTemplate.bodyTemplate, vars);
     const renderedHeader = customTemplate.headerText

@@ -174,6 +174,7 @@ export interface InvoiceBillingEntity {
   phone?: string | null;
   email?: string | null;
   bannerTitle?: string | null;
+  nextInvoiceSeq?: number;
   isDefault?: boolean;
 }
 
@@ -817,6 +818,14 @@ export function InvoiceBuilder({
   const [successToast, setSuccessToast] = React.useState("");
   const [createdInvoice, setCreatedInvoice] = React.useState<Invoice | null>(null);
 
+  const previewBillNo = createdInvoice?.invoiceNumber
+    ? createdInvoice.invoiceNumber
+    : selectedEntity
+    ? `${selectedEntity.invoicePrefix}-${new Date().getFullYear()}-${String(
+        Math.max(1, selectedEntity.nextInvoiceSeq ?? 1)
+      ).padStart(4, "0")}`
+    : "";
+
   const addItem = () => {
     if (!newItem.description.trim()) {
       setLineEntryError("Enter an item or service description before adding.");
@@ -1293,21 +1302,28 @@ export function InvoiceBuilder({
                 </span>
                 Invoice &amp; Tax Configuration
               </span>
-              <span
-                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                  gstMode === "exempt"
-                    ? "border-slate-200 bg-slate-100 text-slate-600"
+              <div className="flex flex-wrap items-center gap-1.5">
+                {previewBillNo && (
+                  <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                    Bill No: {previewBillNo}
+                  </span>
+                )}
+                <span
+                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                    gstMode === "exempt"
+                      ? "border-slate-200 bg-slate-100 text-slate-600"
+                      : totals.isInterState
+                      ? "border-amber-200 bg-amber-50 text-amber-700"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  }`}
+                >
+                  {gstMode === "exempt"
+                    ? "Non-GST · Exempt (0%)"
                     : totals.isInterState
-                    ? "border-amber-200 bg-amber-50 text-amber-700"
-                    : "border-emerald-200 bg-emerald-50 text-emerald-700"
-                }`}
-              >
-                {gstMode === "exempt"
-                  ? "Non-GST · Exempt (0%)"
-                  : totals.isInterState
-                  ? "IGST (Inter-state)"
-                  : "CGST + SGST (Intra-state)"}
-              </span>
+                    ? "IGST (Inter-state)"
+                    : "CGST + SGST (Intra-state)"}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -2334,8 +2350,8 @@ export function InvoiceBuilder({
           phone: currentPatientPhone,
           address: currentAddress,
           doctorName: doctorName || "",
-          billNo: createdInvoice?.invoiceNumber || "",
-          invoiceNo: createdInvoice?.invoiceNumber || "",
+          billNo: previewBillNo,
+          invoiceNo: previewBillNo,
           date: formattedInvoiceDate || new Date().toLocaleDateString("en-IN"),
           billingEntity: selectedEntity
             ? {

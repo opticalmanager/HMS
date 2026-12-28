@@ -27,7 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  HEALTHRAY_REPORT_CATEGORIES,
+  CLINIC_REPORT_CATEGORIES,
   type HealthrayCategory,
 } from "@/services/reports.service";
 
@@ -47,9 +47,9 @@ export function ReportsCategoryDrawer({
   const [searchQuery, setSearchQuery] = React.useState("");
 
   const filteredCategories = React.useMemo(() => {
-    if (!searchQuery.trim()) return HEALTHRAY_REPORT_CATEGORIES;
+    if (!searchQuery.trim()) return CLINIC_REPORT_CATEGORIES;
     const clean = searchQuery.toLowerCase().trim();
-    return HEALTHRAY_REPORT_CATEGORIES.filter(
+    return CLINIC_REPORT_CATEGORIES.filter(
       (cat) =>
         cat.title.toLowerCase().includes(clean) ||
         cat.subTabs.some((tab) => tab.title.toLowerCase().includes(clean))
@@ -110,7 +110,7 @@ export function ReportsCategoryDrawer({
         </Button>
 
         <div className="flex-1 w-full space-y-1 overflow-y-auto px-1 scrollbar-none">
-          {HEALTHRAY_REPORT_CATEGORIES.map((cat) => {
+          {CLINIC_REPORT_CATEGORIES.map((cat) => {
             const isActive = activeCategoryId === cat.id;
             return (
               <button
@@ -139,7 +139,7 @@ export function ReportsCategoryDrawer({
       <div className="p-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
-            Reports (16)
+            Reports
           </span>
           <Badge
             variant="outline"
