@@ -79,6 +79,7 @@ export function buildEmptyWorkupMap(): Record<OpdWorkupReason, AnyOpdWorkupData>
     SOFT_CONTACT_LENS: createEmptyWorkupData("SOFT_CONTACT_LENS"),
     GENERAL_OPD: createEmptyWorkupData("GENERAL_OPD"),
     REFRACTION: createEmptyWorkupData("REFRACTION"),
+    CASE_SHEET: createEmptyWorkupData("CASE_SHEET"),
   };
 }
 

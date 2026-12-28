@@ -8,6 +8,7 @@ export const OPD_WORKUP_REASONS = [
   "SOFT_CONTACT_LENS",
   "GENERAL_OPD",
   "REFRACTION",
+  "CASE_SHEET",
 ] as const;
 
 export type OpdWorkupReason = (typeof OPD_WORKUP_REASONS)[number];
@@ -73,6 +74,13 @@ export const OPD_WORKUP_META: Record<
     description: "Visual acuity, PGP, retinoscopy cross, subjective refraction, glasses Rx & dispensing remarks",
     badgeColor: "bg-sky-50 text-sky-700 border-sky-200",
   },
+  CASE_SHEET: {
+    code: "CASE_SHEET",
+    label: "Case Sheet",
+    shortLabel: "Case Sheet",
+    description: "Case history, chief complaints, vitals & BMI, past/family history, surgeries/lasers & systemic exam",
+    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
+  },
 };
 
 export function inferWorkupReasonFromAppointmentType(
@@ -109,6 +117,9 @@ export function inferWorkupReasonFromAppointmentType(
   }
   if (haystack.includes("REFRACT")) {
     return "REFRACTION";
+  }
+  if (haystack.includes("CASE_SHEET") || haystack.includes("CASE HISTORY")) {
+    return "CASE_SHEET";
   }
   return "GENERAL_OPD";
 }
@@ -783,6 +794,74 @@ export const refractionSchema = z.object({
 
 export type RefractionData = z.infer<typeof refractionSchema>;
 
+// =============================================================================
+// 8. Case Sheet — Case History
+// =============================================================================
+
+const caseSheetComplaintSchema = z.object({
+  id: str,
+  complaint: str,
+  eye: str,
+  durationValue: str,
+  durationUnit: z.string().default("Days"),
+});
+
+const caseSheetPastIllnessSchema = z.object({
+  id: str,
+  disease: str,
+  durationValue: str,
+  durationUnit: z.string().default("Days"),
+});
+
+const caseSheetFamilyHistorySchema = z.object({
+  id: str,
+  relation: str,
+  disease: str,
+});
+
+const caseSheetSurgerySchema = z.object({
+  id: str,
+  procedure: str,
+  eye: str,
+  date: str,
+  remarks: str,
+});
+
+export const caseSheetSchema = z.object({
+  chiefComplaints: z.array(caseSheetComplaintSchema).default([
+    { id: "cc-1", complaint: "", eye: "", durationValue: "", durationUnit: "Days" },
+  ]),
+  chiefComplaintsNotes: str,
+  heightCms: str,
+  weightKgs: str,
+  bmi: str,
+  bpSystolic: str,
+  bpDiastolic: str,
+  historyPresentIllness: str,
+  pastIllnesses: z.array(caseSheetPastIllnessSchema).default([
+    { id: "pi-1", disease: "", durationValue: "", durationUnit: "Days" },
+  ]),
+  historyPastIllnessNotes: str,
+  familyHistoryRows: z.array(caseSheetFamilyHistorySchema).default([
+    { id: "fh-1", relation: "", disease: "" },
+  ]),
+  familyHistoryNotes: str,
+  surgeries: z.array(caseSheetSurgerySchema).default([
+    { id: "sx-1", procedure: "", eye: "", date: "", remarks: "" },
+  ]),
+  surgeriesNotes: str,
+  allergies: str,
+  currentTreatment: str,
+  personalHistory: str,
+  nutritionalAssessment: str,
+  differentlyAbled: z.string().default("No"),
+  generalExamination: str,
+  systemicExamination: str,
+  psychosocialAssessment: str,
+});
+
+export type CaseSheetData = z.infer<typeof caseSheetSchema>;
+
 export type AnyOpdWorkupData =
   | OrthopticsBvData
   | MyopiaCaseSheetData
@@ -790,7 +869,8 @@ export type AnyOpdWorkupData =
   | ScleralLensData
   | SoftContactLensData
   | GeneralOpdData
-  | RefractionData;
+  | RefractionData
+  | CaseSheetData;
 
 export function validateWorkupData(
   reason: OpdWorkupReason,
@@ -810,6 +890,8 @@ export function validateWorkupData(
       return softContactLensSchema.safeParse(input);
     case "REFRACTION":
       return refractionSchema.safeParse(input);
+    case "CASE_SHEET":
+      return caseSheetSchema.safeParse(input);
     case "GENERAL_OPD":
     default:
       return generalOpdSchema.safeParse(input);
@@ -1035,6 +1117,35 @@ export function createEmptyWorkupData(reason: OpdWorkupReason): AnyOpdWorkupData
         dispensingRemarks: "",
         refractionDiagnosis: "",
         refractionDiagnosisNotes: "",
+      };
+    case "CASE_SHEET":
+      return {
+        chiefComplaints: [
+          { id: "cc-1", complaint: "", eye: "", durationValue: "", durationUnit: "Days" },
+        ],
+        chiefComplaintsNotes: "",
+        heightCms: "",
+        weightKgs: "",
+        bmi: "",
+        bpSystolic: "",
+        bpDiastolic: "",
+        historyPresentIllness: "",
+        pastIllnesses: [
+          { id: "pi-1", disease: "", durationValue: "", durationUnit: "Days" },
+        ],
+        historyPastIllnessNotes: "",
+        familyHistoryRows: [{ id: "fh-1", relation: "", disease: "" }],
+        familyHistoryNotes: "",
+        surgeries: [{ id: "sx-1", procedure: "", eye: "", date: "", remarks: "" }],
+        surgeriesNotes: "",
+        allergies: "",
+        currentTreatment: "",
+        personalHistory: "",
+        nutritionalAssessment: "",
+        differentlyAbled: "No",
+        generalExamination: "",
+        systemicExamination: "",
+        psychosocialAssessment: "",
       };
     case "GENERAL_OPD":
     default:

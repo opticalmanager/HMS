@@ -37,6 +37,7 @@ import { GeneralOpdForm } from "@/components/opd/workups/GeneralOpdForm";
 import { OpdAiHighlightProvider } from "@/components/opd/workups/OpdAiHighlightContext";
 import { z } from "zod";
 import { RefractionForm } from "@/components/opd/workups/RefractionForm";
+import { CaseSheetForm } from "@/components/opd/workups/CaseSheetForm";
 import {
   OPD_WORKUP_REASONS,
   OPD_WORKUP_META,
@@ -48,6 +49,7 @@ import {
   softContactLensSchema,
   generalOpdSchema,
   refractionSchema,
+  caseSheetSchema,
   type OpdWorkupReason,
   type AnyOpdWorkupData,
   type OrthopticsBvData,
@@ -57,6 +59,7 @@ import {
   type SoftContactLensData,
   type GeneralOpdData,
   type RefractionData,
+  type CaseSheetData,
 } from "@/lib/validations/opd-workup";
 import {
   buildEmptyWorkupMap,
@@ -94,6 +97,7 @@ const WORKUP_SCHEMA_BY_REASON: Record<OpdWorkupReason, z.ZodTypeAny> = {
   SOFT_CONTACT_LENS: softContactLensSchema,
   GENERAL_OPD: generalOpdSchema,
   REFRACTION: refractionSchema,
+  CASE_SHEET: caseSheetSchema,
 };
 
 function unwrapZodObjectSchema(schema: z.ZodTypeAny): z.ZodObject<z.ZodRawShape> | null {
@@ -1017,9 +1021,24 @@ export function OpdConsultationWorkspace({
   const handleOpenPrescription = () => {
     const generalData = workupsByReason.GENERAL_OPD as GeneralOpdData | undefined;
     const refractionData = workupsByReason.REFRACTION as RefractionData | undefined;
+    const caseSheetData = workupsByReason.CASE_SHEET as CaseSheetData | undefined;
     const myopiaData = workupsByReason.MYOPIA_CASE_SHEET as MyopiaCaseSheetData | undefined;
+    const caseSheetComplaints = caseSheetData?.chiefComplaints
+      ?.filter((c) => c.complaint.trim())
+      .map((c) =>
+        [
+          c.complaint.trim(),
+          c.eye ? `(${c.eye})` : "",
+          c.durationValue ? `${c.durationValue} ${c.durationUnit}` : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      )
+      .join(", ");
     const chiefComplaint =
       generalData?.chiefComplaint ||
+      caseSheetComplaints ||
+      caseSheetData?.chiefComplaintsNotes ||
       (workupsByReason.ORTHOPTICS_BV as OrthopticsBvData | undefined)?.chiefComplaints ||
       appointment.chiefComplaints ||
       "";
@@ -1150,6 +1169,13 @@ export function OpdConsultationWorkspace({
             {selectedReason === "REFRACTION" && (
               <RefractionForm
                 data={workupsByReason.REFRACTION as RefractionData}
+                onChange={updateCurrentWorkup}
+                readOnly={isReadOnly}
+              />
+            )}
+            {selectedReason === "CASE_SHEET" && (
+              <CaseSheetForm
+                data={workupsByReason.CASE_SHEET as CaseSheetData}
                 onChange={updateCurrentWorkup}
                 readOnly={isReadOnly}
               />
