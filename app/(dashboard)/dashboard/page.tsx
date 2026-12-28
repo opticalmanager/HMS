@@ -31,6 +31,7 @@ import {
   parseSlotMinutes,
 } from "@/utils/appointment-time";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { useStaffAccess } from "@/hooks/useStaffAccess";
 import { readSwrCache, fetchWithSwr, invalidateSwrCache } from "@/lib/client-swr";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
 import {
@@ -159,6 +160,8 @@ function getStatusPillMeta(status: AppointmentStatus): {
 
 export default function DashboardPage() {
   const { activeBranchId, activeBranch, isAllBranches } = useActiveBranch();
+  const { role } = useStaffAccess();
+  const isOwner = role === "owner";
 
   const [selectedDate, setSelectedDate] = React.useState<string>(() => getLocalDateStr());
   const [selectedKpi, setSelectedKpi] = React.useState<KpiFilter>("all");
@@ -187,12 +190,16 @@ export default function DashboardPage() {
           setDbAppointments(cAppts);
           hadCached = true;
         }
-        const cInvs = readSwrCache<DbInvoiceRow[]>(invKey);
-        if (cInvs) setDbInvoices(cInvs);
+        if (isOwner) {
+          const cInvs = readSwrCache<DbInvoiceRow[]>(invKey);
+          if (cInvs) setDbInvoices(cInvs);
+        }
         if (hadCached) setIsInitialLoading(false);
       } else {
         invalidateSwrCache("dashboard:appts:");
-        invalidateSwrCache("dashboard:invoices:");
+        if (isOwner) {
+          invalidateSwrCache("dashboard:invoices:");
+        }
       }
 
       const [rows, invs] = await Promise.all([
@@ -204,18 +211,24 @@ export default function DashboardPage() {
           }
           return null;
         }),
-        fetchWithSwr<DbInvoiceRow[]>(invKey, async () => {
-          const r = await fetch(`/api/crm/invoices?limit=200${branchQs}`);
-          const d = await r.json().catch(() => ({}));
-          return d?.success && Array.isArray(d.invoices) ? (d.invoices as DbInvoiceRow[]) : null;
-        }),
+        isOwner
+          ? fetchWithSwr<DbInvoiceRow[]>(invKey, async () => {
+              const r = await fetch(`/api/crm/invoices?limit=200${branchQs}`);
+              const d = await r.json().catch(() => ({}));
+              return d?.success && Array.isArray(d.invoices) ? (d.invoices as DbInvoiceRow[]) : null;
+            })
+          : Promise.resolve(null),
       ]);
 
       if (rows) setDbAppointments(rows);
-      if (invs) setDbInvoices(invs);
+      if (isOwner) {
+        if (invs) setDbInvoices(invs);
+      } else {
+        setDbInvoices([]);
+      }
       setIsInitialLoading(false);
     },
-    [activeBranchId]
+    [activeBranchId, isOwner]
   );
 
   React.useEffect(() => {
@@ -309,10 +322,15 @@ export default function DashboardPage() {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [dateAppointments]);
 
+  const effectiveKpi: KpiFilter =
+    !isOwner && (selectedKpi === "billing" || selectedKpi === "invoices")
+      ? "all"
+      : selectedKpi;
+
   const filteredAppointments = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return dateAppointments.filter((apt) => {
-      if (selectedKpi === "opd" && apt.status !== "in_consultation") {
+      if (effectiveKpi === "opd" && apt.status !== "in_consultation") {
         return false;
       }
 
@@ -354,9 +372,10 @@ export default function DashboardPage() {
 
       return true;
     });
-  }, [dateAppointments, selectedKpi, statusFilter, typeFilter, searchQuery]);
+  }, [dateAppointments, effectiveKpi, statusFilter, typeFilter, searchQuery]);
 
-  const showInvoicesView = selectedKpi === "billing" || selectedKpi === "invoices";
+  const showInvoicesView =
+    isOwner && (effectiveKpi === "billing" || effectiveKpi === "invoices");
 
   const filteredInvoices = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -431,7 +450,7 @@ export default function DashboardPage() {
   }, [dateAppointments, isTodaySelected]);
 
   const hasAnyFilter =
-    selectedKpi !== "all" ||
+    effectiveKpi !== "all" ||
     searchQuery.trim() !== "" ||
     typeFilter !== "all" ||
     statusFilter !== "all";
@@ -462,7 +481,9 @@ export default function DashboardPage() {
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Real-time OPD triage queue, doctor throughput, and clinical billing overview
+            {isOwner
+              ? "Real-time OPD triage queue, doctor throughput, and clinical billing overview"
+              : "Real-time OPD triage queue and doctor throughput overview"}
           </p>
         </div>
 
@@ -507,10 +528,14 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* 4 Pastel Executive KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Executive KPI Cards (Financial cards visible to owner only) */}
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          isOwner ? "lg:grid-cols-4" : ""
+        } gap-4`}
+      >
         {isInitialLoading ? (
-          Array.from({ length: 4 }).map((_, i) => (
+          Array.from({ length: isOwner ? 4 : 2 }).map((_, i) => (
             <div
               key={i}
               className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3"
@@ -535,7 +560,7 @@ export default function DashboardPage() {
                 setCurrentPage(1);
               }}
               className={`group text-left rounded-2xl p-4 transition-all duration-150 cursor-pointer border bg-gradient-to-br from-[#F3F7FF] to-[#EBF2FF] ${
-                selectedKpi === "appointments" || selectedKpi === "all"
+                effectiveKpi === "appointments" || effectiveKpi === "all"
                   ? "border-[#4F8DF9] shadow-sm"
                   : "border-blue-100 hover:border-blue-300"
               }`}
@@ -585,7 +610,7 @@ export default function DashboardPage() {
                 setCurrentPage(1);
               }}
               className={`group text-left rounded-2xl p-4 transition-all duration-150 cursor-pointer border bg-gradient-to-br from-[#F0FBF6] to-[#E6F8EF] ${
-                selectedKpi === "opd"
+                effectiveKpi === "opd"
                   ? "border-emerald-500 ring-2 ring-emerald-100 shadow-sm"
                   : "border-emerald-100 hover:border-emerald-300"
               }`}
@@ -614,91 +639,95 @@ export default function DashboardPage() {
               </div>
             </button>
 
-            {/* Card 3: Daily Billing Volume */}
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedKpi((prev) => (prev === "billing" ? "all" : "billing"));
-                setCurrentPage(1);
-              }}
-              className={`group text-left rounded-2xl p-4 transition-all duration-150 cursor-pointer border bg-gradient-to-br from-[#F7F3FF] to-[#F0E9FF] ${
-                selectedKpi === "billing"
-                  ? "border-violet-500 ring-2 ring-violet-100 shadow-sm"
-                  : "border-violet-100 hover:border-violet-300"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="h-11 w-11 rounded-xl bg-white/90 border border-violet-100 flex items-center justify-center shrink-0 shadow-2xs">
-                    <Wallet className="h-5 w-5 text-violet-600" />
+            {/* Card 3: Daily Billing Volume (Owner only) */}
+            {isOwner ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedKpi((prev) => (prev === "billing" ? "all" : "billing"));
+                  setCurrentPage(1);
+                }}
+                className={`group text-left rounded-2xl p-4 transition-all duration-150 cursor-pointer border bg-gradient-to-br from-[#F7F3FF] to-[#F0E9FF] ${
+                  effectiveKpi === "billing"
+                    ? "border-violet-500 ring-2 ring-violet-100 shadow-sm"
+                    : "border-violet-100 hover:border-violet-300"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="h-11 w-11 rounded-xl bg-white/90 border border-violet-100 flex items-center justify-center shrink-0 shadow-2xs">
+                      <Wallet className="h-5 w-5 text-violet-600" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-600">
+                        Daily Billing Volume
+                      </div>
+                      <div className="text-2xl font-extrabold text-slate-900 mt-0.5 tabular-nums truncate">
+                        {formatCurrencyINR(dailyBillingVolume)}
+                      </div>
+                      <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        {billingPctDelta !== null ? (
+                          <>
+                            {billingPctDelta >= 0 ? (
+                              <ArrowUp className="h-3 w-3 text-emerald-600" />
+                            ) : (
+                              <ArrowDown className="h-3 w-3 text-rose-500" />
+                            )}
+                            <span>{Math.abs(billingPctDelta)}% vs yesterday</span>
+                          </>
+                        ) : (
+                          <span>
+                            {dateInvoices.length} bill{dateInvoices.length === 1 ? "" : "s"} on{" "}
+                            {isTodaySelected ? "today" : selectedDate}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-600">
-                      Daily Billing Volume
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-900 mt-0.5 tabular-nums truncate">
-                      {formatCurrencyINR(dailyBillingVolume)}
-                    </div>
-                    <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
-                      {billingPctDelta !== null ? (
-                        <>
-                          {billingPctDelta >= 0 ? (
-                            <ArrowUp className="h-3 w-3 text-emerald-600" />
-                          ) : (
-                            <ArrowDown className="h-3 w-3 text-rose-500" />
-                          )}
-                          <span>{Math.abs(billingPctDelta)}% vs yesterday</span>
-                        </>
-                      ) : (
-                        <span>
-                          {dateInvoices.length} bill{dateInvoices.length === 1 ? "" : "s"} on{" "}
-                          {isTodaySelected ? "today" : selectedDate}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <span className="h-7 w-7 rounded-full bg-white/90 border border-violet-100 flex items-center justify-center text-slate-500 group-hover:text-violet-700 shrink-0">
+                    <ChevronRight className="h-4 w-4" />
+                  </span>
                 </div>
-                <span className="h-7 w-7 rounded-full bg-white/90 border border-violet-100 flex items-center justify-center text-slate-500 group-hover:text-violet-700 shrink-0">
-                  <ChevronRight className="h-4 w-4" />
-                </span>
-              </div>
-            </button>
+              </button>
+            ) : null}
 
-            {/* Card 4: Invoices Generated */}
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedKpi((prev) => (prev === "invoices" ? "all" : "invoices"));
-                setCurrentPage(1);
-              }}
-              className={`group text-left rounded-2xl p-4 transition-all duration-150 cursor-pointer border bg-gradient-to-br from-[#FFF9EE] to-[#FDF2DC] ${
-                selectedKpi === "invoices"
-                  ? "border-amber-500 ring-2 ring-amber-100 shadow-sm"
-                  : "border-amber-100 hover:border-amber-300"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-3">
-                  <div className="h-11 w-11 rounded-xl bg-white/90 border border-amber-100 flex items-center justify-center shrink-0 shadow-2xs">
-                    <FileText className="h-5 w-5 text-amber-600" />
+            {/* Card 4: Invoices Generated (Owner only) */}
+            {isOwner ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedKpi((prev) => (prev === "invoices" ? "all" : "invoices"));
+                  setCurrentPage(1);
+                }}
+                className={`group text-left rounded-2xl p-4 transition-all duration-150 cursor-pointer border bg-gradient-to-br from-[#FFF9EE] to-[#FDF2DC] ${
+                  effectiveKpi === "invoices"
+                    ? "border-amber-500 ring-2 ring-amber-100 shadow-sm"
+                    : "border-amber-100 hover:border-amber-300"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-3">
+                    <div className="h-11 w-11 rounded-xl bg-white/90 border border-amber-100 flex items-center justify-center shrink-0 shadow-2xs">
+                      <FileText className="h-5 w-5 text-amber-600" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-semibold text-slate-600">
+                        Invoices Generated
+                      </div>
+                      <div className="text-2xl font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                        {dateInvoices.length}
+                      </div>
+                      <div className="mt-1 text-[11px] font-medium text-slate-500">
+                        View details
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <div className="text-xs font-semibold text-slate-600">
-                      Invoices Generated
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-900 mt-0.5 tabular-nums">
-                      {dateInvoices.length}
-                    </div>
-                    <div className="mt-1 text-[11px] font-medium text-slate-500">
-                      View details
-                    </div>
-                  </div>
+                  <span className="h-7 w-7 rounded-full bg-white/90 border border-amber-100 flex items-center justify-center text-slate-500 group-hover:text-amber-700 shrink-0">
+                    <ChevronRight className="h-4 w-4" />
+                  </span>
                 </div>
-                <span className="h-7 w-7 rounded-full bg-white/90 border border-amber-100 flex items-center justify-center text-slate-500 group-hover:text-amber-700 shrink-0">
-                  <ChevronRight className="h-4 w-4" />
-                </span>
-              </div>
-            </button>
+              </button>
+            ) : null}
           </>
         )}
       </div>
