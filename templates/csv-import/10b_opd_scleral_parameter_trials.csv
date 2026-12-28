@@ -1,0 +1,2 @@
+record_ref_id,row_order,od_lens_number,od_vault,od_dia,od_base_curve,od_power,od_eccentricity,od_haptic_inner_surface,od_haptic_outer_surface,od_toricity,od_impression,os_lens_number,os_vault,os_dia,os_base_curve,os_power,os_eccentricity,os_haptic_inner_surface,os_haptic_outer_surface,os_toricity,os_impression
+SCL-001,1,SL-14,4200,16.0,7.50,-4.00,0.5,Standard,Standard,Spherical,Optimal,SL-14,4200,16.0,7.50,-3.50,0.5,Standard,Standard,Spherical,Optimal

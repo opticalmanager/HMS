@@ -1,0 +1,2 @@
+record_type,branch_code,patient_uhid,patient_phone,patient_name,channel,preferred_appointment_type_code,preferred_doctor_name,preferred_date_start,preferred_date_end,preferred_time_window,priority,status,chief_complaint,referral_source,referring_doctor_name,is_missed_call,notes
+ENQUIRY,NOIDA,,+919811122334,Meera Verma,WHATSAPP,GENERAL_OPD,Dr. Rajeev Prasad,2026-12-22,2026-12-24,MORNING,normal,OPEN,Eye checkup for child,WHATSAPP,,false,Prefers Saturday morning slot

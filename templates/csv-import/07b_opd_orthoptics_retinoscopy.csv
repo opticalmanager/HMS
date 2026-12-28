@@ -1,0 +1,2 @@
+record_ref_id,row_order,re_top,re_bottom,re_left,re_right,re_method,re_sph,re_cyl,re_axis,re_notes,le_top,le_bottom,le_left,le_right,le_method,le_sph,le_cyl,le_axis,le_notes
+ORTH-001,1,+0.50,+0.50,+0.75,+0.75,Dynamic,+0.50,+0.25,90,MEM +0.50,+0.50,+0.50,+0.75,+0.75,Dynamic,+0.50,+0.25,90,MEM +0.50

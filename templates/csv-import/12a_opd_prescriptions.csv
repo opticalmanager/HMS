@@ -1,0 +1,2 @@
+rx_ref_id,appointment_ref_id,patient_uhid,patient_phone,patient_full_name,branch_code,doctor_name,prescription_date,status,chief_complaint,symptoms,diagnosis,clinical_advice,follow_up_days,follow_up_instructions,remarks
+RX-001,APT-REF-001,UHID-2026-000001,+919876543210,Rohan Sharma,NOIDA,Dr. Rajeev Prasad,2026-12-20,APPROVED,Dryness and eye strain,Watering;Burning,Computer Vision Syndrome,20-20-20 rule during screen use,15,Review after 15 days if symptoms persist,Dispense lubricating drops
