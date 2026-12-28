@@ -44,21 +44,21 @@ export const OPD_WORKUP_META: Record<
     label: "Rigid Gas Permeable (RGP) Lens",
     shortLabel: "RGP Lens",
     description: "RGP trial parameters, dynamic/static fit, over-refraction & final lens",
-    badgeColor: "bg-cyan-50 text-cyan-700 border-cyan-200",
+    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
   },
   SCLERAL_LENS: {
     code: "SCLERAL_LENS",
     label: "Scleral Lens Fitting Assessment",
     shortLabel: "Scleral Lens",
     description: "Wear history, scleral parameters, vault/haptic/edge lift & cornea tools",
-    badgeColor: "bg-teal-50 text-teal-700 border-teal-200",
+    badgeColor: "bg-indigo-50 text-indigo-700 border-indigo-200",
   },
   SOFT_CONTACT_LENS: {
     code: "SOFT_CONTACT_LENS",
     label: "Soft Contact Lens",
     shortLabel: "Soft Lens",
     description: "Inserted lens trial, coverage/centration/lag/rotation & final CL",
-    badgeColor: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
   },
   GENERAL_OPD: {
     code: "GENERAL_OPD",
@@ -72,7 +72,7 @@ export const OPD_WORKUP_META: Record<
     label: "Refraction",
     shortLabel: "Refraction",
     description: "Visual acuity, PGP, retinoscopy cross, subjective refraction, glasses Rx & dispensing remarks",
-    badgeColor: "bg-sky-50 text-sky-700 border-sky-200",
+    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
   },
   CASE_SHEET: {
     code: "CASE_SHEET",
