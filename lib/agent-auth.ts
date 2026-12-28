@@ -1,6 +1,8 @@
 import "server-only";
+import crypto from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { eq, and, gte, asc, sql } from "drizzle-orm";
+import { env } from "@/lib/env";
 import { db } from "@/lib/drizzle";
 import { doctors, doctorBranchAssignments } from "@/db/schema/doctors";
 import { branches } from "@/db/schema/branches";
@@ -78,6 +80,34 @@ export class AgentRateLimitError extends Error {
     super(message);
     this.name = "AgentRateLimitError";
   }
+}
+
+export class AgentForbiddenError extends Error {
+  status = 403;
+  code: string;
+  constructor(message = "Access denied.", code = "forbidden") {
+    super(message);
+    this.name = "AgentForbiddenError";
+    this.code = code;
+  }
+}
+
+/**
+ * Validates `Authorization: Bearer <INTERNAL_CRON_SECRET>` using constant-time comparison.
+ */
+export function isValidInternalCronSecret(authHeader: string | null): boolean {
+  const secret = env.INTERNAL_CRON_SECRET;
+  if (!secret || !authHeader) return false;
+
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) return false;
+
+  const provided = match[1].trim();
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(secret, "utf8");
+  if (a.length !== b.length) return false;
+
+  return crypto.timingSafeEqual(a, b);
 }
 
 export function extractRequestIp(req: Request | NextRequest): string | null {
@@ -280,6 +310,16 @@ export function handleAgentError(error: unknown): NextResponse {
         message: error.message,
       },
       { status: 422 }
+    );
+  }
+  if (error instanceof AgentForbiddenError) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: error.code,
+        message: error.message,
+      },
+      { status: 403 }
     );
   }
   if (error instanceof AgentRateLimitError) {

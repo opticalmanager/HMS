@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { TemplatePreviewModal } from "@/components/whatsapp/TemplatePreviewModal";
+import { PatientBetaAccessCard } from "@/components/whatsapp/PatientBetaAccessCard";
 import type { WhatsAppLogItem } from "@/services/clinical-store";
 import {
   MessageSquare,
@@ -833,6 +834,9 @@ export default function WhatsAppPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Patient AI Beta Access Control */}
+      <PatientBetaAccessCard />
 
       {/* Message Preview Modal */}
       <TemplatePreviewModal

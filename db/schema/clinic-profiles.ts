@@ -1,6 +1,14 @@
 import { pgTable, text, timestamp, uuid, integer, jsonb, index } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations";
 
+export type PatientAgentMode = "DISABLED" | "BETA_ALLOWLIST" | "OPEN";
+
+export interface PatientBetaPhoneEntry {
+  phone: string;
+  label?: string | null;
+  addedAt: string;
+}
+
 export const clinicProfiles = pgTable(
   "clinic_profiles",
   {
@@ -15,6 +23,14 @@ export const clinicProfiles = pgTable(
     wabaId: text("waba_id").unique(),
     broadcastWebhookUrl: text("broadcast_webhook_url"),
     broadcastApiKeyEnc: text("broadcast_api_key_enc"),
+    patientAgentMode: text("patient_agent_mode")
+      .$type<PatientAgentMode>()
+      .default("BETA_ALLOWLIST")
+      .notNull(),
+    patientBetaPhones: jsonb("patient_beta_phones")
+      .$type<PatientBetaPhoneEntry[]>()
+      .default([])
+      .notNull(),
     gstin: text("gstin"),
     invoicePrefix: text("invoice_prefix").default("INV").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
