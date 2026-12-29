@@ -280,6 +280,20 @@ export function buildNotificationTemplatePayload(
       break;
     }
 
+    case "appointment.consent_form_sent": {
+      const formTitle = asText(payload.formShortTitle || payload.formTitle, "Informed Consent Form");
+      templateName = "consent_form_link";
+      messageText = buildLines([
+        `Hello ${patientName},`,
+        "",
+        `Please review and digitally sign your *${formTitle}* for *${branchName}* using this secure link (no login required):`,
+        formLink && `${formLink}`,
+        "",
+        "Thank you!",
+      ]);
+      break;
+    }
+
     case "appointment.post_visit_thank_you":
     case "appointment.feedback_survey": {
       templateName = "post_visit_thank_you";
@@ -287,7 +301,8 @@ export function buildNotificationTemplatePayload(
         `Hello ${patientName},`,
         "",
         `Thank you for visiting *${branchName}* for your consultation with ${doctorName}.`,
-        "We wish you a speedy recovery. Reply here if you have any follow-up questions or feedback.",
+        formLink && `Please share your feedback here: ${formLink}`,
+        !formLink && "We wish you a speedy recovery. Reply here if you have any follow-up questions or feedback.",
       ]);
       break;
     }

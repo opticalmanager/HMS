@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, FileSignature } from "lucide-react";
+import { CheckCircle2, FileSignature, Send } from "lucide-react";
 import { ViewSignedFormModal } from "@/components/forms/ViewSignedFormModal";
+import { SendConsentFormModal } from "@/components/forms/SendConsentFormModal";
 import { cn } from "@/lib/utils";
 
 interface ConsentChipSubmission {
@@ -24,17 +25,24 @@ interface ConsentStatusChipProps {
 }
 
 /**
- * Read-only OPD consent status indicator:
+ * OPD consent status indicator + quick WhatsApp remote Consent Form sender:
  * - Already Filled (green, opens signed record viewer)
- * - Not Filled (neutral badge; consent forms are filled in-clinic only)
+ * - Not Filled (neutral badge)
+ * - Send Consent button (opens WhatsApp / public URL consent sender)
  */
 export function ConsentStatusChip({
   patientId,
+  patientName = "Patient",
+  patientPhone,
+  appointmentId,
+  branchId,
+  appointmentTypeCode,
   className,
 }: ConsentStatusChipProps) {
   const [latestSubmitted, setLatestSubmitted] = useState<ConsentChipSubmission | null>(null);
   const [submittedCount, setSubmittedCount] = useState(0);
   const [viewSubmissionId, setViewSubmissionId] = useState<string | null>(null);
+  const [sendModalOpen, setSendModalOpen] = useState(false);
 
   const loadStatus = useCallback(async () => {
     if (!patientId) return;
@@ -59,7 +67,7 @@ export function ConsentStatusChip({
   }, [loadStatus]);
 
   return (
-    <>
+    <div className="inline-flex items-center gap-1 shrink-0">
       {latestSubmitted ? (
         <button
           type="button"
@@ -80,7 +88,7 @@ export function ConsentStatusChip({
             "inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 h-7 text-[11px] font-medium text-slate-600 shrink-0",
             className
           )}
-          title="Consent forms are completed at the clinic on a clinic device"
+          title="No signed consent form recorded yet"
         >
           <FileSignature className="h-3.5 w-3.5 text-slate-400 shrink-0" />
           <span className="hidden xl:inline">Consent Form:</span>
@@ -88,11 +96,34 @@ export function ConsentStatusChip({
         </span>
       )}
 
+      <button
+        type="button"
+        onClick={() => setSendModalOpen(true)}
+        className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 h-7 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer shrink-0"
+        title="Send Consent Form URL to patient via WhatsApp (no login required)"
+      >
+        <Send className="h-3 w-3 text-emerald-600 shrink-0" />
+        <span className="hidden sm:inline">Send Consent</span>
+      </button>
+
+      <SendConsentFormModal
+        open={sendModalOpen}
+        onOpenChange={setSendModalOpen}
+        patientId={patientId}
+        patientName={patientName}
+        patientPhone={patientPhone}
+        appointmentId={appointmentId}
+        branchId={branchId}
+        appointmentTypeCode={appointmentTypeCode}
+        initialCategory="CONSENT"
+        onSent={() => void loadStatus()}
+      />
+
       <ViewSignedFormModal
         open={Boolean(viewSubmissionId)}
         onOpenChange={(open) => !open && setViewSubmissionId(null)}
         submissionId={viewSubmissionId}
       />
-    </>
+    </div>
   );
 }

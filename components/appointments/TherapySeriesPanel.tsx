@@ -21,6 +21,7 @@ import {
   Stethoscope,
   Trash2,
   Users,
+  FileSignature,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +43,7 @@ import {
 } from "@/utils/appointment-time";
 import type { Appointment } from "@/types/hms";
 import { AppointmentDetailsPopover } from "@/components/appointments/AppointmentDetailsPopover";
+import { SendConsentFormModal } from "@/components/forms/SendConsentFormModal";
 
 export interface TherapySeriesSummary {
   seriesId: string;
@@ -188,6 +190,7 @@ export function TherapySeriesPanel({
   const [editNotes, setEditNotes] = React.useState("");
   const [editPackagePrice, setEditPackagePrice] = React.useState("");
   const [savingEdit, setSavingEdit] = React.useState(false);
+  const [consentModalOpen, setConsentModalOpen] = React.useState(false);
 
   const loadSeries = React.useCallback(async () => {
     setLoading(true);
@@ -956,6 +959,16 @@ export function TherapySeriesPanel({
                   type="button"
                   size="sm"
                   variant="outline"
+                  onClick={() => setConsentModalOpen(true)}
+                  className="h-8 text-xs gap-1 border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                >
+                  <FileSignature className="h-3.5 w-3.5" />
+                  Send Consent Form
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
                   onClick={openExtendDialog}
                   className="h-8 text-xs gap-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
                 >
@@ -1410,6 +1423,22 @@ export function TherapySeriesPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {detail && (
+        <SendConsentFormModal
+          open={consentModalOpen}
+          onOpenChange={setConsentModalOpen}
+          patientId={detail.summary.patientId}
+          patientName={detail.summary.patientName || "Patient"}
+          patientPhone={detail.summary.patientPhone}
+          appointmentId={detail.appointments[0]?.id ?? null}
+          branchId={detail.summary.branchId ?? null}
+          appointmentTypeCode={
+            detail.summary.appointmentTypeName || detail.summary.department || "THERAPY"
+          }
+          initialCategory="CONSENT"
+        />
+      )}
 
       {/* Session Details Popover (reuses single-appointment actions) */}
       <AppointmentDetailsPopover

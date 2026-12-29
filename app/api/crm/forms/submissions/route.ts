@@ -48,6 +48,19 @@ export async function GET(request: NextRequest) {
   }
 }
 
+function resolvePublicOrigin(request: NextRequest): string | null {
+  const fwdHost = request.headers.get("x-forwarded-host");
+  const fwdProto = request.headers.get("x-forwarded-proto") || "https";
+  if (fwdHost && !fwdHost.includes("127.0.0.1") && !fwdHost.includes("localhost")) {
+    return `${fwdProto}://${fwdHost}`;
+  }
+  const host = request.headers.get("host");
+  if (host && (host.includes("localhost") || host.includes("127.0.0.1"))) {
+    return `http://${host}`;
+  }
+  return request.nextUrl?.origin || null;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const { clinicId, user } = await requireClinicSession(
@@ -73,6 +86,7 @@ export async function POST(request: NextRequest) {
     const result = await FormDomainService.createAndSendSubmission(clinicId, {
       ...parsed.data,
       sentByUserId: user.id,
+      publicOrigin: resolvePublicOrigin(request),
     });
 
     return NextResponse.json({ success: true, ...result }, { status: 201 });

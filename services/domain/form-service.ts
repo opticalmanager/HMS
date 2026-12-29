@@ -69,8 +69,9 @@ function extractFirstName(fullName: string): string {
   return parts[0] || "Patient";
 }
 
-function buildPublicFormUrl(rawToken: string): string {
-  const base = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
+function buildPublicFormUrl(rawToken: string, originOverride?: string | null): string {
+  const rawBase = (originOverride && originOverride.trim()) || env.NEXT_PUBLIC_APP_URL;
+  const base = rawBase.replace(/\/$/, "");
   return `${base}/forms/${rawToken}`;
 }
 
@@ -399,6 +400,7 @@ export class FormDomainService {
       sendOnApproval?: boolean;
       recipientPhone?: string;
       expiresInDays?: number;
+      publicOrigin?: string | null;
     }
   ): Promise<{
     submission: PatientFormSubmissionEntity;
@@ -420,14 +422,6 @@ export class FormDomainService {
 
     if (!template) {
       throw new FormServiceError("Form template not found.", 404, "TEMPLATE_NOT_FOUND");
-    }
-
-    if (template.category === "CONSENT") {
-      throw new FormServiceError(
-        "Consent forms are completed in-clinic only and cannot be sent via external links.",
-        403,
-        "CONSENT_IN_CLINIC_ONLY"
-      );
     }
 
     const [patient] = await db
@@ -502,14 +496,17 @@ export class FormDomainService {
       return row;
     });
 
-    const publicUrl = buildPublicFormUrl(rawToken);
+    const publicUrl = buildPublicFormUrl(rawToken, input.publicOrigin);
     const targetPhone =
       normalizePhoneE164(input.recipientPhone || patient.phoneE164 || patient.phone || "") ||
       patient.phoneE164 ||
       null;
 
     const clinicName = org?.name || "Clinic";
-    const waText = `Hello ${extractFirstName(patient.fullName)}, thank you for visiting ${clinicName}. Please share your feedback via our ${template.shortTitle}: ${publicUrl}`;
+    const isConsent = template.category === "CONSENT";
+    const waText = isConsent
+      ? `Hello ${extractFirstName(patient.fullName)}, please review and digitally sign your *${template.shortTitle}* for *${clinicName}* using this secure link (no login required):\n${publicUrl}`
+      : `Hello ${extractFirstName(patient.fullName)}, thank you for visiting ${clinicName}. Please share your feedback via our ${template.shortTitle}: ${publicUrl}`;
 
     const whatsappFallbackUrl = buildWhatsAppFallbackUrl(targetPhone, waText);
 
@@ -567,7 +564,9 @@ export class FormDomainService {
 
         const queued = await NotificationDomainService.enqueueEvent({
           organizationId,
-          eventType: "appointment.post_visit_thank_you",
+          eventType: isConsent
+            ? "appointment.consent_form_sent"
+            : "appointment.post_visit_thank_you",
           payload: {
             patientId: patient.id,
             patientName: patient.fullName,
@@ -581,9 +580,14 @@ export class FormDomainService {
             timeSlot,
             tokenNumber,
             formTitle: template.title,
+            formShortTitle: template.shortTitle,
             formCategory: template.category,
             formLink: publicUrl,
-            formLinkLine: `\nPlease fill & sign your *${template.shortTitle}*:\n${publicUrl}`,
+            formLinkLine: isConsent
+              ? `\nPlease review & digitally sign your *${template.shortTitle}*:\n${publicUrl}`
+              : `\nPlease fill & submit your *${template.shortTitle}*:\n${publicUrl}`,
+            messageText: waText,
+            whatsappText: waText,
             channels: ["WHATSAPP"],
             source: "CRM_CLINICAL_FORM_SEND",
             forceSend: true,
@@ -725,14 +729,6 @@ export class FormDomainService {
       throw new FormServiceError("Form link not found or invalid.", 404, "TOKEN_NOT_FOUND");
     }
 
-    if (row.template.category === "CONSENT") {
-      throw new FormServiceError(
-        "Consent forms are completed at the clinic only and are not available via public links.",
-        403,
-        "CONSENT_IN_CLINIC_ONLY"
-      );
-    }
-
     let doctorName: string | null = null;
     let appointmentDate: string | null = null;
     if (row.submission.appointmentId) {
@@ -839,13 +835,6 @@ export class FormDomainService {
 
     if (!row) {
       throw new FormServiceError("Invalid form link.", 404, "TOKEN_NOT_FOUND");
-    }
-    if (row.template.category === "CONSENT") {
-      throw new FormServiceError(
-        "Consent forms are completed at the clinic only and cannot be submitted via public links.",
-        403,
-        "CONSENT_IN_CLINIC_ONLY"
-      );
     }
     if (row.submission.status === "SUBMITTED") {
       throw new FormServiceError("This form has already been submitted.", 409, "ALREADY_SUBMITTED");

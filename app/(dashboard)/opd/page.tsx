@@ -789,6 +789,9 @@ export default function OpdPage() {
             patientPhone={selectedAppointment.patientPhone}
             appointmentId={selectedAppointment.id}
             branchId={selectedAppointment.branchId}
+            appointmentTypeCode={
+              selectedAppointment.appointmentTypeName || selectedAppointment.department
+            }
           />
           <button
             type="button"

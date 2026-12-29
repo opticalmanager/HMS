@@ -13,6 +13,7 @@ import {
   MessageCircle,
   Clock,
   AlertCircle,
+  FileSignature,
 } from "lucide-react";
 import {
   Dialog,
@@ -61,8 +62,8 @@ interface SendConsentFormModalProps {
 }
 
 /**
- * External WhatsApp / public link sender for post-visit Follow-Up Surveys only.
- * Consent Forms are strictly in-clinic only and are never exposed for external sharing.
+ * WhatsApp / public link sender for Informed Consent Forms and Follow-Up Surveys.
+ * Patients open the generated link directly without signing in and submit their signature.
  */
 export function SendConsentFormModal({
   open,
@@ -73,8 +74,10 @@ export function SendConsentFormModal({
   appointmentId,
   branchId,
   appointmentTypeCode,
+  initialCategory = "CONSENT",
   onSent,
 }: SendConsentFormModalProps) {
+  const [activeCategory, setActiveCategory] = useState<"CONSENT" | "FOLLOW_UP">(initialCategory);
   const [templates, setTemplates] = useState<FormTemplateItem[]>([]);
   const [submissions, setSubmissions] = useState<SubmissionSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -90,14 +93,20 @@ export function SendConsentFormModal({
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const isConsent = activeCategory === "CONSENT";
+
   useEffect(() => {
-    if (open) {
+    if (!open) return;
+    const timer = window.setTimeout(() => {
+      setActiveCategory(initialCategory);
+      setSelectedTemplateId("");
       setRecipientPhone(patientPhone || "");
       setSentResult(null);
       setError(null);
       setCopied(false);
-    }
-  }, [open, patientPhone]);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open, patientPhone, initialCategory]);
 
   const loadData = useCallback(async () => {
     if (!open || !patientId) return;
@@ -105,8 +114,10 @@ export function SendConsentFormModal({
     setError(null);
     try {
       const [tplRes, subRes] = await Promise.all([
-        fetch("/api/crm/forms/templates?category=FOLLOW_UP&activeOnly=1", { cache: "no-store" }),
-        fetch(`/api/crm/forms/submissions?patientId=${patientId}&category=FOLLOW_UP`, {
+        fetch(`/api/crm/forms/templates?category=${activeCategory}&activeOnly=1`, {
+          cache: "no-store",
+        }),
+        fetch(`/api/crm/forms/submissions?patientId=${patientId}&category=${activeCategory}`, {
           cache: "no-store",
         }),
       ]);
@@ -118,17 +129,46 @@ export function SendConsentFormModal({
 
       if (appointmentTypeCode) {
         const codeUpper = appointmentTypeCode.toUpperCase();
-        const match = tplList.find((t) =>
-          (t.linkedAppointmentTypeCodes || []).some((c) => c.toUpperCase() === codeUpper)
+        const match =
+          tplList.find((t) =>
+            (t.linkedAppointmentTypeCodes || []).some((c) => c.toUpperCase() === codeUpper)
+          ) ||
+          tplList.find((t) => {
+            if (codeUpper.includes("MYOPIA")) return t.conditionKey === "myopia";
+            if (codeUpper.includes("TBI") || codeUpper.includes("NEURO")) return t.conditionKey === "tbi";
+            if (codeUpper.includes("ASD") || codeUpper.includes("AUTISM")) return t.conditionKey === "asd";
+            if (codeUpper.includes("VSS")) return t.conditionKey === "vss";
+            if (codeUpper.includes("LOW")) return t.conditionKey === "low_vision";
+            if (
+              codeUpper.includes("THERAPY") ||
+              codeUpper.includes("VISION") ||
+              codeUpper.includes("ORTHOPTIC") ||
+              codeUpper.includes("CARE_PLAN")
+            ) {
+              return t.conditionKey.startsWith("nsbva");
+            }
+            return false;
+          });
+        if (match) {
+          setSelectedTemplateId(match.id);
+        } else if (tplList.length > 0) {
+          setSelectedTemplateId(tplList[0].id);
+        }
+      } else if (tplList.length > 0) {
+        setSelectedTemplateId((prev) =>
+          tplList.some((t) => t.id === prev) ? prev : tplList[0].id
         );
-        if (match) setSelectedTemplateId(match.id);
       }
     } catch {
-      setError("Failed to load follow-up templates.");
+      setError(
+        isConsent
+          ? "Failed to load consent templates."
+          : "Failed to load follow-up templates."
+      );
     } finally {
       setLoading(false);
     }
-  }, [open, patientId, appointmentTypeCode]);
+  }, [open, patientId, appointmentTypeCode, activeCategory, isConsent]);
 
   useEffect(() => {
     void loadData();
@@ -149,7 +189,11 @@ export function SendConsentFormModal({
 
   const handleSend = async (sendWhatsapp: boolean) => {
     if (!selectedTemplateId) {
-      setError("Please select a follow-up survey template before sending.");
+      setError(
+        isConsent
+          ? "Please select a consent form template before sending."
+          : "Please select a follow-up survey template before sending."
+      );
       return;
     }
     const cleanPhone = recipientPhone.trim();
@@ -175,7 +219,10 @@ export function SendConsentFormModal({
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to generate follow-up link");
+        throw new Error(
+          data.error ||
+            (isConsent ? "Failed to generate consent link" : "Failed to generate follow-up link")
+        );
       }
       setSentResult({
         publicUrl: data.publicUrl,
@@ -186,7 +233,13 @@ export function SendConsentFormModal({
       onSent?.();
       void loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send follow-up survey");
+      setError(
+        err instanceof Error
+          ? err.message
+          : isConsent
+          ? "Failed to send consent form"
+          : "Failed to send follow-up survey"
+      );
     } finally {
       setSending(false);
     }
@@ -204,19 +257,65 @@ export function SendConsentFormModal({
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <ClipboardCheck className="h-4 w-4 text-emerald-600" />
-            Send Follow-Up Survey to {patientName}
+            {isConsent ? (
+              <FileSignature className="h-4 w-4 text-blue-600" />
+            ) : (
+              <ClipboardCheck className="h-4 w-4 text-emerald-600" />
+            )}
+            {isConsent
+              ? `Send Consent Form to ${patientName}`
+              : `Send Follow-Up Survey to ${patientName}`}
           </DialogTitle>
           <DialogDescription className="text-xs">
-            Select a post-visit Follow-Up &amp; Satisfaction Survey to send on WhatsApp. (Consent
-            forms are completed in-clinic only.)
+            {isConsent
+              ? "Send a public e-sign link via WhatsApp. The patient can review and sign directly without logging in."
+              : "Select a post-visit Follow-Up & Satisfaction Survey to send on WhatsApp (no login required)."}
           </DialogDescription>
         </DialogHeader>
+
+        <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 self-start">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveCategory("CONSENT");
+              setSelectedTemplateId("");
+              setSentResult(null);
+              setError(null);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+              isConsent
+                ? "bg-white text-blue-700 shadow-2xs border border-slate-200/80"
+                : "text-slate-600 hover:text-slate-900"
+            )}
+          >
+            <FileSignature className="h-3 w-3" />
+            Consent Forms
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveCategory("FOLLOW_UP");
+              setSelectedTemplateId("");
+              setSentResult(null);
+              setError(null);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+              !isConsent
+                ? "bg-white text-emerald-700 shadow-2xs border border-slate-200/80"
+                : "text-slate-600 hover:text-slate-900"
+            )}
+          >
+            <ClipboardCheck className="h-3 w-3" />
+            Follow-Up Surveys
+          </button>
+        </div>
 
         {loading ? (
           <div className="flex items-center justify-center py-8 text-xs text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin mr-2" />
-            Loading follow-up templates…
+            {isConsent ? "Loading consent templates…" : "Loading follow-up templates…"}
           </div>
         ) : (
           <div className="max-h-64 overflow-y-auto space-y-2 pr-0.5">
@@ -277,16 +376,29 @@ export function SendConsentFormModal({
             <p className="text-xs font-semibold text-emerald-900 flex items-center gap-1.5">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               {sentResult.whatsappDelivered
-                ? "Follow-up survey sent via WhatsApp!"
+                ? isConsent
+                  ? "Consent form link sent via WhatsApp!"
+                  : "Follow-up survey sent via WhatsApp!"
+                : isConsent
+                ? "Consent link ready (14-day expiry, no login needed)"
                 : "Follow-up link ready (14-day expiry)"}
             </p>
             {sentResult.whatsappWarning && (
               <p className="text-[11px] text-amber-800">{sentResult.whatsappWarning}</p>
             )}
+            <div className="text-[11px] font-mono text-slate-700 bg-white border border-emerald-200 rounded px-2 py-1 truncate">
+              {sentResult.publicUrl}
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button type="button" size="xs" variant="outline" onClick={() => void handleCopy()}>
                 {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                 {copied ? "Copied" : "Copy Link"}
+              </Button>
+              <Button asChild size="xs" variant="outline">
+                <a href={sentResult.publicUrl} target="_blank" rel="noreferrer">
+                  <ExternalLink className="h-3 w-3" />
+                  Open Form
+                </a>
               </Button>
               <Button asChild size="xs" variant="outline">
                 <a href={`${sentResult.publicUrl}?kiosk=1`} target="_blank" rel="noreferrer">

@@ -21,6 +21,7 @@ import {
   Repeat,
   Building2,
   ExternalLink,
+  FileSignature,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +36,7 @@ import { toast } from "sonner";
 import { formatTime12h } from "@/lib/validations/therapy-slots";
 import { getLocalDateStr } from "@/utils/appointment-time";
 import { cn } from "@/lib/utils";
+import { SendConsentFormModal } from "@/components/forms/SendConsentFormModal";
 import type {
   TherapyBranchMatrix,
   TherapyDayMatrix,
@@ -141,6 +143,8 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
 
   // Single-day booking detail modal state
   const [activeBooking, setActiveBooking] = React.useState<TherapyMatrixBooking | null>(null);
+  const [activeBookingBranchId, setActiveBookingBranchId] = React.useState<string | null>(null);
+  const [consentModalOpen, setConsentModalOpen] = React.useState(false);
   const [updatingStatus, setUpdatingStatus] = React.useState(false);
 
   // Load clinic branches for quick centre switcher pills
@@ -261,12 +265,13 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
     setBookOpen(true);
   };
 
-  const handleBookingClick = (b: TherapyMatrixBooking) => {
+  const handleBookingClick = (b: TherapyMatrixBooking, targetBranchId?: string | null) => {
     if (b.seriesId && onOpenPlanProgress) {
       onOpenPlanProgress(b.seriesId);
       return;
     }
     setActiveBooking(b);
+    setActiveBookingBranchId(targetBranchId || null);
   };
 
   const handleBookSubmit = async (e: React.FormEvent) => {
@@ -632,7 +637,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                                     >
                                       <button
                                         type="button"
-                                        onClick={() => handleBookingClick(b)}
+                                        onClick={() => handleBookingClick(b, bm.branchId)}
                                         title={
                                           b.seriesId
                                             ? `${b.patientName} (#${b.tokenNumber}, Session ${b.sessionNumber || "?"}/${b.totalSessions || "?"}) — Click to open Therapy Plan progress`
@@ -686,7 +691,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                           <button
                             key={b.id}
                             type="button"
-                            onClick={() => handleBookingClick(b)}
+                            onClick={() => handleBookingClick(b, bm.branchId)}
                             className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-white px-2 py-0.5 text-slate-800 hover:bg-amber-50 cursor-pointer"
                           >
                             <span className="font-semibold">{b.patientName}</span>
@@ -878,7 +883,15 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                     <p className="text-slate-700">{activeBooking.remarks}</p>
                   </div>
                 )}
-                <div className="flex justify-end">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConsentModalOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    <FileSignature className="h-3.5 w-3.5" />
+                    Send Consent Form (WhatsApp)
+                  </button>
                   <Link
                     href={`/patients/${activeBooking.patientId}`}
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:underline"
@@ -942,6 +955,19 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
           )}
         </DialogContent>
       </Dialog>
+      {activeBooking && (
+        <SendConsentFormModal
+          open={consentModalOpen}
+          onOpenChange={setConsentModalOpen}
+          patientId={activeBooking.patientId}
+          patientName={activeBooking.patientName}
+          patientPhone={activeBooking.patientPhone}
+          appointmentId={activeBooking.id}
+          branchId={activeBookingBranchId}
+          appointmentTypeCode={activeBooking.appointmentTypeName || "THERAPY"}
+          initialCategory="CONSENT"
+        />
+      )}
     </div>
   );
 }

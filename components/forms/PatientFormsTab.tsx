@@ -50,6 +50,7 @@ export function PatientFormsTab({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sendOpen, setSendOpen] = useState(false);
+  const [sendCategory, setSendCategory] = useState<"CONSENT" | "FOLLOW_UP">("CONSENT");
   const [viewId, setViewId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
@@ -96,15 +97,30 @@ export function PatientFormsTab({
             Consent &amp; Follow-Up Forms
           </h3>
           <p className="text-xs text-slate-500">
-            Consent forms are filled in-clinic only. Post-visit follow-up surveys can be sent via WhatsApp.
+            Send Informed Consent forms or post-visit Follow-Up surveys to {patientName} via WhatsApp (no login required to sign).
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button
             type="button"
+            size="xs"
+            onClick={() => {
+              setSendCategory("CONSENT");
+              setSendOpen(true);
+            }}
+            className="bg-[#2563EB] hover:bg-blue-700 text-white"
+          >
+            <Send className="h-3.5 w-3.5" />
+            Send Consent Form
+          </Button>
+          <Button
+            type="button"
             variant="outline"
             size="xs"
-            onClick={() => setSendOpen(true)}
+            onClick={() => {
+              setSendCategory("FOLLOW_UP");
+              setSendOpen(true);
+            }}
           >
             <ClipboardCheck className="h-3.5 w-3.5 text-emerald-600" />
             Send Follow-Up Survey
@@ -129,8 +145,7 @@ export function PatientFormsTab({
           <FileSignature className="h-7 w-7 text-slate-300 mx-auto" />
           <p className="text-sm font-semibold text-slate-800">No forms sent yet</p>
           <p className="text-xs text-slate-500">
-            Send a post-visit Follow-Up Survey to {patientName} on WhatsApp. (Consent forms are
-            completed at the clinic.)
+            Send an Informed Consent Form or post-visit Follow-Up Survey to {patientName} on WhatsApp.
           </p>
         </div>
       ) : (
@@ -190,17 +205,18 @@ export function PatientFormsTab({
                   )}
                   {isPending && (
                     <>
-                      {row.templateCategory === "FOLLOW_UP" && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          onClick={() => setSendOpen(true)}
-                        >
-                          <Send className="h-3 w-3" />
-                          Resend
-                        </Button>
-                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => {
+                          setSendCategory(row.templateCategory);
+                          setSendOpen(true);
+                        }}
+                      >
+                        <Send className="h-3 w-3" />
+                        Resend
+                      </Button>
                       <Button
                         type="button"
                         variant="ghost"
@@ -228,7 +244,7 @@ export function PatientFormsTab({
         patientName={patientName}
         patientPhone={patientPhone}
         branchId={branchId}
-        initialCategory="FOLLOW_UP"
+        initialCategory={sendCategory}
         onSent={() => void loadSubmissions()}
       />
 

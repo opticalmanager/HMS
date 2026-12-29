@@ -149,7 +149,7 @@ export default function SettingsFormsPage() {
     <div className="space-y-5 max-w-6xl mx-auto pb-8">
       <SettingsNav
         title="Consent & Follow-Up Forms"
-        description="Informed Consent templates are reserved for in-clinic patient completion (never sent via external links). Follow-Up satisfaction surveys can be sent via WhatsApp."
+        description="Informed Consent forms and post-visit Follow-Up satisfaction surveys can both be sent via WhatsApp e-sign link (no sign-in required) or filled on a clinic tablet."
       />
 
       {/* Feedback / Error */}
@@ -224,7 +224,7 @@ export default function SettingsFormsPage() {
                         </Badge>
                         {tpl.category === "CONSENT" && (
                           <Badge variant="secondary" className="text-[10px]">
-                            In-Clinic Only
+                            WhatsApp E-Sign
                           </Badge>
                         )}
                       </div>
