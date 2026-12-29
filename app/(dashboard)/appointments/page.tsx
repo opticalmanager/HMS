@@ -905,12 +905,12 @@ export default function AppointmentsPage() {
       )}
 
       {workspaceTab === "therapy" ? (
-        <div className="space-y-3">
-          <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+        <div className="space-y-2">
+          <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-0.5 shadow-2xs">
             <button
               type="button"
               onClick={() => setTherapySubView("grid")}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
                 therapySubView === "grid"
                   ? "bg-[#2563EB] text-white shadow-xs"
                   : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
@@ -921,7 +921,7 @@ export default function AppointmentsPage() {
             <button
               type="button"
               onClick={() => setTherapySubView("plans")}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
                 therapySubView === "plans"
                   ? "bg-[#2563EB] text-white shadow-xs"
                   : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"

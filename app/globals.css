@@ -385,16 +385,16 @@
     background: #ffffff !important;
   }
 
-  /* When printing a UniversalPrintModal / PrintoutEngine dialog, hide everything else under body (shell + background modals) */
-  body:has([data-print-viewport]) > *:not(:has([data-print-viewport])) {
+  /* When printing a non-PrintPortal PrintoutEngine dialog (e.g. billing invoice page, print settings), hide everything else under body */
+  body:not(:has(> #crm-print-portal)):has([data-print-viewport]) > *:not(:has([data-print-viewport])) {
     display: none !important;
     visibility: hidden !important;
   }
 
   /* Fallback when printing from a non-PrintoutEngine dialog modal */
-  body:has([role="dialog"]) main,
-  body:has([role="dialog"]) [data-sidebar],
-  body:has([role="dialog"]) [data-topbar] {
+  body:not(:has(> #crm-print-portal)):has([role="dialog"]) main,
+  body:not(:has(> #crm-print-portal)):has([role="dialog"]) [data-sidebar],
+  body:not(:has(> #crm-print-portal)):has([role="dialog"]) [data-topbar] {
     display: none !important;
     visibility: hidden !important;
   }

@@ -121,6 +121,7 @@ export interface MockPrintData {
   workupSummary?: string;
   causeLabel?: string;
   clinicalFindings?: Array<{ label: string; value: string }>;
+  workupForms?: PrintableWorkupForm[];
   billingEntity?: {
     name: string;
     legalName?: string | null;
@@ -137,6 +138,25 @@ export interface MockPrintData {
 
 const SAMPLE_CLINIC_NAME = "Visual Eyez India: RE-Vision Optometry";
 const SAMPLE_CLINIC_PHONE = "9205240505";
+
+export interface PrintableWorkupForm {
+  reason: string;
+  title: string;
+  shortLabel: string;
+  summary?: string;
+  findings: Array<{ label: string; value: string }>;
+  complaints?: string[];
+  diagnosis?: string;
+  advice?: string[];
+  investigations?: string[];
+  therapies?: Array<{
+    therapyName: string;
+    frequency?: string;
+    duration?: string;
+    instructions?: string;
+  }>;
+  followUp?: string;
+}
 
 export const DEFAULT_MOCK_PRINT_DATA: MockPrintData = {
   clinicName: SAMPLE_CLINIC_NAME,
@@ -866,6 +886,9 @@ export function PrintoutEngine({
     const findingsList = (mergedData.clinicalFindings || []).filter(
       (f) => f.label?.trim() && f.value?.trim()
     );
+    const workupForms = (mergedData.workupForms || []).filter(
+      (wf) => Boolean(wf.summary?.trim()) || wf.findings.length > 0
+    );
     const workupText = (mergedData.workupSummary || "").trim();
 
     const sectionsMap: Record<string, React.ReactNode> = {
@@ -961,27 +984,60 @@ export function PrintoutEngine({
           </div>
         ),
       clinicalFindings:
-        (!hasCustomData || findingsList.length > 0 || Boolean(workupText)) && (
-          <div key="clinicalFindings" className="space-y-1 text-[8.5pt]">
-            <div className="font-bold text-[9.5pt] text-slate-950">
-              {mergedData.causeLabel
-                ? `Clinical Workup & Findings (${mergedData.causeLabel})`
-                : "Clinical Workup & Findings"}
-            </div>
-            {workupText && (
-              <p className="text-slate-800 whitespace-pre-line leading-relaxed">
-                {workupText}
-              </p>
-            )}
-            {findingsList.length > 0 && (
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-                {findingsList.map((f, idx) => (
-                  <div key={idx} className="text-[8pt]">
-                    <span className="font-bold text-slate-900">{f.label}: </span>
-                    <span className="text-slate-800">{f.value}</span>
+        (!hasCustomData ||
+          workupForms.length > 0 ||
+          findingsList.length > 0 ||
+          Boolean(workupText)) && (
+          <div key="clinicalFindings" className="space-y-2 text-[8.5pt]">
+            {workupForms.length > 0 ? (
+              workupForms.map((form) => (
+                <div
+                  key={form.reason}
+                  className="rounded border border-slate-300 bg-slate-50/40 p-2 space-y-1.5 page-break-inside-avoid"
+                >
+                  <div className="font-bold text-[9.5pt] text-slate-950 border-b border-slate-200 pb-0.5">
+                    {form.title}
                   </div>
-                ))}
-              </div>
+                  {form.summary?.trim() && (
+                    <p className="text-slate-800 whitespace-pre-line leading-relaxed">
+                      {form.summary.trim()}
+                    </p>
+                  )}
+                  {form.findings.length > 0 && (
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+                      {form.findings.map((f, idx) => (
+                        <div key={idx} className="text-[8pt]">
+                          <span className="font-bold text-slate-900">{f.label}: </span>
+                          <span className="text-slate-800">{f.value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))
+            ) : (
+              <>
+                <div className="font-bold text-[9.5pt] text-slate-950">
+                  {mergedData.causeLabel
+                    ? `Clinical Workup & Findings (${mergedData.causeLabel})`
+                    : "Clinical Workup & Findings"}
+                </div>
+                {workupText && (
+                  <p className="text-slate-800 whitespace-pre-line leading-relaxed">
+                    {workupText}
+                  </p>
+                )}
+                {findingsList.length > 0 && (
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+                    {findingsList.map((f, idx) => (
+                      <div key={idx} className="text-[8pt]">
+                        <span className="font-bold text-slate-900">{f.label}: </span>
+                        <span className="text-slate-800">{f.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         ),
@@ -1225,6 +1281,9 @@ export function PrintoutEngine({
     const caseFindings = (mergedData.clinicalFindings || []).filter(
       (f) => f.label?.trim() && f.value?.trim()
     );
+    const caseWorkupForms = (mergedData.workupForms || []).filter(
+      (wf) => Boolean(wf.summary?.trim()) || wf.findings.length > 0
+    );
     const caseInvestigations = (mergedData.investigations || []).filter((i) =>
       Boolean(i && i.trim())
     );
@@ -1447,30 +1506,61 @@ export function PrintoutEngine({
                 </div>
               )}
 
-              {vf.clinicalFindings !== false && (caseWorkupSummary || caseFindings.length > 0) && (
-                <div className="rounded border border-slate-200 bg-slate-50/60 p-2.5 space-y-1.5">
-                  <div className="font-bold text-[9pt] text-slate-950">
-                    {mergedData.causeLabel
-                      ? `Clinical Workup & Findings (${mergedData.causeLabel})`
-                      : "Clinical Workup & Case Summary"}
-                  </div>
-                  {caseWorkupSummary && (
-                    <p className="text-slate-800 whitespace-pre-line leading-relaxed">
-                      {caseWorkupSummary}
-                    </p>
-                  )}
-                  {caseFindings.length > 0 && (
-                    <div className="grid grid-cols-2 gap-x-4 gap-y-1 pt-1 border-t border-slate-200">
-                      {caseFindings.map((f, idx) => (
-                        <div key={idx} className="text-[8pt]">
-                          <span className="font-bold text-slate-900">{f.label}: </span>
-                          <span className="text-slate-800">{f.value}</span>
+              {vf.clinicalFindings !== false &&
+                (caseWorkupForms.length > 0 || Boolean(caseWorkupSummary) || caseFindings.length > 0) && (
+                  <div className="space-y-2">
+                    {caseWorkupForms.length > 0 ? (
+                      caseWorkupForms.map((form) => (
+                        <div
+                          key={form.reason}
+                          className="rounded border border-slate-300 bg-slate-50/60 p-2.5 space-y-1.5 page-break-inside-avoid"
+                        >
+                          <div className="font-bold text-[9pt] text-slate-950 border-b border-slate-200 pb-0.5">
+                            {form.title}
+                          </div>
+                          {form.summary?.trim() && (
+                            <p className="text-slate-800 whitespace-pre-line leading-relaxed">
+                              {form.summary.trim()}
+                            </p>
+                          )}
+                          {form.findings.length > 0 && (
+                            <div className="grid grid-cols-2 gap-x-4 gap-y-1 pt-0.5">
+                              {form.findings.map((f, idx) => (
+                                <div key={idx} className="text-[8pt]">
+                                  <span className="font-bold text-slate-900">{f.label}: </span>
+                                  <span className="text-slate-800">{f.value}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+                      ))
+                    ) : (
+                      <div className="rounded border border-slate-200 bg-slate-50/60 p-2.5 space-y-1.5">
+                        <div className="font-bold text-[9pt] text-slate-950">
+                          {mergedData.causeLabel
+                            ? `Clinical Workup & Findings (${mergedData.causeLabel})`
+                            : "Clinical Workup & Case Summary"}
+                        </div>
+                        {caseWorkupSummary && (
+                          <p className="text-slate-800 whitespace-pre-line leading-relaxed">
+                            {caseWorkupSummary}
+                          </p>
+                        )}
+                        {caseFindings.length > 0 && (
+                          <div className="grid grid-cols-2 gap-x-4 gap-y-1 pt-1 border-t border-slate-200">
+                            {caseFindings.map((f, idx) => (
+                              <div key={idx} className="text-[8pt]">
+                                <span className="font-bold text-slate-900">{f.label}: </span>
+                                <span className="text-slate-800">{f.value}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
               {vf.investigations !== false && caseInvestigations.length > 0 && (
                 <div>

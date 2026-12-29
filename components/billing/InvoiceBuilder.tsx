@@ -148,11 +148,10 @@ interface BillingRecommendation {
 function mapCatalogCategoryToInvoiceCategory(rawCategory: string): InvoiceItem["category"] {
   const c = rawCategory.trim().toLowerCase();
   if (c === "consultation") return "consultation";
-  if (c === "lab" || c === "diagnostic" || c === "lab_test" || c === "radiology") {
+  if (c === "lab" || c === "diagnostic" || c === "lab_test") {
     return "lab_test";
   }
-  if (c === "bed" || c === "room_rent") return "room_rent";
-  if (c === "medicine") return "medicine";
+  if (c === "medicine" || c === "optical") return "medicine";
   return "procedure";
 }
 
@@ -1585,10 +1584,9 @@ export function InvoiceBuilder({
                           className={`${cellInputBase} font-medium text-slate-700`}
                         >
                           <option value="consultation">Consultation</option>
-                          <option value="procedure">Procedure</option>
-                          <option value="lab_test">Diagnostics / Lab</option>
-                          <option value="medicine">Optical / Pharmacy</option>
-                          <option value="room_rent">Room / Bed</option>
+                          <option value="procedure">Procedure / Therapy</option>
+                          <option value="lab_test">Diagnostics</option>
+                          <option value="medicine">Optical</option>
                         </select>
                       </td>
                       <td className="p-0">
@@ -1784,10 +1782,9 @@ export function InvoiceBuilder({
                     className={`${entryInputBase} font-medium text-slate-700`}
                   >
                     <option value="consultation">Consultation</option>
-                    <option value="procedure">Procedure</option>
-                    <option value="lab_test">Diagnostics / Lab</option>
-                    <option value="medicine">Optical / Pharmacy</option>
-                    <option value="room_rent">Room / Bed</option>
+                    <option value="procedure">Procedure / Therapy</option>
+                    <option value="lab_test">Diagnostics</option>
+                    <option value="medicine">Optical</option>
                   </select>
                 </td>
                 <td className="p-0">

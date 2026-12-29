@@ -394,7 +394,7 @@ function isEmptyWorkupValue(val: unknown): boolean {
   if (Array.isArray(val)) return val.every((item) => isEmptyWorkupValue(item));
   if (typeof val === "object") {
     const obj = val as Record<string, unknown>;
-    if ("checked" in obj && "name" in obj && obj.checked === false && isEmptyWorkupValue(obj.name)) {
+    if ("checked" in obj && "name" in obj && obj.checked === false) {
       return true;
     }
     return Object.entries(obj).every(([k, v]) =>
@@ -420,7 +420,12 @@ export function formatWorkupValue(val: unknown): string {
       : parts.join(", ");
   }
   if (typeof val === "object") {
-    const parts = Object.entries(val as Record<string, unknown>)
+    const obj = val as Record<string, unknown>;
+    if ("checked" in obj && "name" in obj && typeof obj.checked === "boolean") {
+      if (!obj.checked) return "—";
+      return typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : "Yes";
+    }
+    const parts = Object.entries(obj)
       .filter(([k]) => k !== "id")
       .map(([k, v]) => {
         if (isEmptyWorkupValue(v)) return null;
@@ -432,4 +437,112 @@ export function formatWorkupValue(val: unknown): string {
     return parts.length > 0 ? parts.join(" | ") : "—";
   }
   return String(val);
+}
+
+function hasAnyClinicalEntryIgnoringDefaults(
+  obj: unknown,
+  ignoreKeys: Set<string>,
+  visited: Set<object> = new Set()
+): boolean {
+  if (obj === null || obj === undefined) return false;
+  if (typeof obj === "string") return obj.trim().length > 0;
+  if (typeof obj === "boolean") return obj;
+  if (typeof obj === "number") return obj !== 0;
+  if (typeof obj === "object") {
+    if (visited.has(obj)) return false;
+    visited.add(obj);
+  }
+  if (Array.isArray(obj)) {
+    return obj.some((item) => hasAnyClinicalEntryIgnoringDefaults(item, ignoreKeys, visited));
+  }
+  if (typeof obj === "object") {
+    const rec = obj as Record<string, unknown>;
+    if ("checked" in rec && "name" in rec && rec.checked === false) {
+      return false;
+    }
+    return Object.entries(rec).some(([k, v]) => {
+      if (k === "id" || ignoreKeys.has(k)) return false;
+      if (k === "addVal" && String(v || "").trim() === "0.00") return false;
+      if (k === "base" && String(v || "").trim() === "0") return false;
+      if (k === "differentlyAbled" && String(v || "").trim() === "No") return false;
+      if (k === "mode" && String(v || "").trim() === "dynamic") return false;
+      if (k === "careRegimenExplained" && v === false) return false;
+      if (k === "date") return false;
+      return hasAnyClinicalEntryIgnoringDefaults(v, ignoreKeys, visited);
+    });
+  }
+  return false;
+}
+
+const DEFAULT_SCAFFOLD_KEYS = new Set([
+  ...Array.from(WORKUP_INTERNAL_KEYS),
+  "durationUnit",
+  "vaUnit",
+  "pgpDistanceType",
+  "visionUnit",
+  "outdoorWeekdaysUnit",
+  "outdoorWeekendsUnit",
+  "nearWorkWeekdaysUnit",
+  "nearWorkWeekendsUnit",
+]);
+
+/**
+ * Determines whether a workup form JSON payload contains actual clinical input
+ * (ignoring empty default scaffold values like `durationUnit: "days"`, `vaUnit: "Meter"`,
+ * unchecked investigation checkboxes, `addVal: "0.00"`, `differentlyAbled: "No"`, etc.)
+ * and extracts formatted printable `{ label, value }` rows.
+ */
+export function buildClinicalFindingsForWorkup(
+  workupJson: Record<string, unknown> | null | undefined,
+  extraExcludedKeys?: string[]
+): {
+  isFilled: boolean;
+  findings: Array<{ label: string; value: string }>;
+} {
+  if (!workupJson || typeof workupJson !== "object") {
+    return { isFilled: false, findings: [] };
+  }
+  const hasRealContent = hasAnyClinicalEntryIgnoringDefaults(
+    workupJson,
+    new Set([...DEFAULT_SCAFFOLD_KEYS, "clinicalSummary"])
+  );
+  if (!hasRealContent) {
+    return { isFilled: false, findings: [] };
+  }
+
+  const excluded = new Set<string>([
+    ...Array.from(WORKUP_INTERNAL_KEYS),
+    "clinicalSummary",
+    "therapies",
+    ...(extraExcludedKeys || []),
+  ]);
+
+  const findings: Array<{ label: string; value: string }> = [];
+  for (const [k, v] of Object.entries(workupJson)) {
+    if (excluded.has(k)) continue;
+    if (k === "durationUnit" && !String(workupJson.durationValue || "").trim()) continue;
+    if (k === "vaUnit" || k === "visionUnit") continue;
+    if (k === "pgpDistanceType" && isEmptyWorkupValue(workupJson.pgpEntries)) continue;
+    if (k === "differentlyAbled" && String(v || "").trim() === "No") continue;
+    if (k === "intermediateVisionOpen" && v === false) continue;
+    if (k === "careRegimenExplained" && v === false) continue;
+    if (
+      k === "gpRe" ||
+      k === "gpLe" ||
+      k === "currentSpectaclePower" ||
+      k === "lifestyle" ||
+      k === "fittingAssessmentOd" ||
+      k === "fittingAssessmentOs"
+    ) {
+      if (!hasAnyClinicalEntryIgnoringDefaults(v, DEFAULT_SCAFFOLD_KEYS)) continue;
+    }
+
+    const formatted = formatWorkupValue(v);
+    if (!formatted || formatted === "—") continue;
+    const label = formatWorkupKey(k);
+    if (!label) continue;
+    findings.push({ label, value: formatted });
+  }
+
+  return { isFilled: true, findings };
 }

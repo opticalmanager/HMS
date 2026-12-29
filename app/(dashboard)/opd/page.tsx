@@ -29,21 +29,19 @@ import { ComprehensivePatientReportModal } from "@/components/opd/ComprehensiveP
 import { UploadAttachmentModal } from "@/components/opd/UploadAttachmentModal";
 import { PrescriptionPrintModal } from "@/components/clinical/PrescriptionPrintModal";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
+import type { PrintableWorkupForm } from "@/components/print/PrintoutEngine";
 import { ConsentStatusChip } from "@/components/forms/ConsentStatusChip";
-import {
-  formatWorkupKey,
-  formatWorkupValue,
-  type PatientWorkupRecord,
-} from "@/components/patients/PatientDocumentModal";
+import { type PatientWorkupRecord } from "@/components/patients/PatientDocumentModal";
 import {
   OPD_WORKUP_META,
+  OPD_WORKUP_REASONS,
   type AnyOpdWorkupData,
   type CaseSheetData,
   type GeneralOpdData,
   type OpdWorkupReason,
   type RefractionData,
 } from "@/lib/validations/opd-workup";
-import { WORKUP_INTERNAL_KEYS } from "@/lib/opd-workup-format";
+import { buildClinicalFindingsForWorkup } from "@/lib/opd-workup-format";
 import type { PrintTemplateType } from "@/db/schema/print-settings";
 
 import { useClinicalStore } from "@/services/clinical-store";
@@ -1100,185 +1098,280 @@ export default function OpdPage() {
               })
             : undefined;
 
+          const apptConsults = dbConsultations.filter(
+            (c) => c.appointmentId === selectedAppointment.id
+          );
           const targetReason: OpdWorkupReason | undefined =
             printWorkupReason || activeWorkupReason;
           const activeConsult =
             (targetReason
-              ? dbConsultations.find(
-                  (c) =>
-                    c.appointmentId === selectedAppointment.id &&
-                    c.workupReason === targetReason
-                )
+              ? apptConsults.find((c) => c.workupReason === targetReason)
               : undefined) ||
-            dbConsultations.find((c) => c.appointmentId === selectedAppointment.id) ||
+            apptConsults[0] ||
             dbConsultations[0];
-          const liveWorkupData =
-            liveWorkupsSnapshot?.appointmentId === selectedAppointment.id && targetReason
-              ? (liveWorkupsSnapshot.workups[targetReason] as unknown as Record<string, unknown>)
+
+          const hasLiveSnapshot =
+            liveWorkupsSnapshot?.appointmentId === selectedAppointment.id;
+
+          const ORDERED_PRINT_REASONS: OpdWorkupReason[] = [
+            "GENERAL_OPD",
+            "CASE_SHEET",
+            "REFRACTION",
+            ...OPD_WORKUP_REASONS.filter(
+              (r) => r !== "GENERAL_OPD" && r !== "CASE_SHEET" && r !== "REFRACTION"
+            ),
+          ];
+
+          const workupForms: PrintableWorkupForm[] = [];
+          const allFormAllergies: string[] = [];
+          let liveHistorySheet: CaseSheetData | undefined;
+          let liveGeneralOpd: GeneralOpdData | undefined;
+
+          for (const reason of ORDERED_PRINT_REASONS) {
+            const consultForReason = apptConsults.find(
+              (c) => c.workupReason === reason
+            );
+            const liveJson = hasLiveSnapshot
+              ? (liveWorkupsSnapshot?.workups[reason] as unknown as Record<string, unknown>)
               : undefined;
-          const workupJson = (liveWorkupData ||
-            activeConsult?.workupDataJson ||
-            {}) as Record<string, unknown>;
+            const rawJson = (liveJson ||
+              consultForReason?.workupDataJson ||
+              {}) as Record<string, unknown>;
+
+            if (reason === "CASE_SHEET") {
+              liveHistorySheet = rawJson as unknown as CaseSheetData;
+            } else if (reason === "GENERAL_OPD") {
+              liveGeneralOpd = rawJson as unknown as GeneralOpdData;
+            }
+
+            const { isFilled, findings } = buildClinicalFindingsForWorkup(rawJson);
+
+            const formTherapies = Array.isArray(rawJson.therapies)
+              ? (rawJson.therapies as Array<{
+                  therapyName?: string;
+                  frequency?: string;
+                  duration?: string;
+                  instructions?: string;
+                }>)
+                  .filter((t) => Boolean(t?.therapyName?.trim()))
+                  .map((t) => ({
+                    therapyName: String(t.therapyName),
+                    frequency: t.frequency || undefined,
+                    duration: t.duration || undefined,
+                    instructions: t.instructions || undefined,
+                  }))
+              : [];
+
+            const formComplaints: string[] = [];
+            if (reason === "GENERAL_OPD") {
+              const g = rawJson as unknown as GeneralOpdData;
+              if (g?.chiefComplaint?.trim()) {
+                formComplaints.push(
+                  [
+                    g.chiefComplaint.trim(),
+                    g.durationValue?.trim()
+                      ? `(${g.durationValue.trim()} ${g.durationUnit || "days"})`
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
+                );
+              }
+            } else if (reason === "CASE_SHEET") {
+              const cs = rawJson as unknown as CaseSheetData;
+              if (cs?.allergies?.trim() && !/no known/i.test(cs.allergies)) {
+                allFormAllergies.push(cs.allergies.trim());
+              }
+              for (const c of cs?.chiefComplaints || []) {
+                if (c.complaint?.trim()) {
+                  formComplaints.push(
+                    [
+                      c.complaint.trim(),
+                      c.eye ? `(${c.eye})` : "",
+                      c.durationValue ? `${c.durationValue} ${c.durationUnit || "Days"}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")
+                  );
+                }
+              }
+            } else if (typeof rawJson.chiefComplaints === "string" && rawJson.chiefComplaints.trim()) {
+              formComplaints.push(rawJson.chiefComplaints.trim());
+            }
+            if (formComplaints.length === 0 && consultForReason?.chiefComplaints?.length) {
+              formComplaints.push(...consultForReason.chiefComplaints.filter(Boolean));
+            }
+
+            const formDiagFromConsult = (consultForReason?.diagnoses || [])
+              .map((d) => (d.icdCode ? `[${d.icdCode}] ${d.description}` : d.description))
+              .filter(Boolean)
+              .join(", ");
+            const formDiag =
+              (reason === "GENERAL_OPD"
+                ? (rawJson as unknown as GeneralOpdData)?.diagnosisSummary?.trim()
+                : reason === "REFRACTION"
+                ? (rawJson as unknown as RefractionData)?.refractionDiagnosis?.trim()
+                : "") || formDiagFromConsult;
+
+            const formAdvice: string[] = [];
+            if (reason === "GENERAL_OPD") {
+              const g = rawJson as unknown as GeneralOpdData;
+              if (g?.advice?.trim()) formAdvice.push(g.advice.trim());
+            } else if (typeof rawJson.adviceToPatient === "string" && rawJson.adviceToPatient.trim()) {
+              formAdvice.push(rawJson.adviceToPatient.trim());
+            } else if (typeof rawJson.advice === "string" && rawJson.advice.trim()) {
+              formAdvice.push(rawJson.advice.trim());
+            }
+            if (formAdvice.length === 0 && consultForReason?.advice?.trim()) {
+              formAdvice.push(consultForReason.advice.trim());
+            }
+
+            const formInvestigations =
+              reason === "GENERAL_OPD"
+                ? ((rawJson as unknown as GeneralOpdData)?.investigations || [])
+                    .filter((row) => row.checked && row.name?.trim())
+                    .map((row) => row.name.trim())
+                : (consultForReason?.labInvestigations || []).filter(Boolean);
+
+            const formFollowUp =
+              (reason === "GENERAL_OPD"
+                ? (rawJson as unknown as GeneralOpdData)?.followUpDate?.trim()
+                : "") ||
+              consultForReason?.followUpDate ||
+              "";
+
+            const formSummary =
+              (reason === "CASE_SHEET"
+                ? (rawJson as unknown as CaseSheetData)?.historyPresentIllness?.trim()
+                : "") ||
+              (typeof rawJson.clinicalSummary === "string"
+                ? rawJson.clinicalSummary.trim()
+                : "") ||
+              (reason === "GENERAL_OPD"
+                ? (rawJson as unknown as GeneralOpdData)?.ocularExamination?.trim()
+                : "") ||
+              consultForReason?.historyOfPresentIllness?.trim() ||
+              consultForReason?.physicalExamination?.trim() ||
+              "";
+
+            const hasAnyConsultRecord = Boolean(
+              isFilled ||
+                findings.length > 0 ||
+                formSummary ||
+                formTherapies.length > 0 ||
+                formComplaints.length > 0 ||
+                formDiag ||
+                formAdvice.length > 0 ||
+                formInvestigations.length > 0
+            );
+
+            if (hasAnyConsultRecord) {
+              workupForms.push({
+                reason,
+                title: OPD_WORKUP_META[reason]?.label || reason,
+                shortLabel: OPD_WORKUP_META[reason]?.shortLabel || reason,
+                summary: formSummary || undefined,
+                findings,
+                complaints: formComplaints,
+                diagnosis: formDiag || undefined,
+                advice: formAdvice,
+                investigations: formInvestigations,
+                therapies: formTherapies,
+                followUp: formFollowUp || undefined,
+              });
+            }
+          }
+
           const resolvedReason =
             targetReason || activeConsult?.workupReason || "GENERAL_OPD";
-          const excludedKeys = new Set([
-            ...WORKUP_INTERNAL_KEYS,
-            "clinicalSummary",
-            "therapies",
-          ]);
-          const clinicalFindings = Object.entries(workupJson)
-            .filter(
-              ([k, v]) =>
-                !excludedKeys.has(k) &&
-                v !== null &&
-                v !== undefined &&
-                String(v).trim() !== ""
-            )
-            .map(([k, v]) => ({
-              label: formatWorkupKey(k),
-              value: formatWorkupValue(v),
-            }))
-            .filter((f) => f.value && f.value !== "—");
+          const clinicalFindings = workupForms.flatMap((wf) => wf.findings);
+          const therapies = workupForms.flatMap((wf) => wf.therapies || []);
 
-          const therapies = Array.isArray(workupJson.therapies)
-            ? (workupJson.therapies as Array<{
-                therapyName?: string;
-                frequency?: string;
-                duration?: string;
-                instructions?: string;
-              }>)
-                .filter((t) => Boolean(t?.therapyName?.trim()))
-                .map((t) => ({
-                  therapyName: String(t.therapyName),
-                  frequency: t.frequency || undefined,
-                  duration: t.duration || undefined,
-                  instructions: t.instructions || undefined,
-                }))
-            : [];
-
-          const liveHistorySheet =
-            resolvedReason === "CASE_SHEET"
-              ? (workupJson as unknown as CaseSheetData)
-              : undefined;
-          const liveGeneralOpd =
-            resolvedReason === "GENERAL_OPD"
-              ? (workupJson as unknown as GeneralOpdData)
-              : undefined;
-          const liveRefraction =
-            resolvedReason === "REFRACTION"
-              ? (workupJson as unknown as RefractionData)
-              : undefined;
+          const vitalConsult =
+            apptConsults.find(
+              (c) =>
+                c.systolicBp ||
+                c.diastolicBp ||
+                c.pulseRate ||
+                c.temperature ||
+                c.respiratoryRate ||
+                c.spo2 ||
+                c.weightKg ||
+                c.heightCm
+            ) || activeConsult;
 
           const bpFromLive =
             liveHistorySheet?.bpSystolic || liveHistorySheet?.bpDiastolic
               ? `${liveHistorySheet.bpSystolic || "—"}/${liveHistorySheet.bpDiastolic || "—"}`
               : undefined;
           const bp =
-            activeConsult?.systolicBp && activeConsult?.diastolicBp
-              ? `${activeConsult.systolicBp}/${activeConsult.diastolicBp}`
-              : activeConsult?.systolicBp
-              ? `${activeConsult.systolicBp}`
+            vitalConsult?.systolicBp && vitalConsult?.diastolicBp
+              ? `${vitalConsult.systolicBp}/${vitalConsult.diastolicBp}`
+              : vitalConsult?.systolicBp
+              ? `${vitalConsult.systolicBp}`
               : bpFromLive;
-          const weightVal = activeConsult?.weightKg
-            ? `${activeConsult.weightKg} kg`
+          const weightVal = vitalConsult?.weightKg
+            ? `${vitalConsult.weightKg} kg`
             : liveHistorySheet?.weightKgs
             ? `${liveHistorySheet.weightKgs} kg`
             : undefined;
-          const heightVal = activeConsult?.heightCm
-            ? `${activeConsult.heightCm} cm`
+          const heightVal = vitalConsult?.heightCm
+            ? `${vitalConsult.heightCm} cm`
             : liveHistorySheet?.heightCms
             ? `${liveHistorySheet.heightCms} cm`
             : undefined;
           const hasAnyVital = Boolean(
             bp ||
-              activeConsult?.pulseRate ||
-              activeConsult?.temperature ||
-              activeConsult?.respiratoryRate ||
-              activeConsult?.spo2 ||
+              vitalConsult?.pulseRate ||
+              vitalConsult?.temperature ||
+              vitalConsult?.respiratoryRate ||
+              vitalConsult?.spo2 ||
               weightVal ||
               heightVal
           );
 
-          const diagFromConsult = (activeConsult?.diagnoses || [])
-            .map((d) => (d.icdCode ? `[${d.icdCode}] ${d.description}` : d.description))
-            .filter(Boolean)
-            .join(", ");
-          const liveDiag =
-            liveGeneralOpd?.diagnosisSummary?.trim() ||
-            liveRefraction?.refractionDiagnosis?.trim() ||
-            "";
-
-          const summaryText =
-            activeConsult?.historyOfPresentIllness?.trim() ||
-            liveHistorySheet?.historyPresentIllness?.trim() ||
-            (typeof workupJson.clinicalSummary === "string"
-              ? workupJson.clinicalSummary.trim()
-              : "") ||
-            activeConsult?.physicalExamination?.trim() ||
-            liveGeneralOpd?.ocularExamination?.trim() ||
-            selectedAppointment.notes ||
-            "";
-
-          const liveComplaints: string[] = [];
-          if (liveGeneralOpd?.chiefComplaint?.trim()) {
-            liveComplaints.push(
-              [
-                liveGeneralOpd.chiefComplaint.trim(),
-                liveGeneralOpd.durationValue?.trim()
-                  ? `(${liveGeneralOpd.durationValue.trim()} ${liveGeneralOpd.durationUnit || "days"})`
-                  : "",
-              ]
-                .filter(Boolean)
-                .join(" ")
-            );
-          } else if (liveHistorySheet?.chiefComplaints?.length) {
-            for (const c of liveHistorySheet.chiefComplaints) {
-              if (c.complaint?.trim()) {
-                liveComplaints.push(
-                  [
-                    c.complaint.trim(),
-                    c.eye ? `(${c.eye})` : "",
-                    c.durationValue ? `${c.durationValue} ${c.durationUnit || "Days"}` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")
-                );
-              }
-            }
-          }
-
+          const formComplaintsAll = Array.from(
+            new Set(workupForms.flatMap((wf) => wf.complaints || []).filter(Boolean))
+          );
           const complaints =
-            liveComplaints.length > 0
-              ? liveComplaints
-              : activeConsult?.chiefComplaints && activeConsult.chiefComplaints.length > 0
-              ? activeConsult.chiefComplaints
+            formComplaintsAll.length > 0
+              ? formComplaintsAll
               : selectedAppointment.chiefComplaints
               ? [selectedAppointment.chiefComplaints]
               : [];
 
-          const adviceLines: string[] = [];
-          if (liveGeneralOpd?.advice?.trim()) {
-            adviceLines.push(liveGeneralOpd.advice.trim());
-          } else if (activeConsult?.advice?.trim()) {
-            adviceLines.push(activeConsult.advice.trim());
-          }
+          const formDiagnosesAll = Array.from(
+            new Set(workupForms.map((wf) => wf.diagnosis?.trim()).filter(Boolean))
+          );
+          const diagnosisStr =
+            formDiagnosesAll.length > 0
+              ? formDiagnosesAll.join(" | ")
+              : patientDiagnoses.map((d) => d.description).join(", ");
 
-          const liveInvestigations = (liveGeneralOpd?.investigations || [])
-            .filter((row) => row.checked && row.name?.trim())
-            .map((row) => row.name.trim());
-          const investigationsList =
-            liveInvestigations.length > 0
-              ? liveInvestigations
-              : (activeConsult?.labInvestigations || []).filter(Boolean);
+          const summaryText =
+            workupForms.find((wf) => wf.summary)?.summary ||
+            activeConsult?.historyOfPresentIllness?.trim() ||
+            activeConsult?.physicalExamination?.trim() ||
+            selectedAppointment.notes ||
+            "";
+
+          const adviceLines = Array.from(
+            new Set(workupForms.flatMap((wf) => wf.advice || []).filter(Boolean))
+          );
+          const investigationsList = Array.from(
+            new Set(workupForms.flatMap((wf) => wf.investigations || []).filter(Boolean))
+          );
+          const followUpStr =
+            workupForms.find((wf) => wf.followUp)?.followUp ||
+            liveGeneralOpd?.followUpDate ||
+            activeConsult?.followUpDate ||
+            "";
 
           const allergyList = Array.from(
             new Set([
               ...(currentPatient?.allergies || []),
               ...patientAllergies.map((a) => a.allergen).filter(Boolean),
-              ...(liveHistorySheet?.allergies?.trim() &&
-              !/no known/i.test(liveHistorySheet.allergies)
-                ? [liveHistorySheet.allergies.trim()]
-                : []),
+              ...allFormAllergies,
             ])
           );
 
@@ -1308,12 +1401,12 @@ export default function OpdPage() {
             vitals: hasAnyVital
               ? {
                   bp,
-                  pulse: activeConsult?.pulseRate ? `${activeConsult.pulseRate} bpm` : undefined,
-                  temp: activeConsult?.temperature ? `${activeConsult.temperature} °F` : undefined,
-                  respRate: activeConsult?.respiratoryRate
-                    ? `${activeConsult.respiratoryRate}/min`
+                  pulse: vitalConsult?.pulseRate ? `${vitalConsult.pulseRate} bpm` : undefined,
+                  temp: vitalConsult?.temperature ? `${vitalConsult.temperature} °F` : undefined,
+                  respRate: vitalConsult?.respiratoryRate
+                    ? `${vitalConsult.respiratoryRate}/min`
                     : undefined,
-                  spo2: activeConsult?.spo2 ? `${activeConsult.spo2}%` : undefined,
+                  spo2: vitalConsult?.spo2 ? `${vitalConsult.spo2}%` : undefined,
                   weight: weightVal,
                   height: heightVal,
                 }
@@ -1321,19 +1414,16 @@ export default function OpdPage() {
             complaints,
             workupSummary: summaryText || undefined,
             clinicalFindings,
+            workupForms,
             therapies,
             advice: adviceLines,
             investigations: investigationsList,
-            followUp:
-              liveGeneralOpd?.followUpDate || activeConsult?.followUpDate || "",
+            followUp: followUpStr,
             causeLabel:
               OPD_WORKUP_META[resolvedReason]?.label ||
               selectedAppointment.department ||
               undefined,
-            diagnosis:
-              diagFromConsult ||
-              liveDiag ||
-              patientDiagnoses.map((d) => d.description).join(", "),
+            diagnosis: diagnosisStr,
             medicines: patientRxItems.map((m) => ({
               name: m.medicineName,
               dosage: m.dosage || "",

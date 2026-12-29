@@ -53,6 +53,7 @@ export function UniversalPrintModal({
     () => DEFAULT_PRINT_CONFIGS[initialTemplate] || DEFAULT_PRINT_CONFIGS.opd_treatment
   );
   const [sectionsOpen, setSectionsOpen] = React.useState(true);
+  const [hiddenForms, setHiddenForms] = React.useState<Record<string, boolean>>({});
   const [hiddenSections, setHiddenSections] = React.useState<Record<string, boolean>>({});
   const [hiddenFindings, setHiddenFindings] = React.useState<Record<string, boolean>>({});
 
@@ -64,6 +65,7 @@ export function UniversalPrintModal({
   React.useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => {
+      setHiddenForms({});
       setHiddenSections({});
       setHiddenFindings({});
     }, 0);
@@ -95,13 +97,27 @@ export function UniversalPrintModal({
   const supportsSectionSelector =
     activeTemplate === "opd_case_paper" || activeTemplate === "opd_treatment";
 
-  const findingItems = React.useMemo(
+  const allWorkupForms = React.useMemo(
     () =>
-      (data?.clinicalFindings || []).filter(
-        (f) => Boolean(f.label?.trim()) && Boolean(f.value?.trim())
+      (data?.workupForms || []).filter(
+        (wf) => Boolean(wf.summary?.trim()) || wf.findings.length > 0
       ),
-    [data?.clinicalFindings]
+    [data?.workupForms]
   );
+
+  const checkedWorkupForms = React.useMemo(
+    () => allWorkupForms.filter((wf) => !hiddenForms[wf.reason]),
+    [allWorkupForms, hiddenForms]
+  );
+
+  const findingItems = React.useMemo(() => {
+    if (allWorkupForms.length > 0) {
+      return checkedWorkupForms.flatMap((wf) => wf.findings);
+    }
+    return (data?.clinicalFindings || []).filter(
+      (f) => Boolean(f.label?.trim()) && Boolean(f.value?.trim())
+    );
+  }, [allWorkupForms.length, checkedWorkupForms, data?.clinicalFindings]);
 
   const applicableSections = React.useMemo(() => {
     if (!supportsSectionSelector) return [];
@@ -121,28 +137,66 @@ export function UniversalPrintModal({
         case "allergies":
           return Boolean(data?.allergies && data.allergies.length > 0);
         case "complaints":
-          return Boolean(data?.complaints && data.complaints.length > 0);
+          return Boolean(
+            (data?.complaints && data.complaints.length > 0) ||
+              allWorkupForms.some((wf) => Boolean(wf.complaints?.length))
+          );
         case "diagnosis":
-          return Boolean(data?.diagnosis?.trim());
+          return Boolean(
+            data?.diagnosis?.trim() ||
+              allWorkupForms.some((wf) => Boolean(wf.diagnosis?.trim()))
+          );
         case "clinicalFindings":
-          return Boolean(data?.workupSummary?.trim()) || findingItems.length > 0;
+          return (
+            allWorkupForms.length > 0 ||
+            Boolean(data?.workupSummary?.trim()) ||
+            findingItems.length > 0
+          );
         case "investigations":
-          return Boolean(data?.investigations && data.investigations.length > 0);
+          return Boolean(
+            (data?.investigations && data.investigations.length > 0) ||
+              allWorkupForms.some((wf) => Boolean(wf.investigations?.length))
+          );
         case "medicines":
           return Boolean(data?.medicines && data.medicines.length > 0);
         case "therapies":
-          return Boolean(data?.therapies && data.therapies.length > 0);
+          return Boolean(
+            (data?.therapies && data.therapies.length > 0) ||
+              allWorkupForms.some((wf) => Boolean(wf.therapies?.length))
+          );
         case "advice":
-          return Boolean(data?.advice && data.advice.length > 0);
+          return Boolean(
+            (data?.advice && data.advice.length > 0) ||
+              allWorkupForms.some((wf) => Boolean(wf.advice?.length))
+          );
         case "followUp":
-          return Boolean(data?.followUp?.trim());
+          return Boolean(
+            data?.followUp?.trim() ||
+              allWorkupForms.some((wf) => Boolean(wf.followUp?.trim()))
+          );
         default:
           return true;
       }
     });
-  }, [supportsSectionSelector, data, findingItems.length]);
+  }, [supportsSectionSelector, data, findingItems.length, allWorkupForms]);
 
   const isSectionChecked = (key: string): boolean => !hiddenSections[key];
+
+  const toggleForm = (reason: string) => {
+    setHiddenForms((prev) => ({ ...prev, [reason]: !prev[reason] }));
+  };
+
+  const selectAllForms = () => {
+    setHiddenForms({});
+  };
+
+  const clearAllForms = () => {
+    const nextForms: Record<string, boolean> = {};
+    for (const wf of allWorkupForms) {
+      nextForms[wf.reason] = true;
+    }
+    setHiddenForms(nextForms);
+  };
 
   const toggleSection = (key: string) => {
     setHiddenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -153,6 +207,7 @@ export function UniversalPrintModal({
   };
 
   const selectAllSections = () => {
+    setHiddenForms({});
     setHiddenSections({});
     setHiddenFindings({});
   };
@@ -191,12 +246,82 @@ export function UniversalPrintModal({
 
   const effectiveData = React.useMemo<Partial<MockPrintData> | undefined>(() => {
     if (!data || !supportsSectionSelector) return data;
+    if (allWorkupForms.length > 0) {
+      const activeForms = checkedWorkupForms.map((wf) => ({
+        ...wf,
+        findings: wf.findings.filter((f) => !hiddenFindings[f.label]),
+      }));
+      const anyFormHasComplaints = allWorkupForms.some((wf) => Boolean(wf.complaints?.length));
+      const anyFormHasDiagnosis = allWorkupForms.some((wf) => Boolean(wf.diagnosis?.trim()));
+      const anyFormHasAdvice = allWorkupForms.some((wf) => Boolean(wf.advice?.length));
+      const anyFormHasInvestigations = allWorkupForms.some((wf) =>
+        Boolean(wf.investigations?.length)
+      );
+      const anyFormHasTherapies = allWorkupForms.some((wf) => Boolean(wf.therapies?.length));
+      const anyFormHasFollowUp = allWorkupForms.some((wf) => Boolean(wf.followUp?.trim()));
+
+      const mergedComplaints = Array.from(
+        new Set(activeForms.flatMap((wf) => wf.complaints || []).filter(Boolean))
+      );
+      const mergedDiagnosis = Array.from(
+        new Set(
+          activeForms
+            .map((wf) => wf.diagnosis?.trim())
+            .filter((d): d is string => Boolean(d))
+        )
+      ).join(" | ");
+      const mergedAdvice = Array.from(
+        new Set(activeForms.flatMap((wf) => wf.advice || []).filter(Boolean))
+      );
+      const mergedInvestigations = Array.from(
+        new Set(activeForms.flatMap((wf) => wf.investigations || []).filter(Boolean))
+      );
+      const mergedTherapies = activeForms.flatMap((wf) => wf.therapies || []);
+      const mergedFollowUp =
+        activeForms.find((wf) => Boolean(wf.followUp?.trim()))?.followUp || "";
+
+      return {
+        ...data,
+        workupForms: activeForms,
+        clinicalFindings: activeForms.flatMap((wf) => wf.findings),
+        complaints: anyFormHasComplaints
+          ? mergedComplaints
+          : activeForms.length === 0
+          ? []
+          : data.complaints,
+        diagnosis: anyFormHasDiagnosis
+          ? mergedDiagnosis
+          : activeForms.length === 0
+          ? ""
+          : data.diagnosis,
+        advice: anyFormHasAdvice
+          ? mergedAdvice
+          : activeForms.length === 0
+          ? []
+          : data.advice,
+        investigations: anyFormHasInvestigations
+          ? mergedInvestigations
+          : activeForms.length === 0
+          ? []
+          : data.investigations,
+        therapies: anyFormHasTherapies
+          ? mergedTherapies
+          : activeForms.length === 0
+          ? []
+          : data.therapies,
+        followUp: anyFormHasFollowUp
+          ? mergedFollowUp
+          : activeForms.length === 0
+          ? ""
+          : data.followUp,
+      };
+    }
     if (!data.clinicalFindings) return data;
     return {
       ...data,
       clinicalFindings: data.clinicalFindings.filter((f) => !hiddenFindings[f.label]),
     };
-  }, [data, supportsSectionSelector, hiddenFindings]);
+  }, [data, supportsSectionSelector, allWorkupForms, checkedWorkupForms, hiddenFindings]);
 
   const handlePrint = () => {
     window.print();
@@ -248,7 +373,11 @@ export function UniversalPrintModal({
                   )}
                 >
                   <CheckSquare className="h-3.5 w-3.5" />
-                  <span>Sections</span>
+                  <span>
+                    {allWorkupForms.length > 0
+                      ? `Forms (${checkedWorkupForms.length}/${allWorkupForms.length})`
+                      : "Sections"}
+                  </span>
                   <ChevronDown
                     className={cn(
                       "h-3 w-3 transition-transform",
@@ -280,88 +409,155 @@ export function UniversalPrintModal({
             </div>
           </DialogHeader>
 
-          {/* Interactive Print Sections Selector (OPD forms only, hidden during print) */}
+          {/* Interactive Print Forms & Sections Selector (OPD forms only, hidden during print) */}
           {supportsSectionSelector && sectionsOpen && (
-            <div className="px-5 py-2.5 border-b border-slate-200 bg-white space-y-2 print:hidden">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
-                  Select Sections to Print
-                </span>
-                <div className="flex items-center gap-2 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={selectAllSections}
-                    className="font-semibold text-blue-600 hover:underline cursor-pointer"
-                  >
-                    Select All
-                  </button>
-                  <span className="text-slate-300">|</span>
-                  <button
-                    type="button"
-                    onClick={clearAllSections}
-                    className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
-                  >
-                    Unselect Body
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {applicableSections.map((sec) => {
-                  const checked = isSectionChecked(sec.key);
-                  return (
-                    <label
-                      key={sec.key}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer select-none transition-colors",
-                        checked
-                          ? "border-blue-300 bg-blue-50/75 text-blue-800 font-semibold"
-                          : "border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100"
-                      )}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleSection(sec.key)}
-                        className="h-3 w-3 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                      />
-                      <span>{sec.label}</span>
-                    </label>
-                  );
-                })}
-              </div>
-
-              {isSectionChecked("clinicalFindings") && findingItems.length > 0 && (
-                <div className="pt-1.5 border-t border-slate-100">
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
-                    Workup Fields Included
+            <div className="px-5 py-2.5 border-b border-slate-200 bg-white space-y-2.5 print:hidden max-h-52 overflow-y-auto">
+              {allWorkupForms.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                      Filled OPD Forms to Print ({checkedWorkupForms.length}/{allWorkupForms.length})
+                    </span>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={selectAllForms}
+                        className="font-semibold text-blue-600 hover:underline cursor-pointer"
+                      >
+                        Select All Forms
+                      </button>
+                      <span className="text-slate-300">|</span>
+                      <button
+                        type="button"
+                        onClick={clearAllForms}
+                        className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                      >
+                        Clear Forms
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
-                    {findingItems.map((item) => {
-                      const checked = !hiddenFindings[item.label];
+                  <div className="flex flex-wrap gap-1.5">
+                    {allWorkupForms.map((wf) => {
+                      const checked = !hiddenForms[wf.reason];
                       return (
                         <label
-                          key={item.label}
+                          key={wf.reason}
                           className={cn(
-                            "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] cursor-pointer select-none transition-colors",
+                            "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] cursor-pointer select-none transition-colors",
                             checked
-                              ? "border-slate-300 bg-white text-slate-800 font-medium"
-                              : "border-slate-200 bg-slate-50 text-slate-400 line-through"
+                              ? "border-blue-400 bg-blue-50 text-blue-900 font-semibold shadow-2xs"
+                              : "border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100"
                           )}
                         >
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={() => toggleFinding(item.label)}
-                            className="h-2.5 w-2.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                            onChange={() => toggleForm(wf.reason)}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                           />
-                          <span>{item.label}</span>
+                          <span>{wf.shortLabel || wf.title}</span>
+                          {wf.findings.length > 0 && (
+                            <span
+                              className={cn(
+                                "rounded px-1 text-[9.5px] font-mono",
+                                checked
+                                  ? "bg-blue-100 text-blue-700"
+                                  : "bg-slate-200/70 text-slate-500"
+                              )}
+                            >
+                              {wf.findings.length}
+                            </span>
+                          )}
                         </label>
                       );
                     })}
                   </div>
                 </div>
               )}
+
+              <div className={cn(allWorkupForms.length > 0 && "pt-2 border-t border-slate-100")}>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                    Select Sections to Print
+                  </span>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={selectAllSections}
+                      className="font-semibold text-blue-600 hover:underline cursor-pointer"
+                    >
+                      Select All
+                    </button>
+                    <span className="text-slate-300">|</span>
+                    <button
+                      type="button"
+                      onClick={clearAllSections}
+                      className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                    >
+                      Unselect Body
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {applicableSections.map((sec) => {
+                    const checked = isSectionChecked(sec.key);
+                    return (
+                      <label
+                        key={sec.key}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer select-none transition-colors",
+                          checked
+                            ? "border-blue-300 bg-blue-50/75 text-blue-800 font-semibold"
+                            : "border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100"
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSection(sec.key)}
+                          className="h-3 w-3 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span>{sec.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {allWorkupForms.length === 0 &&
+                isSectionChecked("clinicalFindings") &&
+                findingItems.length > 0 && (
+                  <div className="pt-1.5 border-t border-slate-100">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+                      Workup Fields Included
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                      {findingItems.map((item) => {
+                        const checked = !hiddenFindings[item.label];
+                        return (
+                          <label
+                            key={item.label}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] cursor-pointer select-none transition-colors",
+                              checked
+                                ? "border-slate-300 bg-white text-slate-800 font-medium"
+                                : "border-slate-200 bg-slate-50 text-slate-400 line-through"
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleFinding(item.label)}
+                              className="h-2.5 w-2.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                            />
+                            <span>{item.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
             </div>
           )}
 

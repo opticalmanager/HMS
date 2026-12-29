@@ -11,7 +11,6 @@ import {
   Eye,
   MessageSquare,
   Wallet,
-  Calendar,
   RefreshCw,
   Loader2,
   User,
@@ -22,7 +21,6 @@ import {
   Check,
   FilePlus2,
   FileText,
-  Landmark,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -68,11 +66,10 @@ function BillingPageContent() {
   const tabParam = searchParams.get("tab") || "";
 
   const [activeTab, setActiveTab] = React.useState(
-    tabParam === "history" || tabParam === "drawer" ? tabParam : "create"
+    tabParam === "history" ? "history" : "create"
   );
   const [search, setSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<"all" | "paid" | "partially_paid" | "pending">("all");
-  const [ledgerDateFilter, setLedgerDateFilter] = React.useState<string>("");
 
   const [prefillPatient, setPrefillPatient] = React.useState<{
     patientId: string;
@@ -482,13 +479,6 @@ function BillingPageContent() {
     });
   }, [branchFilteredInvoices, search, statusFilter]);
 
-  const ledgerInvoices = React.useMemo(() => {
-    if (!ledgerDateFilter) return branchFilteredInvoices;
-    return branchFilteredInvoices.filter(
-      (inv) => inv.createdAt.slice(0, 10) === ledgerDateFilter
-    );
-  }, [branchFilteredInvoices, ledgerDateFilter]);
-
   return (
     <div className="space-y-4">
       {/* Single-Row Concise Billing Header */}
@@ -663,21 +653,6 @@ function BillingPageContent() {
               {branchFilteredInvoices.length}
             </span>
           </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "drawer"}
-            onClick={() => setActiveTab("drawer")}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
-              activeTab === "drawer"
-                ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
-                : "border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100/80"
-            }`}
-          >
-            <Landmark className="h-3.5 w-3.5 shrink-0" />
-            <span>Collections Ledger</span>
-          </button>
         </div>
       </div>
 
@@ -699,7 +674,7 @@ function BillingPageContent() {
             void loadDbInvoices();
           }}
         />
-      ) : activeTab === "history" ? (
+      ) : (
         /* TAB 2: INVOICE REGISTER */
         <div className="space-y-4">
           {(() => {
@@ -948,237 +923,6 @@ function BillingPageContent() {
                               onClick={() => openWaModal(inv)}
                               aria-label={`Send ${inv.invoiceNumber} via WhatsApp`}
                               className="h-7 w-7 rounded-lg p-0 border-emerald-200 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
-                              title="Send via WhatsApp"
-                            >
-                              <MessageSquare className="h-3 w-3" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </div>
-      ) : (
-        /* TAB 3: LIVE COLLECTIONS LEDGER (100% REAL DB DATA) */
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700">
-              <Calendar className="h-4 w-4 text-blue-600" />
-              <span>Filter Collections by Date:</span>
-              <input
-                type="date"
-                value={ledgerDateFilter}
-                onChange={(e) => setLedgerDateFilter(e.target.value)}
-                className="rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-800"
-              />
-              {ledgerDateFilter && (
-                <button
-                  type="button"
-                  onClick={() => setLedgerDateFilter("")}
-                  className="text-[11px] font-semibold text-blue-600 hover:underline"
-                >
-                  Show All Dates
-                </button>
-              )}
-              {billingEntities.length >= 2 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllEntities((prev) => !prev)}
-                  aria-pressed={showAllEntities}
-                  className={`ml-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                    showAllEntities
-                      ? "bg-slate-900 text-white border-slate-900"
-                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  {showAllEntities ? "All Entities" : `${activeBillingEntity?.name || "Entity"} Only`}
-                </button>
-              )}
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={loadDbInvoices}
-              className="h-7 text-xs gap-1"
-            >
-              <RefreshCw className={`h-3 w-3 ${loadingInvoices ? "animate-spin" : ""}`} />
-              Refresh
-            </Button>
-          </div>
-
-          {(() => {
-            const totalBilled = ledgerInvoices.reduce((sum, i) => sum + i.grandTotal, 0);
-            const totalCollected = ledgerInvoices.reduce((sum, i) => sum + i.amountPaid, 0);
-            const totalDue = ledgerInvoices.reduce((sum, i) => sum + i.balanceDue, 0);
-            const cashCollected = ledgerInvoices
-              .filter((i) => i.paymentMode === "cash")
-              .reduce((sum, i) => sum + i.amountPaid, 0);
-            const digitalCollected = ledgerInvoices
-              .filter((i) => i.paymentMode !== "cash")
-              .reduce((sum, i) => sum + i.amountPaid, 0);
-            return (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <Card className="border-slate-200 shadow-2xs">
-                  <CardContent className="p-4">
-                    <span className="text-xs font-semibold text-slate-500">Total Billed</span>
-                    <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
-                      {formatCurrencyINR(totalBilled)}
-                    </div>
-                    <span className="text-[10px] text-slate-400">{ledgerInvoices.length} invoices</span>
-                  </CardContent>
-                </Card>
-
-                <Card className="border-slate-200 shadow-2xs">
-                  <CardContent className="p-4">
-                    <span className="text-xs font-semibold text-slate-500">Cash Collected</span>
-                    <div className="text-2xl font-bold text-emerald-600 mt-1 tabular-nums">
-                      {formatCurrencyINR(cashCollected)}
-                    </div>
-                    <span className="text-[11px] text-slate-400">Cash payments recorded</span>
-                  </CardContent>
-                </Card>
-
-                <Card className="border-slate-200 shadow-2xs">
-                  <CardContent className="p-4">
-                    <span className="text-xs font-semibold text-slate-500">Digital (UPI / Card)</span>
-                    <div className="text-2xl font-bold text-blue-600 mt-1 tabular-nums">
-                      {formatCurrencyINR(digitalCollected)}
-                    </div>
-                    <span className="text-[10px] text-slate-400">Total Collected: {formatCurrencyINR(totalCollected)}</span>
-                  </CardContent>
-                </Card>
-
-                <Card className="border-slate-200 shadow-2xs">
-                  <CardContent className="p-4">
-                    <span className="text-xs font-semibold text-slate-500">Outstanding Due</span>
-                    <div className="text-2xl font-bold text-amber-600 mt-1 tabular-nums">
-                      {formatCurrencyINR(totalDue)}
-                    </div>
-                    <span className="text-[10px] text-slate-400">Pending &amp; partial bills</span>
-                  </CardContent>
-                </Card>
-              </div>
-            );
-          })()}
-
-          {/* Patient Collections Table */}
-          <Card className="border-slate-200 shadow-2xs">
-            <CardHeader className="py-3 px-4 border-b border-slate-100">
-              <CardTitle className="text-sm font-bold text-slate-900">
-                Patient Payment &amp; Collections Ledger
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-0 overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-slate-50/70">
-                    <TableHead>Patient</TableHead>
-                    <TableHead>Invoice #</TableHead>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Mode</TableHead>
-                    <TableHead className="text-right">Billed (₹)</TableHead>
-                    <TableHead className="text-right">Collected (₹)</TableHead>
-                    <TableHead className="text-right">Due (₹)</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {ledgerInvoices.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={9} className="text-center py-8 text-xs text-slate-400">
-                        No collections recorded for the selected filter.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    ledgerInvoices.map((inv) => (
-                      <TableRow key={inv.id} className="hover:bg-slate-50/60">
-                        <TableCell>
-                          <div className="font-semibold text-slate-900 text-xs">{inv.patientName}</div>
-                          {inv.patientPhone && (
-                            <div className="text-[10px] text-slate-500 tabular-nums">{inv.patientPhone}</div>
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono font-bold text-[#2563EB] text-xs">
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => router.push(`/billing/invoices/${inv.id}`)}
-                              className="hover:underline cursor-pointer"
-                            >
-                              {inv.invoiceNumber}
-                            </button>
-                            {showAllEntities && inv.billingEntityCode && (
-                              <span
-                                title={inv.billingEntityName || inv.billingEntityCode}
-                                className={`inline-flex items-center rounded px-1 py-0.5 text-[9px] font-sans font-bold leading-none border ${
-                                  inv.billingEntityCode === "RV"
-                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                    : "bg-blue-50 text-blue-700 border-blue-200"
-                                }`}
-                              >
-                                {inv.billingEntityCode}
-                              </span>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-xs text-slate-500 tabular-nums">
-                          {formatClinicalDate(inv.createdAt)}
-                        </TableCell>
-                        <TableCell className="text-xs uppercase font-medium text-slate-600">
-                          {inv.paymentMode}
-                        </TableCell>
-                        <TableCell className="text-right text-xs font-semibold text-slate-900 tabular-nums">
-                          {formatCurrencyINR(inv.grandTotal)}
-                        </TableCell>
-                        <TableCell className="text-right text-xs font-bold text-emerald-600 tabular-nums">
-                          {formatCurrencyINR(inv.amountPaid)}
-                        </TableCell>
-                        <TableCell className="text-right text-xs font-semibold text-amber-700 tabular-nums">
-                          {formatCurrencyINR(inv.balanceDue)}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={inv.paymentStatus === "paid" ? "success" : "warning"}>
-                            {inv.paymentStatus === "partially_paid"
-                              ? "Partially Paid"
-                              : inv.paymentStatus === "paid"
-                              ? "Paid"
-                              : "Unpaid"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {inv.paymentStatus !== "paid" && inv.balanceDue > 0 && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => openPaymentModal(inv)}
-                                className="h-7 px-2 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                              >
-                                <Wallet className="h-3 w-3" />
-                                Pay
-                              </Button>
-                            )}
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => router.push(`/billing/invoices/${inv.id}`)}
-                              className="h-7 px-2 text-[11px] gap-1 border-blue-200 text-blue-700 hover:bg-blue-50 cursor-pointer"
-                              title="View & Print Invoice"
-                            >
-                              <Eye className="h-3 w-3" />
-                              <Printer className="h-3 w-3" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => openWaModal(inv)}
-                              className="h-7 px-2 text-[11px] border-emerald-200 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
                               title="Send via WhatsApp"
                             >
                               <MessageSquare className="h-3 w-3" />

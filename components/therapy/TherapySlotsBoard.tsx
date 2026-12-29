@@ -21,7 +21,6 @@ import {
   Repeat,
   Building2,
   ExternalLink,
-  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -349,9 +348,9 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
   const totalCapAll = branchMatrices.reduce((acc, bm) => acc + bm.matrix.stats.totalCapacity, 0);
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-1.5">
       {/* Compact Unified Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2">
           {/* Date Stepper */}
           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
@@ -472,7 +471,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
           No active clinic branches found.
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2">
           {branchMatrices.map((bm) => {
             const { matrix } = bm;
             const isMulti = branchMatrices.length > 1;
@@ -491,7 +490,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                 className="overflow-hidden rounded-xl border border-slate-300/80 bg-white shadow-2xs"
               >
                 {/* Compact Branch Header */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-3 py-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-2.5 py-1">
                   <div className="flex items-center gap-2 min-w-0">
                     {isMulti && (
                       <button
@@ -564,16 +563,16 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                       </div>
                     ) : (
                       <div className={cn(matrix.stations.length > 8 && "overflow-x-auto")}>
-                        <table className="w-full table-fixed border-collapse text-[11px]">
+                        <table className="w-full table-fixed border-collapse text-[10px]">
                           <thead>
                             <tr className="bg-slate-100/70 text-slate-600">
-                              <th className="w-[84px] border-b border-r border-slate-200 px-2 py-1.5 text-left text-[10px] font-bold uppercase tracking-wider">
+                              <th className="w-[88px] border-b border-r border-slate-200 px-1.5 py-1 text-left text-[9.5px] font-bold uppercase tracking-wider">
                                 Time
                               </th>
                               {matrix.stations.map((st) => (
                                 <th
                                   key={st.stationNumber}
-                                  className="border-b border-r border-slate-200 px-1 py-1.5 text-center text-[10px] font-bold uppercase tracking-wider truncate"
+                                  className="border-b border-r border-slate-200 px-1 py-1 text-center text-[9.5px] font-bold uppercase tracking-wider truncate"
                                   title={st.label}
                                 >
                                   {st.label}
@@ -584,13 +583,17 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                           <tbody>
                             {matrix.slots.map((slot) => (
                               <tr key={slot.startTime}>
-                                <td className="border-b border-r border-slate-200 bg-slate-50/70 px-2 py-1 align-middle">
-                                  <div className="font-mono text-[10.5px] font-bold text-slate-900 leading-tight">
-                                    {formatCompactTime(slot.startTime)}
-                                  </div>
-                                  <div className="font-mono text-[9px] text-slate-400 leading-tight">
-                                    {formatCompactTime(slot.endTime)} · {slot.bookedCount}/
-                                    {matrix.config.stationCount}
+                                <td
+                                  title={`${formatCompactTime(slot.startTime)} – ${formatCompactTime(slot.endTime)} · ${slot.bookedCount}/${matrix.config.stationCount} booked`}
+                                  className="border-b border-r border-slate-200 bg-slate-50/70 px-1.5 py-0.5 align-middle"
+                                >
+                                  <div className="flex items-center justify-between gap-1 leading-none">
+                                    <span className="font-mono text-[10px] font-bold text-slate-900">
+                                      {formatCompactTime(slot.startTime)}
+                                    </span>
+                                    <span className="font-mono text-[8.5px] text-slate-400">
+                                      {slot.bookedCount}/{matrix.config.stationCount}
+                                    </span>
                                   </div>
                                 </td>
                                 {slot.cells.map((cell) => {
@@ -599,14 +602,14 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                                     return (
                                       <td
                                         key={cell.stationNumber}
-                                        className="border-b border-r border-slate-200/80 p-0.5 align-middle"
+                                        className="border-b border-r border-slate-200/80 p-[1.5px] align-middle"
                                       >
                                         <button
                                           type="button"
                                           onClick={() =>
                                             openQuickBook(bm, slot.startTime)
                                           }
-                                          className="flex h-[46px] w-full items-center justify-center rounded-md border border-dashed border-transparent text-[9.5px] font-semibold text-transparent transition-colors hover:border-blue-300 hover:bg-blue-50/60 hover:text-[#2563EB] cursor-pointer"
+                                          className="flex h-[22px] w-full items-center justify-center rounded border border-dashed border-transparent text-[8.5px] font-semibold text-transparent transition-colors hover:border-blue-300 hover:bg-blue-50/60 hover:text-[#2563EB] cursor-pointer"
                                         >
                                           + S{cell.stationNumber}
                                         </button>
@@ -625,54 +628,43 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                                   return (
                                     <td
                                       key={cell.stationNumber}
-                                      className="border-b border-r border-slate-200/80 p-0.5 align-middle"
+                                      className="border-b border-r border-slate-200/80 p-[1.5px] align-middle"
                                     >
                                       <button
                                         type="button"
                                         onClick={() => handleBookingClick(b)}
                                         title={
                                           b.seriesId
-                                            ? `${b.patientName} — Click to open Therapy Plan progress`
-                                            : `${b.patientName} — Click for details`
+                                            ? `${b.patientName} (#${b.tokenNumber}, Session ${b.sessionNumber || "?"}/${b.totalSessions || "?"}) — Click to open Therapy Plan progress`
+                                            : `${b.patientName} (#${b.tokenNumber}, ${style.label}) — Click for details`
                                         }
                                         className={cn(
-                                          "flex h-[46px] w-full flex-col justify-between rounded-md border border-slate-200/70 border-l-[3px] px-1.5 py-1 text-left transition-all cursor-pointer",
+                                          "flex h-[22px] w-full items-center justify-between gap-1 rounded border border-slate-200/70 border-l-[3px] px-1.5 py-0 text-left transition-all cursor-pointer",
                                           style.border,
                                           style.bg,
                                           !isMatch && "opacity-25 grayscale"
                                         )}
                                       >
-                                        <div className="flex items-center justify-between gap-0.5 min-w-0">
-                                          <span className="font-bold text-slate-900 truncate text-[10.5px] leading-tight">
+                                        <span className="flex items-center gap-1 min-w-0">
+                                          <span
+                                            className={cn("h-1.5 w-1.5 rounded-full shrink-0", style.dot)}
+                                          />
+                                          <span className="font-semibold text-slate-900 truncate text-[10px] leading-none">
                                             {b.patientName}
                                           </span>
-                                          {b.sameDayBookingCount > 1 && (
-                                            <span
-                                              title={`${b.sameDayBookingCount} slots today`}
-                                              className="inline-flex items-center rounded bg-indigo-100 px-0.5 text-[8.5px] font-bold text-indigo-700 shrink-0"
-                                            >
-                                              <Repeat className="h-2 w-2" />
-                                            </span>
-                                          )}
-                                        </div>
-                                        <div className="flex items-center justify-between gap-1 text-[9px] text-slate-500">
-                                          <span className="inline-flex items-center gap-1 font-mono truncate">
-                                            <span
-                                              className={cn("h-1.5 w-1.5 rounded-full shrink-0", style.dot)}
-                                            />
-                                            #{b.tokenNumber}
-                                          </span>
+                                        </span>
+                                        <span className="flex items-center gap-0.5 shrink-0 font-mono text-[8.5px] text-slate-500 leading-none">
                                           {b.seriesId && b.sessionNumber && b.totalSessions ? (
-                                            <span className="inline-flex items-center gap-0.5 rounded bg-blue-100/80 px-1 font-semibold text-blue-700 shrink-0">
-                                              <Layers className="h-2 w-2" />
+                                            <span className="inline-flex items-center gap-0.5 rounded bg-blue-100/80 px-1 font-semibold text-blue-700">
                                               {b.sessionNumber}/{b.totalSessions}
                                             </span>
                                           ) : (
-                                            <span className="truncate font-medium text-slate-500">
-                                              {style.label}
-                                            </span>
+                                            <span>#{b.tokenNumber}</span>
                                           )}
-                                        </div>
+                                          {b.sameDayBookingCount > 1 && (
+                                            <Repeat className="h-2 w-2 text-indigo-600" />
+                                          )}
+                                        </span>
                                       </button>
                                     </td>
                                   );
