@@ -118,7 +118,7 @@ export function PrintDayScheduleModal({
               <TableRow className="border-b border-slate-300 bg-slate-50">
                 <TableHead className="w-16 text-center text-xs font-bold text-slate-800">Token</TableHead>
                 <TableHead className="text-xs font-bold text-slate-800">Time</TableHead>
-                <TableHead className="text-xs font-bold text-slate-800">UHID</TableHead>
+                <TableHead className="text-xs font-bold text-slate-800">MRD</TableHead>
                 <TableHead className="text-xs font-bold text-slate-800">Patient Full Name</TableHead>
                 <TableHead className="text-xs font-bold text-slate-800">Doctor &amp; Dept</TableHead>
                 <TableHead className="text-xs font-bold text-slate-800">Status</TableHead>

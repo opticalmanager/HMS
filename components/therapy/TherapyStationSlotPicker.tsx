@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Clock, Loader2, Trash2, Calendar, CalendarRange, CheckCircle2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { formatTime12h } from "@/lib/validations/therapy-slots";
+import { formatTime12h, timeToMinutes } from "@/lib/validations/therapy-slots";
 import { cn } from "@/lib/utils";
 import type { TherapyDayMatrix } from "@/services/domain/therapy-slot-service";
 
@@ -28,6 +28,39 @@ interface TherapyStationSlotPickerProps {
 }
 
 type RecurrenceMode = "DAILY" | "WEEKDAYS" | "ALTERNATE" | "WEEKLY";
+
+function getClinicNowIst(): { todayStr: string; nowMinutes: number } {
+  const now = new Date();
+  const todayStr = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+  const hour = Number(parts.find((p) => p.type === "hour")?.value || 0);
+  const minute = Number(parts.find((p) => p.type === "minute")?.value || 0);
+  return { todayStr, nowMinutes: hour * 60 + minute };
+}
+
+function isTherapySlotAvailable(
+  dateStr: string,
+  slot: { startTime: string; openCount: number },
+  clinicNow: { todayStr: string; nowMinutes: number }
+): boolean {
+  if (slot.openCount <= 0) return false;
+  if (!dateStr) return false;
+  if (dateStr < clinicNow.todayStr) return false;
+  if (dateStr === clinicNow.todayStr) {
+    return timeToMinutes(slot.startTime) > clinicNow.nowMinutes;
+  }
+  return true;
+}
 
 function addDays(dateStr: string, days: number): string {
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -79,6 +112,8 @@ export function TherapyStationSlotPicker({
   const [matricesByDate, setMatricesByDate] = React.useState<Record<string, TherapyDayMatrix>>({});
   const [loading, setLoading] = React.useState(false);
 
+  const clinicNow = getClinicNowIst();
+
   const loadMatrix = React.useCallback(
     async (dateStr: string): Promise<TherapyDayMatrix | null> => {
       if (!branchId || !dateStr) return null;
@@ -105,10 +140,14 @@ export function TherapyStationSlotPicker({
       const m = await loadMatrix(selectedDate);
       if (!active) return;
       if (m) {
+        const nowCheck = getClinicNowIst();
         setMatricesByDate((prev) => ({ ...prev, [selectedDate]: m }));
+        const availableForStart = m.slots.filter((s) =>
+          isTherapySlotAvailable(selectedDate, s, nowCheck)
+        );
         setDefaultTimeSlot((prev) => {
-          if (prev && m.slots.some((s) => s.startTime === prev)) return prev;
-          return m.slots.find((s) => s.openCount > 0)?.startTime || m.slots[0]?.startTime || "";
+          if (prev && availableForStart.some((s) => s.startTime === prev)) return prev;
+          return availableForStart[0]?.startTime || "";
         });
       }
       setLoading(false);
@@ -121,35 +160,50 @@ export function TherapyStationSlotPicker({
 
   const startMatrix = matricesByDate[selectedDate] || null;
 
+  const availableStartSlots = React.useMemo(() => {
+    if (!startMatrix || !startMatrix.isDayActive) return [];
+    const nowCheck = getClinicNowIst();
+    return startMatrix.slots.filter((slot) =>
+      isTherapySlotAvailable(selectedDate, slot, nowCheck)
+    );
+  }, [startMatrix, selectedDate]);
+
   // Generate session rows automatically when in Multi-Day mode and range/pattern/default slot changes
   const applyDateRange = React.useCallback(
     async (from: string, to: string, mode: RecurrenceMode, slotTime: string) => {
       const dates = buildDateRange(from, to, mode);
-      const refMatrix = matricesByDate[from];
-      const fallbackSlot = refMatrix?.slots.find((s) => s.startTime === slotTime) || refMatrix?.slots[0];
-      const effectiveTime = slotTime || fallbackSlot?.startTime || "09:40";
-      const effectiveEnd = fallbackSlot?.endTime || "10:25";
-
-      const nextSessions: SelectedTherapySession[] = dates.map((d) => ({
-        id: `th-${d}-${effectiveTime}`,
-        appointmentDate: d,
-        timeSlot: effectiveTime,
-        endTime: effectiveEnd,
-        stationNumber: null,
-      }));
-      onChangeSessions(nextSessions);
+      const nowCheck = getClinicNowIst();
 
       // Hydrate live availability for each date in parallel
       const fetched = await Promise.all(
-        dates.map(async (d) => ({ d, m: await loadMatrix(d) }))
+        dates.map(async (d) => ({ d, m: matricesByDate[d] || (await loadMatrix(d)) }))
       );
-      setMatricesByDate((prev) => {
-        const next = { ...prev };
-        for (const { d, m } of fetched) {
-          if (m) next[d] = m;
-        }
-        return next;
-      });
+      const nextMap: Record<string, TherapyDayMatrix> = {};
+      for (const { d, m } of fetched) {
+        if (m) nextMap[d] = m;
+      }
+      if (Object.keys(nextMap).length > 0) {
+        setMatricesByDate((prev) => ({ ...prev, ...nextMap }));
+      }
+
+      const nextSessions: SelectedTherapySession[] = [];
+      for (const d of dates) {
+        const mat = nextMap[d] || matricesByDate[d];
+        const openSlots = mat?.isDayActive
+          ? mat.slots.filter((s) => isTherapySlotAvailable(d, s, nowCheck))
+          : [];
+        const picked =
+          openSlots.find((s) => s.startTime === slotTime) || openSlots[0];
+        if (!picked) continue;
+        nextSessions.push({
+          id: `th-${d}-${picked.startTime}`,
+          appointmentDate: d,
+          timeSlot: picked.startTime,
+          endTime: picked.endTime,
+          stationNumber: null,
+        });
+      }
+      onChangeSessions(nextSessions);
     },
     [loadMatrix, matricesByDate, onChangeSessions]
   );
@@ -161,7 +215,7 @@ export function TherapyStationSlotPicker({
       setToDate(end);
       void applyDateRange(selectedDate, end, recurrence, defaultTimeSlot);
     } else {
-      const slotObj = startMatrix?.slots.find((s) => s.startTime === defaultTimeSlot);
+      const slotObj = availableStartSlots.find((s) => s.startTime === defaultTimeSlot);
       if (slotObj) {
         onChangeSessions([
           {
@@ -188,7 +242,7 @@ export function TherapyStationSlotPicker({
             4. Therapy Timing &amp; Schedule
           </div>
           <p className="text-[10.5px] text-slate-500">
-            Stations are auto-assigned by the system from free capacity ({startMatrix?.config.stationCount ?? 6} per time slot).
+            Showing only available slots ({startMatrix?.config.stationCount ?? 6} stations max per slot).
           </p>
         </div>
 
@@ -232,12 +286,13 @@ export function TherapyStationSlotPicker({
           Loading available therapy timings...
         </div>
       ) : bookingSpan === "single" ? (
-        /* SINGLE-DAY MODE */
+        /* SINGLE-DAY MODE (Available slots only) */
         <div className="space-y-2.5">
           <div className="flex items-center gap-2">
             <label className="text-[11px] font-semibold text-slate-700">Date:</label>
             <Input
               type="date"
+              min={clinicNow.todayStr}
               value={selectedDate}
               onChange={(e) => {
                 onDateChange(e.target.value);
@@ -251,10 +306,13 @@ export function TherapyStationSlotPicker({
             <div className="rounded-lg border border-slate-200 bg-white px-3 py-3 text-center text-xs text-slate-500">
               Therapy is closed on this date. Choose another day.
             </div>
+          ) : availableStartSlots.length === 0 ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-3 text-center text-xs text-amber-800">
+              No available therapy slots left for {selectedDate}. Please choose another day.
+            </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
-              {startMatrix.slots.map((slot) => {
-                const isFull = slot.openCount <= 0;
+              {availableStartSlots.map((slot) => {
                 const isSelected = sessions.some(
                   (s) => s.appointmentDate === selectedDate && s.timeSlot === slot.startTime
                 );
@@ -262,7 +320,6 @@ export function TherapyStationSlotPicker({
                   <button
                     key={slot.startTime}
                     type="button"
-                    disabled={isFull}
                     onClick={() => {
                       setDefaultTimeSlot(slot.startTime);
                       onChangeSessions([
@@ -277,9 +334,7 @@ export function TherapyStationSlotPicker({
                     }}
                     className={cn(
                       "flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-all cursor-pointer",
-                      isFull
-                        ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
-                        : isSelected
+                      isSelected
                         ? "border-[#2563EB] bg-blue-50 ring-1 ring-[#2563EB]/30 text-blue-900"
                         : "border-slate-200 bg-white text-slate-800 hover:border-blue-300 hover:bg-blue-50/40"
                     )}
@@ -290,14 +345,10 @@ export function TherapyStationSlotPicker({
                     <span
                       className={cn(
                         "text-[9.5px] font-semibold",
-                        isFull
-                          ? "text-rose-500"
-                          : slot.openCount <= 2
-                          ? "text-amber-700"
-                          : "text-emerald-700"
+                        slot.openCount <= 2 ? "text-amber-700" : "text-emerald-700"
                       )}
                     >
-                      {isFull ? "Full" : `${slot.openCount} free`}
+                      {slot.openCount} free
                     </span>
                   </button>
                 );
@@ -315,6 +366,7 @@ export function TherapyStationSlotPicker({
               </label>
               <Input
                 type="date"
+                min={clinicNow.todayStr}
                 value={selectedDate}
                 onChange={(e) => {
                   const nextFrom = e.target.value;
@@ -374,33 +426,37 @@ export function TherapyStationSlotPicker({
                 }}
                 className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
               >
-                {(startMatrix?.slots || []).map((s) => (
-                  <option key={s.startTime} value={s.startTime}>
-                    {formatTime12h(s.startTime)} ({s.openCount} free)
-                  </option>
-                ))}
+                {availableStartSlots.length === 0 ? (
+                  <option value="">No available slots</option>
+                ) : (
+                  availableStartSlots.map((s) => (
+                    <option key={s.startTime} value={s.startTime}>
+                      {formatTime12h(s.startTime)} ({s.openCount} free)
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           </div>
 
           {/* Per-Date Editable Timing Table */}
-          {sessions.length > 0 && (
+          {sessions.length > 0 ? (
             <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white">
               <table className="w-full border-collapse text-xs">
                 <thead className="sticky top-0 bg-slate-100 text-[10px] font-bold uppercase text-slate-600">
                   <tr>
                     <th className="px-2.5 py-1.5 text-left w-8">#</th>
                     <th className="px-2.5 py-1.5 text-left">Date</th>
-                    <th className="px-2.5 py-1.5 text-left">Timing (Auto-assigns free slot)</th>
+                    <th className="px-2.5 py-1.5 text-left">Available Timing</th>
                     <th className="px-2 py-1.5 text-right w-10" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {sessions.map((sess, idx) => {
                     const dayMat = matricesByDate[sess.appointmentDate] || startMatrix;
-                    const slotOptions = dayMat?.slots || [];
-                    const currentSlot = slotOptions.find((s) => s.startTime === sess.timeSlot);
-                    const isFull = currentSlot ? currentSlot.openCount <= 0 : false;
+                    const slotOptions = (dayMat?.slots || []).filter((opt) =>
+                      isTherapySlotAvailable(sess.appointmentDate, opt, clinicNow)
+                    );
                     return (
                       <tr key={sess.id} className="hover:bg-slate-50/70">
                         <td className="px-2.5 py-1.5 font-mono text-[10.5px] text-slate-400">
@@ -427,17 +483,11 @@ export function TherapyStationSlotPicker({
                                 )
                               );
                             }}
-                            className={cn(
-                              "h-7 w-full rounded-md border px-2 text-xs",
-                              isFull
-                                ? "border-rose-300 bg-rose-50 text-rose-700"
-                                : "border-slate-300 bg-white text-slate-900"
-                            )}
+                            className="h-7 w-full rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-900"
                           >
                             {slotOptions.map((opt) => (
                               <option key={opt.startTime} value={opt.startTime}>
-                                {formatTime12h(opt.startTime)} – {formatTime12h(opt.endTime)} (
-                                {opt.openCount > 0 ? `${opt.openCount} free` : "Full"})
+                                {formatTime12h(opt.startTime)} – {formatTime12h(opt.endTime)} ({opt.openCount} free)
                               </option>
                             ))}
                           </select>
@@ -459,6 +509,10 @@ export function TherapyStationSlotPicker({
                   })}
                 </tbody>
               </table>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-center text-xs text-amber-800">
+              No available therapy slots in the selected date range.
             </div>
           )}
         </div>

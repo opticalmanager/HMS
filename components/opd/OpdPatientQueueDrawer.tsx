@@ -189,10 +189,10 @@ export function OpdPatientQueueDrawer({
             }`}
           >
             <Video className="h-3 w-3 shrink-0" />
-            <span className="truncate">Telecommunication</span>
+            <span className="truncate">Teleconsultation</span>
             {activeTelecomCount > 0 && consultMode !== "teleconsult" && (
               <span
-                title={`${activeTelecomCount} active Telecommunication appointment(s)`}
+                title={`${activeTelecomCount} active Teleconsultation appointment(s)`}
                 className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white"
               />
             )}
@@ -254,7 +254,7 @@ export function OpdPatientQueueDrawer({
 
         <div className="relative">
           <Input
-            placeholder="Search name, UHID, phone..."
+            placeholder="Search name, MRD, phone..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="h-8 pl-2.5 pr-7 text-xs bg-slate-50/70 border-slate-300/90 focus:bg-white focus:border-blue-600"
@@ -322,7 +322,7 @@ export function OpdPatientQueueDrawer({
                     {apt.visitType === "TELECOMMUNICATION" ? (
                       <>
                         <Video className="h-3 w-3 text-violet-600 shrink-0" />
-                        <span className="font-semibold text-violet-700">Telecommunication</span>
+                        <span className="font-semibold text-violet-700">Teleconsultation</span>
                       </>
                     ) : (
                       <>

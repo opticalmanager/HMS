@@ -37,6 +37,7 @@ import {
   RemoveRowButton,
 } from "@/components/opd/workups/ClinicalFormPrimitives";
 import { OpdAiHighlightProvider } from "@/components/opd/workups/OpdAiHighlightContext";
+import { prefillWorkupFromSources } from "@/lib/opd-workup-autofill";
 import { GeneralOpdForm } from "@/components/opd/workups/GeneralOpdForm";
 import { RefractionForm } from "@/components/opd/workups/RefractionForm";
 import { CaseSheetForm } from "@/components/opd/workups/CaseSheetForm";
@@ -636,6 +637,16 @@ export function HistoricalEntryWorkspace() {
 
   const handleAddWorkupPage = (reason: OpdWorkupReason) => {
     setAddedPages((prev) => (prev.includes(reason) ? prev : [...prev, reason]));
+    const { nextData, changed } = prefillWorkupFromSources(
+      reason,
+      workupsByReason[reason],
+      workupsByReason
+    );
+    if (changed) {
+      setWorkupsByReason((prev) => ({ ...prev, [reason]: nextData }));
+      setDirtyReasons((prev) => (prev.includes(reason) ? prev : [...prev, reason]));
+      toast.info(`Auto-filled shared fields into ${OPD_WORKUP_META[reason].shortLabel}`);
+    }
     setSelectedReason(reason);
   };
 
@@ -1185,7 +1196,7 @@ export function HistoricalEntryWorkspace() {
                     type="text"
                     value={patientSearchQuery}
                     onChange={(e) => setPatientSearchQuery(e.target.value)}
-                    placeholder="Search existing patient by Name, Phone, or UHID to link visit..."
+                    placeholder="Search existing patient by Name, Phone, or MRD to link visit..."
                     className="h-8 w-full rounded-md border border-slate-300/90 bg-white pl-8 pr-3 text-xs text-slate-800 shadow-2xs focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15"
                   />
                 </div>
@@ -1456,6 +1467,7 @@ export function HistoricalEntryWorkspace() {
                 patientGender={gender}
                 patientPlace={city || address || undefined}
                 consultationDate={visitDate}
+                onOpenElaboratedHistorySheet={() => handleAddWorkupPage("CASE_SHEET")}
               />
             )}
             {selectedReason === "REFRACTION" && (

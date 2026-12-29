@@ -230,7 +230,7 @@ export function TokenSlipPrintModal({
               </span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-slate-500 font-medium shrink-0">UHID:</span>
+              <span className="text-slate-500 font-medium shrink-0">MRD:</span>
               <span className="font-mono font-semibold text-right">
                 {appointment.patientUhid}
               </span>
@@ -394,7 +394,7 @@ export function TokenSlipPrintModal({
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">UHID:</span>
+                  <span className="text-slate-500">MRD:</span>
                   <span className="font-mono font-semibold text-right">
                     {appointment.patientUhid}
                   </span>

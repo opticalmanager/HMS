@@ -237,7 +237,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
             value={query}
             onChange={(e) => handleQueryChange(e.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder="Search patient name, UHID, phone, or jump to any module..."
+            placeholder="Search patient name, MRD, phone, or jump to any module..."
             className="border-0 bg-transparent shadow-none focus-visible:ring-0 text-sm h-9 px-0 placeholder:text-slate-400"
             autoFocus
           />

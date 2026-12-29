@@ -382,7 +382,7 @@ export const PatientDraftDetailsCard = React.forwardRef<
                 <Input
                   value={linkQuery}
                   onChange={(e) => setLinkQuery(e.target.value)}
-                  placeholder="Search registered patient by name, mobile, or UHID..."
+                  placeholder="Search registered patient by name, mobile, or MRD..."
                   className="h-8 pl-8 text-xs bg-white"
                   autoFocus
                 />

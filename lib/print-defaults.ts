@@ -64,7 +64,7 @@ export const TEMPLATE_VARIABLES: PrintTemplateVariableDef[] = [
   { key: "age", token: "{{age}}", label: "Age", category: "patient", defaultSample: "26 DAY" },
   { key: "gender", token: "{{gender}}", label: "Gender", category: "patient", defaultSample: "F" },
   { key: "dob", token: "{{dob}}", label: "DOB", category: "patient", defaultSample: "02/12/2026" },
-  { key: "uhid", token: "{{uhid}}", label: "UHID", category: "patient", defaultSample: "CA-12" },
+  { key: "uhid", token: "{{uhid}}", label: "MRD", category: "patient", defaultSample: "CA-12" },
   { key: "phone", token: "{{mobileNumber}}", label: "Mobile Number", category: "patient", defaultSample: "9856478521" },
   { key: "guardianName", token: "{{guardianName}}", label: "Guardian / Kin Name", category: "patient", defaultSample: "Kamlesh Bhai" },
   { key: "kinRelation", token: "{{kinRelation}}", label: "Kin Relation", category: "patient", defaultSample: "Father" },
@@ -117,7 +117,7 @@ export const SELECT_FIELD_ITEMS: SelectFieldDef[] = [
   { key: "abhaNumber", label: "Abha Number", variable: "{{abhaNumber}}" },
   { key: "abhaAddress", label: "Abha Address", variable: "{{abhaAddress}}" },
   { key: "phone", label: "Mobile Number", variable: "{{mobileNumber}}" },
-  { key: "uhid", label: "UHID", variable: "{{uhid}}" },
+  { key: "uhid", label: "MRD", variable: "{{uhid}}" },
   { key: "appointmentNo", label: "Appointment No.", variable: "{{appointmentNo}}" },
   { key: "weight", label: "Weight", variable: "{{weight}}" },
   { key: "doctorName", label: "Doctor Name", variable: "{{doctorName}}" },
@@ -136,7 +136,7 @@ export const SELECT_FIELD_ITEMS: SelectFieldDef[] = [
 ];
 
 export const DISPLAY_OPTION_FLAGS = [
-  { key: "displaySystemGenerateUhid", label: "Display System Generate UHID." },
+  { key: "displaySystemGenerateUhid", label: "Display System Generate MRD." },
   { key: "displayAppointmentDate", label: "Display Appointment Date." },
   { key: "displayBmiBuilt", label: "Display BMI Built." },
   { key: "displayAppointmentTime", label: "Display Appointment Time." },

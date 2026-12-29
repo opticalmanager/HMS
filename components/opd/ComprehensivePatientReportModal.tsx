@@ -98,7 +98,7 @@ export function ComprehensivePatientReportModal({
               <span className="font-bold text-slate-900 text-xs">{patient.fullName}</span>
             </div>
             <div>
-              <span className="text-slate-500 block">UHID:</span>
+              <span className="text-slate-500 block">MRD:</span>
               <span className="font-mono font-bold text-slate-900">{patient.uhid}</span>
             </div>
             <div>

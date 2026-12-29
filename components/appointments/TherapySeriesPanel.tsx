@@ -643,7 +643,7 @@ export function TherapySeriesPanel({
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by patient, UHID, phone, doctor or service..."
+              placeholder="Search by patient, MRD, phone, doctor or service..."
               className="pl-8 h-8 text-xs bg-slate-50 border-slate-200"
             />
           </div>
@@ -716,7 +716,7 @@ export function TherapySeriesPanel({
                       </Badge>
                     </div>
                     <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                      {s.patientUhid || "UHID-GEN"}
+                      {s.patientUhid || "MRD-GEN"}
                       {s.patientPhone ? ` • ${s.patientPhone}` : ""}
                     </div>
                   </div>
@@ -779,7 +779,7 @@ export function TherapySeriesPanel({
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
               {detail
-                ? `${detail.summary.patientUhid || "UHID-GEN"} • ${
+                ? `${detail.summary.patientUhid || "MRD-GEN"} • ${
                     detail.summary.doctorName || "Assigned Doctor"
                   } • ${detail.summary.appointmentTypeName || detail.summary.department}`
                 : "Loading session details..."}

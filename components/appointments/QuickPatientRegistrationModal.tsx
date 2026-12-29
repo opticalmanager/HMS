@@ -367,7 +367,7 @@ export function QuickPatientRegistrationModal({
                 New Patient Registration
               </DialogTitle>
               <p className="text-xs text-slate-500">
-                Fast OPD front-desk onboarding with automatic UHID allocation
+                Fast OPD front-desk onboarding with automatic MRD allocation
               </p>
             </div>
           </div>
@@ -699,7 +699,7 @@ export function QuickPatientRegistrationModal({
               className="bg-[#2563EB] hover:bg-blue-700 text-xs gap-1.5 cursor-pointer"
             >
               <Save className="h-3.5 w-3.5" />
-              {isSubmitting ? "Registering in Clinic Database..." : "Save & Generate UHID"}
+              {isSubmitting ? "Registering in Clinic Database..." : "Save & Generate MRD"}
             </Button>
           </DialogFooter>
         </form>

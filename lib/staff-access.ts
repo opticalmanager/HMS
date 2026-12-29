@@ -38,7 +38,7 @@ export const STAFF_PAGE_CATALOG: StaffPageDefinition[] = [
     key: "patients",
     label: "Patients",
     href: "/patients",
-    description: "Patient directory, UHID records, clinical history, and WhatsApp outreach",
+    description: "Patient directory, MRD records, clinical history, and WhatsApp outreach",
   },
   {
     key: "opd",
@@ -109,7 +109,7 @@ export const STAFF_CONTROL_CATALOG: StaffControlDefinition[] = [
   {
     key: "canCreatePatients",
     label: "Register New Patients",
-    description: "Create new patient UHID records and demographics",
+    description: "Create new patient MRD records and demographics",
     category: "Clinical & Patient Data",
   },
   {
@@ -121,7 +121,7 @@ export const STAFF_CONTROL_CATALOG: StaffControlDefinition[] = [
   {
     key: "canDeletePatients",
     label: "Delete / Merge Patients",
-    description: "Merge duplicate UHIDs or archive patient records",
+    description: "Merge duplicate MRDs or archive patient records",
     category: "Clinical & Patient Data",
   },
   {

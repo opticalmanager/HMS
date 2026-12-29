@@ -771,7 +771,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                     <Input
                       value={patientQuery}
                       onChange={(e) => setPatientQuery(e.target.value)}
-                      placeholder="Search patient by name, phone, or UHID..."
+                      placeholder="Search patient by name, phone, or MRD..."
                       className="h-9 pl-8 text-xs"
                     />
                   </div>

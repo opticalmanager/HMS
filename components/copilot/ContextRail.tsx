@@ -252,7 +252,7 @@ export function ContextRail({
           <Input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search patient name, phone, UHID..."
+            placeholder="Search patient name, phone, MRD..."
             className="h-7 text-xs pl-7 bg-white"
           />
           <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2 top-2 pointer-events-none" />

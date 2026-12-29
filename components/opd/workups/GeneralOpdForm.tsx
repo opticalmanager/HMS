@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { Plus, X } from "lucide-react";
+import { Plus, X, FileText, ArrowUpRight } from "lucide-react";
 import {
   DEFAULT_GENERAL_INVESTIGATIONS,
   type GeneralOpdData,
@@ -27,6 +27,7 @@ interface GeneralOpdFormProps {
   patientGender?: string;
   patientPlace?: string;
   consultationDate?: string;
+  onOpenElaboratedHistorySheet?: () => void;
 }
 
 const HISTORY_CHECKBOX_ITEMS = [
@@ -368,6 +369,7 @@ export function GeneralOpdForm({
   patientGender,
   patientPlace,
   consultationDate,
+  onOpenElaboratedHistorySheet,
 }: GeneralOpdFormProps) {
   const historyChecklist = data.historyChecklist ?? [];
   const customHistoryItems = React.useMemo(
@@ -878,6 +880,20 @@ export function GeneralOpdForm({
                       className="h-7 rounded border border-blue-300 bg-blue-50 px-2 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-45 cursor-pointer shrink-0"
                     >
                       + Add
+                    </button>
+                  </div>
+                ) : null}
+
+                {onOpenElaboratedHistorySheet ? (
+                  <div className="pt-2 mt-1 border-t border-slate-200/80">
+                    <button
+                      type="button"
+                      onClick={onOpenElaboratedHistorySheet}
+                      className="w-full h-8 rounded-lg border border-blue-300 bg-blue-50/80 hover:bg-blue-100/80 text-blue-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <FileText className="h-3.5 w-3.5 shrink-0" />
+                      <span>Elaborated History Sheet</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                     </button>
                   </div>
                 ) : null}

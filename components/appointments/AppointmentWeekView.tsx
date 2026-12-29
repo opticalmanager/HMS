@@ -132,7 +132,7 @@ export function AppointmentWeekView({
                             <div className="mt-0.5 flex items-center justify-between gap-1 text-[9px] text-slate-500">
                               {a.visitType === "TELECOMMUNICATION" ? (
                                 <span className="font-bold text-violet-700 truncate">
-                                  Telecommunication
+                                  Teleconsultation
                                 </span>
                               ) : (
                                 <span className="font-mono">{formatSlot12h(a.timeSlot)}</span>

@@ -35,6 +35,7 @@ import { ScleralLensForm } from "@/components/opd/workups/ScleralLensForm";
 import { SoftContactLensForm } from "@/components/opd/workups/SoftContactLensForm";
 import { GeneralOpdForm } from "@/components/opd/workups/GeneralOpdForm";
 import { OpdAiHighlightProvider } from "@/components/opd/workups/OpdAiHighlightContext";
+import { prefillWorkupFromSources } from "@/lib/opd-workup-autofill";
 import { z } from "zod";
 import { RefractionForm } from "@/components/opd/workups/RefractionForm";
 import { CaseSheetForm } from "@/components/opd/workups/CaseSheetForm";
@@ -80,6 +81,10 @@ interface OpdConsultationWorkspaceProps {
   onOpenPrintRx?: (reason?: OpdWorkupReason) => void;
   onOpenPrintBill?: () => void;
   onActiveReasonChange?: (reason: OpdWorkupReason) => void;
+  onWorkupsSnapshotChange?: (
+    appointmentId: string,
+    workups: Record<OpdWorkupReason, AnyOpdWorkupData>
+  ) => void;
   onAppointmentUpdated?: () => void;
   rxCount?: number;
   billCount?: number;
@@ -273,6 +278,7 @@ export function OpdConsultationWorkspace({
   onOpenPrintRx,
   onOpenPrintBill,
   onActiveReasonChange,
+  onWorkupsSnapshotChange,
   onAppointmentUpdated,
   rxCount = 0,
   billCount = 0,
@@ -386,6 +392,10 @@ export function OpdConsultationWorkspace({
     onActiveReasonChange?.(selectedReason);
   }, [selectedReason, onActiveReasonChange]);
 
+  React.useEffect(() => {
+    onWorkupsSnapshotChange?.(appointment.id, workupsByReason);
+  }, [appointment.id, workupsByReason, onWorkupsSnapshotChange]);
+
   // Load saved consultations + per-patient local drafts whenever selected patient/appointment changes
   React.useEffect(() => {
     let active = true;
@@ -487,34 +497,48 @@ export function OpdConsultationWorkspace({
     [scopeKey]
   );
 
-  const handleSelectReason = (reason: OpdWorkupReason) => {
+  const openOrSwitchPage = (reason: OpdWorkupReason) => {
     const nextAddedPages = addedPages.includes(reason)
       ? addedPages
       : [...addedPages, reason];
+
+    let nextWorkups = workupsByReason;
+    let nextDirtyReasons = dirtyReasons;
+
+    if (statusByReason[reason] !== "FINALIZED") {
+      const { nextData, changed } = prefillWorkupFromSources(
+        reason,
+        workupsByReason[reason],
+        workupsByReason
+      );
+      if (changed) {
+        nextWorkups = { ...workupsByReason, [reason]: nextData };
+        nextDirtyReasons = dirtyReasons.includes(reason)
+          ? dirtyReasons
+          : [...dirtyReasons, reason];
+        setWorkupsByReason(nextWorkups);
+        setDirtyReasons(nextDirtyReasons);
+        toast.info(`Auto-filled shared fields into ${OPD_WORKUP_META[reason].shortLabel}`);
+      }
+    }
+
     setAddedPages(nextAddedPages);
     setSelectedReason(reason);
     setFeedback(null);
     persistSnapshot({
       nextAddedPages,
       nextSelectedReason: reason,
-      nextWorkups: workupsByReason,
-      nextDirtyReasons: dirtyReasons,
+      nextWorkups,
+      nextDirtyReasons,
     });
   };
 
+  const handleSelectReason = (reason: OpdWorkupReason) => {
+    openOrSwitchPage(reason);
+  };
+
   const handleAddPage = (reason: OpdWorkupReason) => {
-    const nextAddedPages = addedPages.includes(reason)
-      ? addedPages
-      : [...addedPages, reason];
-    setAddedPages(nextAddedPages);
-    setSelectedReason(reason);
-    setFeedback(null);
-    persistSnapshot({
-      nextAddedPages,
-      nextSelectedReason: reason,
-      nextWorkups: workupsByReason,
-      nextDirtyReasons: dirtyReasons,
-    });
+    openOrSwitchPage(reason);
   };
 
   const handleRemovePage = (reason: OpdWorkupReason) => {
@@ -597,6 +621,25 @@ export function OpdConsultationWorkspace({
       if (!OPD_WORKUP_REASONS.includes(reason)) return false;
       const curAdded = addedPagesRef.current;
       const nextAddedPages = curAdded.includes(reason) ? curAdded : [...curAdded, reason];
+      let nextWorkups = workupsRef.current;
+      let nextDirtyReasons = dirtyReasonsRef.current;
+      if (statusByReasonRef.current[reason] !== "FINALIZED") {
+        const { nextData, changed } = prefillWorkupFromSources(
+          reason,
+          workupsRef.current[reason],
+          workupsRef.current
+        );
+        if (changed) {
+          nextWorkups = { ...workupsRef.current, [reason]: nextData };
+          nextDirtyReasons = nextDirtyReasons.includes(reason)
+            ? nextDirtyReasons
+            : [...nextDirtyReasons, reason];
+          workupsRef.current = nextWorkups;
+          dirtyReasonsRef.current = nextDirtyReasons;
+          setWorkupsByReason(nextWorkups);
+          setDirtyReasons(nextDirtyReasons);
+        }
+      }
       addedPagesRef.current = nextAddedPages;
       selectedReasonRef.current = reason;
       setAddedPages(nextAddedPages);
@@ -605,8 +648,8 @@ export function OpdConsultationWorkspace({
       persistSnapshot({
         nextAddedPages,
         nextSelectedReason: reason,
-        nextWorkups: workupsRef.current,
-        nextDirtyReasons: dirtyReasonsRef.current,
+        nextWorkups,
+        nextDirtyReasons,
       });
       return true;
     },
@@ -1164,6 +1207,7 @@ export function OpdConsultationWorkspace({
                 patientGender={patient?.gender}
                 patientPlace={patient?.city || patient?.address || ""}
                 consultationDate={appointment.appointmentDate}
+                onOpenElaboratedHistorySheet={() => openOrSwitchPage("CASE_SHEET")}
               />
             )}
             {selectedReason === "REFRACTION" && (
@@ -1171,6 +1215,8 @@ export function OpdConsultationWorkspace({
                 data={workupsByReason.REFRACTION as RefractionData}
                 onChange={updateCurrentWorkup}
                 readOnly={isReadOnly}
+                onSave={() => void handleSave()}
+                isSaving={isSaving}
               />
             )}
             {selectedReason === "CASE_SHEET" && (
@@ -1178,6 +1224,8 @@ export function OpdConsultationWorkspace({
                 data={workupsByReason.CASE_SHEET as CaseSheetData}
                 onChange={updateCurrentWorkup}
                 readOnly={isReadOnly}
+                onSave={() => void handleSave()}
+                isSaving={isSaving}
               />
             )}
           </OpdAiHighlightProvider>
@@ -1239,6 +1287,17 @@ export function OpdConsultationWorkspace({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenPrintModal(selectedReason)}
+            className="h-8 text-xs gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+            title="Select sections & print OPD form"
+          >
+            <Printer className="h-3.5 w-3.5 text-slate-600" />
+            <span className="hidden sm:inline">Print</span>
+          </Button>
           <Button
             asChild
             type="button"

@@ -117,7 +117,7 @@ export function QuickPatientDirectoryModal({
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by patient name, mobile number, or UHID..."
+            placeholder="Search by patient name, mobile number, or MRD..."
             className="pl-9 h-9 text-xs"
             autoFocus
           />
@@ -128,7 +128,7 @@ export function QuickPatientDirectoryModal({
           <Table>
             <TableHeader>
               <TableRow className="bg-slate-50">
-                <TableHead className="w-36 text-xs">UHID</TableHead>
+                <TableHead className="w-36 text-xs">MRD</TableHead>
                 <TableHead className="text-xs">Patient Name</TableHead>
                 <TableHead className="text-xs">Age / Gender</TableHead>
                 <TableHead className="text-xs">Contact</TableHead>

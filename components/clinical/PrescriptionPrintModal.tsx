@@ -107,7 +107,7 @@ export function PrescriptionPrintModal({
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Patient Demographics</div>
               <div className="text-sm font-bold text-slate-900">{patient.patientName}</div>
               <div className="text-xs text-slate-600 font-mono">
-                UHID: <span className="font-bold">{patient.patientUhid || "UHID-2026-0041"}</span> | Token: #{patient.tokenNumber}
+                MRD: <span className="font-bold">{patient.patientUhid || "VE-NOI-26-00041"}</span> | Token: #{patient.tokenNumber}
               </div>
               <div className="text-xs text-slate-600">
                 Phone: {patient.patientPhone} | Date: {formatClinicalDate(patient.appointmentDate)}

@@ -13,6 +13,7 @@ import { waitlistEntries } from "@/db/schema/waitlist";
 import { enquiryTickets } from "@/db/schema/enquiry-tickets";
 import { auditLogs } from "@/db/schema/audit";
 import { normalizePhoneE164 } from "@/lib/phone";
+import { generateUniqueMrdNumber } from "@/lib/mrd";
 import { clinicRoles, type ClinicRole } from "@/lib/auth-permissions";
 
 export type AgeGroup = "PAEDIATRIC" | "ADULT" | "SENIOR";
@@ -505,58 +506,78 @@ export class PatientDomainService {
       now,
     });
 
-    const year = now.getUTCFullYear();
-    const randomPart = Math.floor(100000 + Math.random() * 900000);
-    const uhid = input.uhid?.trim() || `UHID-${year}-${randomPart}`;
+    const explicitUhid = input.uhid?.trim() || null;
 
-    let created: PatientEntity;
-    try {
-      const [inserted] = await db
-        .insert(patients)
-        .values({
-          organizationId: clinicId,
+    let created: PatientEntity | null = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const uhid =
+        explicitUhid ||
+        (await generateUniqueMrdNumber(db, clinicId, {
           branchId: input.branchId || null,
-          uhid,
-          fullName: input.fullName.trim(),
-          gender: input.gender,
-          dateOfBirth: input.dateOfBirth || null,
-          age: resolvedAge,
-          ageGroup,
-          phone: cleanPhone,
-          phoneE164,
-          email: input.email?.trim() || null,
-          address: input.address?.trim() || null,
-          city: input.city?.trim() || null,
-          pincode: input.pincode?.trim() || null,
-          bloodGroup: input.bloodGroup || null,
-          emergencyContactName: input.emergencyContactName?.trim() || null,
-          emergencyContactPhone: input.emergencyContactPhone?.trim() || null,
-          emergencyContactRelation: input.emergencyContactRelation?.trim() || null,
-          referralSource: input.referralSource || null,
-          referringDoctorName: input.referringDoctorName?.trim() || null,
-          referringClinicName: input.referringClinicName?.trim() || null,
-          specialRequirements: input.specialRequirements?.trim() || null,
-          communicationConsent:
-            input.communicationConsent !== undefined ? input.communicationConsent : null,
-          communicationConsentAt: input.communicationConsent === true ? now : null,
-          source: input.source?.trim() || "web",
-          abhaId: input.abhaId?.trim() || null,
-          allergies: input.allergies || [],
-          chronicConditions: input.chronicConditions || [],
-        })
-        .returning();
-      created = inserted;
-    } catch (err: unknown) {
-      const pgErr = err as { code?: string; constraint?: string };
-      if (pgErr?.code === "23505" && pgErr?.constraint?.includes("phone_name")) {
-        throw new PatientDomainError(
-          `A patient named "${input.fullName.trim()}" is already registered with ${phoneE164}. Please select the existing record or enter a different full name.`,
-          409,
-          "DUPLICATE_SAME_NAME_PHONE",
-          { mergeAlert: true }
-        );
+          dateOrYear: now,
+        }));
+
+      try {
+        const [inserted] = await db
+          .insert(patients)
+          .values({
+            organizationId: clinicId,
+            branchId: input.branchId || null,
+            uhid,
+            fullName: input.fullName.trim(),
+            gender: input.gender,
+            dateOfBirth: input.dateOfBirth || null,
+            age: resolvedAge,
+            ageGroup,
+            phone: cleanPhone,
+            phoneE164,
+            email: input.email?.trim() || null,
+            address: input.address?.trim() || null,
+            city: input.city?.trim() || null,
+            pincode: input.pincode?.trim() || null,
+            bloodGroup: input.bloodGroup || null,
+            emergencyContactName: input.emergencyContactName?.trim() || null,
+            emergencyContactPhone: input.emergencyContactPhone?.trim() || null,
+            emergencyContactRelation: input.emergencyContactRelation?.trim() || null,
+            referralSource: input.referralSource || null,
+            referringDoctorName: input.referringDoctorName?.trim() || null,
+            referringClinicName: input.referringClinicName?.trim() || null,
+            specialRequirements: input.specialRequirements?.trim() || null,
+            communicationConsent:
+              input.communicationConsent !== undefined ? input.communicationConsent : null,
+            communicationConsentAt: input.communicationConsent === true ? now : null,
+            source: input.source?.trim() || "web",
+            abhaId: input.abhaId?.trim() || null,
+            allergies: input.allergies || [],
+            chronicConditions: input.chronicConditions || [],
+          })
+          .returning();
+        created = inserted;
+        break;
+      } catch (err: unknown) {
+        const pgErr = err as { code?: string; constraint?: string };
+        if (pgErr?.code === "23505" && pgErr?.constraint?.includes("phone_name")) {
+          throw new PatientDomainError(
+            `A patient named "${input.fullName.trim()}" is already registered with ${phoneE164}. Please select the existing record or enter a different full name.`,
+            409,
+            "DUPLICATE_SAME_NAME_PHONE",
+            { mergeAlert: true }
+          );
+        }
+        if (
+          !explicitUhid &&
+          pgErr?.code === "23505" &&
+          pgErr?.constraint?.includes("uhid") &&
+          attempt < 4
+        ) {
+          continue;
+        }
+        throw err;
       }
-      throw err;
+    }
+
+    if (!created) {
+      throw new Error("Failed to generate a unique MRD number for patient registration.");
     }
 
     if (actor) {

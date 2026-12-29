@@ -647,7 +647,7 @@ export class ReportsService {
           description: "Chronological register of OPD, IPD, and Pharmacy billings with GST & settlement state",
           columns: [
             { header: "No.", key: "no", align: "center", isNumeric: true },
-            { header: "UHID", key: "uhid", sticky: true },
+            { header: "MRD", key: "uhid", sticky: true },
             { header: "Patient Name", key: "patientName", sticky: true },
             { header: "Bill #", key: "invoiceNumber", sticky: true },
             { header: "Date & Time", key: "date" },
@@ -772,7 +772,7 @@ export class ReportsService {
             { header: "No.", key: "no", align: "center", isNumeric: true },
             { header: "Receipt #", key: "receiptNo", sticky: true },
             { header: "Bill #", key: "billNo", sticky: true },
-            { header: "UHID", key: "uhid" },
+            { header: "MRD", key: "uhid" },
             { header: "Patient Name", key: "patient" },
             { header: "Date & Time", key: "date" },
             { header: "Payment Mode", key: "mode", align: "center" },
@@ -1479,7 +1479,7 @@ export class ReportsService {
           description: "Double-entry statement of charges, advances, payments, and net balance",
           columns: [
             { header: "Date", key: "date" },
-            { header: "UHID", key: "uhid", sticky: true },
+            { header: "MRD", key: "uhid", sticky: true },
             { header: "Patient Name", key: "patient", sticky: true },
             { header: "Voucher / Bill #", key: "ref" },
             { header: "Description", key: "desc" },
@@ -1544,7 +1544,7 @@ export class ReportsService {
           category: "clinical",
           description: "Patient age distribution, gender split, and pin code catchment area",
           columns: [
-            { header: "UHID", key: "uhid", sticky: true },
+            { header: "MRD", key: "uhid", sticky: true },
             { header: "Patient Name", key: "name", sticky: true },
             { header: "Age / Gender", key: "demographics" },
             { header: "Phone", key: "phone" },
@@ -1868,7 +1868,7 @@ export class ReportsService {
           description: "Stage-by-stage patient journey: Reception token -> Vitals triage -> Doctor desk -> Billing",
           columns: [
             { header: "Token #", key: "token", align: "center", isNumeric: true },
-            { header: "UHID", key: "uhid", sticky: true },
+            { header: "MRD", key: "uhid", sticky: true },
             { header: "Patient Name", key: "patient", sticky: true },
             { header: "Registration", key: "regTime" },
             { header: "Vitals Recorded", key: "vitalsTime" },
@@ -1915,7 +1915,7 @@ export class ReportsService {
           columns: [
             { header: "Deposit Voucher #", key: "voucher", sticky: true },
             { header: "Date", key: "date" },
-            { header: "UHID", key: "uhid" },
+            { header: "MRD", key: "uhid" },
             { header: "Patient Name", key: "patient" },
             { header: "Admission #", key: "admNo" },
             { header: "Payment Mode", key: "mode" },
@@ -2129,7 +2129,7 @@ export class ReportsService {
           description: "Ayushman Bharat Digital Mission (M1: ABHA creation/KYC & M2: Care Context linking)",
           columns: [
             { header: "Transaction ID", key: "txnId", sticky: true },
-            { header: "UHID", key: "uhid" },
+            { header: "MRD", key: "uhid" },
             { header: "Patient Name", key: "name" },
             { header: "Milestone", key: "milestone" },
             { header: "ABHA Number", key: "abha" },

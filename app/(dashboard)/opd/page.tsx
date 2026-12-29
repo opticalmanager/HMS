@@ -35,7 +35,14 @@ import {
   formatWorkupValue,
   type PatientWorkupRecord,
 } from "@/components/patients/PatientDocumentModal";
-import { OPD_WORKUP_META, type OpdWorkupReason } from "@/lib/validations/opd-workup";
+import {
+  OPD_WORKUP_META,
+  type AnyOpdWorkupData,
+  type CaseSheetData,
+  type GeneralOpdData,
+  type OpdWorkupReason,
+  type RefractionData,
+} from "@/lib/validations/opd-workup";
 import { WORKUP_INTERNAL_KEYS } from "@/lib/opd-workup-format";
 import type { PrintTemplateType } from "@/db/schema/print-settings";
 
@@ -270,7 +277,8 @@ export default function OpdPage() {
   // On tablet/mobile (<lg) the queue renders as an overlay slide-over; keep it closed by default
   React.useEffect(() => {
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
-      setDrawerCollapsed(true);
+      const timer = window.setTimeout(() => setDrawerCollapsed(true), 0);
+      return () => window.clearTimeout(timer);
     }
   }, []);
 
@@ -476,9 +484,19 @@ export default function OpdPage() {
     React.useState<OpdWorkupReason | null>(null);
   const [activeWorkupReason, setActiveWorkupReason] =
     React.useState<OpdWorkupReason>("GENERAL_OPD");
+  const [liveWorkupsSnapshot, setLiveWorkupsSnapshot] = React.useState<{
+    appointmentId: string;
+    workups: Record<OpdWorkupReason, AnyOpdWorkupData>;
+  } | null>(null);
   const handleActiveWorkupReasonChange = React.useCallback(
     (reason: OpdWorkupReason) => setActiveWorkupReason(reason),
-    []
+    [setActiveWorkupReason]
+  );
+  const handleWorkupsSnapshotChange = React.useCallback(
+    (appointmentId: string, workups: Record<OpdWorkupReason, AnyOpdWorkupData>) => {
+      setLiveWorkupsSnapshot({ appointmentId, workups });
+    },
+    [setLiveWorkupsSnapshot]
   );
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [infoPopoverOpen, setInfoPopoverOpen] = React.useState(false);
@@ -545,13 +563,13 @@ export default function OpdPage() {
   // Load live DB prescription count/items & bill count for active selected patient (with SWR + clean switch)
   React.useEffect(() => {
     const patId = selectedAppointment?.patientId;
-    setPrintWorkupReason(null);
-    setActiveWorkupReason("GENERAL_OPD");
     if (
       !patId ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patId)
     ) {
       void Promise.resolve().then(() => {
+        setPrintWorkupReason(null);
+        setActiveWorkupReason("GENERAL_OPD");
         setPatientRxCount(0);
         setPatientRxItems([]);
         setPatientDiagnoses([]);
@@ -594,6 +612,8 @@ export default function OpdPage() {
 
     void Promise.resolve().then(() => {
       if (!active) return;
+      setPrintWorkupReason(null);
+      setActiveWorkupReason("GENERAL_OPD");
       const cachedRx = readSwrCache<Array<Record<string, unknown>>>(rxCacheKey);
       if (cachedRx) {
         applyRxList(cachedRx);
@@ -740,7 +760,7 @@ export default function OpdPage() {
                       {selectedAppointment.patientName}
                     </div>
                     <div>
-                      <span className="text-slate-400">UHID:</span>{" "}
+                      <span className="text-slate-400">MRD:</span>{" "}
                       {selectedAppointment.patientUhid || "N/A"}
                     </div>
                     <div>
@@ -944,6 +964,7 @@ export default function OpdPage() {
               setPrintUniversalModalOpen(true);
             }}
             onActiveReasonChange={handleActiveWorkupReasonChange}
+            onWorkupsSnapshotChange={handleWorkupsSnapshotChange}
             onAppointmentUpdated={() => void loadOpdAppointments()}
             rxCount={patientRxCount}
             billCount={patientBillCount}
@@ -1079,17 +1100,27 @@ export default function OpdPage() {
               })
             : undefined;
 
+          const targetReason: OpdWorkupReason | undefined =
+            printWorkupReason || activeWorkupReason;
           const activeConsult =
-            (printWorkupReason
+            (targetReason
               ? dbConsultations.find(
                   (c) =>
                     c.appointmentId === selectedAppointment.id &&
-                    c.workupReason === printWorkupReason
+                    c.workupReason === targetReason
                 )
               : undefined) ||
             dbConsultations.find((c) => c.appointmentId === selectedAppointment.id) ||
             dbConsultations[0];
-          const workupJson = (activeConsult?.workupDataJson || {}) as Record<string, unknown>;
+          const liveWorkupData =
+            liveWorkupsSnapshot?.appointmentId === selectedAppointment.id && targetReason
+              ? (liveWorkupsSnapshot.workups[targetReason] as unknown as Record<string, unknown>)
+              : undefined;
+          const workupJson = (liveWorkupData ||
+            activeConsult?.workupDataJson ||
+            {}) as Record<string, unknown>;
+          const resolvedReason =
+            targetReason || activeConsult?.workupReason || "GENERAL_OPD";
           const excludedKeys = new Set([
             ...WORKUP_INTERNAL_KEYS,
             "clinicalSummary",
@@ -1125,49 +1156,129 @@ export default function OpdPage() {
                 }))
             : [];
 
+          const liveHistorySheet =
+            resolvedReason === "CASE_SHEET"
+              ? (workupJson as unknown as CaseSheetData)
+              : undefined;
+          const liveGeneralOpd =
+            resolvedReason === "GENERAL_OPD"
+              ? (workupJson as unknown as GeneralOpdData)
+              : undefined;
+          const liveRefraction =
+            resolvedReason === "REFRACTION"
+              ? (workupJson as unknown as RefractionData)
+              : undefined;
+
+          const bpFromLive =
+            liveHistorySheet?.bpSystolic || liveHistorySheet?.bpDiastolic
+              ? `${liveHistorySheet.bpSystolic || "—"}/${liveHistorySheet.bpDiastolic || "—"}`
+              : undefined;
           const bp =
             activeConsult?.systolicBp && activeConsult?.diastolicBp
               ? `${activeConsult.systolicBp}/${activeConsult.diastolicBp}`
               : activeConsult?.systolicBp
               ? `${activeConsult.systolicBp}`
-              : undefined;
+              : bpFromLive;
+          const weightVal = activeConsult?.weightKg
+            ? `${activeConsult.weightKg} kg`
+            : liveHistorySheet?.weightKgs
+            ? `${liveHistorySheet.weightKgs} kg`
+            : undefined;
+          const heightVal = activeConsult?.heightCm
+            ? `${activeConsult.heightCm} cm`
+            : liveHistorySheet?.heightCms
+            ? `${liveHistorySheet.heightCms} cm`
+            : undefined;
           const hasAnyVital = Boolean(
             bp ||
               activeConsult?.pulseRate ||
               activeConsult?.temperature ||
               activeConsult?.respiratoryRate ||
               activeConsult?.spo2 ||
-              activeConsult?.weightKg
+              weightVal ||
+              heightVal
           );
 
           const diagFromConsult = (activeConsult?.diagnoses || [])
             .map((d) => (d.icdCode ? `[${d.icdCode}] ${d.description}` : d.description))
             .filter(Boolean)
             .join(", ");
+          const liveDiag =
+            liveGeneralOpd?.diagnosisSummary?.trim() ||
+            liveRefraction?.refractionDiagnosis?.trim() ||
+            "";
 
           const summaryText =
             activeConsult?.historyOfPresentIllness?.trim() ||
+            liveHistorySheet?.historyPresentIllness?.trim() ||
             (typeof workupJson.clinicalSummary === "string"
               ? workupJson.clinicalSummary.trim()
               : "") ||
             activeConsult?.physicalExamination?.trim() ||
+            liveGeneralOpd?.ocularExamination?.trim() ||
             selectedAppointment.notes ||
             "";
 
+          const liveComplaints: string[] = [];
+          if (liveGeneralOpd?.chiefComplaint?.trim()) {
+            liveComplaints.push(
+              [
+                liveGeneralOpd.chiefComplaint.trim(),
+                liveGeneralOpd.durationValue?.trim()
+                  ? `(${liveGeneralOpd.durationValue.trim()} ${liveGeneralOpd.durationUnit || "days"})`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" ")
+            );
+          } else if (liveHistorySheet?.chiefComplaints?.length) {
+            for (const c of liveHistorySheet.chiefComplaints) {
+              if (c.complaint?.trim()) {
+                liveComplaints.push(
+                  [
+                    c.complaint.trim(),
+                    c.eye ? `(${c.eye})` : "",
+                    c.durationValue ? `${c.durationValue} ${c.durationUnit || "Days"}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
+                );
+              }
+            }
+          }
+
           const complaints =
-            activeConsult?.chiefComplaints && activeConsult.chiefComplaints.length > 0
+            liveComplaints.length > 0
+              ? liveComplaints
+              : activeConsult?.chiefComplaints && activeConsult.chiefComplaints.length > 0
               ? activeConsult.chiefComplaints
               : selectedAppointment.chiefComplaints
               ? [selectedAppointment.chiefComplaints]
               : [];
 
           const adviceLines: string[] = [];
-          if (activeConsult?.advice?.trim()) adviceLines.push(activeConsult.advice.trim());
+          if (liveGeneralOpd?.advice?.trim()) {
+            adviceLines.push(liveGeneralOpd.advice.trim());
+          } else if (activeConsult?.advice?.trim()) {
+            adviceLines.push(activeConsult.advice.trim());
+          }
+
+          const liveInvestigations = (liveGeneralOpd?.investigations || [])
+            .filter((row) => row.checked && row.name?.trim())
+            .map((row) => row.name.trim());
+          const investigationsList =
+            liveInvestigations.length > 0
+              ? liveInvestigations
+              : (activeConsult?.labInvestigations || []).filter(Boolean);
 
           const allergyList = Array.from(
             new Set([
               ...(currentPatient?.allergies || []),
               ...patientAllergies.map((a) => a.allergen).filter(Boolean),
+              ...(liveHistorySheet?.allergies?.trim() &&
+              !/no known/i.test(liveHistorySheet.allergies)
+                ? [liveHistorySheet.allergies.trim()]
+                : []),
             ])
           );
 
@@ -1203,7 +1314,8 @@ export default function OpdPage() {
                     ? `${activeConsult.respiratoryRate}/min`
                     : undefined,
                   spo2: activeConsult?.spo2 ? `${activeConsult.spo2}%` : undefined,
-                  weight: activeConsult?.weightKg ? `${activeConsult.weightKg} kg` : undefined,
+                  weight: weightVal,
+                  height: heightVal,
                 }
               : undefined,
             complaints,
@@ -1211,13 +1323,16 @@ export default function OpdPage() {
             clinicalFindings,
             therapies,
             advice: adviceLines,
-            investigations: (activeConsult?.labInvestigations || []).filter(Boolean),
-            followUp: activeConsult?.followUpDate || "",
-            causeLabel: activeConsult?.workupReason
-              ? OPD_WORKUP_META[activeConsult.workupReason]?.label || activeConsult.workupReason
-              : selectedAppointment.department || undefined,
+            investigations: investigationsList,
+            followUp:
+              liveGeneralOpd?.followUpDate || activeConsult?.followUpDate || "",
+            causeLabel:
+              OPD_WORKUP_META[resolvedReason]?.label ||
+              selectedAppointment.department ||
+              undefined,
             diagnosis:
               diagFromConsult ||
+              liveDiag ||
               patientDiagnoses.map((d) => d.description).join(", "),
             medicines: patientRxItems.map((m) => ({
               name: m.medicineName,

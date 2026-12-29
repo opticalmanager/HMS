@@ -1225,6 +1225,9 @@ export function PrintoutEngine({
     const caseFindings = (mergedData.clinicalFindings || []).filter(
       (f) => f.label?.trim() && f.value?.trim()
     );
+    const caseInvestigations = (mergedData.investigations || []).filter((i) =>
+      Boolean(i && i.trim())
+    );
     const caseWorkupSummary = (mergedData.workupSummary || "").trim();
     const hasAnyRealVitals = Boolean(
       mergedData.vitals?.weight ||
@@ -1349,7 +1352,7 @@ export function PrintoutEngine({
               <EditableSampleVar sampleKey="age" variableToken="{{age}}/{{gender}}" value={ageGenderVal} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
             </div>
 
-            <div className="font-bold text-slate-900">UHID :</div>
+            <div className="font-bold text-slate-900">MRD :</div>
             <div>
               <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", hasCustomData ? "—" : "2741")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
             </div>
@@ -1421,7 +1424,7 @@ export function PrintoutEngine({
           {/* Clinical Case Sheet Body (Allergies, Complaints, Diagnosis, Workup Summary, Rx, Therapies, Advice) */}
           {hasCustomData && (
             <div className="pt-3 space-y-2.5 text-[8.5pt] text-slate-900">
-              {caseAllergies.length > 0 && (
+              {vf.allergies !== false && caseAllergies.length > 0 && (
                 <div className="rounded border border-rose-300 bg-rose-50/70 px-2.5 py-1.5 text-rose-950">
                   <span className="font-bold uppercase tracking-wide text-rose-800 mr-1.5">
                     Known Allergies:
@@ -1430,21 +1433,21 @@ export function PrintoutEngine({
                 </div>
               )}
 
-              {caseComplaints.length > 0 && (
+              {vf.complaints !== false && caseComplaints.length > 0 && (
                 <div>
                   <span className="font-bold text-slate-950 mr-1.5">Chief Complaints:</span>
                   <span>{caseComplaints.join(" | ")}</span>
                 </div>
               )}
 
-              {caseDiagnosis && (
+              {vf.diagnosis !== false && caseDiagnosis && (
                 <div>
                   <span className="font-bold text-slate-950 mr-1.5">Diagnosis:</span>
                   <span className="font-medium">{caseDiagnosis}</span>
                 </div>
               )}
 
-              {(caseWorkupSummary || caseFindings.length > 0) && (
+              {vf.clinicalFindings !== false && (caseWorkupSummary || caseFindings.length > 0) && (
                 <div className="rounded border border-slate-200 bg-slate-50/60 p-2.5 space-y-1.5">
                   <div className="font-bold text-[9pt] text-slate-950">
                     {mergedData.causeLabel
@@ -1469,7 +1472,14 @@ export function PrintoutEngine({
                 </div>
               )}
 
-              {caseMedicines.length > 0 && (
+              {vf.investigations !== false && caseInvestigations.length > 0 && (
+                <div>
+                  <span className="font-bold text-slate-950 mr-1.5">Investigations:</span>
+                  <span>{caseInvestigations.join(" | ")}</span>
+                </div>
+              )}
+
+              {vf.medicines !== false && caseMedicines.length > 0 && (
                 <div className="space-y-1">
                   <div className="font-bold text-[9pt] text-slate-950">Rx (Medications)</div>
                   <table className="w-full border-collapse border border-slate-400 text-[8pt]">
@@ -1497,7 +1507,7 @@ export function PrintoutEngine({
                 </div>
               )}
 
-              {caseTherapies.length > 0 && (
+              {vf.therapies !== false && caseTherapies.length > 0 && (
                 <div className="space-y-1">
                   <div className="font-bold text-[9pt] text-slate-950">
                     Therapies &amp; Vision Exercises
@@ -1527,7 +1537,7 @@ export function PrintoutEngine({
                 </div>
               )}
 
-              {caseAdvice.length > 0 && (
+              {vf.advice !== false && caseAdvice.length > 0 && (
                 <div>
                   <div className="font-bold text-[9pt] text-slate-950 mb-0.5">
                     Clinical Advice
@@ -1540,7 +1550,7 @@ export function PrintoutEngine({
                 </div>
               )}
 
-              {mergedData.followUp && (
+              {vf.followUp !== false && mergedData.followUp && (
                 <div>
                   <span className="font-bold text-slate-950 mr-1.5">Follow-Up:</span>
                   <span>{mergedData.followUp}</span>
@@ -1645,7 +1655,7 @@ export function PrintoutEngine({
 
           <div className="space-y-1 text-[8.5pt] text-slate-800 pb-3 border-b border-slate-500">
             <div>
-              (UHID: <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "PAA1")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />) | Mobile:{" "}
+              (MRD: <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "PAA1")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />) | Mobile:{" "}
               <EditableSampleVar sampleKey="phone" variableToken="{{mobileNumber}}" value={s("phone", "9856478521")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
               {(!hasCustomData || Boolean(mergedData.dob)) && (
                 <>
@@ -1764,7 +1774,7 @@ export function PrintoutEngine({
               {/* Top 2-column Patient & IPD Grid */}
               <div className="grid grid-cols-2 gap-x-6 gap-y-0.5 text-[8pt] pb-2 border-b border-slate-500">
                 <div className="space-y-0.5">
-                  <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">UHID:</span><EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "JP-2")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
+                  <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">MRD:</span><EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "JP-2")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
                   <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">FULL NAME:</span><EditableSampleVar sampleKey="patientName" variableToken="{{patientName}}" value={s("patientName", "MR JAIMIN R PRAJAPATI")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
                   <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">GUARDIAN:</span><EditableSampleVar sampleKey="guardianName" variableToken="{{guardianName}}" value={s("guardianName", "RAMESH")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
                   <div className="grid grid-cols-[88px_1fr]"><span className="font-bold">DOA:</span><EditableSampleVar sampleKey="doa" variableToken="{{doa}}" value={s("doa", "02/12/2026 21:07:52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></div>
@@ -1790,7 +1800,7 @@ export function PrintoutEngine({
               <div className="flex justify-between text-[8pt] pb-1.5 border-b border-slate-500">
                 <div><strong>FULL NAME:</strong> {s("patientName", "MR JAIMIN R PRAJAPATI")}</div>
                 <div><strong>IPD NO:</strong> {s("ipdShortNo", "IP-2")}</div>
-                <div><strong>UHID NO:</strong> {s("uhid", "JP-2")}</div>
+                <div><strong>MRD NO:</strong> {s("uhid", "JP-2")}</div>
               </div>
 
               {/* Narrative Clinical Sections */}
@@ -1889,7 +1899,7 @@ export function PrintoutEngine({
               <div className="flex justify-between text-[8pt] py-1 border-y border-slate-500">
                 <div><strong>FULL NAME:</strong> {s("patientName", "MR JAIMIN R PRAJAPATI")}</div>
                 <div><strong>IPD NO:</strong> {s("ipdShortNo", "IP-2")}</div>
-                <div><strong>UHID NO:</strong> {s("uhid", "JP-2")}</div>
+                <div><strong>MRD NO:</strong> {s("uhid", "JP-2")}</div>
               </div>
 
               <table className="w-full border-collapse border border-slate-800 text-[8pt] text-center">
@@ -2223,7 +2233,7 @@ export function PrintoutEngine({
                 </span>
               </div>
               <div className="grid grid-cols-[95px_1fr]">
-                <span className="font-bold">UHID :</span>
+                <span className="font-bold">MRD :</span>
                 <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "2741")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
               </div>
               <div className="grid grid-cols-[95px_1fr]">
@@ -2618,7 +2628,7 @@ export function PrintoutEngine({
               <span>{s("age", "26 Day")} / {s("gender", "F")}</span>
             </div>
             <div className="grid grid-cols-[100px_1fr]">
-              <span className="font-bold">UHID:</span>
+              <span className="font-bold">MRD:</span>
               <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", "2741")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
             </div>
             <div className="grid grid-cols-[100px_1fr]">

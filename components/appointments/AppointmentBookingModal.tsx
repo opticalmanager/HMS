@@ -1923,7 +1923,7 @@ export function AppointmentBookingModal({
                     }`}
                   >
                     <option value="ON_CENTRE">On Centre</option>
-                    <option value="TELECOMMUNICATION">Telecommunication</option>
+                    <option value="TELECOMMUNICATION">Teleconsultation</option>
                   </select>
                 </div>
 
@@ -1989,14 +1989,14 @@ export function AppointmentBookingModal({
             {/* Patient Search & Autocomplete */}
             <div className="relative">
               <label className="text-xs font-semibold text-slate-700 block mb-1">
-                Search Registered Patient (UHID / Phone / Name)
+                Search Registered Patient (MRD / Phone / Name)
               </label>
               <div className="relative">
                 <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                 <Input
                   value={searchPatient}
                   onChange={(e) => setSearchPatient(e.target.value)}
-                  placeholder="Type name, phone (e.g. 81789...) or UHID..."
+                  placeholder="Type name, phone (e.g. 81789...) or MRD..."
                   className="pl-9 text-xs h-9"
                 />
                 {searchingPatients && (

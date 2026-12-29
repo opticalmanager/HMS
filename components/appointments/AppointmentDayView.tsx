@@ -203,7 +203,7 @@ export function AppointmentDayView({
                                     : "border-slate-200 bg-white/80 text-slate-600"
                                 }`}
                               >
-                                {apt.visitType === "TELECOMMUNICATION" ? "Telecommunication" : "On Centre"}
+                                {apt.visitType === "TELECOMMUNICATION" ? "Teleconsultation" : "On Centre"}
                               </span>
                               {formatSessionLabel(apt) && (
                                 <span className="text-[9px] font-semibold text-indigo-700">
@@ -213,7 +213,7 @@ export function AppointmentDayView({
                             </div>
                             <div className="text-[10px] text-slate-500 font-mono mt-1 truncate">
                               {apt.visitType === "TELECOMMUNICATION"
-                                ? "Telecommunication"
+                                ? "Teleconsultation"
                                 : formatSlot12h(apt.timeSlot)}{" "}
                               • {apt.patientUhid}
                             </div>

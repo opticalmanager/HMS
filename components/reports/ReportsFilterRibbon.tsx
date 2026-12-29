@@ -221,7 +221,7 @@ export function ReportsFilterRibbon({
       <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
         {/* Left Side: Text search & Encounter Radio */}
         <div className="flex flex-wrap items-center gap-3">
-          {/* Search Patient / UHID / Bill # */}
+          {/* Search Patient / MRD / Bill # */}
           <div className="relative w-64">
             <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
             <Input
@@ -232,7 +232,7 @@ export function ReportsFilterRibbon({
               onKeyDown={(e) => {
                 if (e.key === "Enter") onApply();
               }}
-              placeholder="Search Patient, UHID, or Bill No..."
+              placeholder="Search Patient, MRD, or Bill No..."
               className="pl-8 h-8 text-xs bg-slate-50/70 focus:bg-white placeholder:text-slate-400"
             />
           </div>

@@ -239,7 +239,7 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
         >
           <Search className="h-3.5 w-3.5 text-slate-400 group-hover:text-blue-600 transition-colors shrink-0" />
           <span className="hidden sm:inline flex-1 truncate group-hover:text-slate-700 transition-colors">
-            Search patients, UHID, phone, or modules...
+            Search patients, MRD, phone, or modules...
           </span>
           <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-md bg-white border border-slate-200/90 text-[10px] font-mono font-semibold text-slate-500 shadow-2xs group-hover:border-blue-200 group-hover:text-blue-600 transition-colors">
             Ctrl+K

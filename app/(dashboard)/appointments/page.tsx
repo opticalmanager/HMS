@@ -594,7 +594,7 @@ export default function AppointmentsPage() {
       toast.info("No appointments found for the selected date and doctor.");
       return;
     }
-    const headers = "Token,UHID,Patient Name,Phone,Doctor,Department,Date,Time,Priority,Status,Fee,Source\n";
+    const headers = "Token,MRD,Patient Name,Phone,Doctor,Department,Date,Time,Priority,Status,Fee,Source\n";
     const rows = list
       .map(
         (a) =>
@@ -1111,7 +1111,7 @@ export default function AppointmentsPage() {
                       {item.visitType === "TELECOMMUNICATION" ? (
                         <div className="space-y-0.5">
                           <div className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-700">
-                            Telecommunication
+                            Teleconsultation
                           </div>
                           <div className="text-[10px] text-slate-500 font-mono tabular-nums">
                             {formatSlot12h(item.timeSlot)}

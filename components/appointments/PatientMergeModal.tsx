@@ -98,7 +98,7 @@ export function PatientMergeModal({ open, onOpenChange, onMerged }: PatientMerge
             <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
             <span>
               All appointments, OPD consultations, prescriptions, invoices, waitlist entries, and
-              enquiries from the duplicate record will be reassigned to the primary UHID and logged
+              enquiries from the duplicate record will be reassigned to the primary MRD and logged
               in the immutable audit trail.
             </span>
           </div>
@@ -108,7 +108,7 @@ export function PatientMergeModal({ open, onOpenChange, onMerged }: PatientMerge
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by phone, name, or UHID..."
+              placeholder="Search by phone, name, or MRD..."
               className="h-9 text-xs"
             />
           </div>

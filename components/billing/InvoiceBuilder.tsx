@@ -1223,7 +1223,7 @@ export function InvoiceBuilder({
                       if (picked) handleSelectPatient(picked);
                     }
                   }}
-                  placeholder="Search patient by name, UHID, or mobile..."
+                  placeholder="Search patient by name, MRD, or mobile..."
                   className="h-10 rounded-lg border-slate-200 bg-slate-50/60 pl-9 pr-9 text-xs font-medium transition-colors focus:border-[#2563EB] focus:bg-white focus:ring-2 focus:ring-blue-500/15"
                 />
                 {searchingPatients ? (
@@ -1270,7 +1270,7 @@ export function InvoiceBuilder({
                                   {p.fullName}
                                 </div>
                                 <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500">
-                                  <span>{p.uhid || "No UHID"}</span>
+                                  <span>{p.uhid || "No MRD"}</span>
                                   {p.phone && <span>· {p.phone}</span>}
                                 </div>
                               </div>

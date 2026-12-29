@@ -427,7 +427,7 @@ export default function PatientsDirectoryPage() {
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search patient by name, UHID, mobile number, or city..."
+              placeholder="Search patient by name, MRD, mobile number, or city..."
               className="pl-9 h-9 text-xs"
             />
           </div>
@@ -515,7 +515,7 @@ export default function PatientsDirectoryPage() {
           <Table>
             <TableHeader>
               <TableRow className="bg-slate-50/80">
-                <TableHead>UHID</TableHead>
+                <TableHead>MRD</TableHead>
                 <TableHead>Patient Name</TableHead>
                 <TableHead>Age / Gender</TableHead>
                 <TableHead>Mobile &amp; Location</TableHead>

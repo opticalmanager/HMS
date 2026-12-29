@@ -17,6 +17,7 @@ import {
   getEffectiveBranchScope,
 } from "@/lib/auth-guard";
 import { normalizePhoneE164 } from "@/lib/phone";
+import { generateUniqueMrdNumber } from "@/lib/mrd";
 import { classifyAgeGroup } from "@/services/domain/patient-service";
 import {
   opdWorkupReasonSchema,
@@ -273,7 +274,7 @@ export async function POST(request: NextRequest) {
     const result = await db.transaction(async (tx) => {
       // 1. Verify branch & doctor belong to clinic
       const [branch] = await tx
-        .select({ id: branches.id, name: branches.name })
+        .select({ id: branches.id, name: branches.name, branchCode: branches.branchCode })
         .from(branches)
         .where(and(eq(branches.id, payload.visit.branchId), eq(branches.organizationId, clinicId)))
         .limit(1);
@@ -352,9 +353,12 @@ export async function POST(request: NextRequest) {
           age: payload.patient.age ?? null,
           now,
         });
-        const year = now.getUTCFullYear();
-        const randomPart = crypto.randomInt(100000, 999999);
-        const uhid = `UHID-${year}-${randomPart}`;
+        const uhid = await generateUniqueMrdNumber(tx, clinicId, {
+          branchId: branch.id,
+          branchCode: branch.branchCode,
+          branchName: branch.name,
+          dateOrYear: payload.visit.appointmentDate || now,
+        });
 
         const [createdPat] = await tx
           .insert(patients)

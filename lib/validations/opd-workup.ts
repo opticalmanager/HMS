@@ -76,9 +76,9 @@ export const OPD_WORKUP_META: Record<
   },
   CASE_SHEET: {
     code: "CASE_SHEET",
-    label: "Case Sheet",
-    shortLabel: "Case Sheet",
-    description: "Case history, chief complaints, vitals & BMI, past/family history, surgeries/lasers & systemic exam",
+    label: "History Sheet",
+    shortLabel: "History Sheet",
+    description: "Elaborated history sheet, chief complaints, vitals & BMI, past/family history, surgeries/lasers & systemic exam",
     badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
   },
 };
@@ -118,7 +118,12 @@ export function inferWorkupReasonFromAppointmentType(
   if (haystack.includes("REFRACT")) {
     return "REFRACTION";
   }
-  if (haystack.includes("CASE_SHEET") || haystack.includes("CASE HISTORY")) {
+  if (
+    haystack.includes("CASE_SHEET") ||
+    haystack.includes("CASE HISTORY") ||
+    haystack.includes("HISTORY_SHEET") ||
+    haystack.includes("HISTORY SHEET")
+  ) {
     return "CASE_SHEET";
   }
   return "GENERAL_OPD";
@@ -737,7 +742,7 @@ const EMPTY_REFRACTION_TABLE_EYE = {
 };
 
 export const refractionSchema = z.object({
-  vaUnit: z.enum(["Meter", "Feet", "LogMAR"]).default("Meter"),
+  vaUnit: z.enum(["Meter", "Inch", "Feet", "LogMAR"]).default("Meter"),
   vaRe: refractionEyeVaSchema.default({ ...EMPTY_REFRACTION_EYE_VA }),
   vaLe: refractionEyeVaSchema.default({ ...EMPTY_REFRACTION_EYE_VA }),
   ishiharaRe: str,
