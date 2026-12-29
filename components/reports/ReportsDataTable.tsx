@@ -33,7 +33,7 @@ export function ReportsDataTable({
     let currentLeft = 0;
     const stickyIndices: number[] = [];
 
-    // Sticky candidate keys from task requirements: No., UHID, Patient Name, Bill #
+    // Sticky candidate keys from task requirements: No., MRD, Patient Name, Bill #
     const candidateKeys = [
       "no",
       "uhid",

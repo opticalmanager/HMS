@@ -145,7 +145,7 @@ export async function GET(request: NextRequest) {
           .limit(1);
         selectedPatient = p || null;
       } else {
-        // Resilient fallback: lookup by UHID or phone if non-UUID is passed
+        // Resilient fallback: lookup by MRD or phone if non-UUID is passed
         const [p] = await db
           .select()
           .from(patients)

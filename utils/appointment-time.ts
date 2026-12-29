@@ -150,7 +150,7 @@ export function mapDbAppointmentToUi(a: Record<string, unknown>): Appointment {
     patientId: String(a.patientId || ""),
     patientName: a.patientName ? String(a.patientName) : "Unknown Patient",
     patientPhone: a.patientPhone ? String(a.patientPhone) : "",
-    patientUhid: a.patientUhid ? String(a.patientUhid) : "UHID-GEN",
+    patientUhid: a.patientUhid ? String(a.patientUhid) : "",
     patientAgeGroup: a.patientAgeGroup ? String(a.patientAgeGroup) : undefined,
     patientIsFrequentRescheduler: Boolean(a.patientIsFrequentRescheduler),
     patientRescheduleCount90d:

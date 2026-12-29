@@ -4,7 +4,7 @@
  */
 
 export type DocumentType =
-  | "UHID" // Universal Hospital ID: UHID-2026-000001
+  | "MRD"  // Medical Record Number: VE-NOI-26-48219
   | "OPD"  // OPD Consultation: OPD-2026-000001
   | "IPD"  // IPD Admission: IPD-2026-000001
   | "INV"  // Invoice: INV-2026-000001

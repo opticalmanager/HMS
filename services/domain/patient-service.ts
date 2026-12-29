@@ -506,7 +506,9 @@ export class PatientDomainService {
       now,
     });
 
-    const explicitUhid = input.uhid?.trim() || null;
+    const rawExplicit = input.uhid?.trim() || "";
+    const explicitUhid =
+      rawExplicit && !/^UHID/i.test(rawExplicit) ? rawExplicit : null;
 
     let created: PatientEntity | null = null;
     for (let attempt = 0; attempt < 5; attempt++) {

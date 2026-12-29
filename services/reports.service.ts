@@ -1926,7 +1926,7 @@ export class ReportsService {
         };
 
         const rows = [
-          { voucher: "DEP-2026-0018", date: "13-Nov-2026", uhid: "UHID-2026-0045", patient: "Aakash Mehta", admNo: "ADM-2026-0004", mode: "Credit Card", amount: formatCurrencyINR(20000), utilized: formatCurrencyINR(15000), balance: formatCurrencyINR(5000) },
+          { voucher: "DEP-2026-0018", date: "13-Nov-2026", uhid: "VE-NOI-26-10045", patient: "Aakash Mehta", admNo: "ADM-2026-0004", mode: "Credit Card", amount: formatCurrencyINR(20000), utilized: formatCurrencyINR(15000), balance: formatCurrencyINR(5000) },
         ];
 
         return {

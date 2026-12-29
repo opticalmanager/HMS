@@ -9,9 +9,9 @@ describe("Document Series & Sequence Generation", () => {
     assert.equal(formatSequenceNumber("TKN", 999), "TKN-999");
   });
 
-  it("formats UHID with default year and 6-digit padding", () => {
-    assert.equal(formatSequenceNumber("UHID", 1, { year: 2026 }), "UHID-2026-000001");
-    assert.equal(formatSequenceNumber("UHID", 15420, { year: 2026 }), "UHID-2026-015420");
+  it("formats MRD sequence numbers with default year and 6-digit padding", () => {
+    assert.equal(formatSequenceNumber("MRD", 1, { year: 2026 }), "MRD-2026-000001");
+    assert.equal(formatSequenceNumber("MRD", 15420, { year: 2026 }), "MRD-2026-015420");
   });
 
   it("formats OPD, IPD, and Invoices accurately", () => {
@@ -28,11 +28,11 @@ describe("Document Series & Sequence Generation", () => {
   });
 
   it("correctly parses generated sequence strings", () => {
-    const parsedUhid = parseSequenceNumber("UHID-2026-000123");
-    assert.ok(parsedUhid);
-    assert.equal(parsedUhid?.prefix, "UHID");
-    assert.equal(parsedUhid?.year, 2026);
-    assert.equal(parsedUhid?.sequence, 123);
+    const parsedMrd = parseSequenceNumber("MRD-2026-000123");
+    assert.ok(parsedMrd);
+    assert.equal(parsedMrd?.prefix, "MRD");
+    assert.equal(parsedMrd?.year, 2026);
+    assert.equal(parsedMrd?.sequence, 123);
 
     const parsedTkn = parseSequenceNumber("TKN-045");
     assert.ok(parsedTkn);
@@ -50,6 +50,6 @@ describe("Document Series & Sequence Generation", () => {
   it("returns null for malformed sequence codes", () => {
     assert.equal(parseSequenceNumber("INVALID-STRING"), null);
     assert.equal(parseSequenceNumber(""), null);
-    assert.equal(parseSequenceNumber("UHID-ABC-DEF"), null);
+    assert.equal(parseSequenceNumber("MRD-ABC-DEF"), null);
   });
 });
