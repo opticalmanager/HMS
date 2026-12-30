@@ -22,6 +22,7 @@ import { useEvaCommand } from "./EvaCommandProvider";
 import {
   evaStoreActions,
   useEvaMode,
+  useEvaOpenForm,
   useEvaPageContext,
   useEvaVoiceStatus,
   useEvaPendingClarification,
@@ -66,14 +67,29 @@ export function EvaVoiceDock({
   } = command;
   const onEvaPage = isEvaPagePath(usePathname());
   const transcriptRef = React.useRef<HTMLParagraphElement | null>(null);
-  const isOpen = mode === "dictate" && !onEvaPage;
 
   const [typedCmd, setTypedCmd] = React.useState("");
-  const [minimized, setMinimized] = React.useState(false);
+  /** "auto" makes room for a pop-up. Eva grows again when she needs an answer. */
+  const [minimized, setMinimized] = React.useState<false | "auto" | "person">(false);
+  const [popupKey, setPopupKey] = React.useState<string | null>(null);
   const [showFullTranscript, setShowFullTranscript] = React.useState(false);
   const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);
   const isDialogOpen = useIsDialogOpen();
+  const [isHiddenOnEvaPage, setIsHiddenOnEvaPage] = React.useState(false);
+  // EVA's own page has its own box to speak in. A pop-up covers that box, so the dock takes over.
+  const isOverEvaPage = onEvaPage && isDialogOpen;
+  const isOpen = onEvaPage ? isOverEvaPage && !isHiddenOnEvaPage : mode === "dictate";
+  if (isHiddenOnEvaPage && !isOverEvaPage) setIsHiddenOnEvaPage(false);
+  const openForm = useEvaOpenForm();
+  const nextPopupKey = openForm?.id ?? (isOverEvaPage ? "popup" : null);
+  if (nextPopupKey !== popupKey) {
+    setPopupKey(nextPopupKey);
+    if (nextPopupKey) setMinimized((was) => was || "auto");
+    else if (minimized === "auto") setMinimized(false);
+  }
+  const needsAnswer = Boolean(pendingClarification) || phase === "error";
+  const isSmall = minimized === "person" || (minimized === "auto" && !needsAnswer);
   const dockRef = React.useRef<HTMLDivElement>(null);
 
   const dragStateRef = React.useRef<{
@@ -154,6 +170,7 @@ export function EvaVoiceDock({
       autoStartedRef.current = false;
       return;
     }
+    if (onEvaPage) return;
     // The dock can open on a command that is still running, and must not listen over it.
     if (phase !== "idle") autoStartedRef.current = true;
     if (autoStartedRef.current) return;
@@ -162,7 +179,7 @@ export function EvaVoiceDock({
       void startListening();
     }, 120);
     return () => window.clearTimeout(t);
-  }, [isOpen, phase, startListening]);
+  }, [isOpen, onEvaPage, phase, startListening]);
 
   if (!isOpen) return null;
 
@@ -180,11 +197,12 @@ export function EvaVoiceDock({
     command.reset();
     setMinimized(false);
     setDragPos(null);
-    setMode("closed");
+    if (onEvaPage) setIsHiddenOnEvaPage(true);
+    else setMode("closed");
   };
 
   const toggleMinimized = () => {
-    setMinimized((prev) => !prev);
+    setMinimized(isSmall ? false : "person");
     // Re-clamp on the next frame once the dock resizes between pill and expanded card
     window.requestAnimationFrame(() => {
       setDragPos((p) => (p ? clampDockPos(p.x, p.y) : null));
@@ -230,7 +248,7 @@ export function EvaVoiceDock({
     access,
   });
 
-  if (minimized) {
+  if (isSmall) {
     return (
       <div
         ref={dockRef}
@@ -311,7 +329,11 @@ export function EvaVoiceDock({
             ) : (
               <button
                 type="button"
-                onClick={() => void startListening()}
+                onClick={() => {
+                  // The words are only shown while she is open.
+                  if (minimized === "auto") setMinimized(false);
+                  void startListening();
+                }}
                 disabled={isBusy}
                 title="Listen again"
                 aria-label="Listen again"
@@ -532,16 +554,18 @@ export function EvaVoiceDock({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={handleContinueInChat}
-                title="Continue in Eva AI Chat"
-                aria-label="Continue in Eva AI Chat"
-                className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
-              >
-                <MessageSquare className="h-3.5 w-3.5" />
-                <span className={isDialogOpen ? "sr-only" : "hidden sm:inline"}>Chat</span>
-              </button>
+              {!onEvaPage && (
+                <button
+                  type="button"
+                  onClick={handleContinueInChat}
+                  title="Continue in Eva AI Chat"
+                  aria-label="Continue in Eva AI Chat"
+                  className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  <span className={isDialogOpen ? "sr-only" : "hidden sm:inline"}>Chat</span>
+                </button>
+              )}
 
               <button
                 type="button"

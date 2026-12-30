@@ -86,3 +86,11 @@ export function findAllergyConflicts(
       );
     });
 }
+
+/** Reads a comma separated box. Commas inside brackets belong to the entry. */
+export function splitListText(text: string): string[] {
+  return text
+    .split(/,(?![^(]*\))/)
+    .map(oneLine)
+    .filter(Boolean);
+}

@@ -63,7 +63,8 @@ flowchart LR
 6. **Dictating more:** The microphone bar stays at the bottom. Words appear while speaking, **Auto-send** runs the command after a pause, and the conversation is next to the forms on wide screens. "Make it 10 days" changes the prescription. Values already on a form are kept unless the person says to change them.
 7. **Switching patients:** Forms and prescriptions are saved as drafts. A bill stays while the page is open and is kept with **Save Draft**.
 8. **Access:** The OPD forms, the prescription and the patient tools need the OPD page. The Bill tab needs the Billing page. Someone with only one of them sees only that part.
-9. **Always a person's click:** finalizing a form, approving a prescription, issuing a bill and booking a visit.
+9. **Other forms:** "Register Sunita, 42, from Pune", "book Asha on 5 January at 11", "move her appointment to Friday", "change his city", "Dr Mehta is on leave tomorrow" and "log an enquiry" open the clinic's own form, already filled in. This works on every page, from the sticky icon and in the chat. Missing details stay empty and required ones are yellow. The person can type them or dictate more into the open form. When several forms were asked for, the next one opens after the first is saved or closed. If the asked time is not open, the form says so and no other time is chosen.
+10. **Always a person's click:** finalizing a form, approving a prescription, issuing a bill, and saving a patient, a booking, blocked time or an enquiry.
 
 ### Mode B: Cause-Driven OPD Clinic (`/opd`)
 1. **Queue Selection:** Selecting a patient automatically minimizes the left queue drawer for maximum clinical workspace.

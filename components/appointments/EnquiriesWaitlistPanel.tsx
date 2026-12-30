@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
   PhoneIncoming,
@@ -17,6 +16,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EnquiryForm } from "@/components/appointments/EnquiryForm";
+import { useKeepFresh } from "@/hooks/useKeepFresh";
 
 export interface EnquiryTicketRow {
   id: string;
@@ -90,20 +91,6 @@ export function EnquiriesWaitlistPanel({
 
   // New enquiry form
   const [showNewForm, setShowNewForm] = React.useState(false);
-  const [enqForm, setEnqForm] = React.useState({
-    branchId: "",
-    channel: "PHONE_IVR",
-    patientName: "",
-    phone: "",
-    preferredDate: new Date().toISOString().split("T")[0],
-    chiefComplaint: "",
-    referralSource: "PHONE",
-    referringDoctorName: "",
-    isMissedCall: false,
-  });
-  const [suggestedTypeLabel, setSuggestedTypeLabel] = React.useState<string | null>(null);
-  const [suggestedTypeId, setSuggestedTypeId] = React.useState<string | null>(null);
-  const [creatingEnq, setCreatingEnq] = React.useState(false);
 
   const loadData = React.useCallback(async () => {
     setLoading(true);
@@ -120,9 +107,6 @@ export function EnquiriesWaitlistPanel({
       ]);
       if (brData.success && Array.isArray(brData.branches)) {
         setBranches(brData.branches);
-        if (brData.branches.length > 0 && !enqForm.branchId) {
-          setEnqForm((prev) => ({ ...prev, branchId: brData.branches[0].id }));
-        }
       }
       if (enqData.success && Array.isArray(enqData.tickets)) {
         setTickets(enqData.tickets);
@@ -133,7 +117,7 @@ export function EnquiriesWaitlistPanel({
     } finally {
       setLoading(false);
     }
-  }, [enqForm.branchId]);
+  }, []);
 
   React.useEffect(() => {
     const id = window.setTimeout(() => {
@@ -141,79 +125,7 @@ export function EnquiriesWaitlistPanel({
     }, 0);
     return () => window.clearTimeout(id);
   }, [loadData]);
-
-  const handleSuggestType = async () => {
-    if (!enqForm.chiefComplaint.trim()) return;
-    try {
-      const res = await fetch("/api/crm/enquiries/suggest-type", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chiefComplaint: enqForm.chiefComplaint.trim(),
-          branchId: enqForm.branchId || null,
-        }),
-      });
-      const data = await res.json();
-      if (data.success && data.suggestions?.length > 0) {
-        const best = data.suggestions[0];
-        setSuggestedTypeId(best.appointmentType.id);
-        setSuggestedTypeLabel(`${best.appointmentType.name} (${best.appointmentType.durationMinutes}m)`);
-      }
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleCreateEnquiry = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!enqForm.patientName.trim() || enqForm.phone.replace(/\D/g, "").length < 10) {
-      toast.error("Patient name and 10-digit mobile number are required.");
-      return;
-    }
-    setCreatingEnq(true);
-    try {
-      const res = await fetch("/api/crm/enquiries", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          branchId: enqForm.branchId || null,
-          channel: enqForm.channel,
-          patientName: enqForm.patientName.trim(),
-          phone: enqForm.phone.trim(),
-          preferredAppointmentTypeId: suggestedTypeId,
-          preferredDate: enqForm.preferredDate || null,
-          chiefComplaint: enqForm.chiefComplaint.trim() || null,
-          referralSource: enqForm.referralSource,
-          referringDoctorName:
-            enqForm.referralSource === "DOCTOR_REFERRAL"
-              ? enqForm.referringDoctorName.trim()
-              : null,
-          isMissedCall: enqForm.isMissedCall,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to create enquiry ticket");
-      }
-      toast.success(`Enquiry ticket ${data.ticket.ticketNumber} created`);
-      setShowNewForm(false);
-      setEnqForm((prev) => ({
-        ...prev,
-        patientName: "",
-        phone: "",
-        chiefComplaint: "",
-        referringDoctorName: "",
-        isMissedCall: false,
-      }));
-      setSuggestedTypeId(null);
-      setSuggestedTypeLabel(null);
-      void loadData();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to log enquiry");
-    } finally {
-      setCreatingEnq(false);
-    }
-  };
+  useKeepFresh(loadData, { everyMs: 120_000, events: ["hms-enquiries-updated"] });
 
   const handleCompleteCallback = async (ticketId: string) => {
     try {
@@ -343,113 +255,13 @@ export function EnquiriesWaitlistPanel({
         </div>
 
         {showNewForm && (
-          <form
-            onSubmit={handleCreateEnquiry}
-            className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs"
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Channel</label>
-                <select
-                  value={enqForm.channel}
-                  onChange={(e) => setEnqForm({ ...enqForm, channel: e.target.value })}
-                  className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
-                >
-                  <option value="PHONE_IVR">Phone / IVR</option>
-                  <option value="WALK_IN">Walk-in</option>
-                  <option value="WHATSAPP">WhatsApp Business</option>
-                  <option value="WEBSITE">Website Form</option>
-                  <option value="GOOGLE">Google Business</option>
-                  <option value="JUSTDIAL">JustDial</option>
-                  <option value="SOCIAL_MEDIA">Social Media DM</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Branch</label>
-                <select
-                  value={enqForm.branchId}
-                  onChange={(e) => setEnqForm({ ...enqForm, branchId: e.target.value })}
-                  className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
-                >
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.branchCode} — {b.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Patient Name *
-                </label>
-                <Input
-                  value={enqForm.patientName}
-                  onChange={(e) => setEnqForm({ ...enqForm, patientName: e.target.value })}
-                  placeholder="Caller full name"
-                  className="h-8 text-xs bg-white"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Mobile (+91) *
-                </label>
-                <Input
-                  value={enqForm.phone}
-                  onChange={(e) =>
-                    setEnqForm({ ...enqForm, phone: e.target.value.replace(/\D/g, "").slice(0, 10) })
-                  }
-                  placeholder="10-digit mobile"
-                  className="h-8 text-xs font-mono bg-white"
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="sm:col-span-2 flex gap-2">
-                <Input
-                  value={enqForm.chiefComplaint}
-                  onChange={(e) => setEnqForm({ ...enqForm, chiefComplaint: e.target.value })}
-                  placeholder="Reason / chief complaint (e.g. scleral lens for keratoconus)"
-                  className="h-8 text-xs bg-white flex-1"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={handleSuggestType}
-                  className="h-8 text-[11px] bg-white shrink-0"
-                >
-                  Suggest Type
-                </Button>
-              </div>
-              <div className="flex items-center gap-3">
-                <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enqForm.isMissedCall}
-                    onChange={(e) => setEnqForm({ ...enqForm, isMissedCall: e.target.checked })}
-                    className="h-3.5 w-3.5 rounded"
-                  />
-                  <span>Missed Call (30m SLA)</span>
-                </label>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={creatingEnq}
-                  className="h-8 text-xs bg-[#2563EB] hover:bg-blue-700 ml-auto"
-                >
-                  {creatingEnq ? "Saving..." : "Create Ticket"}
-                </Button>
-              </div>
-            </div>
-            {suggestedTypeLabel && (
-              <div className="text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200 rounded px-2 py-1">
-                Suggested SOP Appointment Type: <b>{suggestedTypeLabel}</b>
-              </div>
-            )}
-          </form>
+          <EnquiryForm
+            branches={branches}
+            onCreated={() => {
+              setShowNewForm(false);
+              void loadData();
+            }}
+          />
         )}
 
         <div className="overflow-x-auto">

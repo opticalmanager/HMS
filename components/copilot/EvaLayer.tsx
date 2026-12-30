@@ -5,9 +5,13 @@ import { createPortal } from "react-dom";
 
 export const EVA_LAYER_SELECTOR = "[data-eva-layer]";
 
+/** Pressed parts of Eva. A dialog asks after the click, when the pressed button may be gone. */
+const pressedInLayer = new WeakSet<EventTarget>();
+
 /** True when a DOM event target belongs to Eva's own floating windows. */
 export function isInEvaLayer(target: EventTarget | null | undefined): boolean {
-  return target instanceof Element && target.closest(EVA_LAYER_SELECTOR) !== null;
+  if (!(target instanceof Element)) return false;
+  return pressedInLayer.has(target) || target.closest(EVA_LAYER_SELECTOR) !== null;
 }
 
 const OPEN_DIALOG_SELECTOR = '[role="dialog"][data-state="open"]';
@@ -19,11 +23,13 @@ function subscribeToDialogs(onChange: () => void): () => void {
   return () => observer.disconnect();
 }
 
+export const isDialogOpen = () => document.querySelector(OPEN_DIALOG_SELECTOR) !== null;
+
 /** Whether a pop-up is open on the page. */
 export function useIsDialogOpen(): boolean {
   return React.useSyncExternalStore(
     subscribeToDialogs,
-    () => document.querySelector(OPEN_DIALOG_SELECTOR) !== null,
+    isDialogOpen,
     () => false
   );
 }
@@ -52,15 +58,20 @@ export function EvaLayer({ children }: { children: React.ReactNode }) {
     const onFocusChange = (e: FocusEvent) => {
       if (isInEvaLayer(e.target) || isInEvaLayer(e.relatedTarget)) e.stopImmediatePropagation();
     };
+    const onPress = (e: Event) => {
+      if (e.target) pressedInLayer.add(e.target);
+    };
     const onScroll = (e: Event) => e.stopPropagation();
 
     document.addEventListener("focusin", onFocusChange);
     document.addEventListener("focusout", onFocusChange);
+    layer.addEventListener("pointerdown", onPress, { capture: true });
     layer.addEventListener("wheel", onScroll, { passive: true });
     layer.addEventListener("touchmove", onScroll, { passive: true });
     return () => {
       document.removeEventListener("focusin", onFocusChange);
       document.removeEventListener("focusout", onFocusChange);
+      layer.removeEventListener("pointerdown", onPress, { capture: true });
       layer.removeEventListener("wheel", onScroll);
       layer.removeEventListener("touchmove", onScroll);
     };

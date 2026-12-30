@@ -12,7 +12,7 @@ import { invalidateSwrCache } from "@/lib/client-swr";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { handleEnterNavigation } from "@/utils/form-navigation";
-import { getLocalDateStr } from "@/utils/appointment-time";
+import { formatSlot12h, getLocalDateStr } from "@/utils/appointment-time";
 import {
   computeRangeDurationMinutes,
   nextSlotRange,
@@ -64,6 +64,7 @@ interface AppointmentBookingModalProps {
   initialDate?: string;
   initialDoctorId?: string;
   initialTimeSlot?: string;
+  initialChiefComplaints?: string;
   /** Optional initial visit mode (e.g. CARE_PLAN when launched from the Therapy Plans tab). */
   initialVisitMode?: VisitBookingMode;
   initialEnquiryTicket?: {
@@ -290,6 +291,7 @@ export function AppointmentBookingModal({
   initialDate,
   initialDoctorId,
   initialTimeSlot,
+  initialChiefComplaints,
   initialVisitMode = "CONSULTATION",
   initialEnquiryTicket = null,
 }: AppointmentBookingModalProps) {
@@ -313,7 +315,10 @@ export function AppointmentBookingModal({
     () => readBookingMetadataCache()?.allDoctors || []
   );
   const [canOverrideDuration, setCanOverrideDuration] = React.useState(false);
+  /** The time asked for when the form opened, until it is chosen or the day or doctor changes. */
   const initialTimeSlotRef = React.useRef<string>("");
+  const openedDateRef = React.useRef("");
+  const [missedSlot, setMissedSlot] = React.useState<string | null>(null);
   const bookingIdempotencyKeyRef = React.useRef<string>("");
   const [contextLoaded, setContextLoaded] = React.useState(false);
   const [loadingDoctors, setLoadingDoctors] = React.useState(false);
@@ -430,6 +435,7 @@ export function AppointmentBookingModal({
       initialEnquiryTicket?.preferredDate ||
       initialDate ||
       getLocalDateStr();
+    openedDateRef.current = targetDate;
 
     const run = async () => {
       slotsCacheRef.current.clear();
@@ -460,6 +466,7 @@ export function AppointmentBookingModal({
       setOverrideReason("");
       setCanOverrideDuration(false);
       initialTimeSlotRef.current = initialTimeSlot || "";
+      setMissedSlot(null);
       setTypeSuggestionNote(null);
       setSearchPatient("");
       setDbPatientSuggestions([]);
@@ -487,7 +494,7 @@ export function AppointmentBookingModal({
           fullName: initialPatient.fullName,
           phone: (initialPatient.phone || "").replace(/\D/g, "").slice(-10),
           uhid: initialPatient.uhid,
-          chiefComplaints: "",
+          chiefComplaints: initialChiefComplaints || "",
           appointmentDate: targetDate,
           timeSlot: "",
           selectedSlotStart: "",
@@ -614,7 +621,10 @@ export function AppointmentBookingModal({
 
           const chosenType = loadedTypes.find((t) => t.id === initTypeId);
           const chosenDoc = loadedDoctors.find((d) => d.id === initDoctorId);
-          const firstSlot = initSlots[0];
+          const askedSlot = initialTimeSlotRef.current;
+          const firstSlot = askedSlot
+            ? initSlots.find((s) => s.timeSlot === askedSlot || s.localDisplay === askedSlot)
+            : initSlots[0];
           setSelectedSlotRange(firstSlot ? [firstSlot] : []);
 
           setFormData((prev) => ({
@@ -682,6 +692,7 @@ export function AppointmentBookingModal({
     initialDate,
     initialDoctorId,
     initialTimeSlot,
+    initialChiefComplaints,
     initialEnquiryTicket,
     isQuickWalkIn,
     initialVisitMode,
@@ -885,6 +896,10 @@ export function AppointmentBookingModal({
         return;
       }
 
+      const isFirstChoice =
+        formData.appointmentDate === openedDateRef.current &&
+        (!initialDoctorId || effectiveDoctorId === initialDoctorId);
+      if (!isFirstChoice) initialTimeSlotRef.current = "";
       const requestedTimeSlot = initialTimeSlotRef.current;
       const matched =
         (requestedTimeSlot
@@ -895,7 +910,19 @@ export function AppointmentBookingModal({
         payload.slots.find(
           (s) => s.timeSlot === formData.timeSlot || s.localDisplay === formData.timeSlot
         ) ||
-        payload.slots[0];
+        (requestedTimeSlot ? undefined : payload.slots[0]);
+      setMissedSlot(matched ? null : requestedTimeSlot);
+      // Another time than the one asked for is never chosen silently.
+      if (!matched) {
+        setSelectedSlotRange([]);
+        setFormData((prev) => ({
+          ...prev,
+          timeSlot: "",
+          selectedSlotStart: "",
+          selectedSlotEnd: "",
+        }));
+        return;
+      }
       initialTimeSlotRef.current = "";
 
       setSelectedSlotRange([matched]);
@@ -2756,6 +2783,15 @@ export function AppointmentBookingModal({
             <div className="px-5 py-2 bg-rose-50 border-t border-rose-200 text-rose-700 text-xs flex items-center gap-2 shrink-0">
               <AlertCircle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
               <span className="truncate font-medium">{bookingError}</span>
+            </div>
+          )}
+          {missedSlot && !formData.timeSlot && !loadingSlots && !bookingError && (
+            <div
+              role="alert"
+              className="px-5 py-2 bg-amber-50 border-t border-amber-300 text-amber-900 text-xs font-medium flex items-center gap-2 shrink-0"
+            >
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+              {formatSlot12h(missedSlot)} is not open on this day. Choose another time.
             </div>
           )}
           <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between shrink-0">

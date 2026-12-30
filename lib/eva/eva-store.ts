@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import type { EvaPageContext } from "@/modules/ai/copilot/tool-registry";
+import { isSameEvaForm, type EvaFormRequest } from "@/lib/eva/form-request";
 import type { EvaPendingClarification } from "@/modules/ai/copilot/voice-planner";
 
 export type { EvaPendingClarification };
@@ -37,6 +38,11 @@ export interface EvaChatMessage {
   appliedActions?: string[];
 }
 
+export interface EvaOpenForm {
+  id: string;
+  request: EvaFormRequest;
+}
+
 export interface EvaStoreState {
   mode: EvaAssistantMode;
   messages: EvaChatMessage[];
@@ -47,6 +53,8 @@ export interface EvaStoreState {
   pendingClarification: EvaPendingClarification | null;
   recentVoiceTurns: EvaVoiceTurn[];
   voiceScopeKey: string;
+  /** Built-in forms that wait to be checked. The first one is on the screen. */
+  forms: EvaOpenForm[];
 }
 
 const MAX_RECENT_VOICE_TURNS = 4;
@@ -78,7 +86,10 @@ const INITIAL_STATE: EvaStoreState = {
   pendingClarification: null,
   recentVoiceTurns: [],
   voiceScopeKey: computeVoiceScopeKey(DEFAULT_PAGE_CONTEXT),
+  forms: [],
 };
+
+const NO_FORM: EvaOpenForm | null = null;
 
 let state: EvaStoreState = INITIAL_STATE;
 const listeners = new Set<() => void>();
@@ -185,6 +196,18 @@ export const evaStoreActions = {
     };
     emit();
   },
+  /** Returns false when this form is already open or waiting. */
+  openForm(request: EvaFormRequest): boolean {
+    if (state.forms.some((form) => isSameEvaForm(form.request, request))) return false;
+    state = { ...state, forms: [...state.forms, { id: crypto.randomUUID(), request }] };
+    emit();
+    return true;
+  },
+  closeForm(id: string) {
+    if (!state.forms.some((form) => form.id === id)) return;
+    state = { ...state, forms: state.forms.filter((form) => form.id !== id) };
+    emit();
+  },
   setLastError(lastError: string | null) {
     if (state.lastError === lastError) return;
     state = { ...state, lastError };
@@ -225,6 +248,14 @@ export const evaStoreActions = {
     emit();
   },
 };
+
+export function useEvaOpenForm(): EvaOpenForm | null {
+  return React.useSyncExternalStore(
+    subscribe,
+    () => state.forms[0] ?? NO_FORM,
+    () => NO_FORM
+  );
+}
 
 export function useEvaMode(): EvaAssistantMode {
   return React.useSyncExternalStore(

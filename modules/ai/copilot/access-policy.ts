@@ -88,7 +88,8 @@ export function canUseEvaTool(
 
     case "prepare_followup_booking":
     case "CONFIRM_BOOK_FOLLOWUP":
-      if (!hasAnyPage(access, ["appointments", "opd", "patients"])) {
+      // The same pages as the booking form needs.
+      if (!hasAnyPage(access, ["appointments", "opd"])) {
         return deny("Appointments module is not enabled for your account.");
       }
       return hasControl(access, "canManageAppointments")
@@ -99,9 +100,16 @@ export function canUseEvaTool(
     case "prepare_reschedule_appointment":
     case "CONFIRM_RESCHEDULE_APPOINTMENT":
     case "CONFIRM_APPOINTMENT_STATUS":
+      if (!hasAnyPage(access, ["appointments", "opd"])) {
+        return deny("Appointments module is not enabled for your account.");
+      }
+      return hasControl(access, "canManageAppointments")
+        ? { allowed: true }
+        : deny("Managing appointments & schedules is disabled in your Staff Access settings.");
+
     case "preview_block_doctor_slot":
     case "CONFIRM_BLOCK_SLOT":
-      if (!hasAnyPage(access, ["appointments", "opd"])) {
+      if (!hasPage(access, "appointments")) {
         return deny("Appointments module is not enabled for your account.");
       }
       return hasControl(access, "canManageAppointments")

@@ -477,7 +477,7 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       if (req.userPrompt.includes("Observation [preview_block_doctor_slot]")) {
         return "I have simulated the slot block. Found 1 conflicting patient appointment.";
       }
-      return `\`\`\`json\n{"tool": "preview_block_doctor_slot", "args": {"startAt": "${startAt.toISOString()}", "endAt": "${endAt.toISOString()}", "reason": "Emergency Surgeries"}}\n\`\`\``;
+      return `\`\`\`json\n{"tool": "preview_block_doctor_slot", "args": {"startDate": "${tomorrowStr}", "startTime": "10:00", "endTime": "12:00", "reason": "Emergency Surgeries"}}\n\`\`\``;
     };
 
     const stream = chatOrchestrator.streamChat({
@@ -494,13 +494,19 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
     }
     mockProvider.customGenerateText = undefined;
 
-    // Verify stream emitted BLOCK_SLOT action card
-    const actionCardEvent = events.find((e) => e.type === "action_card" && e.cardType === "BLOCK_SLOT") as any;
-    assert.ok(actionCardEvent, "Must emit BLOCK_SLOT action card event");
-    assert.strictEqual(actionCardEvent.payload.requiresConfirmation, true);
-    assert.strictEqual(actionCardEvent.payload.doctorId, doctorAId);
-    assert.strictEqual(actionCardEvent.payload.conflictCount, 1);
-    assert.strictEqual(actionCardEvent.payload.conflicts[0].appointmentId, conflictAppt.id);
+    // The built-in form opens, filled in. Its own check lists the booked appointments.
+    const formEvent = events.find((e) => e.type === "page_action" && e.action.type === "OPEN_FORM");
+    assert.ok(formEvent?.type === "page_action" && formEvent.action.type === "OPEN_FORM");
+    assert.deepEqual(formEvent.action.form, {
+      form: "block_time",
+      doctorId: doctorAId,
+      startDate: tomorrowStr,
+      endDate: tomorrowStr,
+      startTime: "10:00",
+      endTime: "12:00",
+      isFullDay: false,
+      reason: "Emergency Surgeries",
+    });
 
     // Verify NO block was inserted into doctorSlotBlocks yet
     const blocksBefore = await db
@@ -645,13 +651,18 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       followupEvents.push(event);
     }
 
-    const followupCard = followupEvents.find(
-      (e) => e.type === "action_card" && e.cardType === "BOOK_FOLLOWUP"
-    ) as any;
-    assert.ok(followupCard, "Must emit BOOK_FOLLOWUP action card");
-    assert.strictEqual(followupCard.payload.appointmentDate, futureFollowupStr);
-    assert.strictEqual(followupCard.payload.timeSlot, "11:00");
-    assert.strictEqual(followupCard.payload.patientId, patientNormalId);
+    const followupForm = followupEvents.find(
+      (e) => e.type === "page_action" && e.action.type === "OPEN_FORM"
+    );
+    assert.ok(followupForm?.type === "page_action" && followupForm.action.type === "OPEN_FORM");
+    assert.deepEqual(followupForm.action.form, {
+      form: "book_appointment",
+      patientId: patientNormalId,
+      doctorId: doctorAId,
+      date: futureFollowupStr,
+      timeSlot: "11:00",
+      chiefComplaints: "Review fever",
+    });
     assert.ok(
       followupEvents.some((e) => e.type === "token" && e.text.includes(futureFollowupStr)),
       "Must yield summary tokens of the follow-up"
@@ -669,7 +680,7 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       if (req.userPrompt.includes("Observation [preview_block_doctor_slot]")) {
         return "Permission was denied because receptionists cannot block physician slots.";
       }
-      return `\`\`\`json\n{"tool": "preview_block_doctor_slot", "args": {"startAt": "${futureTomorrowStr}T10:00:00Z", "endAt": "${futureTomorrowStr}T12:00:00Z"}}\n\`\`\``;
+      return `\`\`\`json\n{"tool": "preview_block_doctor_slot", "args": {"startDate": "${futureTomorrowStr}", "startTime": "10:00", "endTime": "12:00"}}\n\`\`\``;
     };
 
     const stream = chatOrchestrator.streamChat({
@@ -685,9 +696,9 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       events.push(event);
     }
 
-    // Verify NO action_card of type BLOCK_SLOT is ever emitted for receptionist!
-    const blockCard = events.find((e) => e.type === "action_card");
-    assert.strictEqual(blockCard, undefined, "Receptionist must NEVER receive BLOCK_SLOT action card");
+    // Neither a form nor a card may reach a receptionist.
+    const blockCard = events.find((e) => e.type === "action_card" || e.type === "page_action");
+    assert.strictEqual(blockCard, undefined, "Receptionist must NEVER get the form to block time");
 
     // Verify final tokens mention permission denied
     assert.ok(

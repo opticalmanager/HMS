@@ -158,7 +158,8 @@ The audit log lists who changed what and when: bills issued, payments, approvals
      - **Read tools:** `get_today_queue`, `list_appointments`, `search_patients`, `get_patient_full_record` (360° history, workups, Rx, invoices), `get_available_slots`, `search_catalog`, `list_enquiries`, `list_waitlist`, `list_patient_invoices`, `get_clinic_summary`, `list_staff_members`.
      - **Page actions (`EvaAssistantProvider.createActionRun`):** One dictated command runs as one ordered sequence. Each step waits for its page, patient and form to be ready, and the rest is held back if the patient is not certain. A run that left the OPD page returns to its patient for later OPD steps, and Undo or Overwrite only work while that patient is open. Bills always go to `/billing`; there is no billing modal on the OPD page.
      - **Live Draft Control (`patch_active_draft`):** Streams `draft_patch` events to conversationally add/update/remove medicines, therapies, symptoms, billable items, diagnosis, advice, or follow-up days on the open unapproved draft forms.
-     - **HITL Confirmation Cards (`/api/crm/copilot/actions/confirm`):** All CRM writes (`BLOCK_SLOT`, `BOOK_FOLLOWUP`, `NOTIFY_STAFF`, `REGISTER_PATIENT`, `UPDATE_PATIENT`, `UPDATE_APPOINTMENT_STATUS`, `RESCHEDULE_APPOINTMENT`, `CREATE_ENQUIRY`) require explicit human confirmation on an interactive card before execution.
+     - **Built-in forms (`OPEN_FORM`):** `prepare_register_patient`, `prepare_update_patient`, `prepare_followup_booking`, `prepare_reschedule_appointment`, `preview_block_doctor_slot` and `prepare_create_enquiry` write nothing. They send a typed `EvaFormRequest` (`lib/eva/form-request.ts`), and `EvaFormHost` in the app shell opens the clinic's own form with the spoken values, on every page. Several forms wait in a queue, and one form is not opened twice. Values that were not spoken stay empty, and required ones are yellow. A time that is not open is never replaced by another one. More dictation goes into the open form through its `SCREEN FIELDS`.
+     - **Confirmation cards (`/api/crm/copilot/actions/confirm`):** `UPDATE_APPOINTMENT_STATUS` and `NOTIFY_STAFF` have no form, so they show a card with a button.
 2. **Multimodal Audio / Transcript Ingestion Pipeline**:
    - Audio is transmitted as `multipart/form-data` (validated <= 10MB) to `/api/crm/copilot/dictate` or raw text via JSON.
    - Processed by `DictationOrchestrator` using the dual-tier LLM engine (routed to `gemini-3.5-flash-lite` by default for fast execution, with seamless automatic fallback on 503 high demand, 429, or timeouts).
@@ -196,9 +197,8 @@ The audit log lists who changed what and when: bills issued, payments, approvals
      - `prepare_followup_booking`
      - `preview_block_doctor_slot`
    - **Mandatory 2-Step Safe Slot Blocking**:
-     - `preview_block_doctor_slot` always executes `dryRun: true` conflict detection against `appointments`.
-     - Displays an interactive `BLOCK_SLOT_CARD` in the chat thread showing affected patients.
-     - Clicking **Confirm Slot Block** calls `POST /api/crm/copilot/actions/confirm` with `actionType: "CONFIRM_BLOCK_SLOT"`, executing `dryRun: false`, persisting the block in `doctor_slot_blocks`, and enqueuing patient reschedule notifications into `webhook_outbox`.
+     - `preview_block_doctor_slot` opens **Break & Schedule Blocking** with the spoken doctor, days, times and reason.
+     - **Block time** first runs `POST /api/crm/schedules/breaks` with `dryRun: true` and lists the appointments already booked in that time. Only **Block anyway** saves it, and the person chooses whether those patients get a message.
 
 ---
 
