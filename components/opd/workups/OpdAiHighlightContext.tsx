@@ -48,3 +48,12 @@ export function useOpdFieldHighlight(fieldPath?: string) {
 
   return { isHighlighted, clear };
 }
+
+/** True when any field at or under one of these paths was just filled by Eva. */
+export function useOpdHighlightPrefix(prefixes: readonly string[]): boolean {
+  const { highlightedFields } = React.useContext(OpdAiHighlightContext);
+  for (const path of highlightedFields) {
+    if (prefixes.some((p) => path === p || path.startsWith(`${p}.`))) return true;
+  }
+  return false;
+}

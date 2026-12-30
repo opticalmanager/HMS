@@ -25,6 +25,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import { cn } from "@/lib/utils";
+import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
+import { mergeDictatedList, stated } from "@/lib/eva/rx-draft";
 import { readSwrCache } from "@/lib/client-swr";
 
 interface RxLineItem {
@@ -122,6 +124,8 @@ function OpdPrescriptionContent() {
   const [diagnosis, setDiagnosis] = useState(initialDiagnosis);
   const [followUpDate, setFollowUpDate] = useState("");
   const [items, setItems] = useState<RxLineItem[]>([]);
+  // Dictated medicines with a missing dosage, frequency or duration, shown with entry boxes.
+  const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(new Set());
 
   // Medicine master search
   const [medQuery, setMedQuery] = useState("");
@@ -364,6 +368,13 @@ function OpdPrescriptionContent() {
   };
 
   const handleApproveAndSign = async () => {
+    if (incompleteItems.length > 0) {
+      notify(
+        "error",
+        `Enter the dosage, frequency and days for ${incompleteItems.map((i) => i.brandName).join(", ")} before approving.`
+      );
+      return;
+    }
     let targetId = activeRxId;
     if (!targetId || activeStatus === "NEW") {
       targetId = await handleSaveDraft();
@@ -421,6 +432,69 @@ function OpdPrescriptionContent() {
 
   const selectedDoctor = doctors.find((d) => d.id === selectedDoctorId);
   const isLocked = activeStatus === "APPROVED";
+  const incompleteItems = items.filter(
+    (i) => !i.dosage.trim() || !i.frequency.trim() || !i.durationDays
+  );
+  const updateItem = (id: string, change: Partial<RxLineItem>) =>
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...change } : i)));
+
+  useEvaPageBridge("opd-prescription-page", {
+    pageLabel: "OPD Prescription",
+    activePatientId: patientId || null,
+    activeAppointmentId: appointmentId || null,
+    activePatientName: patient?.fullName ?? null,
+    activeDoctorId: selectedDoctorId || null,
+    onPrefillRx: (payload) => {
+      if (isLocked) {
+        return { ok: false, error: "This prescription is approved and locked. Start a new one first." };
+      }
+      if (payload.chiefComplaint) setChiefComplaint(payload.chiefComplaint);
+      if (payload.diagnosis) setDiagnosis(payload.diagnosis);
+      const merged = mergeDictatedList({
+        existing: items,
+        spoken: payload.medicines,
+        remove: payload.removeMedicines,
+        nameOf: (item) => item.brandName,
+        spokenNameOf: (m) => m.brandName,
+        update: (item, { dosage, frequency, durationDays, instructions }) => ({
+          ...item,
+          ...stated({ dosage, frequency, durationDays, instructions }),
+        }),
+        create: (m): RxLineItem => ({
+          id: `eva-${crypto.randomUUID()}`,
+          brandName: m.brandName,
+          dosage: m.dosage || "",
+          frequency: m.frequency || "",
+          // 0 means the doctor did not say it. It is shown as missing and must be entered.
+          durationDays: m.durationDays || 0,
+          instructions: m.instructions || "",
+        }),
+      });
+      setItems(merged.items);
+      const incomplete = merged.added.filter((i) => !i.dosage || !i.frequency || !i.durationDays);
+      if (incomplete.length > 0) {
+        setEditingIds((prev) => new Set([...prev, ...incomplete.map((i) => i.id)]));
+      }
+      const notHere = [
+        payload.clinicalAdvice && "advice",
+        payload.followUpDays && "follow-up",
+        payload.therapies?.length && "therapies",
+        payload.symptoms?.length && "symptoms",
+      ].filter(Boolean);
+      const problems = [
+        notHere.length > 0 && `Not filled on this page: ${notHere.join(", ")}.`,
+        merged.notFound.length > 0 &&
+          `Not on this prescription, so nothing was removed: ${merged.notFound.join(", ")}.`,
+      ].filter(Boolean);
+      return problems.length > 0 ? { ok: true, error: problems.join(" ") } : { ok: true };
+    },
+    getRxValues: () => ({
+      ...stated({ chiefComplaint, diagnosis }),
+      medicines: items.map(({ brandName, dosage, frequency, durationDays, instructions }) =>
+        stated({ brandName, dosage, frequency, durationDays, instructions })
+      ),
+    }),
+  });
 
   if (loading) {
     return (
@@ -824,7 +898,7 @@ function OpdPrescriptionContent() {
                           {item.frequency}
                         </span>
                         <span>•</span>
-                        <span>{item.durationDays} days</span>
+                        <span>{item.durationDays ? `${item.durationDays} days` : "Days not stated"}</span>
                         {item.instructions && (
                           <>
                             <span>•</span>
@@ -834,6 +908,37 @@ function OpdPrescriptionContent() {
                           </>
                         )}
                       </div>
+                      {!isLocked && editingIds.has(item.id) && (
+                        <div className="flex flex-wrap items-center gap-2 pl-7 pt-1">
+                          <Input
+                            value={item.dosage}
+                            onChange={(e) => updateItem(item.id, { dosage: e.target.value })}
+                            placeholder="Dosage not stated"
+                            aria-label={`Dosage for ${item.brandName}`}
+                            className="h-7 w-36 text-xs border-amber-400 bg-amber-50"
+                          />
+                          <Input
+                            value={item.frequency}
+                            onChange={(e) => updateItem(item.id, { frequency: e.target.value })}
+                            placeholder="Frequency not stated"
+                            aria-label={`Frequency for ${item.brandName}`}
+                            className="h-7 w-36 text-xs border-amber-400 bg-amber-50"
+                          />
+                          <Input
+                            type="number"
+                            min={1}
+                            value={item.durationDays || ""}
+                            onChange={(e) =>
+                              updateItem(item.id, {
+                                durationDays: Math.max(0, parseInt(e.target.value, 10) || 0),
+                              })
+                            }
+                            placeholder="Days"
+                            aria-label={`Days for ${item.brandName}`}
+                            className="h-7 w-20 text-xs border-amber-400 bg-amber-50"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     {!isLocked && (

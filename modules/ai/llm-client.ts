@@ -31,8 +31,12 @@ export interface LlmCallOptions {
   temperature?: number;
   maxOutputTokens?: number;
   thinkingBudget?: number;
+  /** See `GenerateStructuredRequest.responseSchema`. */
+  responseSchema?: Record<string, unknown>;
   modelOverride?: string;
   timeoutMs?: number;
+  /** Time for the first model, so that part of `timeoutMs` is left for the fallback. */
+  primaryTimeoutMs?: number;
   signal?: AbortSignal;
   /**
    * Raises the inbound guardrail character cap for callers that legitimately
@@ -260,9 +264,9 @@ export class LlmClient {
     const primaryModel = options.modelOverride || resolution.primaryModel;
     const startMs = Date.now();
     const totalTimeout = options.timeoutMs || Math.max(env.AI_REQUEST_TIMEOUT_MS, 45000);
-    const primaryTimeout = options.timeoutMs
-      ? Math.min(options.timeoutMs, 55000)
-      : Math.min(totalTimeout, 32000);
+    const primaryTimeout =
+      options.primaryTimeoutMs ??
+      (options.timeoutMs ? Math.min(options.timeoutMs, 55000) : Math.min(totalTimeout, 32000));
     let fallbackUsed = false;
 
     try {
@@ -276,6 +280,7 @@ export class LlmClient {
             temperature: options.temperature,
             maxOutputTokens: options.maxOutputTokens,
             thinkingBudget: options.thinkingBudget,
+            responseSchema: options.responseSchema,
             timeoutMs: primaryTimeout,
             signal: options.signal,
           },
@@ -293,6 +298,7 @@ export class LlmClient {
               temperature: options.temperature,
               maxOutputTokens: options.maxOutputTokens,
               thinkingBudget: options.thinkingBudget,
+              responseSchema: options.responseSchema,
               timeoutMs: remainingTimeout,
               signal: options.signal,
             },

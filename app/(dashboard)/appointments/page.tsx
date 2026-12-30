@@ -46,6 +46,7 @@ import { DoctorBreakBlockModal } from "@/components/appointments/DoctorBreakBloc
 import { DoctorAvailabilityModal } from "@/components/appointments/DoctorAvailabilityModal";
 import { QuickPatientRegistrationModal } from "@/components/appointments/QuickPatientRegistrationModal";
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
+import { findPatientByQuery } from "@/lib/eva/find-patient";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { PrintDayScheduleModal } from "@/components/appointments/PrintDayScheduleModal";
@@ -388,23 +389,16 @@ export default function AppointmentsPage() {
       if (payload.openBooking) {
         const ob = payload.openBooking;
         if (ob.date) setSelectedDate(ob.date);
-        if (ob.doctorId) setInitialDoctorIdForBooking(ob.doctorId);
-        if (ob.timeSlot) setInitialTimeSlotForBooking(ob.timeSlot);
-        if (ob.patientQuery?.trim()) {
-          const q = ob.patientQuery.trim();
-          try {
-            const res = await fetch(
-              `/api/crm/patients?query=${encodeURIComponent(q)}&limit=5&compact=true`
-            );
-            const data = await res.json().catch(() => ({}));
-            if (data?.success && Array.isArray(data.patients) && data.patients.length > 0) {
-              setSelectedPatientForBooking(data.patients[0] as Patient);
-            }
-          } catch {
-            // open booking modal even if search fails
-          }
-        }
+        // Clear what an earlier booking left behind, so it cannot carry over to this patient.
+        setInitialDoctorIdForBooking(ob.doctorId || "");
+        setInitialTimeSlotForBooking(ob.timeSlot || "");
+        setSelectedPatientForBooking(null);
+        const lookup = ob.patientQuery?.trim() ? await findPatientByQuery(ob.patientQuery) : null;
+        if (lookup && "patient" in lookup) setSelectedPatientForBooking(lookup.patient);
         setBookingModalOpen(true);
+        return lookup && "error" in lookup
+          ? { ok: true, label: "Opened booking", error: lookup.error }
+          : { ok: true, label: "Opened booking" };
       }
       return true;
     },

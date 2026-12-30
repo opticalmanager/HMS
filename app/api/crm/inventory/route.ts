@@ -113,6 +113,7 @@ export async function POST(request: NextRequest) {
         headers: request.headers,
         redirectIfUnauthorized: false,
         pathname: request.nextUrl.pathname,
+        control: "canManageInventory",
         branchId: data.branchId,
       }
     );

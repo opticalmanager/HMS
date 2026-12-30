@@ -4,6 +4,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isInEvaLayer } from "@/components/copilot/EvaLayer";
 
 const Dialog = DialogPrimitive.Root;
 const DialogTrigger = DialogPrimitive.Trigger;
@@ -28,7 +29,19 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+>(
+  (
+    {
+      className,
+      children,
+      onPointerDownOutside,
+      onFocusOutside,
+      onInteractOutside,
+      onEscapeKeyDown,
+      ...props
+    },
+    ref
+  ) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -37,6 +50,23 @@ const DialogContent = React.forwardRef<
         "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-slate-200 bg-white p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg",
         className
       )}
+      // Eva AI floats above dialogs, so using it must not close them.
+      onPointerDownOutside={(e) => {
+        if (isInEvaLayer(e.detail.originalEvent.target)) e.preventDefault();
+        else onPointerDownOutside?.(e);
+      }}
+      onFocusOutside={(e) => {
+        if (isInEvaLayer(e.detail.originalEvent.target)) e.preventDefault();
+        else onFocusOutside?.(e);
+      }}
+      onInteractOutside={(e) => {
+        if (isInEvaLayer(e.detail.originalEvent.target)) e.preventDefault();
+        else onInteractOutside?.(e);
+      }}
+      onEscapeKeyDown={(e) => {
+        if (isInEvaLayer(document.activeElement)) e.preventDefault();
+        else onEscapeKeyDown?.(e);
+      }}
       {...props}
     >
       {children}
@@ -46,7 +76,8 @@ const DialogContent = React.forwardRef<
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>
   </DialogPortal>
-));
+  )
+);
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 const DialogHeader = ({

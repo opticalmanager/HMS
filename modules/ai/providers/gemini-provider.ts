@@ -236,10 +236,12 @@ export class GeminiProvider implements LLMProvider {
     const model = req.model || env.AI_MODEL_REASONING;
     const timeoutMs = req.timeoutMs || env.AI_REQUEST_TIMEOUT_MS;
 
-    const rawJsonSchema = zodToJsonSchema(zodSchema, {
-      target: "openApi3",
-      $refStrategy: "none",
-    }) as any;
+    const rawJsonSchema =
+      req.responseSchema ??
+      (zodToJsonSchema(zodSchema, {
+        target: "openApi3",
+        $refStrategy: "none",
+      }) as any);
     delete rawJsonSchema["$schema"];
 
     const controller = new AbortController();
@@ -267,7 +269,7 @@ export class GeminiProvider implements LLMProvider {
             abortSignal: combinedSignal,
           },
         });
-      }, combinedSignal, req.maxOutputTokens ? 0 : 1);
+      }, combinedSignal, 1);
 
       const latencyMs = Date.now() - startTime;
       const rawText = this.extractResponseText(result) || "{}";
@@ -365,7 +367,7 @@ export class GeminiProvider implements LLMProvider {
             abortSignal: combinedSignal,
           },
         });
-      }, combinedSignal, req.maxOutputTokens ? 0 : 1);
+      }, combinedSignal, 1);
 
       const latencyMs = Date.now() - startTime;
       const rawText = this.extractResponseText(result) || "{}";

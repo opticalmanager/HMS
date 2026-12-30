@@ -1,12 +1,14 @@
 "use client";
 
 import * as React from "react";
+import { mergeDictatedList, stated } from "@/lib/eva/rx-draft";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -86,6 +88,68 @@ export interface EvaRxPrefillSeed {
     duration?: string;
     instructions?: string;
   }>;
+  removeMedicines?: string[];
+  removeTherapies?: string[];
+  removeSymptoms?: string[];
+}
+
+/** Adds, changes and removes only what was dictated. */
+function applyRxSeed(
+  seed: EvaRxPrefillSeed,
+  current: {
+    symptoms: string[];
+    items: CachedRxDraftItem[];
+    therapies: CachedRxDraftTherapy[];
+  }
+) {
+  const now = Date.now();
+  const dropped = new Set((seed.removeSymptoms ?? []).map((s) => s.toLowerCase()));
+  return {
+    symptoms: Array.from(
+      new Set([
+        ...current.symptoms.filter((s) => !dropped.has(s.toLowerCase())),
+        ...(seed.symptoms ?? []),
+      ])
+    ),
+    medicines: mergeDictatedList({
+      existing: current.items,
+      spoken: seed.medicines,
+      remove: seed.removeMedicines,
+      nameOf: (item) => item.spokenName,
+      spokenNameOf: (m) => m.brandName,
+      update: (item, { dosage, frequency, durationDays, instructions }) => ({
+        ...item,
+        ...stated({ dosage, frequency, durationDays, instructions }),
+      }),
+      create: (m, idx): CachedRxDraftItem => ({
+        id: `eva-med-${now}-${idx}`,
+        spokenName: m.brandName,
+        dosage: m.dosage || "",
+        frequency: m.frequency || "",
+        // 0 means the doctor did not say it. It is shown as missing and must be entered.
+        durationDays: m.durationDays || 0,
+        instructions: m.instructions || "",
+      }),
+    }),
+    therapies: mergeDictatedList({
+      existing: current.therapies,
+      spoken: seed.therapies,
+      remove: seed.removeTherapies,
+      nameOf: (item) => item.therapyName,
+      spokenNameOf: (t) => t.therapyName,
+      update: (item, { frequency, duration, instructions }) => ({
+        ...item,
+        ...stated({ frequency, duration, instructions }),
+      }),
+      create: (t, idx): CachedRxDraftTherapy => ({
+        id: `eva-th-${now}-${idx}`,
+        therapyName: t.therapyName,
+        frequency: t.frequency || "",
+        duration: t.duration || "",
+        instructions: t.instructions || "",
+      }),
+    }),
+  };
 }
 
 interface OpdPrescriptionModalProps {
@@ -100,6 +164,8 @@ interface OpdPrescriptionModalProps {
   onSavedPrescription?: (items: PrescriptionItem[], diagnosis: string) => void;
   onOpenPrintRx?: (items: PrescriptionItem[], diagnosis: string) => void;
 }
+
+const MISSING_RX_FIELD = "border-amber-400 bg-amber-50";
 
 const FREQ_PRESETS = ["1-0-1", "1-1-1", "0-0-1", "1-0-0", "OD", "BD", "TDS", "HS", "SOS"];
 
@@ -157,6 +223,9 @@ export function OpdPrescriptionModal({
     : "";
 
   const isHydratingRef = React.useRef(false);
+  // The draft that is loaded in the form. Loading replaces every field, so a dictated
+  // prescription may only be added after it.
+  const [hydratedKey, setHydratedKey] = React.useState<string | null>(null);
   const appliedSeedNonceRef = React.useRef<string | null>(null);
   const aiSeedRef = React.useRef<EvaRxPrefillSeed | null>(aiSeed);
   const onAiSeedConsumedRef = React.useRef(onAiSeedConsumed);
@@ -199,6 +268,7 @@ export function OpdPrescriptionModal({
         setTherapies([]);
       }
       isHydratingRef.current = false;
+      setHydratedKey(scopeKey);
 
       const patId = patient?.id || appointment.patientId;
       if (!patId || !UUID_RE.test(patId)) {
@@ -227,13 +297,23 @@ export function OpdPrescriptionModal({
 
     return () => {
       active = false;
+      setHydratedKey(null);
     };
   }, [open, appointment, patient, scopeKey, initialChiefComplaint, initialDiagnosis]);
+
+  const symptomsRef = React.useRef(symptoms);
+  const itemsRef = React.useRef(items);
+  const therapiesRef = React.useRef(therapies);
+  React.useEffect(() => {
+    symptomsRef.current = symptoms;
+    itemsRef.current = items;
+    therapiesRef.current = therapies;
+  }, [symptoms, items, therapies]);
 
   // Apply Eva AI pre-fill seed deterministically using nonce (no setTimeout race)
   const aiSeedNonce = aiSeed?.nonce ?? null;
   React.useEffect(() => {
-    if (!open || !aiSeedNonce) return;
+    if (!open || !aiSeedNonce || !scopeKey || hydratedKey !== scopeKey) return;
     if (appliedSeedNonceRef.current === aiSeedNonce) return;
     const seed = aiSeedRef.current;
     if (!seed || seed.nonce !== aiSeedNonce) return;
@@ -245,44 +325,23 @@ export function OpdPrescriptionModal({
     if (seed.followUpDays) setFollowUpDays(seed.followUpDays);
     if (seed.followUpInstructions) setFollowUpInstructions(seed.followUpInstructions);
     if (seed.remarks) setRxRemarks(seed.remarks);
-    if (seed.symptoms?.length) {
-      setSymptoms((prev) => Array.from(new Set([...prev, ...seed.symptoms!])));
-    }
-    if (seed.medicines?.length) {
-      const now = Date.now();
-      setItems((prev) => {
-        const existingNames = new Set(prev.map((i) => i.spokenName.toLowerCase()));
-        const additions: CachedRxDraftItem[] = seed
-          .medicines!.filter((m) => !existingNames.has(m.brandName.toLowerCase()))
-          .map((m, idx) => ({
-            id: `eva-med-${now}-${idx}`,
-            spokenName: m.brandName,
-            dosage: m.dosage || "",
-            frequency: m.frequency || "",
-            durationDays: m.durationDays || 5,
-            instructions: m.instructions || "",
-          }));
-        return [...prev, ...additions];
-      });
-    }
-    if (seed.therapies?.length) {
-      const now = Date.now();
-      setTherapies((prev) => {
-        const existingNames = new Set(prev.map((t) => t.therapyName.toLowerCase()));
-        const additions: CachedRxDraftTherapy[] = seed
-          .therapies!.filter((t) => !existingNames.has(t.therapyName.toLowerCase()))
-          .map((t, idx) => ({
-            id: `eva-th-${now}-${idx}`,
-            therapyName: t.therapyName,
-            frequency: t.frequency || "",
-            duration: t.duration || "",
-            instructions: t.instructions || "",
-          }));
-        return [...prev, ...additions];
+    const { symptoms: allSymptoms, medicines, therapies: allTherapies } = applyRxSeed(seed, {
+      symptoms: symptomsRef.current,
+      items: itemsRef.current,
+      therapies: therapiesRef.current,
+    });
+    setSymptoms(allSymptoms);
+    setItems(medicines.items);
+    setTherapies(allTherapies.items);
+    const notFound = [...medicines.notFound, ...allTherapies.notFound];
+    if (notFound.length > 0) {
+      setFeedback({
+        type: "error",
+        message: `Not on this prescription, so nothing was removed: ${notFound.join(", ")}.`,
       });
     }
     onAiSeedConsumedRef.current?.();
-  }, [open, aiSeedNonce]);
+  }, [open, aiSeedNonce, scopeKey, hydratedKey]);
 
   // Persist unsaved Rx draft automatically per selected patient/appointment
   React.useEffect(() => {
@@ -379,8 +438,22 @@ export function OpdPrescriptionModal({
       quantity: item.durationDays,
     }));
 
+  const updateLineItem = (id: string, change: Partial<CachedRxDraftItem>) => {
+    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...change } : item)));
+  };
+
   const handleSavePrescription = async (approveImmediately = false) => {
     if (!appointment) return;
+    const incomplete = items.filter((i) => !i.dosage.trim() || !i.frequency.trim() || !i.durationDays);
+    if (approveImmediately && incomplete.length > 0) {
+      setFeedback({
+        type: "error",
+        message: `Enter the dosage, frequency and days for ${incomplete
+          .map((i) => i.spokenName)
+          .join(", ")} before approving.`,
+      });
+      return;
+    }
     if (items.length === 0) {
       setFeedback({ type: "error", message: "Add at least one medicine before saving." });
       return;
@@ -828,12 +901,49 @@ export function OpdPrescriptionModal({
                   {items.map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50/50">
                       <td className="py-2 px-3 font-semibold text-slate-900">{item.spokenName}</td>
-                      <td className="py-2 px-2 text-slate-600">{item.dosage}</td>
-                      <td className="py-2 px-2 font-mono text-indigo-700 font-semibold">
-                        {item.frequency}
+                      <td className="py-1.5 px-1">
+                        <Input
+                          value={item.dosage}
+                          onChange={(e) => updateLineItem(item.id, { dosage: e.target.value })}
+                          placeholder="Not stated"
+                          aria-label={`Dosage for ${item.spokenName}`}
+                          className={cn("h-7 text-xs", !item.dosage.trim() && MISSING_RX_FIELD)}
+                        />
                       </td>
-                      <td className="py-2 px-2 text-slate-700">{item.durationDays}d</td>
-                      <td className="py-2 px-3 text-slate-500">{item.instructions}</td>
+                      <td className="py-1.5 px-1">
+                        <Input
+                          value={item.frequency}
+                          onChange={(e) => updateLineItem(item.id, { frequency: e.target.value })}
+                          placeholder="Not stated"
+                          aria-label={`Frequency for ${item.spokenName}`}
+                          className={cn("h-7 text-xs", !item.frequency.trim() && MISSING_RX_FIELD)}
+                        />
+                      </td>
+                      <td className="py-1.5 px-1 w-20">
+                        <Input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={item.durationDays || ""}
+                          onChange={(e) =>
+                            updateLineItem(item.id, {
+                              durationDays: Math.max(0, parseInt(e.target.value, 10) || 0),
+                            })
+                          }
+                          placeholder="Days"
+                          aria-label={`Days for ${item.spokenName}`}
+                          className={cn("h-7 text-xs", !item.durationDays && MISSING_RX_FIELD)}
+                        />
+                      </td>
+                      <td className="py-1.5 px-1">
+                        <Input
+                          value={item.instructions}
+                          onChange={(e) => updateLineItem(item.id, { instructions: e.target.value })}
+                          placeholder="Instructions"
+                          aria-label={`Instructions for ${item.spokenName}`}
+                          className="h-7 text-xs"
+                        />
+                      </td>
                       <td className="py-2 px-2 text-center">
                         <button
                           type="button"

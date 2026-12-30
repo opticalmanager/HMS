@@ -14,12 +14,33 @@ import { ScheduleService } from "@/services/domain/schedule-service";
 import { fuzzyMatchMedicines, fuzzyMatchTariffs } from "@/lib/fuzzy-search";
 import { clinicRoles, type ClinicRole, type ClinicPermissionStatement } from "@/lib/auth-permissions";
 import { OPD_WORKUP_REASONS, type OpdWorkupReason } from "@/lib/validations/opd-workup";
+import {
+  isIdentifiedInSpeech,
+  matchQueuePatient,
+  spokenPartOfName,
+} from "@/lib/eva/patient-match";
+import { asksForChange } from "@/lib/eva/spoken";
+import type { EvaScreen, EvaScreenFill } from "@/lib/eva/screen-fields";
+import { getPageKeyForPath } from "@/lib/staff-access";
 import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
 import {
   canUseEvaTool,
+  hasPage,
   isBranchScopedAccess,
   type EvaAccessSnapshot,
 } from "@/modules/ai/copilot/access-policy";
+
+export type EvaOpdModal = "rx" | "billing" | "print" | "allergy" | "report" | "upload";
+
+export interface SpokenBillItem {
+  description: string;
+  category?: "consultation" | "procedure" | "diagnostic" | "optical" | "pharmacy";
+  quantity?: number;
+  /** Left out when the speaker gave no price. The Billing page then looks up the tariff. */
+  unitPrice?: number;
+}
+
+export type SpokenPaymentMode = "cash" | "upi" | "card" | "insurance" | "netbanking";
 
 export type EvaPageAction =
   | {
@@ -45,10 +66,22 @@ export type EvaPageAction =
       workupReason?: OpdWorkupReason;
       patch: Record<string, unknown>;
       summary: string;
+      /** Set when the speaker explicitly corrected a value that is already filled. */
+      overwrite?: boolean;
+      /** Field paths to empty because the speaker asked to remove them. */
+      clear?: string[];
+    }
+  | {
+      type: "OPD_SAVE_WORKUP";
     }
   | {
       type: "OPD_OPEN_MODAL";
-      modal: "rx" | "billing" | "print";
+      modal: EvaOpdModal;
+    }
+  | {
+      type: "SCREEN_FILL";
+      fields: EvaScreenFill[];
+      overwrite?: boolean;
     }
   | {
       type: "OPD_PREFILL_RX";
@@ -73,18 +106,18 @@ export type EvaPageAction =
         duration?: string;
         instructions?: string;
       }>;
+      removeMedicines?: string[];
+      removeTherapies?: string[];
+      removeSymptoms?: string[];
     }
   | {
       type: "OPD_PREFILL_BILLING";
       summary: string;
-      items: Array<{
-        description: string;
-        category?: "consultation" | "procedure" | "diagnostic" | "optical" | "pharmacy";
-        quantity?: number;
-        unitPrice?: number;
-      }>;
+      patientQuery?: string;
+      addToExisting?: boolean;
+      items: SpokenBillItem[];
       discountPercent?: number;
-      paymentMode?: "cash" | "upi" | "card" | "insurance" | "netbanking";
+      paymentMode?: SpokenPaymentMode;
     }
   | {
       type: "APPOINTMENTS_CONTROL";
@@ -117,12 +150,14 @@ export type EvaPageAction =
       search?: string;
       prefillInvoice?: {
         patientQuery?: string;
-        items?: Array<{
-          description: string;
-          quantity?: number;
-          unitPrice?: number;
-        }>;
-        paymentMode?: string;
+        /** Set by the app, never by the model, when the patient is already open. */
+        patientId?: string;
+        appointmentId?: string;
+        doctorId?: string;
+        items?: SpokenBillItem[];
+        addToExisting?: boolean;
+        discountPercent?: number;
+        paymentMode?: SpokenPaymentMode;
       };
     }
   | {
@@ -148,6 +183,10 @@ export interface EvaPageContext {
   openModal?: "rx" | "billing" | "print" | null;
   filledFieldKeys?: string[];
   moduleState?: Record<string, string | number | boolean | null>;
+  /** The prescription that is open, without its blanks. */
+  rxSummary?: Record<string, unknown> | null;
+  /** Inputs of the open pop-up, or of a page that has no command of its own. */
+  screen?: EvaScreen | null;
 }
 
 const EVA_ROUTE_MAP: Array<{ key: string; label: string; href: string; aliases: string[] }> = [
@@ -165,6 +204,19 @@ const EVA_ROUTE_MAP: Array<{ key: string; label: string; href: string; aliases: 
   { key: "audit_logs", label: "Audit Logs", href: "/audit-logs", aliases: ["audit", "logs"] },
   { key: "settings", label: "Settings", href: "/settings", aliases: ["settings", "config", "preferences"] },
 ];
+
+export const EVA_OPD_MODALS: readonly EvaOpdModal[] = [
+  "rx",
+  "billing",
+  "print",
+  "allergy",
+  "report",
+  "upload",
+];
+
+function isOpdModal(value: string): value is EvaOpdModal {
+  return (EVA_OPD_MODALS as readonly string[]).includes(value);
+}
 
 function isValidWorkupReason(val: unknown): val is OpdWorkupReason {
   return typeof val === "string" && (OPD_WORKUP_REASONS as readonly string[]).includes(val);
@@ -294,6 +346,8 @@ export interface ToolExecutionContext {
   staffAccess?: EvaAccessSnapshot | null;
   pageContext?: EvaPageContext | null;
   ctx: CopilotContextData;
+  /** What the user said or typed. Used to check the patient the model picked. */
+  spokenText?: string;
   patientId?: string | null;
   appointmentId?: string | null;
   doctorId?: string | null;
@@ -479,13 +533,20 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     name: "patch_opd_workup",
     description:
       "Fill or update ONLY explicitly stated fields inside the active (or specified) OPD medical workup form on /opd. Use nested JSON objects matching the form schema. Never invent clinical values.",
-    argsHint: '{"workupReason"?: string, "summary": string, "patch": object}',
+    argsHint: '{"workupReason"?: string, "summary": string, "patch": object, "overwrite"?: boolean, "clear"?: string[]}',
+    isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
+  },
+  {
+    name: "save_opd_workup",
+    description:
+      "Save the open OPD workup forms as a DRAFT, the same as the Save button. Never finalizes the consultation.",
+    argsHint: "{}",
     isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
   },
   {
     name: "open_opd_modal",
-    description: "Open a modal directly on the /opd console: 'rx' (prescription), 'billing', or 'print'.",
-    argsHint: '{"modal": "rx"|"billing"|"print"}',
+    description: "Open a pop-up on the /opd console: 'rx' (prescription), 'billing', 'print', 'allergy' (record an allergy: when details are spoken, follow with fill_screen_fields using the labels \"Allergy Type\", \"Severity Rating\", \"Allergen Name\", \"Clinical Reaction Observed\" and no id), 'report' (patient report) or 'upload' (upload a document).",
+    argsHint: '{"modal": "rx"|"billing"|"print"|"allergy"|"report"|"upload"}',
     isAllowed: (role) =>
       hasRolePermission(role, "prescription", "read") || hasRolePermission(role, "billing", "read"),
   },
@@ -494,15 +555,23 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description:
       "Open the Prescription modal on /opd and pre-fill ONLY explicitly spoken medicines, therapies, diagnosis, chief complaint, symptoms, advice, follow-up days, or instructions. Never invent dosages or drug names.",
     argsHint:
-      '{"summary": string, "chiefComplaint"?: string, "diagnosis"?: string, "symptoms"?: string[], "clinicalAdvice"?: string, "followUpDays"?: string, "followUpInstructions"?: string, "remarks"?: string, "medicines"?: [{"brandName": string, "dosage"?: string, "frequency"?: string, "durationDays"?: number, "instructions"?: string}], "therapies"?: [{"therapyName": string, "frequency"?: string, "duration"?: string, "instructions"?: string}]}',
+      '{"summary": string, "chiefComplaint"?: string, "diagnosis"?: string, "symptoms"?: string[], "clinicalAdvice"?: string, "followUpDays"?: string, "followUpInstructions"?: string, "remarks"?: string, "medicines"?: [{"brandName": string, "dosage"?: string, "frequency"?: string, "durationDays"?: number, "instructions"?: string}], "therapies"?: [{"therapyName": string, "frequency"?: string, "duration"?: string, "instructions"?: string}], "removeMedicines"?: string[], "removeTherapies"?: string[], "removeSymptoms"?: string[]}',
     isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
+  },
+  {
+    name: "fill_screen_fields",
+    description:
+      "Type values into the inputs listed under SCREEN FIELDS (the open pop-up, or a page without its own command). It never presses Save.",
+    argsHint:
+      '{"fields": [{"id": string, "label": string, "value": string}], "overwrite"?: boolean}',
+    isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
   },
   {
     name: "prefill_opd_billing",
     description:
-      "Open the Billing modal on /opd and pre-fill ONLY explicitly spoken billable items, prices, quantities, discount %, or payment mode. Never invent prices or items.",
+      "From /opd, open the Billing page for the selected patient and pre-fill ONLY explicitly spoken billable items, prices, quantities, discount %, or payment mode. Never invent prices or items: leave out unitPrice when it was not spoken.",
     argsHint:
-      '{"summary": string, "items": [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}',
+      '{"summary": string, "patientQuery"?: string, "addToExisting"?: boolean, "items": [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}',
     isAllowed: (role) =>
       hasRolePermission(role, "billing", "draft") || hasRolePermission(role, "billing", "issue"),
   },
@@ -519,7 +588,7 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description:
       "Control the Patients directory (filter/search or open Quick Patient Registration modal pre-filled). Auto-navigates to /patients if called from another page.",
     argsHint:
-      '{"searchQuery"?: string, "kpiFilter"?: string, "openRegister"?: {"fullName"?: string, "phone"?: string, "age"?: string, "gender"?: "male"|"female"|"other"}}',
+      '{"searchQuery"?: string, "kpiFilter"?: "all"|"active"|"confirmed"|"due", "openRegister"?: {"fullName"?: string, "phone"?: string, "age"?: string, "gender"?: "male"|"female"|"other"}}',
     isAllowed: (role) => hasRolePermission(role, "patient", "read"),
   },
   {
@@ -527,7 +596,7 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description:
       "Control the Billing module (switch Create/History tab, filter invoice status/search, or prefill a new invoice). Auto-navigates to /billing if called from another page.",
     argsHint:
-      '{"activeTab"?: "create"|"history", "statusFilter"?: "all"|"paid"|"partially_paid"|"pending", "search"?: string, "prefillInvoice"?: {"patientQuery"?: string, "items"?: [{"description": string, "quantity"?: number, "unitPrice"?: number}], "paymentMode"?: string}}',
+      '{"activeTab"?: "create"|"history", "statusFilter"?: "all"|"paid"|"partially_paid"|"pending", "search"?: string, "prefillInvoice"?: {"patientQuery"?: string, "addToExisting"?: boolean, "items"?: [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}}',
     isAllowed: (role) => hasRolePermission(role, "billing", "read"),
   },
   {
@@ -535,10 +604,15 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description:
       "Control the Optical Stock / Inventory module (search, category/stock filter, or open GRN stock-in modal). Auto-navigates to /inventory if called from another page.",
     argsHint:
-      '{"searchTerm"?: string, "categoryFilter"?: string, "stockFilter"?: string, "openGrn"?: boolean}',
+      '{"searchTerm"?: string, "categoryFilter"?: "all"|"frame"|"sunglass"|"lens"|"contact_lens"|"accessory", "stockFilter"?: "all"|"in_stock"|"out_of_stock"|"low_stock", "openGrn"?: boolean}',
     isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
   },
 ];
+
+/** Tool names this user may run, used to restrict what the planner can answer with. */
+export function getAuthorizedToolNames(access: EvaAccessSnapshot): string[] {
+  return COPILOT_TOOL_SPECS.filter((t) => canUseEvaTool(t.name, access).allowed).map((t) => t.name);
+}
 
 export function getAuthorizedToolPromptList(
   roleOrAccess: ClinicRole | EvaAccessSnapshot
@@ -552,6 +626,19 @@ export function getAuthorizedToolPromptList(
     (t, idx) => `${idx + 1}. ${t.name}: ${t.description} Args: ${t.argsHint}`
   );
 }
+
+function nameList(value: unknown): string[] | undefined {
+  return Array.isArray(value) && value.length > 0 ? value.map(String) : undefined;
+}
+
+/** The model sometimes adds a payment mode that nobody mentioned, so the words are checked. */
+const PAYMENT_MODE_WORDS: Record<SpokenPaymentMode, RegExp> = {
+  cash: /\bcash\b|nakad|नकद|कैश/i,
+  upi: /upi|u\.p\.i|g\s?pay|google\s?pay|phone\s?pe|paytm|bhim|यूपीआई|पेटीएम/i,
+  card: /card|कार्ड/i,
+  insurance: /insurance|insured|tpa|mediclaim|cashless|बीमा/i,
+  netbanking: /net\s?-?banking|bank transfer|neft|imps|rtgs/i,
+};
 
 /**
  * Executes an authorized Copilot CRM tool with strict RBAC, multi-tenant (`organizationId`),
@@ -573,6 +660,19 @@ export async function executeCopilotTool(
     doctorId,
     patientId,
   } = options;
+
+  // The model may complete a first name to one of several patients. Search only for the
+  // part that was spoken, so the screen can find every patient it fits.
+  const asSpoken = (query?: string) => {
+    const trimmed = query?.trim();
+    if (!trimmed) return undefined;
+    return (options.spokenText && spokenPartOfName(trimmed, options.spokenText)) || trimmed;
+  };
+
+  const ifSpoken = (mode?: SpokenPaymentMode) =>
+    mode && (!options.spokenText || PAYMENT_MODE_WORDS[mode].test(options.spokenText))
+      ? mode
+      : undefined;
 
   const spec = COPILOT_TOOL_SPECS.find((t) => t.name === name);
   if (!spec) {
@@ -608,6 +708,13 @@ export async function executeCopilotTool(
       },
     };
   }
+
+  // Once a person's own Staff Access is known, it decides (checked above for this tool).
+  // The designation is only used by legacy callers that do not send it.
+  const allowedByRole = <R extends PermissionResource>(
+    resource: R,
+    action: ClinicPermissionStatement[R][number]
+  ): boolean => (staffAccess ? true : hasRolePermission(actorRole, resource, action));
 
   const scoped = isBranchScopedAccess(staffAccess);
   const effectiveAllowedBranchIds =
@@ -843,8 +950,12 @@ export async function executeCopilotTool(
         return { result: { error: "Patient not found in this clinic." } };
       }
 
-      const canReadRx = hasRolePermission(actorRole, "prescription", "read");
-      const canReadBilling = hasRolePermission(actorRole, "billing", "read");
+      const canReadRx = staffAccess
+        ? hasPage(staffAccess, "opd") || hasPage(staffAccess, "patients")
+        : hasRolePermission(actorRole, "prescription", "read");
+      const canReadBilling = staffAccess
+        ? canUseEvaTool("list_patient_invoices", staffAccess).allowed
+        : hasRolePermission(actorRole, "billing", "read");
 
       const [recentAppts, recentWorkups, recentRx, recentInvoices] = await Promise.all([
         db
@@ -1098,7 +1209,10 @@ export async function executeCopilotTool(
       }
 
       let openEnquiriesCount: number | null = null;
-      if (hasRolePermission(actorRole, "enquiry", "read")) {
+      const canReadEnquiries = staffAccess
+        ? canUseEvaTool("list_enquiries", staffAccess).allowed
+        : hasRolePermission(actorRole, "enquiry", "read");
+      if (canReadEnquiries) {
         const openEnq = await db
           .select({ id: enquiryTickets.id })
           .from(enquiryTickets)
@@ -1315,10 +1429,10 @@ export async function executeCopilotTool(
           },
         };
       }
-      if (nextStatus === "cancelled" && !hasRolePermission(actorRole, "appointment", "cancel")) {
+      if (nextStatus === "cancelled" && !allowedByRole("appointment", "cancel")) {
         return { result: { error: `Permission denied: role '${actorRole}' cannot cancel appointments.` } };
       }
-      if (nextStatus !== "cancelled" && !hasRolePermission(actorRole, "appointment", "update")) {
+      if (nextStatus !== "cancelled" && !allowedByRole("appointment", "update")) {
         return { result: { error: `Permission denied: role '${actorRole}' cannot update appointments.` } };
       }
 
@@ -1731,8 +1845,8 @@ export async function executeCopilotTool(
 
     case "select_opd_patient": {
       if (
-        !hasRolePermission(actorRole, "appointment", "read") ||
-        !hasRolePermission(actorRole, "patient", "read")
+        !allowedByRole("appointment", "read") ||
+        !allowedByRole("patient", "read")
       ) {
         return { result: { error: "Forbidden: Missing appointment/patient read permission." } };
       }
@@ -1740,18 +1854,31 @@ export async function executeCopilotTool(
       const reqApptId = typeof args.appointmentId === "string" ? args.appointmentId : undefined;
       const reqPatId = typeof args.patientId === "string" ? args.patientId : undefined;
 
-      // First try matching from today's queue for instant accuracy
-      const queueMatch = ctx.queue.find((item) => {
-        if (reqApptId && item.id === reqApptId) return true;
-        if (reqPatId && item.patientId === reqPatId) return true;
-        if (!q) return false;
-        const ql = q.toLowerCase();
-        return (
-          (item.patientName || "").toLowerCase().includes(ql) ||
-          (item.patientUhid || "").toLowerCase().includes(ql) ||
-          String(item.tokenNumber) === q.replace(/^#/, "")
-        );
+      // Match today's queue first. When several patients match, no id is sent, so the
+      // screen asks which one was meant instead of opening the first.
+      const matched = matchQueuePatient(ctx.queue, {
+        appointmentId: reqApptId,
+        patientId: reqPatId,
+        query: q,
       });
+      let queueMatch = matched.kind === "match" ? matched.entry : undefined;
+      let query = q;
+      if (queueMatch && options.spokenText && !isIdentifiedInSpeech(queueMatch, options.spokenText)) {
+        const spokenName = spokenPartOfName(queueMatch.patientName || "", options.spokenText);
+        if (spokenName && matchQueuePatient(ctx.queue, { query: spokenName }).kind === "ambiguous") {
+          queueMatch = undefined;
+          query = spokenName;
+        }
+      }
+      if (!queueMatch && query !== q) {
+        return {
+          result: {
+            selected: false,
+            error: `More than one patient matches "${query}". The screen is asking which one.`,
+          },
+          streamEvent: { type: "page_action", action: { type: "OPD_SELECT_PATIENT", query } },
+        };
+      }
 
       return {
         result: {
@@ -1764,8 +1891,8 @@ export async function executeCopilotTool(
           type: "page_action",
           action: {
             type: "OPD_SELECT_PATIENT",
-            appointmentId: queueMatch?.id || reqApptId,
-            patientId: queueMatch?.patientId || reqPatId,
+            appointmentId: queueMatch?.id,
+            patientId: queueMatch?.patientId ?? (q ? undefined : reqPatId),
             query: q || undefined,
             patientName: queueMatch?.patientName || q || undefined,
           },
@@ -1774,7 +1901,7 @@ export async function executeCopilotTool(
     }
 
     case "switch_or_add_opd_workup": {
-      if (!hasRolePermission(actorRole, "prescription", "draft")) {
+      if (!allowedByRole("prescription", "draft")) {
         return { result: { error: "Forbidden: Your role cannot add or edit OPD workup forms." } };
       }
       const reason = String(args.workupReason || "").trim().toUpperCase();
@@ -1800,14 +1927,15 @@ export async function executeCopilotTool(
     }
 
     case "patch_opd_workup": {
-      if (!hasRolePermission(actorRole, "prescription", "draft")) {
+      if (!allowedByRole("prescription", "draft")) {
         return { result: { error: "Forbidden: Your role cannot edit OPD workup forms." } };
       }
       const patch = args.patch && typeof args.patch === "object" && !Array.isArray(args.patch)
         ? (args.patch as Record<string, unknown>)
-        : null;
-      if (!patch || Object.keys(patch).length === 0) {
-        return { result: { error: "Non-empty patch object is required." } };
+        : {};
+      const clear = Array.isArray(args.clear) ? args.clear.map(String) : [];
+      if (Object.keys(patch).length === 0 && clear.length === 0) {
+        return { result: { error: "A non-empty patch or clear list is required." } };
       }
       const rawReason = typeof args.workupReason === "string"
         ? args.workupReason.trim().toUpperCase()
@@ -1824,20 +1952,32 @@ export async function executeCopilotTool(
             workupReason,
             patch,
             summary,
+            overwrite: args.overwrite === true || asksForChange(options.spokenText),
+            ...(clear.length > 0 ? { clear } : {}),
           },
         },
       };
     }
 
+    case "save_opd_workup": {
+      if (!allowedByRole("prescription", "draft")) {
+        return { result: { error: "Forbidden: Your role cannot save OPD workup forms." } };
+      }
+      return {
+        result: { requested: true, status: "DRAFT" },
+        streamEvent: { type: "page_action", action: { type: "OPD_SAVE_WORKUP" } },
+      };
+    }
+
     case "open_opd_modal": {
       const modal = String(args.modal || "").trim().toLowerCase();
-      if (modal !== "rx" && modal !== "billing" && modal !== "print") {
-        return { result: { error: "modal must be 'rx', 'billing', or 'print'." } };
+      if (!isOpdModal(modal)) {
+        return { result: { error: `modal must be one of: ${EVA_OPD_MODALS.join(", ")}.` } };
       }
-      if (modal === "billing" && !hasRolePermission(actorRole, "billing", "read")) {
+      if (modal === "billing" && !allowedByRole("billing", "read")) {
         return { result: { error: "Forbidden: Your role does not have billing access." } };
       }
-      if ((modal === "rx" || modal === "print") && !hasRolePermission(actorRole, "prescription", "read")) {
+      if ((modal === "rx" || modal === "print") && !allowedByRole("prescription", "read")) {
         return { result: { error: "Forbidden: Your role does not have prescription access." } };
       }
       return {
@@ -1853,7 +1993,7 @@ export async function executeCopilotTool(
     }
 
     case "prefill_opd_prescription": {
-      if (!hasRolePermission(actorRole, "prescription", "draft")) {
+      if (!allowedByRole("prescription", "draft")) {
         return { result: { error: "Forbidden: Your role cannot draft prescriptions." } };
       }
       const summary = String(args.summary || "Pre-filled prescription draft").trim();
@@ -1923,6 +2063,33 @@ export async function executeCopilotTool(
             remarks: typeof args.remarks === "string" ? args.remarks.trim() || undefined : undefined,
             medicines: medicines.length ? medicines : undefined,
             therapies: therapies.length ? therapies : undefined,
+            removeMedicines: nameList(args.removeMedicines),
+            removeTherapies: nameList(args.removeTherapies),
+            removeSymptoms: nameList(args.removeSymptoms),
+          },
+        },
+      };
+    }
+
+    case "fill_screen_fields": {
+      const pathname = options.pageContext?.pathname ?? "";
+      const pageKey = getPageKeyForPath(pathname);
+      if (!pageKey || (staffAccess && !hasPage(staffAccess, pageKey))) {
+        return { result: { error: "This page is not enabled in your Staff Access settings." } };
+      }
+      if (pageKey === "staff") {
+        // Logins and permissions decide what Eva itself may do, so they are changed by hand.
+        return { result: { error: "Staff accounts and access settings can only be changed by hand." } };
+      }
+      const fields = Array.isArray(args.fields) ? (args.fields as EvaScreenFill[]) : [];
+      return {
+        result: { filled: true, fieldsCount: fields.length },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "SCREEN_FILL",
+            fields,
+            overwrite: args.overwrite === true || asksForChange(options.spokenText),
           },
         },
       };
@@ -1930,8 +2097,8 @@ export async function executeCopilotTool(
 
     case "prefill_opd_billing": {
       if (
-        !hasRolePermission(actorRole, "billing", "draft") &&
-        !hasRolePermission(actorRole, "billing", "issue")
+        !allowedByRole("billing", "draft") &&
+        !allowedByRole("billing", "issue")
       ) {
         return { result: { error: "Forbidden: Your role cannot draft or issue bills." } };
       }
@@ -1958,7 +2125,7 @@ export async function executeCopilotTool(
             unitPrice:
               typeof rec.unitPrice === "number" && Number.isFinite(rec.unitPrice) && rec.unitPrice >= 0
                 ? rec.unitPrice
-                : 0,
+                : undefined,
           };
         })
         .filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -1978,6 +2145,9 @@ export async function executeCopilotTool(
           action: {
             type: "OPD_PREFILL_BILLING",
             summary,
+            patientQuery:
+              typeof args.patientQuery === "string" ? asSpoken(args.patientQuery) : undefined,
+            addToExisting: args.addToExisting === true,
             items,
             discountPercent:
               typeof args.discountPercent === "number" &&
@@ -1987,7 +2157,7 @@ export async function executeCopilotTool(
                 ? args.discountPercent
                 : undefined,
             paymentMode: validModes.has(rawMode)
-              ? (rawMode as "cash" | "upi" | "card" | "insurance" | "netbanking")
+              ? ifSpoken(rawMode as SpokenPaymentMode)
               : undefined,
           },
         },
@@ -2005,7 +2175,7 @@ export async function executeCopilotTool(
       const openBooking = args.openBooking as
         | { patientQuery?: string; doctorId?: string; timeSlot?: string; date?: string }
         | undefined;
-      if (openBooking && !hasRolePermission(actorRole, "appointment", "create")) {
+      if (openBooking && !allowedByRole("appointment", "create")) {
         return { result: { error: "Forbidden: Your role cannot book appointments." } };
       }
       return {
@@ -2018,7 +2188,10 @@ export async function executeCopilotTool(
             therapySubView: args.therapySubView as "grid" | "plans" | undefined,
             selectedDate: typeof args.selectedDate === "string" ? args.selectedDate : undefined,
             doctorId: typeof args.doctorId === "string" ? args.doctorId : undefined,
-            openBooking,
+            openBooking: openBooking && {
+              ...openBooking,
+              patientQuery: asSpoken(openBooking.patientQuery),
+            },
           },
         },
       };
@@ -2035,7 +2208,7 @@ export async function executeCopilotTool(
       const openRegister = args.openRegister as
         | { fullName?: string; phone?: string; age?: string; gender?: string }
         | undefined;
-      if (openRegister && !hasRolePermission(actorRole, "patient", "create")) {
+      if (openRegister && !allowedByRole("patient", "create")) {
         return { result: { error: "Forbidden: Your role cannot register patients." } };
       }
       return {
@@ -2063,14 +2236,16 @@ export async function executeCopilotTool(
       const prefillInvoice = args.prefillInvoice as
         | {
             patientQuery?: string;
-            items?: Array<{ description: string; quantity?: number; unitPrice?: number }>;
-            paymentMode?: string;
+            items?: SpokenBillItem[];
+            addToExisting?: boolean;
+            discountPercent?: number;
+            paymentMode?: SpokenPaymentMode;
           }
         | undefined;
       if (
         (args.activeTab === "create" || prefillInvoice) &&
-        !hasRolePermission(actorRole, "billing", "draft") &&
-        !hasRolePermission(actorRole, "billing", "issue")
+        !allowedByRole("billing", "draft") &&
+        !allowedByRole("billing", "issue")
       ) {
         return { result: { error: "Forbidden: Your role cannot draft or issue invoices." } };
       }
@@ -2088,7 +2263,11 @@ export async function executeCopilotTool(
               | "pending"
               | undefined,
             search: typeof args.search === "string" ? args.search : undefined,
-            prefillInvoice,
+            prefillInvoice: prefillInvoice && {
+              ...prefillInvoice,
+              patientQuery: asSpoken(prefillInvoice.patientQuery),
+              paymentMode: ifSpoken(prefillInvoice.paymentMode),
+            },
           },
         },
       };
@@ -2104,8 +2283,8 @@ export async function executeCopilotTool(
       }
       if (
         args.openGrn &&
-        !hasRolePermission(actorRole, "clinic", "update") &&
-        !hasRolePermission(actorRole, "branch", "manage")
+        !allowedByRole("clinic", "update") &&
+        !allowedByRole("branch", "manage")
       ) {
         return { result: { error: "Forbidden: Your role cannot open stock-in (GRN) receiving." } };
       }

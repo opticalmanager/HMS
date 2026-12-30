@@ -20,7 +20,7 @@ export interface EvaToolAccessResult {
   reason?: string;
 }
 
-function hasPage(access: EvaAccessSnapshot, pageKey: string): boolean {
+export function hasPage(access: EvaAccessSnapshot, pageKey: string): boolean {
   if (access.role === "owner") return true;
   if (pageKey === "notifications") return true;
   return access.allowedPages.includes(pageKey);
@@ -50,6 +50,9 @@ function deny(reason: string): EvaToolAccessResult {
  * A staff member's role/designation label NEVER overrides what is explicitly
  * granted or restricted in their Staff Access panel (only `owner` bypasses,
  * matching `lib/auth-guard.ts`).
+ *
+ * The `copilot` page opens Eva itself. It never stands in for the page an action belongs
+ * to, except for `patch_active_draft`, which edits the draft on Eva's own page.
  */
 export function canUseEvaTool(
   toolName: string,
@@ -73,7 +76,7 @@ export function canUseEvaTool(
     case "get_today_queue":
     case "list_appointments":
     case "get_available_slots":
-      return hasAnyPage(access, ["appointments", "opd", "dashboard", "copilot"])
+      return hasAnyPage(access, ["appointments", "opd", "dashboard"])
         ? { allowed: true }
         : deny("Appointments access is not enabled for your account.");
 
@@ -85,7 +88,7 @@ export function canUseEvaTool(
 
     case "prepare_followup_booking":
     case "CONFIRM_BOOK_FOLLOWUP":
-      if (!hasAnyPage(access, ["appointments", "opd", "patients", "copilot"])) {
+      if (!hasAnyPage(access, ["appointments", "opd", "patients"])) {
         return deny("Appointments module is not enabled for your account.");
       }
       return hasControl(access, "canManageAppointments")
@@ -96,7 +99,7 @@ export function canUseEvaTool(
     case "CONFIRM_APPOINTMENT_STATUS":
     case "preview_block_doctor_slot":
     case "CONFIRM_BLOCK_SLOT":
-      if (!hasAnyPage(access, ["appointments", "opd", "copilot"])) {
+      if (!hasAnyPage(access, ["appointments", "opd"])) {
         return deny("Appointments module is not enabled for your account.");
       }
       return hasControl(access, "canManageAppointments")
@@ -124,13 +127,13 @@ export function canUseEvaTool(
     // --- Patients ---
     case "search_patients":
     case "get_patient_full_record":
-      return hasAnyPage(access, ["patients", "opd", "appointments", "billing", "copilot"])
+      return hasAnyPage(access, ["patients", "opd", "appointments", "billing"])
         ? { allowed: true }
         : deny("Patient records access is not enabled for your account.");
 
     case "prepare_register_patient":
     case "CONFIRM_REGISTER_PATIENT":
-      if (!hasAnyPage(access, ["patients", "appointments", "opd", "copilot"])) {
+      if (!hasAnyPage(access, ["patients", "appointments", "opd"])) {
         return deny("Patients module is not enabled for your account.");
       }
       return hasControl(access, "canCreatePatients")
@@ -139,7 +142,7 @@ export function canUseEvaTool(
 
     case "prepare_update_patient":
     case "CONFIRM_UPDATE_PATIENT":
-      if (!hasAnyPage(access, ["patients", "opd", "copilot"])) {
+      if (!hasAnyPage(access, ["patients", "opd"])) {
         return deny("Patients module is not enabled for your account.");
       }
       return hasControl(access, "canEditPatients")
@@ -157,7 +160,7 @@ export function canUseEvaTool(
 
     // --- Billing & Financials ---
     case "list_patient_invoices":
-      if (!hasAnyPage(access, ["billing", "opd", "patients", "copilot"])) {
+      if (!hasAnyPage(access, ["billing", "opd", "patients"])) {
         return deny("Billing access is not enabled for your account.");
       }
       return hasControl(access, "canViewFinancials") || hasControl(access, "canIssueInvoices")
@@ -165,11 +168,10 @@ export function canUseEvaTool(
         : deny("Viewing financial records is disabled in your Staff Access settings.");
 
     case "prefill_opd_billing":
-      if (!hasAnyPage(access, ["opd", "billing"])) {
-        return deny("Billing/OPD module is not enabled for your account.");
-      }
-      if (!hasControl(access, "canIssueInvoices")) {
-        return deny("Issuing bills is disabled in your Staff Access settings.");
+      // Eva only fills the bill, so the Billing page is enough. Issuing it is a button on
+      // that page, and the server checks `canIssueInvoices` there.
+      if (!hasPage(access, "billing")) {
+        return deny("Billing page is not enabled in your Staff Access settings.");
       }
       if (
         typeof args?.discountPercent === "number" &&
@@ -185,10 +187,10 @@ export function canUseEvaTool(
         return deny("Billing page is not enabled in your Staff Access settings.");
       }
       if (
-        (args?.activeTab === "create" || args?.prefillInvoice) &&
-        !hasControl(access, "canIssueInvoices")
+        Number((args?.prefillInvoice as { discountPercent?: number } | undefined)?.discountPercent) > 0 &&
+        !hasControl(access, "canGiveDiscounts")
       ) {
-        return deny("Issuing invoices is disabled in your Staff Access settings.");
+        return deny("Applying invoice discounts is disabled in your Staff Access settings.");
       }
       return { allowed: true };
 
@@ -200,15 +202,15 @@ export function canUseEvaTool(
 
     case "switch_or_add_opd_workup":
     case "patch_opd_workup":
+    case "save_opd_workup":
       return hasPage(access, "opd")
         ? { allowed: true }
         : deny("OPD Clinical page is not enabled in your Staff Access settings.");
 
     case "prefill_opd_prescription":
-      if (!hasAnyPage(access, ["opd", "copilot"])) {
-        return deny("OPD/Copilot module is not enabled for your account.");
-      }
-      return { allowed: true };
+      return hasPage(access, "opd")
+        ? { allowed: true }
+        : deny("OPD Clinical page is not enabled in your Staff Access settings.");
 
     case "patch_active_draft":
       return hasAnyPage(access, ["opd", "copilot"])
@@ -219,8 +221,8 @@ export function canUseEvaTool(
       if (!hasPage(access, "opd")) {
         return deny("OPD Clinical page is not enabled in your Staff Access settings.");
       }
-      if (args?.modal === "billing" && !hasControl(access, "canIssueInvoices") && !hasControl(access, "canViewFinancials")) {
-        return deny("Billing controls are disabled in your Staff Access settings.");
+      if (args?.modal === "billing" && !hasPage(access, "billing")) {
+        return deny("Billing page is not enabled in your Staff Access settings.");
       }
       return { allowed: true };
     }
@@ -236,17 +238,42 @@ export function canUseEvaTool(
       return { allowed: true };
 
     // --- General Clinic / Navigation / Staff Notifications ---
-    case "search_catalog":
     case "get_clinic_summary":
+      return hasAnyPage(access, ["dashboard", "appointments", "opd", "reports"])
+        ? { allowed: true }
+        : deny("Clinic summary is not enabled for your account.");
+
+    case "search_catalog":
     case "list_staff_members":
     case "prepare_staff_notification":
     case "CONFIRM_NOTIFY_STAFF":
     case "navigate_to_page":
+    // The page that is open is only known when the tool runs, so `executeCopilotTool`
+    // checks it there.
+    case "fill_screen_fields":
       return { allowed: true };
 
     default:
       return deny(`Tool '${toolName}' is not permitted.`);
   }
+}
+
+/**
+ * Drops the parts of Eva's background context that belong to pages this person does not
+ * have, so the assistant cannot read them out.
+ */
+export function limitContextToAccess<
+  T extends { queue: unknown[]; selectedPatient: unknown | null },
+>(ctx: T, access: EvaAccessSnapshot | null | undefined): T {
+  if (!access) return ctx;
+  const seesQueue = canUseEvaTool("get_today_queue", access).allowed;
+  const seesPatients = canUseEvaTool("search_patients", access).allowed;
+  if (seesQueue && seesPatients) return ctx;
+  return {
+    ...ctx,
+    queue: seesQueue ? ctx.queue : [],
+    selectedPatient: seesPatients ? ctx.selectedPatient : null,
+  };
 }
 
 /**

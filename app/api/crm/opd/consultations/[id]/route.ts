@@ -3,7 +3,8 @@ import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { opdConsultations } from "@/db/schema/clinical";
-import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
+import { assertInBranchLimit, handleAuthError, requireOpdAccess } from "@/lib/auth-guard";
+import { FINALIZED_MESSAGE } from "@/services/domain/opd-service";
 
 const patchConsultationSchema = z.object({
   chiefComplaints: z.array(z.string().trim().min(1)).optional(),
@@ -42,10 +43,11 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId } = await requireApiAccess(
-      { prescription: ["draft"] },
-      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
-    );
+    const { clinicId, branchLimit, canApprove } = await requireOpdAccess("draft", {
+      headers: request.headers,
+      redirectIfUnauthorized: false,
+      pathname: request.nextUrl.pathname,
+    });
 
     const { id } = await context.params;
     if (!z.string().uuid().safeParse(id).success) {
@@ -68,7 +70,11 @@ export async function PATCH(
     }
 
     const [existing] = await db
-      .select({ id: opdConsultations.id })
+      .select({
+        id: opdConsultations.id,
+        branchId: opdConsultations.branchId,
+        status: opdConsultations.status,
+      })
       .from(opdConsultations)
       .where(
         and(
@@ -83,6 +89,11 @@ export async function PATCH(
         { success: false, error: "OPD consultation not found" },
         { status: 404 }
       );
+    }
+
+    assertInBranchLimit(branchLimit, existing.branchId);
+    if (existing.status === "FINALIZED" && !canApprove) {
+      return NextResponse.json({ success: false, error: FINALIZED_MESSAGE }, { status: 409 });
     }
 
     const data = parsed.data;

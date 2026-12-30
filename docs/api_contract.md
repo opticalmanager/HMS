@@ -631,13 +631,13 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 
 ### 17. `POST /api/crm/prescriptions`
 - **Purpose**: Create a human-in-the-loop DRAFT prescription with fuzzy drug grounding from doctor dictation extraction.
-- **RBAC Requirement**: `{ prescription: ["draft"] }`. Allows doctor, admin, owner.
+- **RBAC Requirement**: `requireOpdAccess("draft")`: `{ prescription: ["draft"] }`, or the `opd` page in that person's Staff Access (limited to their branches).
 - **Payload**: `{ doctorId, patientId, appointmentId?, rawTranscript?, extraction: VisitExtraction }`
 - **Response**: HTTP 201 `{ success: true, prescription: {...} }` with status `"DRAFT"`.
 
 ### 18. `GET /api/crm/prescriptions`
 - **Purpose**: List prescriptions scoped to active clinic organization.
-- **RBAC Requirement**: `{ prescription: ["draft"] }`
+- **RBAC Requirement**: `requireOpdAccess("read")`: `{ prescription: ["read"] }`, or the `opd` page in that person's Staff Access (limited to their branches). `GET`/`PATCH /api/crm/prescriptions/:id` follow the same rule (`PATCH` uses `"draft"`).
 - **Query Params**: `patientId?`, `doctorId?`, `appointmentId?`, `status?`, `limit?`
 - **Response**: `{ success: true, count, prescriptions: [...] }`
 
@@ -648,7 +648,7 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 
 ### 20. `POST /api/crm/invoices`
 - **Purpose**: Create a DRAFT invoice with deterministic pricing grounded against official clinic `service_tariffs`.
-- **RBAC Requirement**: `{ billing: ["draft"] }`
+- **RBAC Requirement**: `{ billing: ["draft"] }`. A request that issues the bill or records a payment also needs `{ billing: ["issue"] }` and `canIssueInvoices` (403 otherwise).
 - **Payload**: `{ patientId, appointmentId?, items: [{ spokenServiceName, quantity?, customAmountIfStated? }] }`
 - **Response**: HTTP 201 `{ success: true, invoice: {...} }` with status `"DRAFT"`.
 
@@ -859,7 +859,7 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
   - `GET /api/crm/opd/consultations?appointmentId=<uuid>` or `?patientId=<uuid>`: Loads all saved OPD consultation workup sheets (`consultations` + latest `consultation`) for an appointment along with the inferred workup reason from its `AppointmentType`, or lists patient workup history.
   - `POST /api/crm/opd/consultations`: Validates `workupData` against the discriminated Zod schema for `workupReason` (`ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`, `GENERAL_OPD`) and upserts independently per `(organizationId, appointmentId, workupReason)` into `opd_consultations` via `OpdDomainService` so multiple sheets on one visit never overwrite each other.
   - `POST /api/crm/opd/consultations/:id/finalize`: Marks the consultation and any sibling `DRAFT` workup sheets on the same appointment `FINALIZED`, sets `finalizedAt`, and marks the linked appointment `completed`.
-- **RBAC Requirement**: `GET` `{ prescription: ["read"] }`; `POST` `{ prescription: ["draft"] }`; `POST /finalize` `{ prescription: ["approve"] }`.
+- **RBAC Requirement**: `GET`, `POST` and `PATCH /:id` use `requireOpdAccess()`: the `prescription:read`/`draft` permission, or the `opd` page in that person's Staff Access (limited to their branches). `POST /finalize` needs `{ prescription: ["approve"] }` and `canApprovePrescriptions`. Changing a finalized form without the approve permission returns `409`.
 
 ### 47. `POST /api/crm/appointments` — Visit Type & Recurring Care Plan Series Support
 - **Optional `visitType`**: `"ON_CENTRE"` (default) or `"TELECOMMUNICATION"`. Persisted on `appointments.visit_type` (indexed via `appointments_org_visit_type_idx`), displayed on appointment cards/calendar/table views, and used to route appointments into the **On Centre** vs **Telecommunication** tabs inside the OPD queue drawer (with a notification dot when active Telecommunication appointments exist).
@@ -977,8 +977,8 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 ## Optical Stock & Store Inventory API
 
 - `GET /api/crm/inventory?branchId=&category=&search=&stockStatus=` — Lists branch-scoped optical inventory (`inventory_items` joined with `inventory_batches` and `branches`) for the authenticated clinic (`{ branch: ["read"] }`), enforced via `requireApiAccess` + `getEffectiveBranchScope`. Passing a specific `branchId` returns only that store's stock; `"ALL"` returns all permitted centres.
-- `POST /api/crm/inventory` — Processes an inward Goods Received Note (GRN) into a specific `branchId` (`{ billing: ["issue"] }`), creating/updating `inventory_items`, `inventory_batches`, and appending `purchase_grn` rows to `stock_movements`.
-- `POST /api/crm/inventory/adjust` — Atomically adjusts batch stock quantity (`delta != 0`, clamped at `>= 0`) for a `(branchId, sku, batchNumber)` inside the caller's branch scope (`{ billing: ["issue"] }`) and records an `adjustment` audit entry in `stock_movements`.
+- `POST /api/crm/inventory` — Processes an inward Goods Received Note (GRN) into a specific `branchId` (`{ billing: ["issue"] }` + `canManageInventory`), creating/updating `inventory_items`, `inventory_batches`, and appending `purchase_grn` rows to `stock_movements`.
+- `POST /api/crm/inventory/adjust` — Atomically adjusts batch stock quantity (`delta != 0`, clamped at `>= 0`) for a `(branchId, sku, batchNumber)` inside the caller's branch scope (`{ billing: ["issue"] }` + `canManageInventory`) and records an `adjustment` audit entry in `stock_movements`.
 
 ---
 
@@ -986,21 +986,26 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 
 - **`POST /api/crm/copilot/voice-command`**: Single-pass multimodal voice/text command planner used by `EvaVoiceDock` and `EvaFloatingChatCard` (replaces the legacy `/transcribe` → `/page-command` 2-hop pipeline). Accepts either `multipart/form-data` (`audio` ≤ 10 MB, `pageContext`, `recentTurns`, `pendingIntent`) or JSON (`text` ≤ 3000 chars + the same optional fields). Enforces `requireApiAccess` (`control: "canUseAiCopilot"`), server-side `getStaffAccessContext` (`allowedPages`) and `getEffectiveBranchScope`, and streams NDJSON events: `status`, `transcript`, `page_action`, `action_card`, `clarification`, `error`, `done`.
   - **Audio path**: verbatim STT runs on `AI_MODEL_REASONING` (never the flash-lite fast tier) so SPH/CYL/AXIS/BCVA values, drug names and dosages transcribe accurately; the transcript is then planned by `buildVoicePlannerSystemPrompt`.
+  - **Plan schema**: the planner is sent `buildVoicePlanResponseSchema(authorizedToolNames)`, in which every field is required and tool names are an enum of the caller's authorized tools. Do not derive it from `voicePlanSchema`: that schema has defaults, so every field becomes optional and the model answers without any `commands`. A plan with no command, question or summary, or with unusable arguments, is planned once more on `AI_MODEL_REASONING`. A busy AI service is retried once and then reported in plain words (`lib/eva/errors.ts`).
+  - **Spoken-word checks**: `executeCopilotTool` receives `spokenText`. A patient name the model completed ("Rahul" to one of several Rahuls) is cut back to the spoken part and matched again, and a payment mode that was not spoken is dropped.
   - **Guardrails**: `validateAiInput` prompt-injection screening applies to both typed text and transcribed audio. Voice transcripts use a raised `12000`-character cap (`MAX_VOICE_TRANSCRIPT_CHARS`) so multi-minute dictations are not rejected as `INPUT_LENGTH_EXCEEDED`; injection patterns still block.
   - **Tool args hardening**: `validateCopilotToolArgs` strips only the keys Zod reports as `unrecognized_keys` and re-validates once, so a stray LLM key cannot discard an entire dictation. `patch_opd_workup` args are additionally coerced via `coercePatchOpdWorkupArgs` when the model emits workup fields flat instead of nested under `patch`.
   - **Clarifications**: `resolveClarificationQuestion` synthesizes `question` from `questions[0].prompt` so a clarification is never dropped when only the structured `questions[]` array is populated.
   - **Context tiers**: `selectVoiceContextTier` picks `fast` (no queue/staff queries) and auto-upgrades to `full` in-stream when the plan sets `needsFullContextRetry`, without re-uploading audio. Timeout budget is bounded (STT 45 s, planner 30 s/15 s, retry 20 s) inside `maxDuration = 120`.
 - **`POST /api/crm/copilot/transcribe`**: Legacy fast verbatim speech-to-text endpoint (superseded by `/api/crm/copilot/voice-command`). Accepts `multipart/form-data` audio (≤ 10 MB), enforces `requireApiAccess` (`control: "canUseAiCopilot"`), does not require `doctorId`, and returns `{ success: true, transcript }` with zero DB writes and no Rx extraction.
 - **`POST /api/crm/copilot/page-command`**: Single-turn command endpoint used by the floating bottom `EvaVoiceDock` after transcribing voice audio via `/api/crm/copilot/transcribe` (or direct typed fallback). Enforces `requireApiAccess` (`control: "canUseAiCopilot"`), `validateAiInput`, server-side `getStaffAccessContext` (`allowedPages`), full exact schemas for all 6 OPD workup forms, and skips redundant `NAVIGATE` actions to the current pathname. Returns `{ success, transcript, summary, pageActions, actionCards, errors }`.
-- **`POST /api/crm/copilot/chat` (`pageContext` extension)**: Accepts an optional Zod-validated `pageContext` (`pathname`, `pageLabel`, `activeAppointmentId`, `activePatientId`, `activePatientName`, `activeWorkupReason`, `availableWorkupReasons`) and derives `allowedPages` server-side via `getStaffAccessContext`. Streams `page_action` NDJSON events alongside `status`, `token`, `action_card`, and `done`.
+- **`POST /api/crm/copilot/chat` (`pageContext` extension)**: Accepts an optional Zod-validated `pageContext` (shared `evaPageContextSchema`: `pathname`, `pageLabel`, `activeAppointmentId`, `activePatientId`, `activePatientName`, `activeWorkupReason`, `availableWorkupReasons`, plus the size-limited live content `activeWorkupSummary`, `rxSummary` and `screen`) and derives `allowedPages` server-side via `getStaffAccessContext`. Streams `page_action` NDJSON events alongside `status`, `token`, `action_card`, and `done`.
 - **RBAC-Gated `page_action` Tools (`modules/ai/copilot/tool-registry.ts`)**:
   - `navigate_to_page`: Checks server-derived `allowedPages` against `EVA_ROUTE_MAP` before emitting a `NAVIGATE` event.
-  - `select_opd_patient`: Emits `OPD_SELECT_PATIENT` for reversible in-page patient selection on `/opd`.
+  - `select_opd_patient`: Emits `OPD_SELECT_PATIENT` for reversible in-page patient selection on `/opd`. When several patients match, it emits no id and the screen asks which one. Later actions of the same command wait for the choice.
   - `switch_or_add_opd_workup`: Emits `OPD_SWITCH_WORKUP` to switch or add an OPD workup form tab (`GENERAL_OPD`, `ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`).
-  - `patch_opd_workup`: Emits `OPD_PATCH_WORKUP` containing only explicitly stated fields; deep-merged non-destructively in `OpdConsultationWorkspace` without clobbering unmentioned fields or bypassing finalized lock guards.
-  - `open_opd_modal`: Emits `OPD_OPEN_MODAL` (`rx`, `billing`, or `print`).
-  - `prefill_opd_prescription`: Emits `OPD_PREFILL_RX` (`prescription:draft`) to open `OpdPrescriptionModal` and merge only explicitly spoken medicines, therapies, diagnosis, symptoms, advice, and follow-up days without overwriting existing draft rows.
-  - `prefill_opd_billing`: Emits `OPD_PREFILL_BILLING` (`billing:issue` or `billing:read`) to open `OpdBillingModal` and pre-fill only explicitly stated billable items, discount %, and payment mode.
+  - `patch_opd_workup`: Emits `OPD_PATCH_WORKUP` containing only explicitly stated fields; normalized and merged by `lib/eva/workup-patch.ts` without clobbering unmentioned fields or bypassing finalized lock guards. Doctor-entered values are kept and reported as conflicts unless `overwrite: true` (a spoken correction). `clear` empties the named fields. Values with no matching field are reported, never dropped silently.
+  - `save_opd_workup`: Emits `OPD_SAVE_WORKUP` to save the open form as a draft. It never finalizes.
+  - `open_opd_modal`: Emits `OPD_OPEN_MODAL` (`rx`, `billing`, `print`, `allergy`, `report` or `upload`).
+  - `prefill_opd_prescription`: Emits `OPD_PREFILL_RX` (`prescription:draft`) to open `OpdPrescriptionModal` and merge only explicitly spoken medicines, therapies, diagnosis, symptoms, advice, and follow-up days. A medicine already listed has only its spoken fields changed, and `removeMedicines`, `removeTherapies` and `removeSymptoms` take rows out.
+  - `prefill_opd_billing`: Emits `OPD_PREFILL_BILLING` (`billing:draft` or `billing:issue`, plus the Billing page) and opens `/billing` for the open patient with the spoken items, discount % and payment mode filled in.
+  - `control_billing_page`: Emits `BILLING_CONTROL`. `prefillInvoice` fills the New Invoice form. A missing price is taken from the clinic's tariffs or inventory (`lib/eva/bill-prefill.ts`), and is left at 0 with a warning when there is no single match. It never issues the invoice.
+  - `fill_screen_fields`: Emits `SCREEN_FILL` to fill the labelled boxes of the open page or pop-up (`lib/eva/screen-fields.ts`), such as patient registration, booking and allergies. It never presses a button, so the person saves. Password, file and secret fields are never read, and phone, email and identity numbers are sent to the AI only as "(filled)".
 
 ---
 

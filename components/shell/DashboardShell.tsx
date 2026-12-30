@@ -8,6 +8,7 @@ import { AppSidebar, type ClinicBranding } from "@/components/shell/AppSidebar";
 import { AppTopbar } from "@/components/shell/AppTopbar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { RouteProgressBar } from "@/components/shell/RouteProgressBar";
+import { EvaLayer } from "@/components/copilot/EvaLayer";
 import { EvaFloatingLauncher } from "@/components/copilot/EvaFloatingLauncher";
 import { EvaAssistantProvider } from "@/components/copilot/EvaAssistantProvider";
 import { EvaVoiceDock } from "@/components/copilot/EvaVoiceDock";
@@ -93,8 +94,11 @@ export function DashboardShell({
         : null,
     [liveStaffAccess, initialAccess]
   );
+  // The server needs both the permission and the Eva AI page, so the icon does too.
   const canUseAiCopilot =
-    evaAccess?.role === "owner" || evaAccess?.controls?.canUseAiCopilot !== false;
+    evaAccess?.role === "owner" ||
+    (evaAccess?.controls?.canUseAiCopilot !== false &&
+      evaAccess?.allowedPages?.includes("copilot") !== false);
 
   return (
     <EvaAssistantProvider>
@@ -155,11 +159,11 @@ export function DashboardShell({
       </div>
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
       {canUseAiCopilot && (
-        <>
+        <EvaLayer>
           <EvaVoiceDock access={evaAccess} />
           <EvaFloatingChatCard access={evaAccess} />
           <EvaFloatingLauncher />
-        </>
+        </EvaLayer>
       )}
     </div>
     </EvaAssistantProvider>

@@ -7,10 +7,12 @@ import { doctors } from "@/db/schema/doctors";
 import { clinicProfiles } from "@/db/schema/clinic-profiles";
 import { member, user } from "@/db/schema/auth";
 import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
+import { describeEvaError } from "@/lib/eva/errors";
 import { defaultLlmClient, LlmClient } from "../llm-client";
 import { DOCTOR_COPILOT_CHAT_PROMPT_V1 } from "../prompts";
 import type { ClinicRole } from "@/lib/auth-permissions";
-import type { EvaAccessSnapshot } from "./access-policy";
+import { limitContextToAccess, type EvaAccessSnapshot } from "./access-policy";
+import { buildScreenValuesSection } from "./voice-planner";
 import {
   executeCopilotTool,
   getAuthorizedToolPromptList,
@@ -177,7 +179,7 @@ export function invalidateLinkedDoctorCache(organizationId?: string, actorUserId
 }
 
 const FULL_CONTEXT_HINT_RE =
-  /\b(switch|select|change patient|next patient|queue|appointments?|schedule|slots?|book|reschedule|cancel|block|notify|tag|@|staff|reception|doctor|enquiry|enquiries|waitlist|summary|report|invoices?|pending bills?|navigate|open\s+(?:dashboard|appointments|patients|billing|inventory|reports|whatsapp|staff|settings|audit|notifications))\b/i;
+  /\b(switch|select|patients?|token|arrived|next|queue|appointments?|schedule|slots?|book|reschedule|cancel|block|notify|tag|@|staff|reception|doctor|enquiry|enquiries|waitlist|summary|report|invoices?|pending bills?|navigate|open\s+(?:dashboard|appointments|patients|billing|inventory|reports|whatsapp|staff|settings|audit|notifications))\b/i;
 
 /**
  * Selects the minimum DB context tier for a voice/sticky command:
@@ -224,6 +226,8 @@ export class ChatOrchestrator {
    * - `"full"`: complete context including full staff directory (default for `/chat` & `/dashboard/copilot`).
    */
   async buildContext(options: {
+    /** Limits the loaded context to what this person's Staff Access lets them see. */
+    staffAccess?: EvaAccessSnapshot | null;
     organizationId: string;
     branchId?: string | null;
     allowedBranchIds?: string[];
@@ -454,7 +458,7 @@ export class ChatOrchestrator {
         });
     }
 
-    return {
+    const context: CopilotContextData = {
       todayDateStr,
       timezone,
       branchId: branchId || null,
@@ -465,6 +469,7 @@ export class ChatOrchestrator {
       linkedDoctorId,
       staffList,
     };
+    return limitContextToAccess(context, options.staffAccess);
   }
 
   /**
@@ -498,6 +503,7 @@ export class ChatOrchestrator {
       appointmentId,
       doctorId,
       actorUserId,
+      staffAccess,
     });
 
     const queueSummary =
@@ -563,8 +569,10 @@ Chronic Conditions: ${JSON.stringify(ctx.selectedPatient.chronicConditions || []
 
 CURRENT CLINIC CONTEXT:
 Clinic Date: ${ctx.todayDateStr} (${ctx.timezone})
-User Role: ${actorRole.toUpperCase()}
-ACTIVE SCREEN: ${activePageSummary}
+Pages in this user's Staff Access: ${
+        actorRole === "owner" ? "ALL" : allowedPages?.join(", ") || "none"
+      }
+ACTIVE SCREEN: ${activePageSummary}${buildScreenValuesSection(pageContext)}
 
 ACTIVE DOCTOR:
 ${doctorSummary}
@@ -581,7 +589,7 @@ ${staffDirectorySummary}
 TODAY'S OPD QUEUE (${ctx.queue.length} patients):
 ${queueSummary}
 
-AUTHORIZED CRM TOOLS FOR ROLE '${actorRole.toUpperCase()}' (Bounded Loop Max 5 iterations):
+AUTHORIZED CRM TOOLS, taken from this user's own Staff Access settings (Bounded Loop Max 5 iterations):
 ${authorizedTools.join("\n")}
 
 TOOL INVOCATION PROTOCOL:
@@ -590,8 +598,10 @@ TOOL INVOCATION PROTOCOL:
 - When answering about appointments across dates, present a clear date-grouped summary with counts, times, patient names, status, and doctor name. Never mention unrelated pending bills unless the user asks about billing.
 - Use patch_active_draft when the user asks to edit, add, or remove items on the currently open Draft Prescription, Draft Bill, or Patient Details form (only when isApproved is not true).
 - When on /opd (or asked to control the page), use select_opd_patient, switch_or_add_opd_workup, patch_opd_workup (ONLY with explicitly stated clinical values — never invent measurements!), open_opd_modal, or navigate_to_page.
+- To change, copy or remove something already on the open form or prescription, work from ON-SCREEN VALUES: send a list row with its shown "id" plus only the changed fields, use "clear" in patch_opd_workup to empty a field or remove a row, "removeMedicines" in prefill_opd_prescription, and "overwrite": true when a filled field changes.
+- Use fill_screen_fields for the inputs listed under SCREEN FIELDS when no specific tool fits. Saving, sending and deleting there are done by the user.
 - Use prepare_* / preview_* tools for all CRM writes (booking, updating appointment status, blocking slots, registering/updating patients, logging enquiries, notifying staff). These show an interactive confirmation card — never claim the write is already executed before user confirmation.
-- If the user asks for an action not in your AUTHORIZED CRM TOOLS list, politely inform them their role (${actorRole}) does not have permission for that operation.
+- If the user asks for an action not in your AUTHORIZED CRM TOOLS list, politely tell them it is not enabled in their Staff Access settings and that the clinic owner can enable it. Never refuse because of a job title.
 
 If invoking a tool, output ONLY a single JSON block on a new line:
 \`\`\`json
@@ -652,6 +662,7 @@ When receiving a tool observation, summarize the findings concisely and clearly 
             staffAccess,
             pageContext,
             ctx,
+            spokenText: userMessage,
             patientId,
             appointmentId,
             doctorId,
@@ -702,7 +713,7 @@ When receiving a tool observation, summarize the findings concisely and clearly 
     } catch (err: unknown) {
       yield {
         type: "error",
-        message: err instanceof Error ? err.message : "Failed to generate copilot response.",
+        message: describeEvaError(err),
       };
     }
 

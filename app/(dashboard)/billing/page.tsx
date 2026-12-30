@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
+import { findPatientByQuery } from "@/lib/eva/find-patient";
+import { useEvaPageBridge, type EvaActionResult } from "@/components/copilot/EvaAssistantProvider";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -34,7 +35,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { InvoiceBuilder, type InvoiceBillingEntity } from "@/components/billing/InvoiceBuilder";
+import { InvoiceBuilder, type BillPrefill, type InvoiceBillingEntity } from "@/components/billing/InvoiceBuilder";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { formatCurrencyINR, formatClinicalDate } from "@/utils/formatting";
 import type { Invoice, PaymentMode } from "@/types/hms";
@@ -83,6 +84,7 @@ function BillingPageContent() {
     doctorName?: string;
     initialConsultationFee?: number;
   } | null>(null);
+  const [billPrefill, setBillPrefill] = React.useState<BillPrefill | null>(null);
 
   React.useEffect(() => {
     if (!patientIdParam) {
@@ -371,40 +373,59 @@ function BillingPageContent() {
       if (payload.activeTab) setActiveTab(payload.activeTab);
       if (payload.statusFilter) setStatusFilter(payload.statusFilter);
       if (payload.search !== undefined) setSearch(payload.search);
-      if (payload.prefillInvoice) {
-        setActiveTab("create");
-        if (payload.prefillInvoice.patientQuery?.trim()) {
-          try {
-            const res = await fetch(
-              `/api/crm/patients?query=${encodeURIComponent(payload.prefillInvoice.patientQuery.trim())}&limit=5&compact=true`
-            );
-            const data = await res.json().catch(() => ({}));
-            if (data?.success && Array.isArray(data.patients) && data.patients.length > 0) {
-              const p = data.patients[0] as {
-                id: string;
-                fullName: string;
-                phone?: string;
-                uhid?: string;
-                age?: number;
-                gender?: string;
-                address?: string;
-              };
-              setPrefillPatient({
-                patientId: p.id,
-                patientName: p.fullName,
-                patientPhone: p.phone || "",
-                uhid: p.uhid || "",
-                patientAge: p.age,
-                patientGender: p.gender,
-                patientAddress: p.address,
-              });
-            }
-          } catch {
-            // proceed with create tab open
-          }
+      const bill = payload.prefillInvoice;
+      if (!bill) return true;
+      setActiveTab("create");
+
+      let billPatientId = bill.patientId;
+      if (!billPatientId && bill.patientQuery?.trim()) {
+        const lookup = await findPatientByQuery(bill.patientQuery);
+        // Without a certain patient the items are not filled, because the bill on screen
+        // may belong to someone else.
+        if ("error" in lookup) return { ok: false, error: lookup.error };
+        const p = lookup.patient;
+        billPatientId = p.id;
+        if (prefillPatient?.patientId !== p.id) {
+          setPrefillPatient({
+            patientId: p.id,
+            patientName: p.fullName,
+            patientPhone: p.phone || "",
+            uhid: p.uhid || "",
+            patientAge: p.age,
+            patientGender: p.gender,
+            patientAddress: p.address,
+          });
         }
       }
-      return true;
+      if (!bill.items?.length) {
+        return { ok: true, label: billPatientId ? "Opened a bill for this patient" : "Opened New Bill" };
+      }
+
+      const items = bill.items;
+      return new Promise<EvaActionResult>((resolve) => {
+        const timer = window.setTimeout(() => {
+          setBillPrefill(null);
+          resolve({ ok: false, error: "The bill items could not be filled. Please add them by hand." });
+        }, 15000);
+        setBillPrefill({
+          nonce: crypto.randomUUID(),
+          patientId: billPatientId,
+          startNew: Boolean(billPatientId) && prefillPatient?.patientId !== billPatientId,
+          items,
+          addToExisting: bill.addToExisting,
+          discountPercent: bill.discountPercent,
+          paymentMode: bill.paymentMode,
+          onApplied: (warnings) => {
+            window.clearTimeout(timer);
+            setBillPrefill(null);
+            resolve({
+              ok: true,
+              label: `Filled ${items.length} bill item${items.length === 1 ? "" : "s"} for review`,
+              ...(warnings.length > 0 ? { error: warnings.join(" ") } : {}),
+            });
+          },
+        });
+      });
     },
   });
 
@@ -670,6 +691,11 @@ function BillingPageContent() {
           doctorName={prefillPatient?.doctorName}
           initialConsultationFee={prefillPatient?.initialConsultationFee}
           selectedEntity={activeBillingEntity}
+          prefill={
+            billPrefill?.patientId && billPrefill.patientId !== prefillPatient?.patientId
+              ? null
+              : billPrefill
+          }
           onInvoiceCreated={() => {
             void loadDbInvoices();
           }}

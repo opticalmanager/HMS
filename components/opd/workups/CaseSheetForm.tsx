@@ -44,6 +44,17 @@ import {
 } from "./ClinicalFormPrimitives";
 import { useOpdFieldHighlight } from "./OpdAiHighlightContext";
 import { cn } from "@/lib/utils";
+import {
+  COMPLAINT_SUGGESTIONS,
+  DIFFERENTLY_ABLED_OPTIONS,
+  DURATION_UNITS,
+  EYE_OPTIONS_SHORT,
+  EYE_OPTIONS_VERBOSE,
+  FAMILY_DISEASES,
+  FAMILY_RELATIONS,
+  NUTRITIONAL_OPTIONS,
+  PAST_ILLNESS_DISEASES,
+} from "@/lib/opd/workup-options";
 
 interface CaseSheetFormProps {
   data: CaseSheetData;
@@ -52,55 +63,6 @@ interface CaseSheetFormProps {
   onSave?: () => void;
   isSaving?: boolean;
 }
-
-const COMPLAINT_SUGGESTIONS = [
-  "Diminution of vision",
-  "Watering",
-  "Redness",
-  "Pain",
-  "Itching",
-  "Discharge",
-  "Headache",
-  "Foreign body sensation",
-] as const;
-
-const DURATION_UNITS = ["Days", "Weeks", "Months", "Years"] as const;
-
-const EYE_OPTIONS_VERBOSE = [
-  { value: "RE", label: "RE (Right Eye)" },
-  { value: "LE", label: "LE (Left Eye)" },
-  { value: "BE", label: "BE (Both Eyes)" },
-] as const;
-
-const EYE_OPTIONS_SHORT = ["RE", "LE", "BE"] as const;
-
-const PAST_ILLNESS_DISEASES = [
-  "Diabetes Mellitus",
-  "Hypertension",
-  "Asthma",
-  "Cardiac Disease",
-  "Thyroid Disorder",
-  "Other",
-] as const;
-
-const FAMILY_RELATIONS = [
-  "Father",
-  "Mother",
-  "Sibling",
-  "Grandparent",
-  "Other",
-] as const;
-
-const FAMILY_DISEASES = [
-  "Diabetes Mellitus",
-  "Hypertension",
-  "Glaucoma",
-  "Cataract",
-  "Other",
-] as const;
-
-const NUTRITIONAL_OPTIONS = ["Malnourished", "Normal", "Obese"] as const;
-const DIFFERENTLY_ABLED_OPTIONS = ["No", "Yes"] as const;
 
 function createNextRowId(prefix: string, existingIds: string[]): string {
   const used = new Set(existingIds);

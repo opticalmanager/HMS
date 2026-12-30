@@ -76,7 +76,7 @@ export function getEvaStarterPrompts(options: EvaStarterPromptOptions): EvaStart
         kind: "chat",
       });
     }
-    if (canBilling && canIssueInvoices) {
+    if (canBilling) {
       chips.push({
         label: "Open Billing",
         prompt: "Open Billing modal",

@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { Mic, MessageSquare, Maximize2 } from "lucide-react";
 import { EvaAvatar } from "./EvaAvatar";
+import { isInEvaLayer } from "./EvaLayer";
 import {
   evaStoreActions,
   useEvaMode,
@@ -96,6 +97,8 @@ export function EvaFloatingLauncher() {
     if (isCopilotPage) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // This key press closed a pop-up, so Eva stays as it is.
+        if (e.defaultPrevented && !isInEvaLayer(document.activeElement)) return;
         if (mode === "dictate" || mode === "chat") {
           setMode("closed");
         } else if (menuOpen) {
