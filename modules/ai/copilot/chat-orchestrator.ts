@@ -21,12 +21,11 @@ import {
   getAuthorizedToolPromptList,
   type CopilotActionCardType,
   type CopilotContextData,
-  type CopilotDraftPatch,
   type EvaPageAction,
   type EvaPageContext,
 } from "./tool-registry";
 
-export type { CopilotActionCardType, CopilotDraftPatch, EvaPageAction, EvaPageContext };
+export type { CopilotActionCardType, EvaPageAction, EvaPageContext };
 
 export type CopilotStreamEvent =
   | { type: "status"; status: string }
@@ -35,11 +34,6 @@ export type CopilotStreamEvent =
       type: "action_card";
       cardType: CopilotActionCardType;
       payload: Record<string, unknown>;
-    }
-  | {
-      type: "draft_patch";
-      patch: CopilotDraftPatch;
-      summary: string;
     }
   | {
       type: "page_action";
@@ -51,32 +45,6 @@ export type CopilotStreamEvent =
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
-}
-
-export interface ActiveDraftSnapshot {
-  chiefComplaint?: string;
-  symptoms?: string[];
-  diagnosis?: string;
-  clinicalAdvice?: string;
-  followUpDays?: number | null;
-  followUpInstructions?: string;
-  medicines?: Array<{
-    brandName?: string;
-    dosage?: string;
-    frequency?: string;
-    durationDays?: number;
-  }>;
-  therapies?: Array<{
-    therapyName?: string;
-    frequency?: string;
-    duration?: string;
-  }>;
-  billableItems?: Array<{
-    description?: string;
-    quantity?: number;
-    amount?: number;
-  }>;
-  isApproved?: boolean;
 }
 
 export interface RunChatOptions {
@@ -92,7 +60,6 @@ export interface RunChatOptions {
   patientId?: string | null;
   appointmentId?: string | null;
   doctorId?: string | null;
-  activeDraft?: ActiveDraftSnapshot | null;
   history?: ChatMessage[];
   signal?: AbortSignal;
 }
@@ -517,7 +484,6 @@ export class ChatOrchestrator {
       patientId,
       appointmentId,
       doctorId,
-      activeDraft,
       history,
     } = options;
 
@@ -568,10 +534,6 @@ Chronic Conditions: ${JSON.stringify(ctx.selectedPatient.chronicConditions || []
             )
             .join("\n");
 
-    const draftSummary = activeDraft
-      ? JSON.stringify(activeDraft)
-      : "No active consultation draft open right now.";
-
     const authorizedTools = getAuthorizedToolPromptList(staffAccess ?? actorRole);
 
     const activePageSummary = pageContext
@@ -608,9 +570,6 @@ ${doctorSummary}
 SELECTED PATIENT IN CONSOLE:
 ${patientSummary}
 
-ACTIVE CONSULTATION DRAFT ON SCREEN:
-${draftSummary}
-
 CLINIC STAFF DIRECTORY (for @tagging / notifications):
 ${staffDirectorySummary}
 
@@ -621,10 +580,9 @@ AUTHORIZED CRM TOOLS, taken from this user's own Staff Access settings (Bounded 
 ${authorizedTools.join("\n")}
 
 TOOL INVOCATION PROTOCOL:
-- Answer questions about today's queue, active patient basics, or active draft directly from the context above when sufficient.
+- Answer questions about today's queue, or active patient basics directly from the context above when sufficient.
 - Use read tools whenever the user asks for full patient history/past workups/past prescriptions/invoices (get_patient_full_record), appointments on other dates or across ALL dates (list_appointments — pass {"allDates": true} when user asks for "all dates", "all appointments", or "upcoming appointments"!), open slots (get_available_slots), catalog/tariffs (search_catalog), enquiries (list_enquiries), waitlist (list_waitlist), clinic summary (get_clinic_summary), or unlisted patients (search_patients).
 - When answering about appointments across dates, present a clear date-grouped summary with counts, times, patient names, status, and doctor name. Never mention unrelated pending bills unless the user asks about billing.
-- Use patch_active_draft when the user asks to edit, add, or remove items on the currently open Draft Prescription, Draft Bill, or Patient Details form (only when isApproved is not true).
 - When on /opd (or asked to control the page), use select_opd_patient, switch_or_add_opd_workup, patch_opd_workup (ONLY with explicitly stated clinical values — never invent measurements!), open_opd_modal, or navigate_to_page.
 - To change, copy or remove something already on the open form or prescription, work from ON-SCREEN VALUES: send a list row with its shown "id" plus only the changed fields, use "clear" in patch_opd_workup to empty a field or remove a row, "removeMedicines" in prefill_opd_prescription, and "overwrite": true when a filled field changes.
 - Use fill_screen_fields for the inputs listed under SCREEN FIELDS when no specific tool fits. Saving, sending and deleting there are done by the user.

@@ -63,7 +63,6 @@ const OPEN_PATIENT_TOOLS = new Set([
   "patch_opd_workup",
   "switch_or_add_opd_workup",
   "save_opd_workup",
-  "patch_active_draft",
   "prefill_opd_prescription",
   "prefill_opd_billing",
   "fill_screen_fields",

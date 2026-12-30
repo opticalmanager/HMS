@@ -21,6 +21,14 @@ export function EvaMessageList({ isBusy }: { isBusy: boolean }) {
   const lastMsg = messages[messages.length - 1];
 
   const handleConfirmCard = async (msgId: string, card: EvaChatActionCard) => {
+    const body = mapActionCardToConfirmPayload(
+      { cardType: card.cardType, payload: card.payload },
+      { fallbackBranchId: pageContext.activeBranchId ?? null }
+    );
+    if (!body) {
+      toast.error("This card is out of date. Please ask Eva again.");
+      return;
+    }
     setMessages((prev) =>
       prev.map((m) =>
         m.id === msgId
@@ -32,11 +40,6 @@ export function EvaMessageList({ isBusy }: { isBusy: boolean }) {
             }
           : m
       )
-    );
-
-    const body = mapActionCardToConfirmPayload(
-      { cardType: card.cardType, payload: card.payload },
-      { fallbackBranchId: pageContext.activeBranchId ?? null }
     );
 
     try {

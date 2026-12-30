@@ -52,7 +52,7 @@ function deny(reason: string): EvaToolAccessResult {
  * matching `lib/auth-guard.ts`).
  *
  * The `copilot` page opens Eva itself. It never stands in for the page an action belongs
- * to, except for `patch_active_draft`, which edits the draft on Eva's own page.
+ * to.
  */
 export function canUseEvaTool(
   toolName: string,
@@ -87,7 +87,6 @@ export function canUseEvaTool(
         : deny("Appointments/Enquiries access is not enabled for your account.");
 
     case "prepare_followup_booking":
-    case "CONFIRM_BOOK_FOLLOWUP":
       // The same pages as the booking form needs.
       if (!hasAnyPage(access, ["appointments", "opd"])) {
         return deny("Appointments module is not enabled for your account.");
@@ -98,7 +97,6 @@ export function canUseEvaTool(
 
     case "prepare_appointment_status_update":
     case "prepare_reschedule_appointment":
-    case "CONFIRM_RESCHEDULE_APPOINTMENT":
     case "CONFIRM_APPOINTMENT_STATUS":
       if (!hasAnyPage(access, ["appointments", "opd"])) {
         return deny("Appointments module is not enabled for your account.");
@@ -108,7 +106,6 @@ export function canUseEvaTool(
         : deny("Managing appointments & schedules is disabled in your Staff Access settings.");
 
     case "preview_block_doctor_slot":
-    case "CONFIRM_BLOCK_SLOT":
       if (!hasPage(access, "appointments")) {
         return deny("Appointments module is not enabled for your account.");
       }
@@ -117,7 +114,6 @@ export function canUseEvaTool(
         : deny("Managing appointments & schedules is disabled in your Staff Access settings.");
 
     case "prepare_create_enquiry":
-    case "CONFIRM_CREATE_ENQUIRY":
       if (!hasPage(access, "appointments")) {
         return deny("Appointments module is not enabled for your account.");
       }
@@ -147,7 +143,6 @@ export function canUseEvaTool(
         : deny("Patients page is not enabled in your Staff Access settings.");
 
     case "prepare_register_patient":
-    case "CONFIRM_REGISTER_PATIENT":
       if (!hasAnyPage(access, ["patients", "appointments", "opd"])) {
         return deny("Patients module is not enabled for your account.");
       }
@@ -156,7 +151,6 @@ export function canUseEvaTool(
         : deny("Registering new patients is disabled in your Staff Access settings.");
 
     case "prepare_update_patient":
-    case "CONFIRM_UPDATE_PATIENT":
       if (!hasAnyPage(access, ["patients", "opd"])) {
         return deny("Patients module is not enabled for your account.");
       }
@@ -226,11 +220,6 @@ export function canUseEvaTool(
       return hasPage(access, "opd")
         ? { allowed: true }
         : deny("OPD Clinical page is not enabled in your Staff Access settings.");
-
-    case "patch_active_draft":
-      return hasAnyPage(access, ["opd", "copilot"])
-        ? { allowed: true }
-        : deny("OPD/Copilot drafting is not enabled for your account.");
 
     case "open_opd_modal": {
       if (!hasPage(access, "opd")) {

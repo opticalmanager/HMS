@@ -120,7 +120,7 @@ Clinical environments differ fundamentally from consumer web apps. Doctors, tria
    - Field reordering dialog with visibility toggles (`PrintOrderModal`) matching Healthray's print order configurator.
    - Live interactive paper canvas preview (50% to 150% zoom) with instant 1-click test printing.
 2. **End-to-End Clinical Module Integration**:
-   - **Doctor AI Copilot (`/dashboard/copilot`)**: 1-click dual printing for OPD Treatment (Rx) and OPD Case Paper.
+   - **EVA's page (`/dashboard/copilot`)**: the print menu of the OPD page, for the open patient.
    - **OPD Clinical Console (`/opd`)**: 1-click generation of Prescriptions, Case Papers, Consent Forms, and Lab Requisitions.
    - **IPD Wards (`/ipd`)**: 1-click generation of Inpatient Discharge Summaries, Initial Nursing Assessments, and Medication Charts.
    - **Billing & POS (`/billing`)**: 1-click toggle between 80mm Thermal Receipts and A4 Tax Invoices.

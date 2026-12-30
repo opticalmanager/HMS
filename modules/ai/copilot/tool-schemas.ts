@@ -80,12 +80,6 @@ const therapyDraftItemSchema = z.object({
   instructions: z.string().trim().max(300).optional(),
 });
 
-const billableDraftItemSchema = z.object({
-  description: z.string().trim().min(1, "description is required").max(200),
-  quantity: z.number().finite().positive().max(1000).optional(),
-  unitPrice: z.number().finite().min(0).max(1000000).optional(),
-});
-
 /** A name, MRD number or phone as it was spoken. The server finds the record it belongs to. */
 const spokenName = z.string().trim().max(160).optional();
 
@@ -196,25 +190,6 @@ export const COPILOT_TOOL_SCHEMAS = {
   list_staff_members: z
     .object({
       query: z.string().trim().max(120).optional(),
-    })
-    .strict(),
-
-  patch_active_draft: z
-    .object({
-      summary: z.string().trim().max(300).optional(),
-      chiefComplaint: z.string().max(1000).optional(),
-      diagnosis: z.string().max(1000).optional(),
-      clinicalAdvice: z.string().max(2000).optional(),
-      followUpDays: z.number().finite().min(0).max(365).optional(),
-      followUpInstructions: z.string().max(1000).optional(),
-      addSymptoms: z.array(z.string().trim().min(1).max(160)).max(30).optional(),
-      removeSymptoms: z.array(z.string().trim().min(1).max(160)).max(30).optional(),
-      addMedicines: z.array(medicineDraftItemSchema).max(25).optional(),
-      removeMedicines: z.array(z.string().trim().min(1).max(160)).max(25).optional(),
-      addTherapies: z.array(therapyDraftItemSchema).max(20).optional(),
-      removeTherapies: z.array(z.string().trim().min(1).max(160)).max(20).optional(),
-      addBillableItems: z.array(billableDraftItemSchema).max(25).optional(),
-      removeBillableItems: z.array(z.string().trim().min(1).max(200)).max(25).optional(),
     })
     .strict(),
 

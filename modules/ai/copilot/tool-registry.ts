@@ -267,67 +267,13 @@ function isValidWorkupReason(val: unknown): val is OpdWorkupReason {
   return typeof val === "string" && (OPD_WORKUP_REASONS as readonly string[]).includes(val);
 }
 
-export type CopilotActionCardType =
-  | "BLOCK_SLOT"
-  | "BOOK_FOLLOWUP"
-  | "NOTIFY_STAFF"
-  | "REGISTER_PATIENT"
-  | "UPDATE_PATIENT"
-  | "UPDATE_APPOINTMENT_STATUS"
-  | "RESCHEDULE_APPOINTMENT"
-  | "CREATE_ENQUIRY";
-
-export interface CopilotDraftPatch {
-  chiefComplaint?: string | null;
-  diagnosis?: string | null;
-  clinicalAdvice?: string | null;
-  followUpDays?: number | null;
-  followUpInstructions?: string | null;
-  addSymptoms?: string[];
-  removeSymptoms?: string[];
-  addMedicines?: Array<{
-    brandName: string;
-    dosage?: string;
-    frequency?: string;
-    durationDays?: number;
-    instructions?: string;
-  }>;
-  removeMedicines?: string[];
-  addTherapies?: Array<{
-    therapyName: string;
-    frequency?: string;
-    duration?: string;
-    instructions?: string;
-  }>;
-  removeTherapies?: string[];
-  addBillableItems?: Array<{
-    description: string;
-    quantity?: number;
-    unitPrice?: number;
-  }>;
-  removeBillableItems?: string[];
-  patientDetails?: {
-    fullName?: string;
-    phone?: string;
-    gender?: "male" | "female" | "other";
-    age?: string;
-    allergies?: string[];
-    chronicConditions?: string[];
-    city?: string;
-    address?: string;
-  };
-}
+export type CopilotActionCardType = "NOTIFY_STAFF" | "UPDATE_APPOINTMENT_STATUS";
 
 export type CopilotToolStreamEvent =
   | {
       type: "action_card";
       cardType: CopilotActionCardType;
       payload: Record<string, unknown>;
-    }
-  | {
-      type: "draft_patch";
-      patch: CopilotDraftPatch;
-      summary: string;
     }
   | {
       type: "page_action";
@@ -506,14 +452,6 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description: "Search active clinic staff members for @tagging or notifications.",
     argsHint: '{"query"?: string}',
     isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
-  },
-  {
-    name: "patch_active_draft",
-    description:
-      "Live-edit the currently open Draft Prescription, Draft Bill, or Walk-in Patient Details form on screen (e.g. add/remove a medicine, therapy, symptom, bill item, update diagnosis, advice, or follow-up days). Only modifies the unapproved DRAFT form.",
-    argsHint:
-      '{"summary": string, "chiefComplaint"?: string, "diagnosis"?: string, "clinicalAdvice"?: string, "followUpDays"?: number, "followUpInstructions"?: string, "addSymptoms"?: string[], "removeSymptoms"?: string[], "addMedicines"?: [{"brandName": string, "dosage"?: string, "frequency"?: string, "durationDays"?: number, "instructions"?: string}], "removeMedicines"?: string[], "addTherapies"?: [{"therapyName": string, "frequency"?: string, "duration"?: string, "instructions"?: string}], "removeTherapies"?: string[], "addBillableItems"?: [{"description": string, "quantity"?: number, "unitPrice"?: number}], "removeBillableItems"?: string[]}',
-    isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
   },
   {
     name: "prepare_followup_booking",
@@ -1499,80 +1437,6 @@ export async function executeCopilotTool(
               (s.department || "").toLowerCase().includes(q)
           );
       return { result: { count: matches.length, staff: matches } };
-    }
-
-    case "patch_active_draft": {
-      const patch: CopilotDraftPatch = {};
-      if (typeof args.chiefComplaint === "string") patch.chiefComplaint = args.chiefComplaint;
-      if (typeof args.diagnosis === "string") patch.diagnosis = args.diagnosis;
-      if (typeof args.clinicalAdvice === "string") patch.clinicalAdvice = args.clinicalAdvice;
-      if (typeof args.followUpDays === "number" && Number.isFinite(args.followUpDays)) {
-        patch.followUpDays = Math.max(0, Math.floor(args.followUpDays));
-      }
-      if (typeof args.followUpInstructions === "string") {
-        patch.followUpInstructions = args.followUpInstructions;
-      }
-      if (Array.isArray(args.addSymptoms)) {
-        patch.addSymptoms = args.addSymptoms.map((s) => String(s).trim()).filter(Boolean);
-      }
-      if (Array.isArray(args.removeSymptoms)) {
-        patch.removeSymptoms = args.removeSymptoms.map((s) => String(s).trim()).filter(Boolean);
-      }
-      if (Array.isArray(args.addMedicines)) {
-        patch.addMedicines = args.addMedicines
-          .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
-          .map((m) => ({
-            brandName: String(m.brandName || "").trim(),
-            dosage: typeof m.dosage === "string" ? m.dosage.trim() : "",
-            frequency: typeof m.frequency === "string" ? m.frequency.trim() : "",
-            durationDays: typeof m.durationDays === "number" ? Math.max(0, Math.floor(m.durationDays)) : 0,
-            instructions: typeof m.instructions === "string" ? m.instructions.trim() : "",
-          }))
-          .filter((m) => m.brandName.length > 0);
-      }
-      if (Array.isArray(args.removeMedicines)) {
-        patch.removeMedicines = args.removeMedicines.map((s) => String(s).trim()).filter(Boolean);
-      }
-      if (Array.isArray(args.addTherapies)) {
-        patch.addTherapies = args.addTherapies
-          .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === "object"))
-          .map((t) => ({
-            therapyName: String(t.therapyName || "").trim(),
-            frequency: typeof t.frequency === "string" ? t.frequency.trim() : "",
-            duration: typeof t.duration === "string" ? t.duration.trim() : "",
-            instructions: typeof t.instructions === "string" ? t.instructions.trim() : "",
-          }))
-          .filter((t) => t.therapyName.length > 0);
-      }
-      if (Array.isArray(args.removeTherapies)) {
-        patch.removeTherapies = args.removeTherapies.map((s) => String(s).trim()).filter(Boolean);
-      }
-      if (Array.isArray(args.addBillableItems)) {
-        patch.addBillableItems = args.addBillableItems
-          .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === "object"))
-          .map((b) => ({
-            description: String(b.description || "").trim(),
-            quantity: typeof b.quantity === "number" && b.quantity > 0 ? Math.floor(b.quantity) : 1,
-            unitPrice: typeof b.unitPrice === "number" && b.unitPrice >= 0 ? b.unitPrice : 0,
-          }))
-          .filter((b) => b.description.length > 0);
-      }
-      if (Array.isArray(args.removeBillableItems)) {
-        patch.removeBillableItems = args.removeBillableItems.map((s) => String(s).trim()).filter(Boolean);
-      }
-
-      const summary =
-        (typeof args.summary === "string" && args.summary.trim()) ||
-        "Updated active clinical draft form.";
-
-      return {
-        result: { applied: true, summary, patch },
-        streamEvent: {
-          type: "draft_patch",
-          patch,
-          summary,
-        },
-      };
     }
 
     case "prepare_followup_booking": {
