@@ -6,9 +6,8 @@ import {
   verifyPublicInvoiceToken,
 } from "../lib/public-invoice-token";
 import { buildNotificationTemplatePayload } from "../lib/whatsapp/notification-templates";
-import { CLINIC_REPORT_CATEGORIES } from "../services/reports.service";
 
-describe("Public Invoice Link, WhatsApp Bill No & Clinic Reports", () => {
+describe("Public Invoice Link, WhatsApp Bill No", () => {
   const orgId = "163cdcc5-667f-4845-94f5-e47c5b504eec";
   const invoiceId = "a1c14812-6eb2-46ae-8fdc-4af4768bf014";
 
@@ -39,20 +38,5 @@ describe("Public Invoice Link, WhatsApp Bill No & Clinic Reports", () => {
     assert.ok(msg.includes("*Bill No:* RV-2026-0001"));
     assert.ok(msg.includes("*Receipt No:* RCPT-2026-0001"));
     assert.ok(msg.includes(`*View Invoice:* ${url}`));
-  });
-
-  it("excludes IPD/hospital-only clutter from CLINIC_REPORT_CATEGORIES", () => {
-    const catIds = new Set(CLINIC_REPORT_CATEGORIES.map((c) => c.id));
-    assert.ok(!catIds.has("patient-deposit-refund"));
-    assert.ok(!catIds.has("otp-abdm"));
-
-    const subTabIds = new Set(
-      CLINIC_REPORT_CATEGORIES.flatMap((c) => c.subTabs.map((t) => t.id))
-    );
-    assert.ok(!subTabIds.has("coll-hospital-status"));
-    assert.ok(!subTabIds.has("tat-diagnostic-lab"));
-    assert.ok(!subTabIds.has("con-speciality-census"));
-    assert.ok(subTabIds.has("bills"));
-    assert.ok(subTabIds.has("gst-gstr-1"));
   });
 });

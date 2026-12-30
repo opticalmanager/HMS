@@ -22,7 +22,8 @@ import { Button } from "@/components/ui/button";
 // Sub-components & Modals
 import { OpdPatientQueueDrawer } from "@/components/opd/OpdPatientQueueDrawer";
 import { OpdConsultationWorkspace } from "@/components/opd/OpdConsultationWorkspace";
-import { OpdPrescriptionModal, type EvaRxPrefillSeed } from "@/components/opd/OpdPrescriptionModal";
+import { OpdPrescriptionModal } from "@/components/opd/OpdPrescriptionModal";
+import type { EvaRxPrefillSeed } from "@/lib/eva/rx-draft";
 import { usePatientAllergies } from "@/hooks/usePatientAllergies";
 import { findAllergyConflicts, isRealAllergy, parseAllergy } from "@/lib/allergies";
 import { PatientAllergyModal } from "@/components/opd/PatientAllergyModal";
@@ -45,7 +46,10 @@ import {
 import { buildClinicalFindingsForWorkup } from "@/lib/opd-workup-format";
 import type { PrintTemplateType } from "@/db/schema/print-settings";
 
-import { useClinicalStore } from "@/services/clinical-store";
+import { useOpdDraftSaving } from "@/hooks/useOpdDraftSaving";
+import { useStaffAccess } from "@/hooks/useStaffAccess";
+import { useKeepFresh } from "@/hooks/useKeepFresh";
+import { useClinicLetterhead } from "@/hooks/useClinicLetterhead";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { matchQueuePatient } from "@/lib/eva/patient-match";
@@ -56,7 +60,6 @@ import { getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/util
 import type { Appointment, Patient, VitalRecord, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
 
 export default function OpdPage() {
-  const store = useClinicalStore();
   const { activeBranchId } = useActiveBranch();
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
   const [dbPatients, setDbPatients] = React.useState<Patient[]>([]);
@@ -152,24 +155,12 @@ export default function OpdPage() {
       if (active && pats) setDbPatients(pats);
     });
 
-    const handleUpdated = () => {
-      void loadOpdAppointments();
-    };
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
-        void loadOpdAppointments();
-      }
-    };
-    window.addEventListener("hms-appointments-updated", handleUpdated);
-    window.addEventListener("focus", handleUpdated);
-    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       active = false;
-      window.removeEventListener("hms-appointments-updated", handleUpdated);
-      window.removeEventListener("focus", handleUpdated);
-      document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [activeBranchId, selectedDate, loadOpdAppointments, fetchOpdAppointmentRows]);
+  }, [activeBranchId, selectedDate, fetchOpdAppointmentRows]);
+
+  useKeepFresh(loadOpdAppointments, { everyMs: 45_000, events: ["hms-appointments-updated"] });
 
   const mergedAppointments = dbAppointments;
 
@@ -274,6 +265,12 @@ export default function OpdPage() {
     }
     return defaultAppointment;
   }, [manualSelectedAppointment, mergedAppointments, defaultAppointment]);
+  const { access } = useStaffAccess();
+  useOpdDraftSaving(access?.clinicId);
+  const letterhead = useClinicLetterhead({
+    id: selectedAppointment?.branchId,
+    code: selectedAppointment?.branchCode,
+  });
 
   const [drawerCollapsed, setDrawerCollapsed] = React.useState(false);
 
@@ -587,11 +584,6 @@ export default function OpdPage() {
     return (allergyRecord.allergies ?? []).filter(isRealAllergy);
   }, [allergyRecord.allergies]);
 
-  const fallbackVitals: VitalRecord = {
-    patientId: selectedAppointment?.patientId || "",
-    recordedAt: new Date().toISOString(),
-  };
-
   // Load live DB prescription count/items & bill count for active selected patient (with SWR + clean switch)
   React.useEffect(() => {
     const patId = selectedAppointment?.patientId;
@@ -625,10 +617,8 @@ export default function OpdPage() {
             medicineName: String(i.brandName || "Medicine"),
             dosage: String(i.dosage || ""),
             frequency: String(i.frequency || ""),
-            timing: "after_food" as const,
-            durationDays: Number(i.durationDays) || 5,
+            durationDays: Number(i.durationDays) || 0,
             instructions: String(i.instructions || ""),
-            quantity: Number(i.durationDays) || 5,
           }))
         );
         setPatientDiagnoses(
@@ -1073,10 +1063,10 @@ export default function OpdPage() {
         onOpenChange={setReportModalOpen}
         patient={currentPatient}
         appointment={selectedAppointment}
-        vitals={fallbackVitals}
         diagnoses={patientDiagnoses}
         prescriptions={patientRxItems}
         allergies={patientAllergies}
+        letterhead={letterhead}
       />
 
       <UploadAttachmentModal
@@ -1093,9 +1083,8 @@ export default function OpdPage() {
         patient={selectedAppointment}
         diagnoses={patientDiagnoses}
         prescriptions={patientRxItems}
-        vitals={fallbackVitals}
         clinicalNotes={selectedAppointment.notes || ""}
-        settings={store.settings}
+        letterhead={letterhead}
       />
 
       <UniversalPrintModal

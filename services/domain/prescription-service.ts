@@ -58,6 +58,8 @@ export interface CreateDraftPrescriptionInput {
   rawTranscript?: string | null;
   extraction: VisitExtraction;
   groundedItems?: GroundedPrescriptionItem[];
+  /** The medicine names were typed or read on screen, so they are saved as they are. */
+  namesChecked?: boolean;
   followUpDate?: Date | null;
 }
 
@@ -146,17 +148,23 @@ export class PrescriptionDomainService {
   /**
    * Grounds extracted medicine items against the clinic's medicine_master using pg_trgm fuzzy matching.
    * Sets needsReview: true if match score < 0.45 OR confidence < 0.75 OR missing dosage/duration.
+   * A weak match never replaces the name, because that would prescribe another medicine. With
+   * `namesChecked` the names were read on screen, so only the same name counts as a match.
    */
   static async groundExtractionMedicines(
     organizationId: string,
-    medicines: VisitExtraction["medicines"]
+    medicines: VisitExtraction["medicines"],
+    { namesChecked = false } = {}
   ): Promise<GroundedPrescriptionItem[]> {
     const groundedItems: GroundedPrescriptionItem[] = [];
 
     for (const item of medicines) {
       const matches = await fuzzyMatchMedicines(organizationId, item.spokenName, 1);
-      const topMatch = matches.length > 0 ? matches[0] : null;
-      const matchScore = topMatch ? topMatch.score : 0;
+      const closest = matches[0] ?? null;
+      const matchScore = closest ? closest.score : 0;
+      const sameName =
+        closest?.brandName.trim().toLowerCase() === item.spokenName.trim().toLowerCase();
+      const topMatch = (namesChecked ? sameName : matchScore >= 0.45) ? closest : null;
 
       const cleanDosage = (item.dosage || "").trim();
       const cleanFrequency = (item.frequency || "").trim();
@@ -169,7 +177,7 @@ export class PrescriptionDomainService {
       const hasMissingDosage = cleanDosage === "";
       const hasMissingFrequency = cleanFrequency === "";
       const hasMissingDuration = cleanDuration <= 0;
-      const lowMatchScore = matchScore < 0.45;
+      const lowMatchScore = !topMatch;
       const lowConfidence = confidence < 0.75;
 
       const needsReview =
@@ -225,7 +233,9 @@ export class PrescriptionDomainService {
     }
 
     const groundedItems =
-      input.groundedItems ?? (await this.groundExtractionMedicines(organizationId, extraction.medicines));
+      input.groundedItems ?? (await this.groundExtractionMedicines(organizationId, extraction.medicines, {
+        namesChecked: input.namesChecked,
+      }));
 
     let followUpDate: Date | null = input.followUpDate ?? null;
     if (input.followUpDate === undefined && extraction.followUpDays && extraction.followUpDays > 0) {

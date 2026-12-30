@@ -385,7 +385,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
         clinicAddress: "Complete Vision & Eye Care Solutions, Noida, Uttar Pradesh, India",
         clinicPhone: "9205240505",
         vaccineTitle: "Vaccine",
-        complaintsLabel: "Complains:",
+        complaintsLabel: "Complaints:",
         diagnosisLabel: "Diagnosis:",
         rxTitle: "Rx",
         investigationsTitle: "Investigation Test",

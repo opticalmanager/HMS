@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
+import { AuditService } from "@/services/domain/audit-service";
 import {
   PrescriptionDomainService,
   AlreadyApprovedError,
@@ -11,7 +12,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId, user } = await requireApiAccess(
+    const { clinicId, user, role } = await requireApiAccess(
       { prescription: ["approve"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canApprovePrescriptions" }
     );
@@ -23,6 +24,15 @@ export async function POST(
         organizationId: clinicId,
         prescriptionId: id,
         approvedByUserId: user.id,
+      });
+      await AuditService.record({
+        organizationId: clinicId,
+        branchId: approved.branchId,
+        actor: { id: user.id, email: user.email, role },
+        action: "PRESCRIPTION_APPROVED",
+        module: "opd",
+        entityType: "prescription",
+        entityId: approved.id,
       });
 
       return NextResponse.json({

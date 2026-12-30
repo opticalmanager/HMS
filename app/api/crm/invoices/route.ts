@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireApiAccess, handleAuthError, getEffectiveBranchScope, assertControl, roleHasPermission, ForbiddenError } from "@/lib/auth-guard";
+import { AuditService } from "@/services/domain/audit-service";
 import {
   BillingDomainService,
   type GroundedInvoiceItem,
@@ -258,6 +259,16 @@ export async function POST(request: NextRequest) {
           invoiceId: invoice.id,
           preloadedInvoice: invoice,
         });
+        await AuditService.record({
+          organizationId: clinicId,
+          branchId: invoice.branchId,
+          actor: { id: user.id, email: user.email, role },
+          action: "INVOICE_ISSUED",
+          module: "billing",
+          entityType: "invoice",
+          entityId: invoice.id,
+          newData: { total: invoice.grandTotal },
+        });
       }
 
       if (parsed.data.payment && parsed.data.payment.amount > 0) {
@@ -272,6 +283,21 @@ export async function POST(request: NextRequest) {
           preloadedInvoice: invoice,
         });
         invoice = payResult.invoice;
+        await AuditService.record({
+          organizationId: clinicId,
+          branchId: invoice.branchId,
+          actor: { id: user.id, email: user.email, role },
+          action: "PAYMENT_RECORDED",
+          module: "billing",
+          entityType: "invoice",
+          entityId: invoice.id,
+          newData: {
+            receiptNumber: payResult.payment.receiptNumber,
+            amount: payResult.payment.amount,
+            paymentMode: payResult.payment.paymentMode,
+            balanceDue: invoice.balanceDue,
+          },
+        });
       }
 
       return NextResponse.json(

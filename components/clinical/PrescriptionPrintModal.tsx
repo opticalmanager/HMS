@@ -10,18 +10,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { Printer, Share2, Download, Building2, Stethoscope } from "lucide-react";
 import { formatClinicalDate } from "@/utils/formatting";
-import type { Appointment, DiagnosisEntry, PrescriptionItem, VitalRecord } from "@/types/hms";
-import type { HospitalSettings } from "@/services/clinical-store";
+import type { Appointment, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
+import type { ClinicLetterhead } from "@/hooks/useClinicLetterhead";
 
 interface PrescriptionPrintModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   patient: Appointment;
-  vitals?: VitalRecord;
   diagnoses: DiagnosisEntry[];
   prescriptions: PrescriptionItem[];
   clinicalNotes: string;
-  settings: HospitalSettings;
+  letterhead: ClinicLetterhead;
   onWhatsAppShare?: () => void;
 }
 
@@ -29,11 +28,10 @@ export function PrescriptionPrintModal({
   open,
   onOpenChange,
   patient,
-  vitals,
   diagnoses,
   prescriptions,
   clinicalNotes,
-  settings,
+  letterhead,
   onWhatsAppShare,
 }: PrescriptionPrintModalProps) {
   const handlePrint = () => {
@@ -80,25 +78,23 @@ export function PrescriptionPrintModal({
           <div className="border-b-2 border-slate-900 pb-4 flex justify-between items-start">
             <div>
               <div className="text-xl font-black uppercase tracking-tight text-slate-900">
-                {settings.hospitalName}
+                {letterhead.name}
               </div>
-              <div className="text-xs text-slate-600 font-medium mt-0.5">{settings.tagline}</div>
               <div className="text-[11px] text-slate-500 mt-1">
-                {settings.address} • Ph: {settings.phone} • Email: {settings.email}
+                {[letterhead.address, letterhead.phone && `Ph: ${letterhead.phone}`, letterhead.email]
+                  .filter(Boolean)
+                  .join(" • ")}
               </div>
-              <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                Reg No: {settings.registrationNumber} | GSTIN: {settings.gstin}
-              </div>
+              {letterhead.gstin && (
+                <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                  GSTIN: {letterhead.gstin}
+                </div>
+              )}
             </div>
-
-            <div className="text-right">
-              <div className="h-10 w-10 rounded-lg bg-blue-50 text-[#2563EB] border border-blue-200 flex items-center justify-center font-black text-xl ml-auto mb-1">
-                +
-              </div>
-              <span className="text-[10px] uppercase font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
-                NABH Accredited
-              </span>
-            </div>
+            {letterhead.logoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={letterhead.logoUrl} alt="" className="h-12 max-w-32 object-contain" />
+            )}
           </div>
 
           {/* Attending Doctor & Patient Demographics Banner */}
@@ -107,7 +103,7 @@ export function PrescriptionPrintModal({
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Patient Demographics</div>
               <div className="text-sm font-bold text-slate-900">{patient.patientName}</div>
               <div className="text-xs text-slate-600 font-mono">
-                MRD: <span className="font-bold">{patient.patientUhid || "VE-NOI-26-00041"}</span> | Token: #{patient.tokenNumber}
+                MRD: <span className="font-bold">{patient.patientUhid || "—"}</span> | Token: #{patient.tokenNumber}
               </div>
               <div className="text-xs text-slate-600">
                 Phone: {patient.patientPhone} | Date: {formatClinicalDate(patient.appointmentDate)}
@@ -118,37 +114,8 @@ export function PrescriptionPrintModal({
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Attending Clinician</div>
               <div className="text-sm font-bold text-slate-900">{patient.doctorName}</div>
               <div className="text-xs text-slate-600 font-medium">{patient.department}</div>
-              <div className="text-[10px] text-slate-500 font-mono">Reg No: MCI-2015-48291</div>
             </div>
           </div>
-
-          {/* Vitals Summary Ribbon */}
-          {vitals && (
-            <div className="py-2 px-3 rounded-md bg-slate-50/80 border border-slate-200 flex flex-wrap items-center justify-between text-xs">
-              <div>
-                <span className="text-slate-400">BP:</span>{" "}
-                <span className="font-bold font-mono">
-                  {vitals.systolicBp && vitals.diastolicBp ? `${vitals.systolicBp}/${vitals.diastolicBp} mmHg` : "120/80"}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400">Pulse:</span>{" "}
-                <span className="font-bold font-mono">{vitals.pulseRate || 76} bpm</span>
-              </div>
-              <div>
-                <span className="text-slate-400">SpO2:</span>{" "}
-                <span className="font-bold font-mono">{vitals.spo2 || 98}%</span>
-              </div>
-              <div>
-                <span className="text-slate-400">Temp:</span>{" "}
-                <span className="font-bold font-mono">{vitals.temperature || 98.6}°F</span>
-              </div>
-              <div>
-                <span className="text-slate-400">BMI:</span>{" "}
-                <span className="font-bold font-mono">{vitals.bmi || 24.2} kg/m²</span>
-              </div>
-            </div>
-          )}
 
           {/* Clinical Diagnoses (ICD-10) */}
           <div className="space-y-1.5">
@@ -184,9 +151,8 @@ export function PrescriptionPrintModal({
                   <th className="p-2 border-r border-slate-300">Drug Brand / Generic Name</th>
                   <th className="p-2 border-r border-slate-300">Dosage</th>
                   <th className="p-2 border-r border-slate-300">Frequency</th>
-                  <th className="p-2 border-r border-slate-300">Timing</th>
                   <th className="p-2 border-r border-slate-300">Duration</th>
-                  <th className="p-2">Quantity</th>
+                  <th className="p-2">Instructions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -196,9 +162,10 @@ export function PrescriptionPrintModal({
                     <td className="p-2 border-r border-slate-200 font-bold text-slate-900">{p.medicineName}</td>
                     <td className="p-2 border-r border-slate-200">{p.dosage}</td>
                     <td className="p-2 border-r border-slate-200 font-mono font-semibold text-blue-700">{p.frequency}</td>
-                    <td className="p-2 border-r border-slate-200 capitalize">{p.timing.replace("_", " ")}</td>
-                    <td className="p-2 border-r border-slate-200">{p.durationDays} Days</td>
-                    <td className="p-2 font-bold">{p.quantity}</td>
+                    <td className="p-2 border-r border-slate-200">
+                      {p.durationDays ? `${p.durationDays} Days` : "—"}
+                    </td>
+                    <td className="p-2">{p.instructions || "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -219,19 +186,19 @@ export function PrescriptionPrintModal({
 
           {/* Doctor Signature Block & Legal Footer */}
           <div className="pt-12 border-t-2 border-slate-900 flex items-end justify-between">
-            <div className="text-[10px] text-slate-500 max-w-sm space-y-0.5">
-              <div>{settings.letterheadConfig.footerText}</div>
+            <div className="text-[10px] text-slate-500">
+              Printed on {new Date().toLocaleString("en-IN")}
             </div>
 
             <div className="text-center w-56">
               <div className="font-serif italic text-base text-slate-700 tracking-wider">
-                {patient.doctorName || "Consulting Physician"}
+                {patient.doctorName}
               </div>
               <div className="border-t border-slate-400 mt-1 pt-1 font-bold text-xs text-slate-900">
                 Attending Doctor Signature
               </div>
               <div className="text-[10px] text-slate-500">
-                {patient.department ? `${patient.department} Specialist` : "Consulting Physician"}
+                {patient.department}
               </div>
             </div>
           </div>

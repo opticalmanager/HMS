@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
+import { AuditService } from "@/services/domain/audit-service";
 import {
   BillingDomainService,
   InvoiceNotFoundError,
@@ -11,7 +12,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId, user } = await requireApiAccess(
+    const { clinicId, user, role } = await requireApiAccess(
       { billing: ["issue"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canIssueInvoices" }
     );
@@ -23,6 +24,16 @@ export async function POST(
         organizationId: clinicId,
         invoiceId: id,
         issuedByUserId: user.id,
+      });
+      await AuditService.record({
+        organizationId: clinicId,
+        branchId: issued.branchId,
+        actor: { id: user.id, email: user.email, role },
+        action: "INVOICE_ISSUED",
+        module: "billing",
+        entityType: "invoice",
+        entityId: issued.id,
+        newData: { total: issued.grandTotal },
       });
 
       return NextResponse.json({

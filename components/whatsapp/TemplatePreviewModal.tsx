@@ -8,7 +8,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { MessageSquare, CheckCheck, ExternalLink } from "lucide-react";
-import type { WhatsAppLogItem } from "@/services/clinical-store";
+
+export interface WhatsAppLogItem {
+  id: string;
+  recipientPhone: string;
+  patientName: string;
+  templateName: string;
+  status: "sent" | "delivered" | "read" | "failed";
+  timestamp: string;
+  mediaUrl?: string;
+  errorReason?: string;
+  params: Record<string, string>;
+}
 
 interface TemplatePreviewModalProps {
   open: boolean;

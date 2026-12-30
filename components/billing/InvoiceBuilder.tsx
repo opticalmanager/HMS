@@ -1,5 +1,6 @@
 "use client";
 
+import { useClinicLetterhead } from "@/hooks/useClinicLetterhead";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
@@ -25,7 +26,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { formatCurrencyINR } from "@/utils/formatting";
-import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import {
   INDIAN_STATES,
@@ -95,9 +95,9 @@ function getBillingPreferencesServerSnapshot(): string {
   return "";
 }
 
-function parseBillingPreferences(raw: string, defaultStateCode?: string): BillingPreferences {
+function parseBillingPreferences(raw: string, defaultStateCode: string): BillingPreferences {
   const defaultState =
-    INDIAN_STATES.find((s) => s.code === (defaultStateCode || "09")) || INDIAN_STATES[0];
+    INDIAN_STATES.find((s) => s.code === defaultStateCode) || INDIAN_STATES[0];
   const fallback: BillingPreferences = {
     placeOfSupply: `${defaultState.code} - ${defaultState.name}`,
     gstMode: "exclude",
@@ -224,8 +224,12 @@ export function InvoiceBuilder({
   onInvoiceCreated,
 }: InvoiceBuilderProps) {
   const router = useRouter();
-  const store = useClinicalStore();
   const { activeBranchId } = useActiveBranch();
+  // The first two digits of a GSTIN are the state. It decides between CGST + SGST and IGST.
+  const { gstin } = useClinicLetterhead({ id: activeBranchId });
+  const clinicStateCode = INDIAN_STATES.some((s) => s.code === gstin.slice(0, 2))
+    ? gstin.slice(0, 2)
+    : "09";
 
   const [selectedPatient, setSelectedPatient] = React.useState<{
     forPropPatientId: string;
@@ -279,8 +283,8 @@ export function InvoiceBuilder({
     getBillingPreferencesServerSnapshot
   );
   const parsedPrefs = React.useMemo(
-    () => parseBillingPreferences(rawStoredPrefs, store.settings.stateCode),
-    [rawStoredPrefs, store.settings.stateCode]
+    () => parseBillingPreferences(rawStoredPrefs, clinicStateCode),
+    [rawStoredPrefs, clinicStateCode]
   );
 
   const entityKey = selectedEntity?.id ?? "default";
@@ -600,28 +604,8 @@ export function InvoiceBuilder({
       });
     }
 
-    for (const srv of store.settings.serviceCatalog) {
-      const keyName = srv.name.trim().toLowerCase();
-      if (!keyName || seenNames.has(keyName)) continue;
-      seenNames.add(keyName);
-
-      const cat = mapCatalogCategoryToInvoiceCategory(srv.category);
-      out.push({
-        key: `srv-${srv.id}`,
-        source: "service",
-        title: srv.name,
-        description: srv.name,
-        category: cat,
-        unitPrice: srv.standardRate,
-        gstRate: srv.gstRate,
-        subtitle: [srv.serviceCode, srv.category].filter(Boolean).join(" · "),
-        badgeLabel: "Service",
-        searchText: `${srv.name} ${srv.serviceCode} ${srv.category}`.toLowerCase(),
-      });
-    }
-
     return out;
-  }, [tariffCatalog, store.settings.serviceCatalog]);
+  }, [tariffCatalog]);
 
   const allRecommendations = React.useMemo<BillingRecommendation[]>(() => {
     const inventoryRecs: BillingRecommendation[] = inventoryCatalog.map((item) => {
@@ -856,7 +840,7 @@ export function InvoiceBuilder({
     }
 
     const posCode = extractStateCode(placeOfSupply);
-    const clinicCode = selectedEntity?.stateCode || store.settings.stateCode || "09";
+    const clinicCode = selectedEntity?.stateCode || clinicStateCode;
     const isInterState = Boolean(posCode && clinicCode && posCode !== clinicCode);
 
     return {
@@ -867,7 +851,7 @@ export function InvoiceBuilder({
       grandTotal: round2(grandTotal),
       isInterState,
     };
-  }, [computedLines, placeOfSupply, selectedEntity?.stateCode, store.settings.stateCode]);
+  }, [computedLines, placeOfSupply, selectedEntity?.stateCode, clinicStateCode]);
 
   const paidNowAmount = React.useMemo(() => {
     if (paymentOption === "full") return totals.grandTotal;
@@ -1069,7 +1053,6 @@ export function InvoiceBuilder({
         createdAt: new Date().toISOString(),
       };
 
-      clinicalStore.addInvoice(localInvoice);
       setCreatedInvoice(localInvoice);
       setSuccessToast(`Invoice ${localInvoice.invoiceNumber} generated successfully!`);
       onInvoiceCreated?.(localInvoice);

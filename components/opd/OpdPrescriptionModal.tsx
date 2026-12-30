@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { findAllergyConflicts } from "@/lib/allergies";
-import { mergeDictatedList, stated } from "@/lib/eva/rx-draft";
+import { applyRxSeed, type EvaRxPrefillSeed } from "@/lib/eva/rx-draft";
 import {
   Dialog,
   DialogContent,
@@ -27,11 +27,11 @@ import {
   Sparkles,
 } from "lucide-react";
 import { handleEnterNavigation } from "@/utils/form-navigation";
+import { emptyRxDraft, type RxDraftContent } from "@/lib/validations/rx-draft";
+import { DraftStatus } from "@/components/opd/DraftStatus";
+import { useRxDraft } from "@/hooks/useRxDraft";
 import {
   buildWorkupScopeKey,
-  clearCachedRxDraft,
-  readCachedRxDraft,
-  writeCachedRxDraft,
   type CachedRxDraftItem,
   type CachedRxDraftTherapy,
 } from "@/utils/opd-workup-cache";
@@ -39,6 +39,7 @@ import type { Appointment, Patient, PrescriptionItem } from "@/types/hms";
 import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
 import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
 import { toast } from "sonner";
+import { getLocalDateStr } from "@/utils/appointment-time";
 
 export interface SavedRxRecord {
   id: string;
@@ -67,92 +68,6 @@ interface CatalogMedicineOption {
   instructions?: string | null;
 }
 
-export interface EvaRxPrefillSeed {
-  nonce: string;
-  chiefComplaint?: string;
-  diagnosis?: string;
-  symptoms?: string[];
-  clinicalAdvice?: string;
-  followUpDays?: string;
-  followUpInstructions?: string;
-  remarks?: string;
-  medicines?: Array<{
-    brandName: string;
-    dosage?: string;
-    frequency?: string;
-    durationDays?: number;
-    instructions?: string;
-  }>;
-  therapies?: Array<{
-    therapyName: string;
-    frequency?: string;
-    duration?: string;
-    instructions?: string;
-  }>;
-  removeMedicines?: string[];
-  removeTherapies?: string[];
-  removeSymptoms?: string[];
-}
-
-/** Adds, changes and removes only what was dictated. */
-function applyRxSeed(
-  seed: EvaRxPrefillSeed,
-  current: {
-    symptoms: string[];
-    items: CachedRxDraftItem[];
-    therapies: CachedRxDraftTherapy[];
-  }
-) {
-  const now = Date.now();
-  const dropped = new Set((seed.removeSymptoms ?? []).map((s) => s.toLowerCase()));
-  return {
-    symptoms: Array.from(
-      new Set([
-        ...current.symptoms.filter((s) => !dropped.has(s.toLowerCase())),
-        ...(seed.symptoms ?? []),
-      ])
-    ),
-    medicines: mergeDictatedList({
-      existing: current.items,
-      spoken: seed.medicines,
-      remove: seed.removeMedicines,
-      nameOf: (item) => item.spokenName,
-      spokenNameOf: (m) => m.brandName,
-      update: (item, { dosage, frequency, durationDays, instructions }) => ({
-        ...item,
-        ...stated({ dosage, frequency, durationDays, instructions }),
-      }),
-      create: (m, idx): CachedRxDraftItem => ({
-        id: `eva-med-${now}-${idx}`,
-        spokenName: m.brandName,
-        dosage: m.dosage || "",
-        frequency: m.frequency || "",
-        // 0 means the doctor did not say it. It is shown as missing and must be entered.
-        durationDays: m.durationDays || 0,
-        instructions: m.instructions || "",
-      }),
-    }),
-    therapies: mergeDictatedList({
-      existing: current.therapies,
-      spoken: seed.therapies,
-      remove: seed.removeTherapies,
-      nameOf: (item) => item.therapyName,
-      spokenNameOf: (t) => t.therapyName,
-      update: (item, { frequency, duration, instructions }) => ({
-        ...item,
-        ...stated({ frequency, duration, instructions }),
-      }),
-      create: (t, idx): CachedRxDraftTherapy => ({
-        id: `eva-th-${now}-${idx}`,
-        therapyName: t.therapyName,
-        frequency: t.frequency || "",
-        duration: t.duration || "",
-        instructions: t.instructions || "",
-      }),
-    }),
-  };
-}
-
 interface OpdPrescriptionModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -172,6 +87,13 @@ interface OpdPrescriptionModalProps {
 const MISSING_RX_FIELD = "border-amber-400 bg-amber-50";
 
 const FREQ_PRESETS = ["1-0-1", "1-1-1", "0-0-1", "1-0-0", "OD", "BD", "TDS", "HS", "SOS"];
+
+/** YYYY-MM-DD, counted from today. */
+function daysFromToday(days: number): string {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return getLocalDateStr(date);
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -208,10 +130,10 @@ export function OpdPrescriptionModal({
   // Composer line-item state
   const [medQuery, setMedQuery] = React.useState("");
   const [pickedMedicine, setPickedMedicine] = React.useState<CatalogMedicineOption | null>(null);
-  const [dosage, setDosage] = React.useState("1 tab / 1 drop");
+  const [dosage, setDosage] = React.useState("");
   const [frequency, setFrequency] = React.useState("1-0-1");
   const [durationDays, setDurationDays] = React.useState("5");
-  const [instructions, setInstructions] = React.useState("After food");
+  const [instructions, setInstructions] = React.useState("");
 
   const [catalogSuggestions, setCatalogSuggestions] = React.useState<CatalogMedicineOption[]>([]);
   const [searchingCatalog, setSearchingCatalog] = React.useState(false);
@@ -229,10 +151,46 @@ export function OpdPrescriptionModal({
     ? buildWorkupScopeKey(appointment.organizationId, appointment.id)
     : "";
 
-  const isHydratingRef = React.useRef(false);
+  // Set while a prescription that is already saved as a draft is being changed.
+  const [prescriptionId, setPrescriptionId] = React.useState<string | undefined>();
+  const content: RxDraftContent = {
+    chiefComplaint,
+    symptoms,
+    diagnosis,
+    followUpDays,
+    followUpInstructions,
+    clinicalAdvice,
+    items,
+    therapies,
+    ...(prescriptionId ? { prescriptionId } : {}),
+  };
   // The draft that is loaded in the form. Loading replaces every field, so a dictated
   // prescription may only be added after it.
-  const [hydratedKey, setHydratedKey] = React.useState<string | null>(null);
+  const { readyKey: hydratedKey, status: draftStatus, finish: finishDraft } = useRxDraft({
+    scopeKey: appointment && UUID_RE.test(appointment.id) ? scopeKey : null,
+    active: open,
+    content,
+    start: emptyRxDraft({
+      chiefComplaint: initialChiefComplaint || appointment?.chiefComplaints || "",
+      diagnosis: initialDiagnosis || appointment?.diagnosisSummary || "",
+      followUpDays: "7",
+    }),
+    apply: (draft) => {
+      setChiefComplaint(draft.chiefComplaint);
+      setSymptoms(draft.symptoms);
+      setDiagnosis(draft.diagnosis);
+      setFollowUpDays(draft.followUpDays);
+      setFollowUpInstructions(draft.followUpInstructions);
+      setClinicalAdvice(draft.clinicalAdvice);
+      setItems(draft.items);
+      setTherapies(draft.therapies);
+      setPrescriptionId(draft.prescriptionId);
+    },
+    onSavedElsewhere: () => {
+      toast.info("This prescription was saved on another computer. It is in the list below.");
+      void loadSaved();
+    },
+  });
   const appliedSeedNonceRef = React.useRef<string | null>(null);
   const aiSeedRef = React.useRef<EvaRxPrefillSeed | null>(aiSeed);
   const onAiSeedConsumedRef = React.useRef(onAiSeedConsumed);
@@ -241,72 +199,40 @@ export function OpdPrescriptionModal({
     onAiSeedConsumedRef.current = onAiSeedConsumed;
   }, [aiSeed, onAiSeedConsumed]);
 
-  // Hydrate per-patient draft Rx and DB prescription history when opened or patient changes
+  const prescribedTo = patient?.id || appointment?.patientId || "";
+  const shownPatientRef = React.useRef(prescribedTo);
+  React.useLayoutEffect(() => {
+    shownPatientRef.current = prescribedTo;
+  }, [prescribedTo]);
+
+  const loadSaved = React.useCallback(async () => {
+    if (!UUID_RE.test(prescribedTo)) {
+      setSavedRxList([]);
+      return;
+    }
+    setLoadingSaved(true);
+    const data = await fetch(
+      `/api/crm/prescriptions?patientId=${encodeURIComponent(prescribedTo)}&limit=15`
+    )
+      .then((res) => res.json())
+      .catch(() => null);
+    // Another patient may be open by now.
+    if (shownPatientRef.current !== prescribedTo) return;
+    if (data?.success && Array.isArray(data.prescriptions)) setSavedRxList(data.prescriptions);
+    setLoadingSaved(false);
+  }, [prescribedTo]);
+
+  // The list of saved prescriptions belongs to the patient, the draft to the appointment.
   React.useEffect(() => {
-    if (!open || !appointment) return;
-    let active = true;
-
-    const hydrate = async () => {
-      isHydratingRef.current = true;
-      await Promise.resolve();
-      if (!active) return;
-
+    if (!open || !scopeKey) return;
+    void Promise.resolve().then(() => {
       setFeedback(null);
       setRxRemarks("");
       setMentionedStaff([]);
-      const cached = readCachedRxDraft(scopeKey);
-      if (cached) {
-        setChiefComplaint(cached.chiefComplaint || initialChiefComplaint || "");
-        setSymptoms(Array.isArray(cached.symptoms) ? cached.symptoms : []);
-        setDiagnosis(cached.diagnosis || initialDiagnosis || "");
-        setFollowUpDays(cached.followUpDays || "7");
-        setFollowUpInstructions(cached.followUpInstructions || "");
-        setClinicalAdvice(cached.clinicalAdvice || "");
-        setItems(Array.isArray(cached.items) ? cached.items : []);
-        setTherapies(Array.isArray(cached.therapies) ? cached.therapies : []);
-      } else {
-        setChiefComplaint(initialChiefComplaint || appointment.chiefComplaints || "");
-        setSymptoms([]);
-        setDiagnosis(initialDiagnosis || appointment.diagnosisSummary || "");
-        setFollowUpDays("7");
-        setFollowUpInstructions("");
-        setClinicalAdvice("");
-        setItems([]);
-        setTherapies([]);
-      }
-      isHydratingRef.current = false;
-      setHydratedKey(scopeKey);
-
-      const patId = patient?.id || appointment.patientId;
-      if (!patId || !UUID_RE.test(patId)) {
-        setSavedRxList([]);
-        return;
-      }
-
-      setLoadingSaved(true);
-      try {
-        const res = await fetch(
-          `/api/crm/prescriptions?patientId=${encodeURIComponent(patId)}&limit=15`
-        );
-        const data = await res.json().catch(() => ({}));
-        if (!active) return;
-        if (data.success && Array.isArray(data.prescriptions)) {
-          setSavedRxList(data.prescriptions);
-        }
-      } catch {
-        // Ignore load failure
-      } finally {
-        if (active) setLoadingSaved(false);
-      }
-    };
-
-    void hydrate();
-
-    return () => {
-      active = false;
-      setHydratedKey(null);
-    };
-  }, [open, appointment, patient, scopeKey, initialChiefComplaint, initialDiagnosis]);
+      setSavedRxList([]);
+      void loadSaved();
+    });
+  }, [open, scopeKey, loadSaved]);
 
   const symptomsRef = React.useRef(symptoms);
   const itemsRef = React.useRef(items);
@@ -349,33 +275,6 @@ export function OpdPrescriptionModal({
     }
     onAiSeedConsumedRef.current?.();
   }, [open, aiSeedNonce, scopeKey, hydratedKey]);
-
-  // Persist unsaved Rx draft automatically per selected patient/appointment
-  React.useEffect(() => {
-    if (!open || !scopeKey || isHydratingRef.current) return;
-    writeCachedRxDraft(scopeKey, {
-      chiefComplaint,
-      symptoms,
-      diagnosis,
-      followUpDays,
-      followUpInstructions,
-      clinicalAdvice,
-      items,
-      therapies,
-      updatedAt: new Date().toISOString(),
-    });
-  }, [
-    open,
-    scopeKey,
-    chiefComplaint,
-    symptoms,
-    diagnosis,
-    followUpDays,
-    followUpInstructions,
-    clinicalAdvice,
-    items,
-    therapies,
-  ]);
 
   // Debounced medicine catalog lookup
   React.useEffect(() => {
@@ -421,14 +320,18 @@ export function OpdPrescriptionModal({
       id: `rx-line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       spokenName: cleanName,
       ...(pickedMedicine?.brandName === cleanName && pickedMedicine.genericName
-        ? { genericName: pickedMedicine.genericName }
+        ? { genericName: pickedMedicine.genericName, medicineMasterId: pickedMedicine.id }
         : {}),
-      dosage: dosage.trim() || "As directed",
-      frequency: frequency.trim() || "1-0-1",
+      // Left blank it is shown as missing, and approving asks for it.
+      dosage: dosage.trim(),
+      frequency: frequency.trim(),
       durationDays: daysNum,
-      instructions: instructions.trim() || "As advised",
+      instructions: instructions.trim(),
     };
     setItems((prev) => [...prev, nextItem]);
+    // The next medicine must not take these over without anyone noticing.
+    setDosage("");
+    setInstructions("");
     setMedQuery("");
     setCatalogSuggestions([]);
   };
@@ -443,10 +346,8 @@ export function OpdPrescriptionModal({
       medicineName: item.spokenName,
       dosage: item.dosage,
       frequency: item.frequency,
-      timing: "after_food",
       durationDays: item.durationDays,
       instructions: item.instructions,
-      quantity: item.durationDays,
     }));
 
   const updateLineItem = (id: string, change: Partial<CachedRxDraftItem>) => {
@@ -486,7 +387,38 @@ export function OpdPrescriptionModal({
     setFeedback(null);
     try {
       const followUpNum = parseInt(followUpDays, 10);
-      const res = await fetch("/api/crm/prescriptions", {
+      const followUpInDays = Number.isFinite(followUpNum) && followUpNum > 0 ? followUpNum : null;
+      const res = prescriptionId
+        ? await fetch(`/api/crm/prescriptions/${prescriptionId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              chiefComplaint: chiefComplaint.trim() || null,
+              symptoms,
+              diagnosis: diagnosis.trim() || null,
+              advice: clinicalAdvice.trim() || null,
+              followUpDate: followUpInDays ? daysFromToday(followUpInDays) : null,
+              followUpInstructions: followUpInstructions.trim() || null,
+              therapies: therapies.map(({ therapyName, frequency, duration, instructions }) => ({
+                therapyName,
+                frequency,
+                duration,
+                instructions,
+              })),
+              items: items.map((i) => ({
+                spokenName: i.spokenName,
+                brandName: i.spokenName,
+                genericName: i.genericName ?? null,
+                medicineMasterId: i.medicineMasterId ?? null,
+                strength: i.strength ?? null,
+                dosage: i.dosage,
+                frequency: i.frequency,
+                durationDays: i.durationDays,
+                instructions: i.instructions,
+              })),
+            }),
+          })
+        : await fetch("/api/crm/prescriptions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -515,7 +447,7 @@ export function OpdPrescriptionModal({
               confidence: 1,
             })),
             billableItems: [],
-            followUpDays: Number.isFinite(followUpNum) && followUpNum > 0 ? followUpNum : null,
+            followUpDays: followUpInDays,
             followUpInstructions: followUpInstructions.trim() || null,
             clinicalAdvice: clinicalAdvice.trim() || null,
             missingInfoWarnings: [],
@@ -546,7 +478,7 @@ export function OpdPrescriptionModal({
         }
       }
 
-      setSavedRxList((prev) => [finalRecord, ...prev]);
+      setSavedRxList((prev) => [finalRecord, ...prev.filter((rx) => rx.id !== finalRecord.id)]);
       if (mentionedStaff.length > 0) {
         try {
           const { sentCount } = await dispatchStaffMentions({
@@ -581,8 +513,9 @@ export function OpdPrescriptionModal({
       }
       const printList = buildPrintItems();
       onSavedPrescription?.(printList, diagnosis.trim());
-      clearCachedRxDraft(scopeKey);
+      finishDraft({ ...emptyRxDraft(content), items: [], prescriptionId: undefined });
       setItems([]);
+      setPrescriptionId(undefined);
       if (finalRecord.status === "APPROVED" || !approveImmediately) {
         setFeedback({
           type: "success",
@@ -675,9 +608,12 @@ export function OpdPrescriptionModal({
                 </p>
               </div>
             </div>
-            <Badge variant="outline" className="font-mono text-[11px] bg-white">
-              Token #{appointment.tokenNumber}
-            </Badge>
+            <div className="flex items-center gap-2">
+              <DraftStatus status={draftStatus} />
+              <Badge variant="outline" className="font-mono text-[11px] bg-white">
+                Token #{appointment.tokenNumber}
+              </Badge>
+            </div>
           </div>
         </DialogHeader>
 

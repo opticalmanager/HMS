@@ -85,3 +85,15 @@ Apex HMS enforces strict print CSS rules in `app/globals.css`:
   }
 }
 ```
+
+---
+
+## 7. What may be kept in the browser
+
+Clinic data lives on the server. The browser may keep only:
+
+- **Preferences** of one person on one device, such as a period filter, print format or the place of the EVA button.
+- **Caches** that a page shows first and refreshes at once (`lib/client-swr.ts`), cleared on sign-out.
+- **Unsent edits** of OPD forms and prescriptions (`utils/opd-workup-cache.ts`), until the server confirms them.
+
+A form that must survive a lost connection uses `DraftSync` (`lib/drafts/draft-sync.ts`). A list that other people change uses `useKeepFresh`. Never show sample values when data is missing: show that it is missing.

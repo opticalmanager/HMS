@@ -24,7 +24,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { clinicalStore } from "@/services/clinical-store";
 import { formatSessionLabel, formatSlot12h } from "@/utils/appointment-time";
 import { getAppointmentStatusMeta } from "@/utils/appointment-status";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
@@ -149,7 +148,7 @@ export function AppointmentQueueDrawer({
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Failed to update appointment status");
       }
-      clinicalStore.updateAppointmentStatus(aptId, newStatus);
+      window.dispatchEvent(new Event("hms-appointments-updated"));
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to update status");
     }

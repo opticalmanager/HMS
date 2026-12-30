@@ -555,6 +555,11 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Query Params**: `id=<blockUuid>`
 - **Response**: `{ success: true, message: "Slot block removed successfully" }`
 
+### 8b. `GET / POST /api/crm/schedules/breaks`
+- **Purpose**: Breaks and leave as shown on the appointment calendar and planned from its **Break & Block** pop-up (`DoctorBreakService`). Rows are stored in `doctor_slot_blocks`, so staff, WhatsApp and voice booking all refuse the time.
+- `GET ?from&to&branchId?` (`{ schedule: ["read"] }`): breaks that touch these clinic days, with clinic-local `startsAt` / `endsAt`.
+- `POST` (`{ schedule: ["manage_own"] }`): `{ doctorIds, branchId, startDate, endDate, startTime, endTime, reason, dryRun, notifyPatients }`. Null times mean whole days. `dryRun: true` only returns the appointments already booked in that time. Saving twice creates nothing new. Doctors may only block their own time.
+
 ### 9. `GET /api/crm/catalog/medicines`
 - **Purpose**: Search drug formulary. If `q` is provided, executes pg_trgm fuzzy matching returning similarity `score` and `needsReview`.
 - **RBAC Requirement**: `{ knowledge: ["read"] }`
@@ -634,6 +639,7 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **RBAC Requirement**: `requireOpdAccess("draft")`: `{ prescription: ["draft"] }`, or the `opd` page in that person's Staff Access (limited to their branches).
 - **Payload**: `{ doctorId, patientId, appointmentId?, rawTranscript?, extraction: VisitExtraction }`
 - **Response**: HTTP 201 `{ success: true, prescription: {...} }` with status `"DRAFT"`.
+- **Medicine names**: This route is called by forms, so a name is saved exactly as written and is linked to `medicine_master` only when it is the same name. Dictation in the Copilot workspace also accepts a close match (score 0.45 or more). A weaker match never replaces the name and is marked `needsReview`.
 
 ### 18. `GET /api/crm/prescriptions`
 - **Purpose**: List prescriptions scoped to active clinic organization.
@@ -866,8 +872,29 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **Purpose**:
   - `GET /api/crm/opd/consultations?appointmentId=<uuid>` or `?patientId=<uuid>`: Loads all saved OPD consultation workup sheets (`consultations` + latest `consultation`) for an appointment along with the inferred workup reason from its `AppointmentType`, or lists patient workup history.
   - `POST /api/crm/opd/consultations`: Validates `workupData` against the discriminated Zod schema for `workupReason` (`ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`, `GENERAL_OPD`) and upserts independently per `(organizationId, appointmentId, workupReason)` into `opd_consultations` via `OpdDomainService` so multiple sheets on one visit never overwrite each other.
+  - **Two computers**: `POST` accepts `expectedUpdatedAt` (null for a new form) and `autosave`. When the stored form is newer it answers `409 { code: "CONFLICT", consultation }`, and the page joins both versions field by field and sends again (`lib/drafts/`). `GET ?appointmentId&changedSince=<ISO>` returns only the forms saved after that moment.
+  - `DELETE /api/crm/opd/consultations/:id`: Removes a draft form opened by mistake. Its values stay in `audit_logs` (`OPD_DRAFT_REMOVED`). A finalized form answers `409`.
   - `POST /api/crm/opd/consultations/:id/finalize`: Marks the consultation and any sibling `DRAFT` workup sheets on the same appointment `FINALIZED`, sets `finalizedAt`, and marks the linked appointment `completed`.
 - **RBAC Requirement**: `GET`, `POST` and `PATCH /:id` use `requireOpdAccess()`: the `prescription:read`/`draft` permission, or the `opd` page in that person's Staff Access (limited to their branches). `POST /finalize` needs `{ prescription: ["approve"] }` and `canApprovePrescriptions`. Changing a finalized form without the approve permission returns `409`.
+
+### 46b. `GET / PUT / DELETE /api/crm/opd/rx-drafts`
+- **Purpose**: The prescription that is being written, shared by the OPD pop-up and the prescription page (`RxDraftService`, `hooks/useRxDraft.ts`). It is not a prescription yet and is never printed or counted.
+- `PUT { appointmentId, draft, expectedUpdatedAt }` answers `409 { code: "CONFLICT", draft, updatedAt }` when another computer saved in between.
+- **RBAC Requirement**: `requireOpdAccess()`, limited to the person's branches.
+
+### 46c. `GET / POST /api/crm/opd/documents` & `GET / DELETE /api/crm/opd/documents/:id`
+- **Purpose**: Reports, scans and photos on a patient's record (`PatientDocumentService`).
+- `POST` is `multipart/form-data` (`file`, `patientId`, `appointmentId?`, `title`, `category`, `notes?`), at most 9 MB. PDF, PNG, JPG, WebP and DICOM are recognised by content. Large photos are made smaller in the browser first.
+- `GET /:id` sends the file with `nosniff` and `no-store`. `DELETE` hides it: the uploader, or anyone with the approve permission.
+- **RBAC Requirement**: `requireOpdAccess()`, limited to the person's branches. Adding and removing is written to `audit_logs`.
+
+### 46d. `GET /api/crm/reports`
+- **Purpose**: One report of `lib/reports-catalog.ts` (`ReportService`): `?report&from&to&branchId&doctorId&mode&search`, clinic-local days, at most 366 days and 5,000 rows (`truncated: true` beyond that).
+- **RBAC Requirement**: `{ clinic: ["read"] }` and the `reports` page. Reports marked `money` also need `canViewFinancials`. Limited to the person's branches.
+
+### 46e. `GET /api/crm/audit-logs`
+- **Purpose**: Who changed what (`AuditService.list`): `?from&to&module&search&branchId&page`, 50 per page. Internal ids and technical fields are left out.
+- **RBAC Requirement**: `{ clinic: ["read"] }` and the `audit-logs` page. Changes that belong to no branch, such as staff access, are shown only to people with all branches.
 
 ### 47. `POST /api/crm/appointments` — Visit Type & Recurring Care Plan Series Support
 - **Optional `visitType`**: `"ON_CENTRE"` (default) or `"TELECOMMUNICATION"`. Persisted on `appointments.visit_type` (indexed via `appointments_org_visit_type_idx`), displayed on appointment cards/calendar/table views, and used to route appointments into the **On Centre** vs **Telecommunication** tabs inside the OPD queue drawer (with a notification dot when active Telecommunication appointments exist).
