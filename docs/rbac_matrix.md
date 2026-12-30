@@ -90,7 +90,7 @@ In addition to role-level RBAC (`lib/auth-permissions.ts`), each staff member ha
      | `canEditPatients` | `PATCH /api/crm/patients/:id` |
      | `canDeletePatients` | `DELETE /api/crm/patients/:id`, `POST /api/crm/patients/merge` |
      | `canManageAppointments` | `POST /api/crm/appointments`, `PATCH`/`DELETE /api/crm/appointments/:id`, `POST /api/crm/appointments/:id/approve`, `/approve-reschedule`, `/complete` |
-     | `canApprovePrescriptions` | `POST /api/crm/prescriptions/:id/approve`, `POST /api/crm/opd/consultations/:id/finalize`, `POST /api/crm/copilot/approve` |
+     | `canApprovePrescriptions` | `POST /api/crm/prescriptions/:id/approve`, `POST /api/crm/opd/consultations/:id/finalize` |
      | `canIssueInvoices` | `POST /api/crm/invoices` when it issues the bill or records a payment, `POST /api/crm/invoices/:id/issue`, `POST /api/crm/invoices/:id/payments`, `POST /api/crm/care-plans/:carePlanId/invoice` |
      | `canGiveDiscounts` | `POST /api/crm/invoices` and `PATCH /api/crm/invoices/:id` when any line item carries a discount |
      | `canManageInventory` | `POST`/`PATCH /api/crm/catalog/medicines`, `POST /api/crm/inventory`, `POST /api/crm/inventory/adjust` |

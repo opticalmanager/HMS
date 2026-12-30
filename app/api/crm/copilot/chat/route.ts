@@ -14,46 +14,6 @@ const chatSchema = z.object({
   appointmentId: z.string().uuid().optional().nullable(),
   doctorId: z.string().uuid().optional().nullable(),
   branchId: z.string().uuid().optional().nullable(),
-  activeDraft: z
-    .object({
-      chiefComplaint: z.string().optional(),
-      symptoms: z.array(z.string()).optional(),
-      diagnosis: z.string().optional(),
-      clinicalAdvice: z.string().optional(),
-      followUpDays: z.number().nullable().optional(),
-      followUpInstructions: z.string().optional(),
-      medicines: z
-        .array(
-          z.object({
-            brandName: z.string().optional(),
-            dosage: z.string().optional(),
-            frequency: z.string().optional(),
-            durationDays: z.number().optional(),
-          })
-        )
-        .optional(),
-      therapies: z
-        .array(
-          z.object({
-            therapyName: z.string().optional(),
-            frequency: z.string().optional(),
-            duration: z.string().optional(),
-          })
-        )
-        .optional(),
-      billableItems: z
-        .array(
-          z.object({
-            description: z.string().optional(),
-            quantity: z.number().optional(),
-            amount: z.number().optional(),
-          })
-        )
-        .optional(),
-      isApproved: z.boolean().optional(),
-    })
-    .optional()
-    .nullable(),
   pageContext: evaPageContextSchema.optional().nullable(),
   history: z
     .array(
@@ -121,7 +81,6 @@ export async function POST(request: NextRequest) {
       patientId: parsed.data.patientId,
       appointmentId: parsed.data.appointmentId,
       doctorId: parsed.data.doctorId,
-      activeDraft: parsed.data.activeDraft ?? null,
       history: parsed.data.history,
     });
 
