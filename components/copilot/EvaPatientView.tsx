@@ -52,8 +52,8 @@ export function EvaPatientView({
   const command = useEvaCommand();
   const messages = useEvaMessages();
   const pageContext = useEvaPageContext();
-  const records = useOpdPatientRecords(visit.patientId);
-  const allergyRecord = usePatientAllergies(visit.patientId);
+  const records = useOpdPatientRecords(canOpd ? visit.patientId : null);
+  const allergyRecord = usePatientAllergies(canOpd ? visit.patientId : null);
   useOpdDraftSaving(access?.clinicId);
 
   const actionsRef = React.useRef<OpdPatientActionsHandle>(null);
@@ -118,10 +118,11 @@ export function EvaPatientView({
     openModal: printOpen ? "print" : openTab === "rx" ? "rx" : openTab === "bill" ? "billing" : null,
     onOpenModal: (modal) => {
       const actions = actionsRef.current;
-      if (modal === "print") actions?.print(openTab === "bill" ? "opd_billing" : "opd_treatment");
-      if (modal === "allergy") actions?.addAllergy();
-      if (modal === "report") actions?.openReport();
-      if (modal === "upload") actions?.openUpload();
+      if (!actions) return false;
+      if (modal === "print") actions.print(openTab === "bill" ? "opd_billing" : "opd_treatment");
+      if (modal === "allergy") actions.addAllergy();
+      if (modal === "report") actions.openReport();
+      if (modal === "upload") actions.openUpload();
       return true;
     },
     onShowPage: (href) => {
@@ -200,18 +201,20 @@ export function EvaPatientView({
             {[...details, `${visit.appointmentDate} ${visit.timeSlot}`].join(" · ")}
           </p>
         </div>
-        <div className="max-sm:order-last max-sm:flex max-sm:w-full max-sm:justify-end">
-          <OpdPatientActions
-            ref={actionsRef}
-            appointment={visit}
-            patient={patient}
-            records={records}
-            allergyRecord={allergyRecord}
-            activeWorkupReason={activeReason}
-            workups={workups?.appointmentId === visit.id ? workups.workups : null}
-            onPrintOpenChange={setPrintOpen}
-          />
-        </div>
+        {canOpd && (
+          <div className="max-sm:order-last max-sm:flex max-sm:w-full max-sm:justify-end">
+            <OpdPatientActions
+              ref={actionsRef}
+              appointment={visit}
+              patient={patient}
+              records={records}
+              allergyRecord={allergyRecord}
+              activeWorkupReason={activeReason}
+              workups={workups?.appointmentId === visit.id ? workups.workups : null}
+              onPrintOpenChange={setPrintOpen}
+            />
+          </div>
+        )}
         <button
           type="button"
           onClick={() => setPanelOpen((open) => !open)}
