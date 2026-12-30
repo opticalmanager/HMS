@@ -1,5 +1,6 @@
 "use client";
 
+import { findAllergyConflicts } from "@/lib/allergies";
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -224,22 +225,12 @@ function OpdPrescriptionContent() {
   }, [medQuery]);
 
   const allergyWarnings = useMemo(() => {
-    const allergies = (patient?.allergies || [])
-      .map((a) => a.trim().toLowerCase())
-      .filter(Boolean);
-    if (allergies.length === 0) return [];
-    const hits: string[] = [];
-    for (const item of items) {
-      const hay = `${item.brandName} ${item.genericName || ""}`.toLowerCase();
-      for (const alg of allergies) {
-        if (hay.includes(alg)) {
-          hits.push(
-            `Allergy Alert: "${item.brandName}" may conflict with documented allergy "${alg}".`
-          );
-        }
-      }
-    }
-    return hits;
+    return items.flatMap((item) =>
+      findAllergyConflicts(patient?.allergies, [item.brandName, item.genericName]).map(
+        (allergen) =>
+          `Allergy Alert: "${item.brandName}" may conflict with documented allergy "${allergen}".`
+      )
+    );
   }, [patient?.allergies, items]);
 
   const handlePickCatalogMedicine = (med: CatalogMedicine) => {

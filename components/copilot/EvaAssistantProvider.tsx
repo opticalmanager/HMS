@@ -67,6 +67,14 @@ export interface EvaSelectPatientResult {
 
 type HandlerResult = boolean | void | EvaActionResult;
 
+interface EvaActionRunState {
+  targetAppointmentId: string | null;
+  /** The prescription was filled and still has to be checked and saved by the person. */
+  rxOpened: boolean;
+  /** The run itself went from OPD to another page, so it may also go back. */
+  leftOpd: boolean;
+}
+
 /**
  * Executes the actions of one spoken command in order. It remembers which patient the
  * command is for, so a failed or ambiguous selection stops the later form actions instead
@@ -76,6 +84,8 @@ export interface EvaActionRun {
   run: (action: EvaPageAction) => Promise<EvaActionResult>;
   /** Actions that were held back because the patient has to be picked first. */
   heldActions: () => EvaPageAction[];
+  /** What a following run of the same request has to know. */
+  state: () => EvaActionRunState;
 }
 
 export interface EvaPageBridge {
@@ -139,7 +149,9 @@ interface EvaBridgeContextValue {
   /** Page context plus what the open form, prescription or pop-up holds right now. */
   captureRequestContext: () => EvaPageContext;
   /** Call once per command, after `captureRequestContext`, when the command is sent. */
-  createActionRun: () => EvaActionRun;
+  createActionRun: (previous?: EvaActionRun) => EvaActionRun;
+  /** Resolves when the page or pop-up that just opened has stopped changing. */
+  waitForScreen: () => Promise<void>;
 }
 
 const EvaBridgeContext = React.createContext<EvaBridgeContextValue | null>(null);
@@ -153,6 +165,12 @@ function mergeBridges(map: Map<string, EvaPageBridge>): EvaPageBridge {
   }
   return merged;
 }
+
+const NOT_ON_OPD_PAGE = new Set<EvaPageAction["type"]>([
+  "SCREEN_FILL",
+  "OPD_SELECT_PATIENT",
+  "OPD_PREFILL_BILLING",
+]);
 
 const PAGE_OPEN_TIMEOUT_MS = 20_000;
 const PATIENT_LOAD_TIMEOUT_MS = 15_000;
@@ -257,20 +275,89 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     };
   }, []);
 
-  const createActionRun = React.useCallback((): EvaActionRun => {
+  const waitForScreen = React.useCallback(async () => {
+    const look = () => {
+      const screen = readScreen()?.screen;
+      return JSON.stringify([
+        pathnameRef.current,
+        screen?.title,
+        screen?.fields.map((f) => [f.label, f.options?.length]),
+      ]);
+    };
+    const deadline = Date.now() + 6000;
+    let last = look();
+    let calm = 0;
+    while (calm < 4 && Date.now() < deadline) {
+      await new Promise((resolve) => window.setTimeout(resolve, 120));
+      const now = look();
+      calm = now === last ? calm + 1 : 0;
+      last = now;
+    }
+  }, []);
+
+  const createActionRun = React.useCallback((previous?: EvaActionRun): EvaActionRun => {
+    const before = previous?.state();
     const bridge = () => mergeBridges(bridgesRef.current);
     const screen = screenRef.current;
     // The patient on screen when the command was sent. Form actions only ever apply to this
     // patient, or to one that the command itself selects.
-    let targetAppointmentId = bridge().activeAppointmentId ?? null;
+    let targetAppointmentId = before?.targetAppointmentId ?? bridge().activeAppointmentId ?? null;
+    let leftOpd = before?.leftOpd ?? false;
     let stopReason: string | null = null;
-    let rxOpened = false;
+    let rxOpened = before?.rxOpened ?? false;
     const held: EvaPageAction[] = [];
+
+    const goTo = (href: string) => {
+      const inOpd = (path: string) => path.split("?")[0] === "/opd";
+      if (inOpd(pathnameRef.current) && !inOpd(href)) leftOpd = true;
+      routerRef.current.push(href);
+    };
 
     const openPage = async (route: string, isReady: (b: EvaPageBridge) => boolean, href = route) => {
       if (isReady(bridge())) return true;
-      routerRef.current.push(href);
+      goTo(href);
       return waitUntil(() => isReady(bridge()), PAGE_OPEN_TIMEOUT_MS);
+    };
+
+    /**
+     * Opening another page now would hide the prescription that the same request just
+     * filled, before it was checked. The step waits behind a button instead.
+     */
+    const afterPrescription = (
+      title: string,
+      button: string,
+      open: () => Promise<EvaActionResult>
+    ): EvaActionResult => {
+      toast(title, {
+        description: "Check and save the prescription first, then continue.",
+        duration: Infinity,
+        action: {
+          label: button,
+          onClick: () => {
+            void open().then((res) => {
+              if (res.error) toast.warning(res.error, { duration: 10000 });
+            });
+          },
+        },
+      });
+      return { ok: true, error: `${title}. Check and save the prescription first, then tap ${button}.` };
+    };
+
+    /** Back to the patient of this request, when a step of it went to another page. */
+    const returnToPatient = async () => {
+      const here = bridge();
+      if (!targetAppointmentId || !leftOpd) return;
+      if (here.onSelectPatient && here.activeAppointmentId === targetAppointmentId) return;
+      if (!(await openPage("/opd", (b) => Boolean(b.onSelectPatient)))) return;
+      await waitUntil(() => bridge().queueReady === true, PATIENT_LOAD_TIMEOUT_MS);
+      if (bridge().activeAppointmentId !== targetAppointmentId) {
+        await bridge().onSelectPatient!({ appointmentId: targetAppointmentId });
+        await waitUntil(
+          () => bridge().activeAppointmentId === targetAppointmentId,
+          PATIENT_LOAD_TIMEOUT_MS
+        );
+      }
+      leftOpd = false;
     };
 
     const checkPatient = async (): Promise<string | null> => {
@@ -329,20 +416,35 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
         b: EvaPageBridge
       ) => ((payload: T) => HandlerResult | Promise<HandlerResult>) | undefined
     ): Promise<EvaActionResult> => {
-      const opened = await openPage(route, (b) => Boolean(getHandler(b)));
-      if (!opened) return { ok: false, error: `The ${name} page did not open. Please try again.` };
-      return toActionResult(
-        await getHandler(bridge())!(action),
-        `Updated ${name}`,
-        `Could not update the ${name} page.`
-      );
+      const open = async () => {
+        const opened = await openPage(route, (b) => Boolean(getHandler(b)));
+        if (!opened) return { ok: false, error: `The ${name} page did not open. Please try again.` };
+        return toActionResult(
+          await getHandler(bridge())!(action),
+          `Updated ${name}`,
+          `Could not update the ${name} page.`
+        );
+      };
+      return rxOpened && !getHandler(bridge())
+        ? afterPrescription(`${name} is next`, `Open ${name}`, open)
+        : open();
     };
 
     const execute = async (action: EvaPageAction): Promise<EvaActionResult> => {
       switch (action.type) {
         case "NAVIGATE":
-          if (action.href !== pathnameRef.current) routerRef.current.push(action.href);
-          return { ok: true, label: `Opened ${action.label}` };
+          {
+            const target = action.href.split("?")[0];
+            const open = async (): Promise<EvaActionResult> => {
+              if (pathnameRef.current !== target) goTo(action.href);
+              return (await waitUntil(() => pathnameRef.current === target, PAGE_OPEN_TIMEOUT_MS))
+                ? { ok: true, label: `Opened ${action.label}` }
+                : { ok: false, error: `${action.label} did not open. Please try again.` };
+            };
+            return rxOpened && pathnameRef.current !== target
+              ? afterPrescription(`${action.label} is next`, "Open", open)
+              : open();
+          }
 
         case "OPD_SELECT_PATIENT": {
           const opened = await openPage("/opd", (b) => Boolean(b.onSelectPatient));
@@ -482,21 +584,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
             },
           };
           if (!rxOpened) return openBilling(billing);
-          // Billing is another page. Opening it now would hide the prescription that the
-          // same command just filled, before the doctor has checked it.
-          toast("The bill is ready", {
-            description: "Check and save the prescription first, then open the bill.",
-            duration: Infinity,
-            action: {
-              label: "Open bill",
-              onClick: () => {
-                void openBilling(billing).then((res) => {
-                  if (res.error) toast.warning(res.error, { duration: 10000 });
-                });
-              },
-            },
-          });
-          return { ok: true, label: "Bill ready to open" };
+          return afterPrescription("Bill ready to open", "Open bill", () => openBilling(billing));
         }
 
         case "SCREEN_FILL": {
@@ -525,12 +613,15 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
 
     return {
       heldActions: () => [...held],
+      state: () => ({ targetAppointmentId, rxOpened, leftOpd }),
       run: async (action) => {
         const isPatientAction = action.type.startsWith("OPD_") || action.type === "SCREEN_FILL";
+        const needsOpd = isPatientAction && !NOT_ON_OPD_PAGE.has(action.type);
         if (stopReason && isPatientAction && action.type !== "OPD_SELECT_PATIENT") {
           held.push(action);
           return { ok: false };
         }
+        if (needsOpd) await returnToPatient();
         const result = await execute(action);
         if (action.type === "OPD_SELECT_PATIENT") {
           stopReason = result.ok ? null : result.error || "Patient not selected";
@@ -547,8 +638,15 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
       unregisterPageBridge,
       captureRequestContext,
       createActionRun,
+      waitForScreen,
     }),
-    [registerPageBridge, unregisterPageBridge, captureRequestContext, createActionRun]
+    [
+      registerPageBridge,
+      unregisterPageBridge,
+      captureRequestContext,
+      createActionRun,
+      waitForScreen,
+    ]
   );
 
   return (

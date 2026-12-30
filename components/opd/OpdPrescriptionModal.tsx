@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { findAllergyConflicts } from "@/lib/allergies";
 import { mergeDictatedList, stated } from "@/lib/eva/rx-draft";
 import {
   Dialog,
@@ -157,6 +158,9 @@ interface OpdPrescriptionModalProps {
   onOpenChange: (open: boolean) => void;
   appointment: Appointment | null;
   patient: Patient | null;
+  /** Allergies on the patient's record. Null while they are not loaded. */
+  allergies?: string[] | null;
+  allergyProblem?: string | null;
   initialChiefComplaint?: string;
   initialDiagnosis?: string;
   aiSeed?: EvaRxPrefillSeed | null;
@@ -176,6 +180,8 @@ export function OpdPrescriptionModal({
   onOpenChange,
   appointment,
   patient,
+  allergies = null,
+  allergyProblem = null,
   initialChiefComplaint = "",
   initialDiagnosis = "",
   aiSeed = null,
@@ -201,6 +207,7 @@ export function OpdPrescriptionModal({
 
   // Composer line-item state
   const [medQuery, setMedQuery] = React.useState("");
+  const [pickedMedicine, setPickedMedicine] = React.useState<CatalogMedicineOption | null>(null);
   const [dosage, setDosage] = React.useState("1 tab / 1 drop");
   const [frequency, setFrequency] = React.useState("1-0-1");
   const [durationDays, setDurationDays] = React.useState("5");
@@ -398,6 +405,7 @@ export function OpdPrescriptionModal({
 
   const handleSelectCatalogMedicine = (med: CatalogMedicineOption) => {
     setMedQuery(med.brandName);
+    setPickedMedicine(med);
     if (med.strength) setDosage(med.strength);
     if (med.defaultFrequency) setFrequency(med.defaultFrequency);
     if (med.defaultDurationDays) setDurationDays(String(med.defaultDurationDays));
@@ -412,6 +420,9 @@ export function OpdPrescriptionModal({
     const nextItem: CachedRxDraftItem = {
       id: `rx-line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       spokenName: cleanName,
+      ...(pickedMedicine?.brandName === cleanName && pickedMedicine.genericName
+        ? { genericName: pickedMedicine.genericName }
+        : {}),
       dosage: dosage.trim() || "As directed",
       frequency: frequency.trim() || "1-0-1",
       durationDays: daysNum,
@@ -618,6 +629,33 @@ export function OpdPrescriptionModal({
 
   if (!appointment) return null;
 
+  const allergyWarnings = [
+    ...items.map((item) => ({
+      name: item.spokenName,
+      names: [item.spokenName, item.genericName],
+    })),
+    // Saving fills in the generic name, which can reveal a conflict that a brand name hides.
+    ...savedRxList
+      .filter((rx) => rx.status === "DRAFT")
+      .flatMap((rx) => rx.itemsJson)
+      .map((item) => ({ name: item.brandName, names: [item.brandName, item.genericName] })),
+    ...(medQuery.trim().length >= 3
+      ? [
+          {
+            name: medQuery.trim(),
+            names: [
+              medQuery,
+              pickedMedicine?.brandName === medQuery.trim() ? pickedMedicine.genericName : null,
+            ],
+          },
+        ]
+      : []),
+  ].flatMap(({ name, names }) =>
+    findAllergyConflicts(allergies, names).map(
+      (allergen) => `${name} may conflict with the patient's ${allergen} allergy.`
+    )
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl max-h-[92vh] flex flex-col p-0 overflow-hidden sm:rounded-2xl">
@@ -642,6 +680,18 @@ export function OpdPrescriptionModal({
             </Badge>
           </div>
         </DialogHeader>
+
+        {(allergyWarnings.length > 0 || allergyProblem) && (
+          <div
+            role="alert"
+            className="px-5 py-2 border-b border-rose-300 bg-rose-50 text-xs font-semibold text-rose-800 space-y-0.5 shrink-0"
+          >
+            {Array.from(new Set(allergyWarnings)).map((warning) => (
+              <p key={warning}>Allergy alert: {warning}</p>
+            ))}
+            {allergyProblem && <p>{allergyProblem}</p>}
+          </div>
+        )}
 
         <div
           onKeyDown={handleEnterNavigation}

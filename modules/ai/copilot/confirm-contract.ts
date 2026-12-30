@@ -61,6 +61,14 @@ export const confirmAppointmentStatusSchema = z.object({
   reason: z.string().trim().max(300).optional().nullable(),
 });
 
+export const confirmRescheduleAppointmentSchema = z.object({
+  action: z.literal("CONFIRM_RESCHEDULE_APPOINTMENT"),
+  appointmentId: z.string().uuid("Invalid appointment UUID"),
+  appointmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format must be YYYY-MM-DD"),
+  timeSlot: z.string().regex(/^\d{2}:\d{2}$/, "Format must be HH:mm"),
+  reason: z.string().trim().max(300).optional().nullable(),
+});
+
 export const confirmCreateEnquirySchema = z.object({
   action: z.literal("CONFIRM_CREATE_ENQUIRY"),
   patientName: z.string().trim().min(2).max(160),
@@ -107,6 +115,7 @@ export const confirmActionSchema = z.discriminatedUnion("action", [
   confirmRegisterPatientSchema,
   confirmUpdatePatientSchema,
   confirmAppointmentStatusSchema,
+  confirmRescheduleAppointmentSchema,
   confirmCreateEnquirySchema,
 ]);
 
@@ -223,6 +232,15 @@ export function mapActionCardToConfirmPayload(
           payload.nextStatus === "cancelled"
             ? payload.nextStatus
             : "arrived",
+        reason: typeof payload.reason === "string" ? payload.reason : null,
+      };
+
+    case "RESCHEDULE_APPOINTMENT":
+      return {
+        action: "CONFIRM_RESCHEDULE_APPOINTMENT",
+        appointmentId: String(payload.appointmentId ?? ""),
+        appointmentDate: String(payload.newDate ?? ""),
+        timeSlot: String(payload.newTimeSlot ?? ""),
         reason: typeof payload.reason === "string" ? payload.reason : null,
       };
 

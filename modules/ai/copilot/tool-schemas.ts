@@ -86,15 +86,24 @@ const billableDraftItemSchema = z.object({
   unitPrice: z.number().finite().min(0).max(1000000).optional(),
 });
 
+/** A name, MRD number or phone as it was spoken. The server finds the record it belongs to. */
+const spokenName = z.string().trim().max(160).optional();
+
+const clockTime = z.string().regex(/^\d{1,2}:\d{2}$/, "Time must be HH:mm");
+
 export const COPILOT_TOOL_SCHEMAS = {
   get_today_queue: z
     .object({
+      doctorName: spokenName,
       doctorId: z.string().trim().min(1).optional(),
     })
     .strict(),
 
   list_appointments: z
     .object({
+      patientQuery: spokenName,
+      doctorName: spokenName,
+      patientId: z.string().trim().min(1).optional(),
       date: dateYmd.optional(),
       fromDate: dateYmd.optional(),
       toDate: dateYmd.optional(),
@@ -123,6 +132,7 @@ export const COPILOT_TOOL_SCHEMAS = {
 
   get_patient_full_record: z
     .object({
+      patientQuery: spokenName,
       patientId: z.string().trim().min(1).optional(),
       query: z.string().trim().max(160).optional(),
     })
@@ -130,6 +140,8 @@ export const COPILOT_TOOL_SCHEMAS = {
 
   get_available_slots: z
     .object({
+      doctorName: spokenName,
+      time: clockTime.optional(),
       doctorId: z.string().trim().min(1).optional(),
       date: dateYmd.optional(),
     })
@@ -169,6 +181,8 @@ export const COPILOT_TOOL_SCHEMAS = {
 
   list_patient_invoices: z
     .object({
+      patientQuery: spokenName,
+      allPatients: z.boolean().optional(),
       patientId: z.string().trim().min(1).optional(),
       paymentStatus: z
         .enum(["pending", "partially_paid", "paid", "refunded"])
@@ -206,6 +220,8 @@ export const COPILOT_TOOL_SCHEMAS = {
 
   prepare_followup_booking: z
     .object({
+      patientQuery: spokenName,
+      doctorName: spokenName,
       patientId: z.string().trim().min(1).optional(),
       doctorId: z.string().trim().min(1).optional(),
       date: dateYmd.optional(),
@@ -215,8 +231,28 @@ export const COPILOT_TOOL_SCHEMAS = {
     })
     .strict(),
 
+  prepare_reschedule_appointment: z
+    .object({
+      currentDate: dateYmd.optional(),
+      appointmentId: z.string().trim().min(1).optional(),
+      patientQuery: spokenName,
+      date: dateYmd,
+      timeSlot: clockTime.optional(),
+      reason: z.string().trim().max(300).optional(),
+    })
+    .strict(),
+
+  open_patient_profile: z
+    .object({
+      patientQuery: spokenName,
+      patientId: z.string().trim().min(1).optional(),
+    })
+    .strict(),
+
   prepare_appointment_status_update: z
     .object({
+      currentDate: dateYmd.optional(),
+      patientQuery: spokenName,
       appointmentId: z.string().trim().min(1).optional(),
       status: z.enum(["arrived", "in_consultation", "completed", "cancelled"]),
       reason: z.string().trim().max(300).optional(),
@@ -225,6 +261,7 @@ export const COPILOT_TOOL_SCHEMAS = {
 
   preview_block_doctor_slot: z
     .object({
+      doctorName: spokenName,
       doctorId: z.string().trim().min(1).optional(),
       startAt: z.string().trim().min(1).optional(),
       endAt: z.string().trim().min(1).optional(),
@@ -246,6 +283,7 @@ export const COPILOT_TOOL_SCHEMAS = {
 
   prepare_update_patient: z
     .object({
+      patientQuery: spokenName,
       patientId: z.string().trim().min(1).optional(),
       phone: z.string().trim().min(7).max(32).optional(),
       city: z.string().trim().max(120).optional(),

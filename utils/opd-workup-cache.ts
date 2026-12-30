@@ -33,6 +33,8 @@ export interface MergedWorkupState {
 export interface CachedRxDraftItem {
   id: string;
   spokenName: string;
+  /** Known when the medicine was picked from the catalog. Used for the allergy check. */
+  genericName?: string;
   dosage: string;
   frequency: string;
   durationDays: number;

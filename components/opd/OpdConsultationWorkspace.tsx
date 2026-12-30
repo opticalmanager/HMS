@@ -32,6 +32,7 @@ import {
   describeHiddenRefractionFields,
   mergeWorkupPatch,
   normalizeWorkupPatch,
+  workOutOnsetAge,
   summarizeWorkupValues,
 } from "@/lib/eva/workup-patch";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
@@ -349,6 +350,15 @@ export function OpdConsultationWorkspace({
     };
   }, [appointment.id, scopeKey, isUuid]);
 
+  /** Null once this workspace is closed. */
+  const openAppointmentIdRef = React.useRef<string | null>(null);
+  React.useLayoutEffect(() => {
+    openAppointmentIdRef.current = appointment?.id ?? null;
+    return () => {
+      openAppointmentIdRef.current = null;
+    };
+  }, [appointment?.id]);
+
   const persistSnapshot = React.useCallback(
     (params: {
       nextAddedPages: OpdWorkupReason[];
@@ -539,7 +549,7 @@ export function OpdConsultationWorkspace({
         : { ok: false, error: "The form was not saved. See the message on the form." };
     },
     getFormValues: () => summarizeWorkupValues(workupsRef.current[selectedReasonRef.current]),
-    onPatchWorkup: (patch, workupReason, _summary, overwrite, clear) => {
+    onPatchWorkup: (patch, workupReason, summary, overwrite, clear) => {
       const targetReason: OpdWorkupReason =
         workupReason && OPD_WORKUP_REASONS.includes(workupReason)
           ? workupReason
@@ -552,7 +562,11 @@ export function OpdConsultationWorkspace({
         };
       }
 
-      const { patch: cleanPatch, unplaced } = normalizeWorkupPatch(targetReason, patch);
+      const onset =
+        targetReason === "MYOPIA_CASE_SHEET"
+          ? workOutOnsetAge(patch, patient?.age || appointment?.patientAge)
+          : { patch, note: "" };
+      const { patch: cleanPatch, unplaced } = normalizeWorkupPatch(targetReason, onset.patch);
       const unplacedNote =
         unplaced.length > 0
           ? `Not filled, please enter by hand: ${unplaced
@@ -627,12 +641,20 @@ export function OpdConsultationWorkspace({
         return merged;
       };
 
+      // The message with the button can outlive this patient on the screen.
+      const patientAtStart = openAppointmentIdRef.current;
+      const ifStillOpen = (change: () => void) => () => {
+        if (openAppointmentIdRef.current === patientAtStart) change();
+        else toast.warning(`Nothing was changed. That ${formLabel} belongs to another patient, so open that patient first.`);
+      };
+
       const showUndo = () =>
         toast.info(`Eva updated ${formLabel}`, {
           action: {
             label: "Undo",
-            onClick: () =>
-              commit(before.addedPages, before.selectedReason, before.workup, before.dirtyReasons),
+            onClick: ifStillOpen(() =>
+              commit(before.addedPages, before.selectedReason, before.workup, before.dirtyReasons)
+            ),
           },
         });
 
@@ -659,10 +681,10 @@ export function OpdConsultationWorkspace({
           duration: 15000,
           action: {
             label: `Overwrite (${conflicts.length})`,
-            onClick: () => {
+            onClick: ifStillOpen(() => {
               apply(conflictPatch, true);
               showUndo();
-            },
+            }),
           },
         });
       }
@@ -670,7 +692,11 @@ export function OpdConsultationWorkspace({
       const hiddenNote =
         targetReason === "REFRACTION" ? describeHiddenRefractionFields(appliedPaths) : "";
       const error = [conflictNote, unplacedNote, removalNote, hiddenNote].filter(Boolean).join(" ");
-      return { ok: changed, ...(error ? { error } : {}) };
+      return {
+        ok: changed,
+        ...(onset.note ? { label: [summary?.replace(/[.\s]+$/, ""), onset.note].filter(Boolean).join(". ") } : {}),
+        ...(error ? { error } : {}),
+      };
     },
   });
 

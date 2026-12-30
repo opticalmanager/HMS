@@ -147,6 +147,16 @@ export interface StreamTextRequest {
   signal?: AbortSignal;
 }
 
+export interface StreamStructuredRequest {
+  model: string;
+  systemPrompt?: string;
+  userPrompt: string;
+  responseSchema: Record<string, unknown>;
+  temperature?: number;
+  maxOutputTokens?: number;
+  signal: AbortSignal;
+}
+
 export interface LLMProvider {
   readonly name: string;
   generateText(req: GenerateTextRequest): Promise<GenerateTextResponse>;
@@ -163,4 +173,6 @@ export interface LLMProvider {
     zodSchema: z.ZodType<T>
   ): Promise<GenerateStructuredResponse<T>>;
   streamText(req: StreamTextRequest): AsyncGenerator<string, void, unknown>;
+  /** JSON text in pieces, so that its first entries can be used before the last is written. */
+  streamStructured?(req: StreamStructuredRequest): AsyncGenerator<string, void, unknown>;
 }

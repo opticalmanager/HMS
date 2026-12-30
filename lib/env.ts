@@ -12,6 +12,10 @@ const envSchema = z.object({
   GEMINI_API_KEY: z.string().optional(),
   AI_MODEL_FAST: z.string().default("gemini-3.5-flash-lite"),
   AI_MODEL_REASONING: z.string().default("gemini-3.5-flash"),
+  /** Answers when the fast model is busy or slow to start. */
+  AI_MODEL_BACKUP: z.string().default("gemini-3.1-flash-lite"),
+  /** Writes down speech while the person is still speaking. */
+  AI_MODEL_LIVE_SPEECH: z.string().default("gemini-transcribe-live-1"),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().default(45000),
   INTERNAL_CRON_SECRET: z.string().optional(),
 });
@@ -27,6 +31,8 @@ export const env = envSchema.parse({
   GEMINI_API_KEY: process.env.GEMINI_API_KEY,
   AI_MODEL_FAST: process.env.AI_MODEL_FAST,
   AI_MODEL_REASONING: process.env.AI_MODEL_REASONING,
+  AI_MODEL_BACKUP: process.env.AI_MODEL_BACKUP,
+  AI_MODEL_LIVE_SPEECH: process.env.AI_MODEL_LIVE_SPEECH,
   AI_REQUEST_TIMEOUT_MS: process.env.AI_REQUEST_TIMEOUT_MS,
   INTERNAL_CRON_SECRET: process.env.INTERNAL_CRON_SECRET,
 });

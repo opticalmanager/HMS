@@ -1,4 +1,5 @@
 import "server-only";
+import { findAllergyConflicts } from "@/lib/allergies";
 import { eq, and } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients, type PatientEntity } from "@/db/schema/patients";
@@ -58,20 +59,6 @@ export interface DictationResult {
   groundedBillableItems: GroundedInvoiceItem[];
 }
 
-/**
- * Common antibiotic and pharmaceutical drug allergy groups for deterministic cross-check.
- */
-const ALLERGY_SYNONYM_GROUPS: Record<string, string[]> = {
-  penicillin: ["amoxicillin", "ampicillin", "augmentin", "cloxacillin", "piperacillin", "penicillin"],
-  amoxicillin: ["amoxicillin", "augmentin", "moxikind", "novamox", "penicillin"],
-  sulfa: ["sulfamethoxazole", "bactrim", "septran", "sulfa", "sulfonamide"],
-  aspirin: ["aspirin", "acetylsalicylic", "ecosprin", "disprin"],
-  paracetamol: ["paracetamol", "acetaminophen", "dolo", "crocin", "calpol", "pacimol"],
-  cephalosporin: ["cefixime", "ceftriaxone", "cefuroxime", "cefpodoxime", "cephalexin"],
-  fluoroquinolone: ["ciprofloxacin", "ofloxacin", "levofloxacin", "norfloxacin"],
-  nsaid: ["ibuprofen", "diclofenac", "naproxen", "aceclofenac", "ketorolac", "mefenamic"],
-};
-
 export class DictationOrchestrator {
   private llmClient: LlmClient;
 
@@ -92,53 +79,17 @@ export class DictationOrchestrator {
       return alerts;
     }
 
-    const cleanPatientAllergies = patientAllergies
-      .map((a) => a.toLowerCase().trim())
-      .filter((a) => a.length > 0);
-
     for (const item of items) {
-      const spoken = (item.spokenName || "").toLowerCase();
-      const brand = (item.brandName || "").toLowerCase();
-      const generic = (item.genericName || "").toLowerCase();
-
-      for (const allergen of cleanPatientAllergies) {
-        let isMatch = false;
-
-        // 1. Direct substring match in spoken, brand, or generic salt
-        if (
-          spoken.includes(allergen) ||
-          brand.includes(allergen) ||
-          generic.includes(allergen)
-        ) {
-          isMatch = true;
-        }
-
-        // 2. Cross-reactivity group match
-        if (!isMatch) {
-          for (const [groupKey, members] of Object.entries(ALLERGY_SYNONYM_GROUPS)) {
-            const groupMatchesAllergen = allergen.includes(groupKey) || members.some((m) => allergen.includes(m));
-            if (groupMatchesAllergen) {
-              const drugMatchesGroup = members.some(
-                (m) => spoken.includes(m) || brand.includes(m) || generic.includes(m)
-              );
-              if (drugMatchesGroup) {
-                isMatch = true;
-                break;
-              }
-            }
-          }
-        }
-
-        if (isMatch) {
-          alerts.push({
-            medicineName: item.brandName || item.spokenName,
-            genericName: item.genericName,
-            matchedAllergen: allergen,
-            severity: "CRITICAL",
-            message: `CRITICAL ALLERGY ALERT: Patient has a documented allergy to "${allergen.toUpperCase()}". The prescribed item "${item.brandName || item.spokenName}" (${item.genericName || "same class"}) may cause severe hypersensitivity.`,
-          });
-          item.needsReview = true;
-        }
+      const names = [item.spokenName, item.brandName, item.genericName];
+      for (const allergen of findAllergyConflicts(patientAllergies, names)) {
+        alerts.push({
+          medicineName: item.brandName || item.spokenName,
+          genericName: item.genericName,
+          matchedAllergen: allergen,
+          severity: "CRITICAL",
+          message: `CRITICAL ALLERGY ALERT: Patient has a documented allergy to "${allergen.toUpperCase()}". The prescribed item "${item.brandName || item.spokenName}" (${item.genericName || "same class"}) may cause severe hypersensitivity.`,
+        });
+        item.needsReview = true;
       }
     }
 

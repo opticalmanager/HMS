@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import type { z } from "zod";
 import {
@@ -10,6 +10,7 @@ import {
   type GenerateFromAudioRequest,
   type GenerateFromDocumentsRequest,
   type StreamTextRequest,
+  type StreamStructuredRequest,
   AiNotConfiguredError,
   AiRateLimitError,
   AiPayloadTooLargeError,
@@ -533,6 +534,27 @@ export class GeminiProvider implements LLMProvider {
       throw err;
     } finally {
       clearTimeout(timeoutId);
+    }
+  }
+
+  async *streamStructured(req: StreamStructuredRequest): AsyncGenerator<string, void, unknown> {
+    const stream = await this.ensureClient().models.generateContentStream({
+      model: req.model,
+      contents: req.userPrompt,
+      config: {
+        systemInstruction: req.systemPrompt,
+        responseMimeType: "application/json",
+        responseSchema: req.responseSchema,
+        temperature: req.temperature ?? 0,
+        maxOutputTokens: req.maxOutputTokens ?? 8192,
+        // Long thinking is what made spoken commands wait. The lite models think little anyway.
+        ...(/-lite/.test(req.model) ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
+        abortSignal: req.signal,
+      },
+    });
+    for await (const chunk of stream) {
+      const text = this.extractResponseText(chunk);
+      if (text) yield text;
     }
   }
 
