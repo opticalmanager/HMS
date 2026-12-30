@@ -9,6 +9,7 @@ import { appointmentTypes } from "@/db/schema/appointment-types";
 import { opdConsultations } from "@/db/schema/clinical";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { invoices, payments } from "@/db/schema/billing";
+import { patientDocuments } from "@/db/schema/patient-documents";
 import { waitlistEntries } from "@/db/schema/waitlist";
 import { enquiryTickets } from "@/db/schema/enquiry-tickets";
 import { auditLogs } from "@/db/schema/audit";
@@ -621,6 +622,34 @@ export class PatientDomainService {
    * preserving all clinical, billing, waitlist & enquiry history and auditing the merge.
    */
   /**
+   * Rejects a patient of another branch, unless the patient has a visit in one of `branchLimit`.
+   * No limit means the caller may reach every patient of the clinic.
+   */
+  static async assertPatientInBranches(
+    executor: Pick<typeof db, "select">,
+    organizationId: string,
+    patientId: string,
+    patientBranchId: string | null,
+    branchLimit: string[] | null
+  ): Promise<void> {
+    if (!branchLimit || (patientBranchId && branchLimit.includes(patientBranchId))) return;
+    const [visit] = await executor
+      .select({ id: appointments.id })
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.organizationId, organizationId),
+          eq(appointments.patientId, patientId),
+          inArray(appointments.branchId, branchLimit)
+        )
+      )
+      .limit(1);
+    if (!visit) {
+      throw new PatientDomainError("This patient belongs to another branch", 403, "FORBIDDEN");
+    }
+  }
+
+  /**
    * Reads or changes the allergy list. The row is locked, so two people who add an allergy at
    * the same time both keep theirs.
    *
@@ -640,22 +669,7 @@ export class PatientDomainService {
         .where(and(eq(patients.organizationId, organizationId), eq(patients.id, patientId)))
         .for("update");
       if (!patient) throw new PatientDomainError("Patient not found", 404, "NOT_FOUND");
-      if (branchLimit && !(patient.branchId && branchLimit.includes(patient.branchId))) {
-        const [visit] = await tx
-          .select({ id: appointments.id })
-          .from(appointments)
-          .where(
-            and(
-              eq(appointments.organizationId, organizationId),
-              eq(appointments.patientId, patientId),
-              inArray(appointments.branchId, branchLimit)
-            )
-          )
-          .limit(1);
-        if (!visit) {
-          throw new PatientDomainError("This patient belongs to another branch", 403, "FORBIDDEN");
-        }
-      }
+      await this.assertPatientInBranches(tx, organizationId, patientId, patient.branchId, branchLimit);
       const current = patient.allergies ?? [];
       const next = change(current);
       if (next !== current) {
@@ -796,6 +810,16 @@ export class PatientDomainService {
         .set({ patientId: primary.id })
         .where(
           and(eq(payments.organizationId, clinicId), eq(payments.patientId, duplicate.id))
+        );
+
+      await tx
+        .update(patientDocuments)
+        .set({ patientId: primary.id })
+        .where(
+          and(
+            eq(patientDocuments.organizationId, clinicId),
+            eq(patientDocuments.patientId, duplicate.id)
+          )
         );
 
       await tx

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { assertInBranchLimit, handleAuthError, requireOpdAccess } from "@/lib/auth-guard";
 import {
+  OpdConflictError,
   OpdDomainService,
   OpdLockedError,
   OpdNotFoundError,
@@ -33,6 +34,27 @@ export async function GET(request: NextRequest) {
           branchLimit,
           await OpdDomainService.getAppointmentBranchId(clinicId, appointmentId)
         );
+      }
+      // Asked every half minute by an open form, so it answers with the changed forms only.
+      const changedSince = searchParams.get("changedSince");
+      if (changedSince) {
+        const since = z.string().datetime().safeParse(changedSince);
+        if (!since.success) {
+          return NextResponse.json(
+            { success: false, error: "Invalid changedSince" },
+            { status: 400 }
+          );
+        }
+        const changed = await OpdDomainService.listChangedConsultations(
+          clinicId,
+          appointmentId,
+          new Date(since.data)
+        );
+        const visible = changed.filter(
+          (row) =>
+            !scope.isRestricted || !row.branchId || scope.allowedBranchIds.includes(row.branchId)
+        );
+        return NextResponse.json({ success: true, consultations: visible });
       }
       const result = await OpdDomainService.getConsultationByAppointment(
         clinicId,
@@ -124,11 +146,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const consultation = await OpdDomainService.upsertConsultationWorkup(
-      clinicId,
-      parsed.data,
-      { allowFinalized: canApprove }
-    );
+    const { autosave, ...input } = parsed.data;
+    const consultation = await OpdDomainService.upsertConsultationWorkup(clinicId, input, {
+      allowFinalized: canApprove && !autosave,
+    });
 
     return NextResponse.json({
       success: true,
@@ -137,6 +158,12 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof OpdNotFoundError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 404 });
+    }
+    if (error instanceof OpdConflictError) {
+      return NextResponse.json(
+        { success: false, error: error.message, code: "CONFLICT", consultation: error.current },
+        { status: 409 }
+      );
     }
     if (error instanceof OpdLockedError) {
       return NextResponse.json({ success: false, error: error.message }, { status: 409 });

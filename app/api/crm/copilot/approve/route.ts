@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireApiAccess, handleAuthError, getEffectiveBranchScope, getStaffAccessContext, roleHasPermission } from "@/lib/auth-guard";
 import { PrescriptionDomainService } from "@/services/domain/prescription-service";
 import { BillingDomainService } from "@/services/domain/billing-service";
+import { AuditService } from "@/services/domain/audit-service";
 import { NotificationDomainService } from "@/services/domain/notification-service";
 
 const approveSchema = z.object({
@@ -56,6 +57,15 @@ export async function POST(request: NextRequest) {
       prescriptionId: parsed.data.prescriptionId,
       approvedByUserId: user.id,
     });
+    await AuditService.record({
+      organizationId: clinicId,
+      branchId: approvedPrescription.branchId,
+      actor: { id: user.id, email: user.email, role },
+      action: "PRESCRIPTION_APPROVED",
+      module: "opd",
+      entityType: "prescription",
+      entityId: approvedPrescription.id,
+    });
 
     // 2. Handle invoice according to RBAC laws
     let approvedInvoice = null;
@@ -74,6 +84,16 @@ export async function POST(request: NextRequest) {
           organizationId: clinicId,
           invoiceId: parsed.data.invoiceId,
           issuedByUserId: user.id,
+        });
+        await AuditService.record({
+          organizationId: clinicId,
+          branchId: approvedInvoice.branchId,
+          actor: { id: user.id, email: user.email, role },
+          action: "INVOICE_ISSUED",
+          module: "billing",
+          entityType: "invoice",
+          entityId: approvedInvoice.id,
+          newData: { total: approvedInvoice.grandTotal },
         });
         invoiceStatus = "ISSUED";
       } else {

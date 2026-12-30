@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
+  Paperclip,
   ArrowLeft,
   Calendar,
   FileText,
@@ -39,6 +40,7 @@ import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
 import { PatientFormsTab } from "@/components/forms/PatientFormsTab";
+import { PatientDocuments } from "@/components/patients/PatientDocuments";
 import { getLocalDateStr } from "@/utils/appointment-time";
 import type { MockPrintData } from "@/components/print/PrintoutEngine";
 import type { PrintTemplateType } from "@/lib/print-defaults";
@@ -95,7 +97,7 @@ export default function PatientDetailPage() {
   const [prescriptions, setPrescriptions] = useState<PatientPrescriptionRecord[]>([]);
   const [invoices, setInvoices] = useState<PatientInvoiceRecord[]>([]);
 
-  const [activeTab, setActiveTab] = useState<"workups" | "prescriptions" | "invoices" | "appointments" | "forms">("workups");
+  const [activeTab, setActiveTab] = useState<"workups" | "prescriptions" | "invoices" | "appointments" | "documents" | "forms">("workups");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -746,6 +748,7 @@ export default function PatientDetailPage() {
             { id: "prescriptions", label: `Prescriptions (${prescriptions.length})`, icon: Pill },
             { id: "invoices", label: `Bills & Invoices (${invoices.length})`, icon: Receipt },
             { id: "appointments", label: `Appointments (${appointments.length})`, icon: Calendar },
+            { id: "documents", label: "Documents", icon: Paperclip },
             { id: "forms", label: "Forms & Consents", icon: FileText },
           ] as const
         ).map((tab) => {
@@ -1215,6 +1218,12 @@ export default function PatientDetailPage() {
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {activeTab === "documents" && (
+        <div className="max-w-3xl rounded-xl border border-slate-200 bg-white p-4">
+          <PatientDocuments key={patient.id} patientId={patient.id} />
         </div>
       )}
 

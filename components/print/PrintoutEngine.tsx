@@ -943,7 +943,7 @@ export function PrintoutEngine({
             <span className="font-bold text-slate-950 mr-1.5">
               <EditableText
                 textKey="complaintsLabel"
-                value={t("complaintsLabel", "Complains:")}
+                value={t("complaintsLabel", "Complaints:")}
                 editable={editable}
                 onChange={onEditableTextChange}
                 onFocusField={onFieldFocus}
@@ -1070,10 +1070,10 @@ export function PrintoutEngine({
                   <tr key={idx} className="border-b border-slate-300 last:border-b-0">
                     <td className="p-1">{idx + 1}</td>
                     <td className="p-1">{m.name}</td>
-                    <td className="p-1">{m.frequency || m.dosage}</td>
-                    <td className="p-1">{m.duration || m.instructions}</td>
+                    <td className="p-1">{[m.dosage, m.frequency].filter(Boolean).join(", ")}</td>
+                    <td className="p-1">{[m.duration, m.instructions].filter(Boolean).join(", ")}</td>
                     {custom.displayRxTiming && <td className="p-1">{m.timing || ""}</td>}
-                    {custom.displayMedicineUnit && <td className="p-1">{m.type || "Tab"}</td>}
+                    {custom.displayMedicineUnit && <td className="p-1">{m.type || ""}</td>}
                     <td className="p-1">{m.quantity || "---"}</td>
                   </tr>
                 ))}
@@ -1587,7 +1587,7 @@ export function PrintoutEngine({
                         <tr key={idx} className="border-b border-slate-300 last:border-b-0">
                           <td className="p-1">{idx + 1}</td>
                           <td className="p-1 font-semibold">{m.name}</td>
-                          <td className="p-1">{m.frequency || m.dosage || "—"}</td>
+                          <td className="p-1">{[m.dosage, m.frequency].filter(Boolean).join(", ") || "—"}</td>
                           <td className="p-1">{m.duration || "—"}</td>
                           <td className="p-1">{m.instructions || "—"}</td>
                         </tr>

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import type { Appointment, DoctorBlock } from "@/types/hms";
+import type { Appointment } from "@/types/hms";
 import {
   WEEK_VIEW_HOUR_BUCKETS,
   formatSessionLabel,
@@ -14,7 +14,6 @@ import { getAppointmentStatusMeta } from "@/utils/appointment-status";
 interface AppointmentWeekViewProps {
   selectedDate: string; // "YYYY-MM-DD"
   appointments: Appointment[];
-  doctorBlocks: DoctorBlock[];
   selectedDoctorId?: string;
   onSelectDate: (dateStr: string) => void;
   onSelectAppointment: (apt: Appointment) => void;

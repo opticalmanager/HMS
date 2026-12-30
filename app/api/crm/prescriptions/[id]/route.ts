@@ -32,9 +32,10 @@ const patchPrescriptionSchema = z.object({
         genericName: z.string().nullable().optional(),
         medicineMasterId: z.string().nullable().optional(),
         strength: z.string().nullable().optional(),
-        dosage: z.string().min(1),
-        frequency: z.string().min(1),
-        durationDays: z.number().int().min(1).max(365),
+        // A draft may still miss these. The screen asks for them before approving.
+        dosage: z.string(),
+        frequency: z.string(),
+        durationDays: z.number().int().min(0).max(3650),
         instructions: z.string().optional(),
         confidence: z.number().optional(),
         matchScore: z.number().optional(),

@@ -1221,4 +1221,8 @@ export const upsertOpdConsultationSchema = z.object({
   physicalExamination: z.string().optional().nullable(),
   advice: z.string().optional().nullable(),
   followUpDate: z.string().optional().nullable(),
+  /** `updatedAt` of the version the edits started from, null for a new form. */
+  expectedUpdatedAt: z.string().datetime().optional().nullable(),
+  /** Saved while typing. Never changes a finalized form. */
+  autosave: z.boolean().optional(),
 });

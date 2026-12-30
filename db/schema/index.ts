@@ -7,6 +7,7 @@ export * from "./auth";
 export * from "./branches";
 export * from "./profiles";
 export * from "./patients";
+export * from "./patient-documents";
 export * from "./appointments";
 export * from "./clinical";
 export * from "./ipd";

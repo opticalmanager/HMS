@@ -10,7 +10,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { clinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { formatSequenceNumber } from "@/utils/document-series";
 import type { Patient, PatientGender, BloodGroup } from "@/types/hms";
@@ -319,29 +318,6 @@ export function QuickPatientRegistrationModal({
       }
 
       const registeredPatient = data.patient;
-
-      // Update in-memory store for backwards compatibility with prototype components
-      clinicalStore.addPatient({
-        id: registeredPatient.id,
-        uhid: registeredPatient.uhid,
-        organizationId: registeredPatient.organizationId,
-        branchId: registeredPatient.branchId || "br-main-001",
-        fullName: registeredPatient.fullName,
-        gender: registeredPatient.gender,
-        age: registeredPatient.age || undefined,
-        dateOfBirth: registeredPatient.dateOfBirth || undefined,
-        phone: registeredPatient.phone,
-        email: registeredPatient.email || undefined,
-        bloodGroup: registeredPatient.bloodGroup,
-        address: registeredPatient.address,
-        city: registeredPatient.city,
-        pincode: registeredPatient.pincode,
-        emergencyContactName: registeredPatient.emergencyContactName,
-        emergencyContactPhone: registeredPatient.emergencyContactPhone,
-        abhaId: registeredPatient.abhaId,
-        createdAt: registeredPatient.createdAt,
-        updatedAt: registeredPatient.updatedAt,
-      });
 
       if (onPatientCreated) {
         onPatientCreated(registeredPatient);

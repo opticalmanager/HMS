@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
+import { forgetUnsavedAllergy, readUnsavedAllergies } from "@/lib/legacy-browser-data";
 import { isRealAllergy, parseAllergy } from "@/lib/allergies";
 import type { PatientAllergies } from "@/hooks/usePatientAllergies";
 import type { AllergyType, AllergySeverity } from "@/types/hms";
@@ -36,8 +36,6 @@ export function PatientAllergyModal({
   record,
   startAdding = false,
 }: PatientAllergyModalProps) {
-  const store = useClinicalStore();
-
   const [allergyType, setAllergyType] = React.useState<AllergyType>("drug");
   const [allergen, setAllergen] = React.useState("");
   const [severity, setSeverity] = React.useState<AllergySeverity>("moderate");
@@ -52,9 +50,10 @@ export function PatientAllergyModal({
   const isLoading = record.allergies === null && !record.loadError;
 
   // This pop-up used to keep entries in the browser only. They are offered for saving here.
+  const [saved, setSaved] = React.useState(0);
   const onlyOnThisComputer = React.useMemo(
-    () => store.patientAllergies.filter((a) => a.patientId === patientId),
-    [store.patientAllergies, patientId]
+    () => (open && saved >= 0 ? readUnsavedAllergies(patientId) : []),
+    [open, saved, patientId]
   );
 
   const handleAddAllergy = async (e: React.FormEvent) => {
@@ -99,9 +98,10 @@ export function PatientAllergyModal({
         severity: item.severity,
         reaction: item.reaction || undefined,
       });
-      if (saved.ok || saved.alreadyListed) clinicalStore.removePatientAllergy(item.id);
+      if (saved.ok || saved.alreadyListed) forgetUnsavedAllergy(item.id);
       else setProblem(saved.error ?? null);
     }
+    setSaved((n) => n + 1);
     setBusy(false);
   };
 

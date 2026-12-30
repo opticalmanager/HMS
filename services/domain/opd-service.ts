@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { eq, and, desc, inArray } from "drizzle-orm";
+import { eq, and, desc, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import {
   opdConsultations,
@@ -10,6 +10,7 @@ import { appointments } from "@/db/schema/appointments";
 import { carePlans } from "@/db/schema/care-plans";
 import { appointmentTypes } from "@/db/schema/appointment-types";
 import { patients } from "@/db/schema/patients";
+import { auditLogs } from "@/db/schema/audit";
 import { doctors } from "@/db/schema/doctors";
 import { branches } from "@/db/schema/branches";
 import {
@@ -44,6 +45,14 @@ export class OpdLockedError extends Error {
   }
 }
 
+/** Someone else saved the same form in between. Carries their version, so the edits can be joined. */
+export class OpdConflictError extends Error {
+  constructor(public readonly current: OpdConsultationEntity) {
+    super("This form was changed on another computer.");
+    this.name = "OpdConflictError";
+  }
+}
+
 export interface UpsertOpdConsultationInput {
   appointmentId?: string | null;
   patientId: string;
@@ -54,6 +63,8 @@ export interface UpsertOpdConsultationInput {
   physicalExamination?: string | null;
   advice?: string | null;
   followUpDate?: string | null;
+  /** The version the edits started from, null for a new form. Left out: no check. */
+  expectedUpdatedAt?: string | null;
 }
 
 export interface OpdConsultationResponse {
@@ -161,6 +172,64 @@ export class OpdDomainService {
       appointmentTypeName,
       appointmentTypeCode,
     };
+  }
+
+  /** The forms of an appointment that were saved after `since`. */
+  static async listChangedConsultations(
+    clinicId: string,
+    appointmentId: string,
+    since: Date
+  ): Promise<OpdConsultationEntity[]> {
+    return db
+      .select()
+      .from(opdConsultations)
+      .where(
+        and(
+          eq(opdConsultations.organizationId, clinicId),
+          eq(opdConsultations.appointmentId, appointmentId),
+          gt(opdConsultations.updatedAt, since)
+        )
+      );
+  }
+
+  /** Removes a draft form that was opened by mistake. What was on it stays in the audit log. */
+  static async removeDraft(
+    clinicId: string,
+    consultationId: string,
+    actor: { id: string; email: string; role: string },
+    branchLimit: string[] | null
+  ): Promise<void> {
+    await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(opdConsultations)
+        .where(
+          and(eq(opdConsultations.id, consultationId), eq(opdConsultations.organizationId, clinicId))
+        )
+        .limit(1)
+        .for("update");
+      if (!row || (branchLimit && (!row.branchId || !branchLimit.includes(row.branchId)))) {
+        throw new OpdNotFoundError("This OPD form is no longer there.");
+      }
+      if (row.status === "FINALIZED") throw new OpdLockedError();
+      await tx
+        .delete(opdConsultations)
+        .where(
+          and(eq(opdConsultations.id, consultationId), eq(opdConsultations.organizationId, clinicId))
+        );
+      await tx.insert(auditLogs).values({
+        organizationId: clinicId,
+        branchId: row.branchId,
+        actorUserId: actor.id,
+        userEmail: actor.email,
+        userRole: actor.role,
+        action: "OPD_DRAFT_REMOVED",
+        module: "opd",
+        entityType: row.appointmentId ? "appointment" : "patient",
+        entityId: row.appointmentId ?? row.patientId,
+        oldData: { form: row.workupReason, values: row.workupDataJson },
+      });
+    });
   }
 
   /**
@@ -274,7 +343,13 @@ export class OpdDomainService {
         resolvedBranchId = branch?.id || null;
       }
 
-      // 3. Check if a consultation already exists for this (appointmentId, workupReason)
+      // 3. Check if a consultation already exists for this (appointmentId, workupReason).
+      // The lock keeps two computers from creating the same form, or saving over each other.
+      if (input.appointmentId) {
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`opd:${input.appointmentId}:${input.workupReason}`}))`
+        );
+      }
       const existing = input.appointmentId
         ? (
             await tx
@@ -294,6 +369,10 @@ export class OpdDomainService {
       const cleanWorkupData = validated.data as Record<string, unknown>;
       const now = new Date();
 
+      if (input.expectedUpdatedAt !== undefined && existing) {
+        const expected = input.expectedUpdatedAt ? Date.parse(input.expectedUpdatedAt) : null;
+        if (existing.updatedAt.getTime() !== expected) throw new OpdConflictError(existing);
+      }
       if (existing?.status === "FINALIZED" && !allowFinalized) throw new OpdLockedError();
 
       if (existing) {
@@ -342,6 +421,7 @@ export class OpdDomainService {
           physicalExamination: input.physicalExamination || null,
           advice: input.advice || null,
           followUpDate: input.followUpDate || null,
+          updatedAt: now,
         })
         .returning();
 
@@ -408,6 +488,7 @@ export class OpdDomainService {
           .update(appointments)
           .set({
             status: "completed",
+            completedAt: sql`coalesce(${appointments.completedAt}, now())`,
             updatedAt: now,
           })
           .where(

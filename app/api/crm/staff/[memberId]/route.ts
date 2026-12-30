@@ -15,6 +15,8 @@ import {
   getEffectiveBranchScope,
 } from "@/lib/auth-guard";
 import { invalidateCachePrefix } from "@/lib/server-cache";
+import { toWords } from "@/lib/audit-log";
+import { AuditService } from "@/services/domain/audit-service";
 import {
   getDefaultAccessForRole,
   resolveEffectiveAllowedPages,
@@ -727,6 +729,32 @@ export async function PATCH(
     invalidateCachePrefix(`clinic:${clinicId}:staff`);
     invalidateCachePrefix(`clinic:${clinicId}:doctors`);
 
+    if (payload.accessControls || payload.credentials) {
+      const access = payload.accessControls;
+      await AuditService.record({
+        organizationId: clinicId,
+        actor: { id: viewerUser.id, email: viewerUser.email, role: viewerRole },
+        action: "STAFF_ACCESS_CHANGED",
+        module: "staff",
+        entityType: "staff",
+        entityId: targetMember.userId,
+        newData: {
+          ...(access && {
+            role: access.role ?? targetMember.role,
+            pages: sanitizeAllowedPages(access.allowedPages).map(toWords),
+            allowed: Object.entries(access.controls)
+              .filter(([, on]) => on === true)
+              .map(([key]) => toWords(key)),
+            branches: access.dataScopeMode === "ALL_BRANCHES" ? "All" : "Assigned branches only",
+          }),
+          ...(payload.credentials && {
+            loginEnabled: payload.credentials.loginEnabled,
+            passwordChanged: Boolean(hashedPassword),
+          }),
+        },
+      });
+    }
+
     return NextResponse.json({
       success: true,
       message: "Staff details updated successfully",
@@ -791,6 +819,15 @@ export async function DELETE(
 
     invalidateStaffAuthCache(clinicId, target.userId);
     invalidateCachePrefix(`clinic:${clinicId}:staff`);
+    await AuditService.record({
+      organizationId: clinicId,
+      actor: { id: viewerUser.id, email: viewerUser.email, role: viewerRole },
+      action: "STAFF_REMOVED",
+      module: "staff",
+      entityType: "staff",
+      entityId: target.userId,
+      oldData: { role: target.role },
+    });
 
     return NextResponse.json({
       success: true,

@@ -66,11 +66,19 @@ import {
 import {
   buildEmptyWorkupMap,
   buildWorkupScopeKey,
+  forgetServerForm,
+  formKey,
   mergeServerAndCachedWorkups,
   readCachedWorkupSession,
+  readFormDraft,
+  readServerForm,
+  splitFormKey,
   writeCachedWorkupSession,
   type ServerOpdConsultationRecord,
 } from "@/utils/opd-workup-cache";
+import type { SyncStatus } from "@/lib/drafts/draft-sync";
+import { opdFormSync, toFormCopy } from "@/lib/drafts/opd-drafts";
+import { useKeepFresh } from "@/hooks/useKeepFresh";
 import type { Appointment, Patient } from "@/types/hms";
 
 interface OpdConsultationWorkspaceProps {
@@ -232,6 +240,10 @@ export function OpdConsultationWorkspace({
   const [readyAppointmentId, setReadyAppointmentId] = React.useState<string | null>(null);
   // Without the saved forms the page shows blank ones, which must not pass for empty records.
   const [loadProblem, setLoadProblem] = React.useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = React.useState(0);
+  const [syncByReason, setSyncByReason] = React.useState<
+    Partial<Record<OpdWorkupReason, { status: SyncStatus; message?: string }>>
+  >({});
   const [isSaving, setIsSaving] = React.useState(false);
   const [isFinalizing, setIsFinalizing] = React.useState(false);
   const [completionModalOpen, setCompletionModalOpen] = React.useState(false);
@@ -279,6 +291,7 @@ export function OpdConsultationWorkspace({
       setStatusByReason({});
       setAppointmentTypeName(null);
       setFeedback(null);
+      setSyncByReason({});
 
       if (!isUuid) {
         setReadyAppointmentId(appointment.id);
@@ -311,8 +324,21 @@ export function OpdConsultationWorkspace({
             ? [data.consultation]
             : [];
 
+          // Edits that are waiting here are joined with what others saved in the meantime.
+          for (const row of serverConsultations) {
+            opdFormSync.receive(formKey(scopeKey, row.workupReason), toFormCopy(row));
+          }
           const merged = mergeServerAndCachedWorkups({
-            serverConsultations,
+            serverConsultations: serverConsultations.map((row) => {
+              const copy = readServerForm(formKey(scopeKey, row.workupReason));
+              return copy
+                ? {
+                    ...row,
+                    workupDataJson: copy.data as Record<string, unknown>,
+                    status: copy.locked ? "FINALIZED" : "DRAFT",
+                  }
+                : row;
+            }),
             inferredReason,
             cached: readCachedWorkupSession(scopeKey),
           });
@@ -325,17 +351,21 @@ export function OpdConsultationWorkspace({
           setConsultationIdsByReason(merged.consultationIdsByReason);
           setStatusByReason(merged.statusByReason);
           setReadyAppointmentId(appointment.id);
+          const untouched = readCachedWorkupSession(scopeKey)?.prefilledReasons ?? [];
+          for (const reason of merged.dirtyReasons) {
+            if (!untouched.includes(reason)) opdFormSync.edited(formKey(scopeKey, reason));
+          }
         } else {
           setLoadProblem(
             res.status === 403
               ? "Your account cannot open this patient's saved OPD forms, so nothing can be filled or saved here."
-              : "This patient's saved OPD forms could not be loaded. Reload the page before you enter anything."
+              : "This patient's saved OPD forms could not be loaded. Wait before you enter anything. The page tries again by itself."
           );
         }
       } catch (err) {
         if (!active) return;
         setLoadProblem(
-          "This patient's saved OPD forms could not be loaded. Check the connection and reload the page."
+          "This patient's saved OPD forms could not be loaded. Check the connection. The page tries again by itself."
         );
         console.error("Failed to load OPD consultation:", err);
       } finally {
@@ -348,7 +378,75 @@ export function OpdConsultationWorkspace({
     return () => {
       active = false;
     };
-  }, [appointment.id, scopeKey, isUuid]);
+  }, [appointment.id, scopeKey, isUuid, loadAttempt]);
+
+  // What the background saving did: saved, joined with another computer's edits, or failed.
+  React.useEffect(
+    () =>
+      opdFormSync.subscribe((event) => {
+        const { scopeKey: changedScope, reason } = splitFormKey(event.key);
+        const draft = changedScope === scopeKey ? readFormDraft(event.key) : null;
+        if (!draft) return;
+        const without = (reasons: OpdWorkupReason[]) => reasons.filter((r) => r !== reason);
+        const withIt = (reasons: OpdWorkupReason[]) =>
+          reasons.includes(reason) ? reasons : [...reasons, reason];
+
+        dirtyReasonsRef.current = draft.dirty
+          ? withIt(dirtyReasonsRef.current)
+          : without(dirtyReasonsRef.current);
+        setDirtyReasons(dirtyReasonsRef.current);
+        setSyncByReason((prev) => ({
+          ...prev,
+          [reason]: { status: event.status, message: event.message },
+        }));
+        if (draft.base?.id) {
+          const { id, locked } = draft.base;
+          statusByReasonRef.current = {
+            ...statusByReasonRef.current,
+            [reason]: locked ? "FINALIZED" : "DRAFT",
+          };
+          setStatusByReason(statusByReasonRef.current);
+          setSavedReasons(withIt);
+          setConsultationIdsByReason((prev) => ({ ...prev, [reason]: id }));
+        }
+        if (event.dataChanged) {
+          workupsRef.current = {
+            ...workupsRef.current,
+            [reason]: { ...createEmptyWorkupData(reason), ...draft.data } as AnyOpdWorkupData,
+          };
+          addedPagesRef.current = withIt(addedPagesRef.current);
+          setWorkupsByReason(workupsRef.current);
+          setAddedPages(addedPagesRef.current);
+        }
+      }),
+    [scopeKey]
+  );
+
+  // Shows what was saved on another computer, without a reload.
+  useKeepFresh(
+    async () => {
+      if (!isUuid) return;
+      if (readyAppointmentId !== appointment.id) {
+        if (loadProblem) setLoadAttempt((n) => n + 1);
+        return;
+      }
+      const newest = OPD_WORKUP_REASONS.map(
+        (reason) => readServerForm(formKey(scopeKey, reason))?.updatedAt ?? ""
+      ).reduce((a, b) => (a > b ? a : b), "");
+      const query = new URLSearchParams({
+        appointmentId: appointment.id,
+        changedSince: newest || new Date(0).toISOString(),
+      });
+      const data = await fetch(`/api/crm/opd/consultations?${query}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null);
+      if (!Array.isArray(data?.consultations)) return;
+      for (const row of data.consultations as ServerOpdConsultationRecord[]) {
+        opdFormSync.receive(formKey(scopeKey, row.workupReason), toFormCopy(row));
+      }
+    },
+    { everyMs: 30_000 }
+  );
 
   /** Null once this workspace is closed. */
   const openAppointmentIdRef = React.useRef<string | null>(null);
@@ -365,7 +463,13 @@ export function OpdConsultationWorkspace({
       nextSelectedReason: OpdWorkupReason;
       nextWorkups: Record<OpdWorkupReason, AnyOpdWorkupData>;
       nextDirtyReasons: OpdWorkupReason[];
+      /** The form the person, or Eva for them, changed. It is saved after a short pause. */
+      edited?: OpdWorkupReason;
+      /** A form that was only opened and got values from another form. Not saved by itself. */
+      prefilled?: OpdWorkupReason;
     }) => {
+      const { edited, prefilled } = params;
+      const before = readCachedWorkupSession(scopeKey);
       const partialWorkups: Partial<Record<OpdWorkupReason, AnyOpdWorkupData>> = {};
       for (const reason of params.nextAddedPages) {
         partialWorkups[reason] = params.nextWorkups[reason];
@@ -375,10 +479,32 @@ export function OpdConsultationWorkspace({
         selectedReason: params.nextSelectedReason,
         workupsByReason: partialWorkups,
         dirtyReasons: params.nextDirtyReasons,
+        prefilledReasons: params.nextDirtyReasons.filter(
+          (reason) =>
+            reason !== edited &&
+            (before?.prefilledReasons?.includes(reason) ||
+              (reason === prefilled && !before?.dirtyReasons.includes(reason)))
+        ),
+        patientId: patient?.id || appointment.patientId,
+        patientName: patient?.fullName || appointment.patientName,
+        doctorId: appointment.doctorId || null,
         updatedAt: new Date().toISOString(),
       });
+      if (edited && isUuid && readyAppointmentId === appointment.id) {
+        opdFormSync.edited(formKey(scopeKey, edited));
+      }
     },
-    [scopeKey]
+    [
+      scopeKey,
+      isUuid,
+      readyAppointmentId,
+      appointment.id,
+      appointment.patientId,
+      appointment.patientName,
+      appointment.doctorId,
+      patient?.id,
+      patient?.fullName,
+    ]
   );
 
   const openOrSwitchPage = (reason: OpdWorkupReason) => {
@@ -414,6 +540,7 @@ export function OpdConsultationWorkspace({
       nextSelectedReason: reason,
       nextWorkups,
       nextDirtyReasons,
+      prefilled: reason,
     });
   };
 
@@ -425,17 +552,28 @@ export function OpdConsultationWorkspace({
     openOrSwitchPage(reason);
   };
 
-  const handleRemovePage = (reason: OpdWorkupReason) => {
-    if (addedPages.length <= 1) return;
-    if (savedReasons.includes(reason) || statusByReason[reason] === "FINALIZED") return;
-    if (
-      dirtyReasons.includes(reason) &&
-      !window.confirm(
-        `Remove "${OPD_WORKUP_META[reason].shortLabel}" and discard its unsaved entries?`
-      )
-    ) {
-      return;
+  const handleRemovePage = async (reason: OpdWorkupReason) => {
+    if (addedPages.length <= 1 || statusByReason[reason] === "FINALIZED") return;
+    const label = OPD_WORKUP_META[reason].shortLabel;
+    const hasEntries = dirtyReasons.includes(reason) || savedReasons.includes(reason);
+    if (hasEntries && !window.confirm(`Remove "${label}" and everything entered on it?`)) return;
+
+    const key = formKey(scopeKey, reason);
+    await opdFormSync.forget(key);
+    const savedId = readServerForm(key)?.id;
+    if (savedId) {
+      const res = await fetch(`/api/crm/opd/consultations/${savedId}`, { method: "DELETE" }).catch(
+        () => null
+      );
+      if (!res?.ok && res?.status !== 404) {
+        const data = await res?.json().catch(() => null);
+        setFeedback({ type: "error", message: data?.error || `${label} could not be removed.` });
+        return;
+      }
     }
+    forgetServerForm(key);
+    setSavedReasons((prev) => prev.filter((r) => r !== reason));
+    setConsultationIdsByReason((prev) => ({ ...prev, [reason]: undefined }));
 
     const nextAddedPages = addedPages.filter((r) => r !== reason);
     const nextSelectedReason =
@@ -482,6 +620,7 @@ export function OpdConsultationWorkspace({
       nextSelectedReason: selectedReason,
       nextWorkups,
       nextDirtyReasons,
+      edited: selectedReason,
     });
   };
 
@@ -536,6 +675,7 @@ export function OpdConsultationWorkspace({
         nextSelectedReason: reason,
         nextWorkups,
         nextDirtyReasons,
+        prefilled: reason,
       });
       return true;
     },
@@ -618,7 +758,13 @@ export function OpdConsultationWorkspace({
         setWorkupsByReason(nextWorkups);
         setDirtyReasons(nextDirtyReasons);
         setFeedback(null);
-        persistSnapshot({ nextAddedPages, nextSelectedReason, nextWorkups, nextDirtyReasons });
+        persistSnapshot({
+          nextAddedPages,
+          nextSelectedReason,
+          nextWorkups,
+          nextDirtyReasons,
+          edited: targetReason,
+        });
       };
 
       const apply = (patchToApply: Record<string, unknown>, force: boolean) => {
@@ -653,7 +799,13 @@ export function OpdConsultationWorkspace({
           action: {
             label: "Undo",
             onClick: ifStillOpen(() =>
-              commit(before.addedPages, before.selectedReason, before.workup, before.dirtyReasons)
+              commit(
+                before.addedPages,
+                before.selectedReason,
+                before.workup,
+                // The filled values may be saved already, so taking them back has to be saved too.
+                Array.from(new Set([...before.dirtyReasons, targetReason]))
+              )
             ),
           },
         });
@@ -716,6 +868,7 @@ export function OpdConsultationWorkspace({
     const dirtyReasons = dirtyReasonsRef.current;
 
     const candidateSet = new Set<OpdWorkupReason>();
+    const statusByReason = statusByReasonRef.current;
     for (const reason of dirtyReasons) {
       if (statusByReason[reason] !== "FINALIZED") {
         candidateSet.add(reason);
@@ -732,80 +885,41 @@ export function OpdConsultationWorkspace({
 
     setIsSaving(true);
     setFeedback(null);
-    try {
-      const results = await Promise.all(
-        reasonsToSave.map(async (reason) => {
-          const payload = {
-            appointmentId: appointment.id,
-            patientId: patient?.id || appointment.patientId,
-            doctorId: appointment.doctorId || null,
-            workupReason: reason,
-            workupData: workupsByReason[reason],
-          };
+    // The save reads the browser copy, which a form without edits does not have yet.
+    persistSnapshot({
+      nextAddedPages: addedPages,
+      nextSelectedReason: selectedReason,
+      nextWorkups: workupsByReason,
+      nextDirtyReasons: dirtyReasons,
+    });
+    const results = await Promise.all(
+      reasonsToSave.map((reason) =>
+        opdFormSync.saveNow(formKey(scopeKey, reason), { force: true })
+      )
+    );
+    setIsSaving(false);
 
-          const res = await fetch("/api/crm/opd/consultations", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || !data.success || !data.consultation) {
-            throw new Error(
-              data.error || `Failed to save ${OPD_WORKUP_META[reason].shortLabel}.`
-            );
-          }
-          return { reason, consultation: data.consultation as ServerOpdConsultationRecord };
-        })
-      );
-
-      const nextIds = { ...consultationIdsByReason };
-      const nextSavedSet = new Set(savedReasons);
-      const nextStatusByReason = { ...statusByReason };
-
-      for (const { reason, consultation } of results) {
-        nextIds[reason] = consultation.id;
-        nextSavedSet.add(reason);
-        nextStatusByReason[reason] =
-          consultation.status === "FINALIZED" ? "FINALIZED" : "DRAFT";
-      }
-
-      const savedThisCall = new Set(reasonsToSave);
-      const nextDirtyReasons = dirtyReasons.filter((r) => !savedThisCall.has(r));
-
-      setConsultationIdsByReason(nextIds);
-      setSavedReasons(Array.from(nextSavedSet));
-      setStatusByReason(nextStatusByReason);
-      setDirtyReasons(nextDirtyReasons);
-
-      persistSnapshot({
-        nextAddedPages: addedPages,
-        nextSelectedReason: selectedReason,
-        nextWorkups: workupsByReason,
-        nextDirtyReasons,
-      });
-
-      const savedLabels = reasonsToSave
-        .map((r) => OPD_WORKUP_META[r].shortLabel)
-        .join(" & ");
-      setFeedback({
-        type: "success",
-        message: `${savedLabels} saved to patient record.`,
-      });
-
-      if (mentionedStaff.length > 0) {
-        void sendStaffHandoffNotifications();
-      }
-
-      return nextIds[selectedReason] || results[0]?.consultation.id || null;
-    } catch (err) {
+    const labelOf = (reason: OpdWorkupReason) => OPD_WORKUP_META[reason].shortLabel;
+    const failed = reasonsToSave.find((_, index) => !results[index]);
+    if (failed) {
+      const { status, message } = opdFormSync.status(formKey(scopeKey, failed));
       setFeedback({
         type: "error",
-        message: err instanceof Error ? err.message : "Network error while saving OPD workup.",
+        message:
+          status === "offline"
+            ? "No connection. What you typed is kept here and saved when the connection is back."
+            : message || `${labelOf(failed)} was finalized on another computer.`,
       });
       return null;
-    } finally {
-      setIsSaving(false);
     }
+    setFeedback({
+      type: "success",
+      message: `${reasonsToSave.map(labelOf).join(" & ")} saved to patient record.`,
+    });
+    if (mentionedStaff.length > 0) {
+      void sendStaffHandoffNotifications();
+    }
+    return readServerForm(formKey(scopeKey, selectedReason))?.id || null;
   };
 
   const handleFinalize = async () => {
@@ -818,7 +932,7 @@ export function OpdConsultationWorkspace({
     }
 
     let targetId = consultationIdsByReason[selectedReason] || null;
-    if (!targetId || dirtyReasons.length > 0) {
+    if (!targetId || dirtyReasonsRef.current.length > 0) {
       targetId = await handleSave();
       if (!targetId) return;
     }
@@ -885,6 +999,9 @@ export function OpdConsultationWorkspace({
   const isActiveDirty = dirtyReasons.includes(selectedReason);
   const activeConsultationId = consultationIdsByReason[selectedReason] || null;
   const hasAnyDirty = dirtyReasons.length > 0;
+  const syncStates = dirtyReasons.map((reason) => syncByReason[reason]);
+  const syncStatuses = syncStates.map((state) => state?.status);
+  const saveProblem = syncStates.find((state) => state?.status === "refused")?.message;
 
   const isPatientUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     appointment.patientId || ""
@@ -976,7 +1093,7 @@ export function OpdConsultationWorkspace({
         addedPages={addedPages}
         onSelectReason={handleSelectReason}
         onAddPage={handleAddPage}
-        onRemovePage={handleRemovePage}
+        onRemovePage={(reason) => void handleRemovePage(reason)}
         savedReasons={savedReasons}
         dirtyReasons={dirtyReasons}
         statusByReason={statusByReason}
@@ -1129,14 +1246,31 @@ export function OpdConsultationWorkspace({
               <Lock className="h-3 w-3" />
               Finalized
             </Badge>
+          ) : saveProblem ? (
+            <Badge
+              role="alert"
+              title={saveProblem}
+              className="bg-rose-50 text-rose-700 border border-rose-200 text-[11px] max-w-[320px] truncate"
+            >
+              Not saved: {saveProblem}
+            </Badge>
           ) : isActiveDirty || hasAnyDirty ? (
-            <Badge className="bg-amber-50 text-amber-700 border border-amber-200 text-[11px] shrink-0">
-              Unsaved Changes{dirtyReasons.length > 1 ? ` (${dirtyReasons.length} pages)` : ""}
+            <Badge
+              role="status"
+              className="bg-amber-50 text-amber-700 border border-amber-200 text-[11px] shrink-0"
+            >
+              {syncStatuses.includes("offline")
+                ? "No connection. Kept here, saves when it is back"
+                : syncStatuses.includes("saving")
+                  ? "Saving…"
+                  : "Not saved yet"}
             </Badge>
           ) : activeConsultationId ? (
-            <Badge className="bg-blue-50 text-blue-700 border border-blue-200 text-[11px] shrink-0">
-              Draft Saved ({savedReasons.length}{" "}
-              {savedReasons.length === 1 ? "page" : "pages"})
+            <Badge
+              role="status"
+              className="bg-blue-50 text-blue-700 border border-blue-200 text-[11px] shrink-0"
+            >
+              Draft saved
             </Badge>
           ) : (
             <Badge className="bg-slate-100 text-slate-600 border border-slate-200 text-[11px] gap-1 shrink-0">
