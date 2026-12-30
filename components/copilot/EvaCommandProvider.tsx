@@ -11,6 +11,7 @@ import type { EvaPageAction } from "@/modules/ai/copilot/tool-registry";
 import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import {
   evaStoreActions,
+  getEvaState,
   useEvaMode,
   useEvaPageContext,
   useEvaPendingClarification,
@@ -152,6 +153,11 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
       const controller = new AbortController();
       abortRef.current = controller;
       const actionRun = createActionRun(previous?.run);
+      // A dictation that waits for its patient goes on when the answer opens one.
+      const waiting =
+        !previous && getEvaState().pendingClarification?.pendingIntentTool === "select_opd_patient"
+          ? patientChoiceRef.current
+          : null;
       const inConversation = previous?.inConversation ?? onEvaPageRef.current;
       patientChoiceRef.current = null;
 
@@ -199,7 +205,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
             setTranscript(ev.transcript);
           } else if (ev.type === "page_action") {
             const result = await actionRun.run(ev.action);
-            if (result.choices?.length) {
+            if (result.choices) {
               patientChoices = result.choices;
               clarificationRef.current = {
                 question: result.error || "Which patient should I open?",
@@ -214,6 +220,14 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
             if (result.ok && result.label) {
               chips.push(result.label);
               setAppliedChips([...chips]);
+            }
+            if (result.ok && ev.action.type === "OPD_SELECT_PATIENT" && waiting) {
+              for (const held of waiting.held.splice(0)) {
+                const heldResult = await actionRun.run(held);
+                if (heldResult.ok && heldResult.label) chips.push(heldResult.label);
+                if (heldResult.error) actionErrors.push(heldResult.error);
+                setAppliedChips([...chips]);
+              }
             }
           } else if (ev.type === "action_card") {
             cards.push(ev.card);
@@ -334,7 +348,10 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
 
         if (clarificationRef.current) {
           if (patientChoices) {
-            patientChoiceRef.current = { options: patientChoices, held: actionRun.heldActions() };
+            patientChoiceRef.current = {
+              options: patientChoices,
+              held: [...(waiting?.held ?? []), ...actionRun.heldActions()],
+            };
           }
           // Set after the actions, because opening a patient clears earlier questions.
           setPendingClarification(clarificationRef.current);
@@ -439,22 +456,37 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
             type: "OPD_SELECT_PATIENT",
             appointmentId: picked.appointmentId,
             patientId: picked.patientId,
-            patientName: picked.label,
+            patientName: picked.name ?? picked.label,
+            newVisit: picked.newVisit,
           },
           ...pendingChoice.held,
         ];
-        for (const action of actions) {
+        for (const [index, action] of actions.entries()) {
           const result = await actionRun.run(action);
+          // Without the patient the rest is not done, so nothing else is reported.
+          if (index === 0 && !result.ok) {
+            errors.push(result.error || "The patient was not opened, so nothing was filled.");
+            break;
+          }
           if (result.ok && result.label) done.push(result.label);
           if (result.error) errors.push(result.error);
           setAppliedChips([...done]);
         }
-        setStatusText(
-          [done.join(" · "), errors.length > 0 ? `Please check: ${errors.join(" ")}` : ""]
-            .filter(Boolean)
-            .join(". ")
-        );
+        const reply = [
+          done.join(" · "),
+          errors.length > 0 ? `${done.length > 0 ? "Please check: " : ""}${errors.join(" ")}` : "",
+        ]
+          .filter(Boolean)
+          .join(". ");
+        setStatusText(reply);
         setPhase(done.length > 0 ? "done" : "error");
+        if (onEvaPageRef.current) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", content: cleaned },
+            { id: `a-${Date.now()}`, role: "assistant", content: reply, appliedActions: done },
+          ]);
+        }
         return;
       }
       const pendingIntent = pendingClarification
@@ -602,6 +634,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
 
   const reset = React.useCallback(() => {
     stopHardware();
+    patientChoiceRef.current = null;
     setPhase("idle");
     setTranscript("");
     setAppliedChips([]);

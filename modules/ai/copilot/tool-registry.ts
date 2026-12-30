@@ -58,6 +58,8 @@ export type EvaPageAction =
       patientId?: string;
       query?: string;
       patientName?: string;
+      /** Set by the screen after the person chose to book a visit first. Never by the model. */
+      newVisit?: "walk_in" | "register";
     }
   | {
       type: "OPD_SWITCH_WORKUP";

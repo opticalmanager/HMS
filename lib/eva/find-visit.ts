@@ -14,7 +14,7 @@ export type VisitSearch<T> =
   | { visit: T | Appointment }
   /** Registered, but without any appointment. */
   | { patient: Pick<Patient, "id" | "fullName"> }
-  | { error: string; choices?: EvaPatientChoice[] };
+  | { error: string; choices?: EvaPatientChoice[]; notFound?: true };
 
 /**
  * Finds the visit a person means. The lists on screen are searched in order, then the
@@ -94,5 +94,5 @@ export async function findVisit<T extends QueuePatientEntry>(
   } catch {
     return { error: "Could not search patients. Check the connection and try again." };
   }
-  return { error: `I could not find a patient matching "${spoken}".` };
+  return { error: `I could not find a patient matching "${spoken}".`, notFound: true };
 }

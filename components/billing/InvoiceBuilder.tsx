@@ -1223,7 +1223,7 @@ export function InvoiceBuilder({
         return;
       }
 
-      if (e.altKey && e.key.toLowerCase() === "p") {
+      if (!embedded && e.altKey && e.key.toLowerCase() === "p") {
         e.preventDefault();
         setShowPatientSearch(true);
         window.setTimeout(() => patientSearchRef.current?.focus(), 0);
@@ -1236,7 +1236,7 @@ export function InvoiceBuilder({
         return;
       }
 
-      if (!isTyping && e.key === "/") {
+      if (!embedded && !isTyping && e.key === "/") {
         e.preventDefault();
         setShowPatientSearch(true);
         window.setTimeout(() => patientSearchRef.current?.focus(), 0);
@@ -1298,7 +1298,8 @@ export function InvoiceBuilder({
                     Press <kbd className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[9px] text-slate-500">/</kbd>
                   </span>
                 )}
-                {currentPatientName && (
+                {/* As a tab, the bill belongs to the patient whose forms are open. */}
+                {currentPatientName && !embedded && (
                   <button
                     type="button"
                     onClick={() => {

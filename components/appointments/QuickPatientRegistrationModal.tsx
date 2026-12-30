@@ -108,25 +108,6 @@ export function QuickPatientRegistrationModal({
 
   const aiSeedNonce = aiSeed?.nonce ?? null;
   React.useEffect(() => {
-    if (!open || !aiSeedNonce) return;
-    if (appliedSeedNonceRef.current === aiSeedNonce) return;
-    const seed = aiSeedRef.current;
-    if (!seed || seed.nonce !== aiSeedNonce) return;
-    appliedSeedNonceRef.current = aiSeedNonce;
-
-    void Promise.resolve().then(() => {
-      setForm((prev) => ({
-        ...prev,
-        ...(seed.fullName ? { fullName: seed.fullName } : {}),
-        ...(seed.phone ? { phone: seed.phone } : {}),
-        ...(seed.age ? { age: seed.age } : {}),
-        ...(seed.gender ? { gender: seed.gender } : {}),
-      }));
-      onAiSeedConsumedRef.current?.();
-    });
-  }, [open, aiSeedNonce]);
-
-  React.useEffect(() => {
     if (!open) return;
     const id = window.setTimeout(() => {
       setErrorMessage(null);
@@ -159,6 +140,26 @@ export function QuickPatientRegistrationModal({
     }, 0);
     return () => window.clearTimeout(id);
   }, [open]);
+
+  // Declared after the reset above, so a form that opens with Eva's details keeps them.
+  React.useEffect(() => {
+    if (!open || !aiSeedNonce) return;
+    const id = window.setTimeout(() => {
+      const seed = aiSeedRef.current;
+      if (!seed || seed.nonce !== aiSeedNonce) return;
+      if (appliedSeedNonceRef.current === aiSeedNonce) return;
+      appliedSeedNonceRef.current = aiSeedNonce;
+      setForm((prev) => ({
+        ...prev,
+        ...(seed.fullName ? { fullName: seed.fullName } : {}),
+        ...(seed.phone ? { phone: seed.phone } : {}),
+        ...(seed.age ? { age: seed.age } : {}),
+        ...(seed.gender ? { gender: seed.gender } : {}),
+      }));
+      onAiSeedConsumedRef.current?.();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [open, aiSeedNonce]);
 
   React.useEffect(() => {
     const digits = form.phone.replace(/\D/g, "");

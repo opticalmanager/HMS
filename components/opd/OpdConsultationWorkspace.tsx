@@ -15,6 +15,7 @@ import {
   User,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
@@ -23,7 +24,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { OpdReasonSelector } from "@/components/opd/OpdReasonSelector";
+import { OpdReasonSelector, type OpdExtraTab } from "@/components/opd/OpdReasonSelector";
 import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
 import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
 import {
@@ -84,7 +85,7 @@ import type { Appointment, Patient } from "@/types/hms";
 interface OpdConsultationWorkspaceProps {
   appointment: Appointment;
   patient: Patient | null;
-  onOpenBillingModal: () => void;
+  onOpenBillingModal?: () => void;
   onOpenPrescriptionModal?: (context?: { chiefComplaint?: string; diagnosis?: string }) => void;
   onOpenPrintModal: (reason?: OpdWorkupReason) => void;
   onOpenPrintRx?: (reason?: OpdWorkupReason) => void;
@@ -97,6 +98,14 @@ interface OpdConsultationWorkspaceProps {
   onAppointmentUpdated?: () => void;
   rxCount?: number;
   billCount?: number;
+  /**
+   * EVA's page shows the prescription and the bill as tabs next to the forms. This is the
+   * one that is open, or null while a form is shown. `children` holds what the tabs show.
+   */
+  openTab?: OpdExtraTab | null;
+  /** A form was picked or filled, so it has to come to the front. */
+  onShowForm?: () => void;
+  children?: React.ReactNode;
 }
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
@@ -148,6 +157,9 @@ export function OpdConsultationWorkspace({
   onAppointmentUpdated,
   rxCount = 0,
   billCount = 0,
+  openTab,
+  onShowForm,
+  children,
 }: OpdConsultationWorkspaceProps) {
   const scopeKey = React.useMemo(
     () => buildWorkupScopeKey(appointment.organizationId, appointment.id),
@@ -508,6 +520,7 @@ export function OpdConsultationWorkspace({
   );
 
   const openOrSwitchPage = (reason: OpdWorkupReason) => {
+    onShowForm?.();
     const nextAddedPages = addedPages.includes(reason)
       ? addedPages
       : [...addedPages, reason];
@@ -644,6 +657,7 @@ export function OpdConsultationWorkspace({
     filledFieldKeys: activeFilledFieldKeys,
     onSwitchOrAddWorkup: (reason) => {
       if (!OPD_WORKUP_REASONS.includes(reason)) return false;
+      onShowForm?.();
       const curAdded = addedPagesRef.current;
       const nextAddedPages = curAdded.includes(reason) ? curAdded : [...curAdded, reason];
       let nextWorkups = workupsRef.current;
@@ -749,6 +763,7 @@ export function OpdConsultationWorkspace({
         nextWorkup: AnyOpdWorkupData,
         nextDirtyReasons: OpdWorkupReason[]
       ) => {
+        onShowForm?.();
         const nextWorkups = { ...workupsRef.current, [targetReason]: nextWorkup };
         addedPagesRef.current = nextAddedPages;
         selectedReasonRef.current = nextSelectedReason;
@@ -1103,10 +1118,12 @@ export function OpdConsultationWorkspace({
         onOpenBillingModal={onOpenBillingModal}
         rxCount={rxCount}
         billCount={billCount}
+        openTab={openTab}
       />
 
       {/* 2. Scrollable Active Workup Form Canvas (Enter moves to next field across all forms) */}
       <div
+        hidden={Boolean(openTab)}
         className="flex-1 overflow-y-auto rounded-xl border border-slate-300/80 bg-slate-100/65 p-2 sm:p-3 min-h-0"
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1240,7 +1257,12 @@ export function OpdConsultationWorkspace({
       </div>
 
       {/* 2. Clean Sticky Bottom Action Bar (status + @tag handoff + actions) */}
-      <div className="bg-white border border-slate-300/85 rounded-xl px-3 py-2 shadow-xs ring-1 ring-slate-900/[0.03] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div
+        className={cn(
+          "bg-white border border-slate-300/85 rounded-xl px-3 py-2 shadow-xs ring-1 ring-slate-900/[0.03] flex flex-wrap items-center justify-between gap-2 shrink-0",
+          openTab && "hidden"
+        )}
+      >
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {isReadOnly ? (
             <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] gap-1 shrink-0">
@@ -1371,6 +1393,8 @@ export function OpdConsultationWorkspace({
           )}
         </div>
       </div>
+
+      {children}
 
       {/* Post-Finalization Completion Modal */}
       <Dialog open={completionModalOpen} onOpenChange={setCompletionModalOpen}>

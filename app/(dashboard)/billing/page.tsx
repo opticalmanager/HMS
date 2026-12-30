@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { findPatientByQuery } from "@/lib/eva/find-patient";
-import { useEvaPageBridge, type EvaActionResult } from "@/components/copilot/EvaAssistantProvider";
+import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -36,8 +36,10 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { InvoiceBuilder, type BillPrefill, type InvoiceBillingEntity } from "@/components/billing/InvoiceBuilder";
+import { InvoiceBuilder } from "@/components/billing/InvoiceBuilder";
 import { readDraftBill, type DraftBill } from "@/lib/billing/draft-bill";
+import { useBillPrefill } from "@/hooks/useBillPrefill";
+import { useBillingEntities } from "@/hooks/useBillingEntities";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { toast } from "sonner";
 import { formatCurrencyINR, formatClinicalDate } from "@/utils/formatting";
@@ -49,8 +51,6 @@ type BillingInvoiceRow = Invoice & {
   billingEntityCode?: string | null;
   isDraft?: boolean;
 };
-
-const ACTIVE_ENTITY_STORAGE_KEY = "hms_active_billing_entity_code_v1";
 
 function getLocalTodayIso(): string {
   const now = new Date();
@@ -93,7 +93,7 @@ function BillingPageContent() {
     doctorName?: string;
     initialConsultationFee?: number;
   } | null>(null);
-  const [billPrefill, setBillPrefill] = React.useState<BillPrefill | null>(null);
+  const { prefill: billPrefill, fill: fillBill } = useBillPrefill();
   const [openDraft, setOpenDraft] = React.useState<DraftBill | null>(null);
   const [draftLoading, setDraftLoading] = React.useState(Boolean(draftParam));
   /** The draft the form already shows, so saving one does not reload it. */
@@ -164,10 +164,17 @@ function BillingPageContent() {
   const [invoicesList, setInvoicesList] = React.useState<BillingInvoiceRow[]>([]);
   const [loadingInvoices, setLoadingInvoices] = React.useState(false);
 
-  const [billingEntities, setBillingEntities] = React.useState<InvoiceBillingEntity[]>([]);
-  const [activeEntityCode, setActiveEntityCode] = React.useState<string>("");
+  const entityParam = (searchParams.get("entity") || "").trim().toUpperCase();
+  const {
+    entities: billingEntities,
+    active: activeBillingEntity,
+    loading: loadingEntities,
+    select: selectEntity,
+  } = useBillingEntities({
+    preferredCode: entityParam,
+    draftEntityId: openDraft?.billingEntityId,
+  });
   const [showAllEntities, setShowAllEntities] = React.useState(false);
-  const [loadingEntities, setLoadingEntities] = React.useState(true);
   const [entityMenuOpen, setEntityMenuOpen] = React.useState(false);
   const entityMenuRef = React.useRef<HTMLDivElement>(null);
 
@@ -188,53 +195,6 @@ function BillingPageContent() {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [entityMenuOpen]);
-
-  const entityParam = (searchParams.get("entity") || "").trim().toUpperCase();
-
-  React.useEffect(() => {
-    let active = true;
-    const loadEntities = async () => {
-      setLoadingEntities(true);
-      try {
-        const res = await fetch("/api/crm/settings/billing-entities");
-        const data = await res.json().catch(() => ({}));
-        if (!active) return;
-        if (res.ok && data?.success && Array.isArray(data.entities)) {
-          const list = data.entities as InvoiceBillingEntity[];
-          setBillingEntities(list);
-          if (list.length > 0) {
-            const savedCode =
-              typeof window !== "undefined"
-                ? (window.localStorage.getItem(ACTIVE_ENTITY_STORAGE_KEY) || "").toUpperCase()
-                : "";
-            const preferred =
-              (entityParam && list.find((e) => e.code.toUpperCase() === entityParam)) ||
-              (savedCode && list.find((e) => e.code.toUpperCase() === savedCode)) ||
-              list.find((e) => e.isDefault) ||
-              list[0];
-            if (preferred) setActiveEntityCode(preferred.code);
-          }
-        }
-      } catch {
-        // Fallback silently to default single-entity mode
-      } finally {
-        if (active) setLoadingEntities(false);
-      }
-    };
-    void loadEntities();
-    return () => {
-      active = false;
-    };
-  }, [entityParam]);
-
-  const activeBillingEntity = React.useMemo(() => {
-    if (billingEntities.length === 0) return null;
-    return (
-      billingEntities.find((e) => e.code === activeEntityCode) ||
-      billingEntities.find((e) => e.isDefault) ||
-      billingEntities[0]
-    );
-  }, [billingEntities, activeEntityCode]);
 
   // Continue a saved draft in the same form
   React.useEffect(() => {
@@ -287,28 +247,15 @@ function BillingPageContent() {
     if (draftParam) router.replace("/billing", { scroll: false });
   }, [draftParam, router]);
 
-  // The draft keeps its own billing entity until a person picks another one
-  const draftEntityCode = React.useMemo(
-    () => billingEntities.find((e) => e.id === openDraft?.billingEntityId)?.code,
-    [billingEntities, openDraft]
-  );
-  React.useEffect(() => {
-    if (!draftEntityCode) return;
-    void Promise.resolve().then(() => setActiveEntityCode(draftEntityCode));
-  }, [draftEntityCode]);
-
   const handleSelectEntity = React.useCallback(
     (code: string) => {
-      setActiveEntityCode(code);
+      selectEntity(code);
       setShowAllEntities(false);
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem(ACTIVE_ENTITY_STORAGE_KEY, code);
-      }
       const nextParams = new URLSearchParams(searchParams.toString());
       nextParams.set("entity", code);
       router.replace(`/billing?${nextParams.toString()}`, { scroll: false });
     },
-    [router, searchParams]
+    [router, searchParams, selectEntity]
   );
 
   const loadDbInvoices = React.useCallback(async () => {
@@ -483,30 +430,9 @@ function BillingPageContent() {
         return { ok: true, label: billPatientId ? "Opened a bill for this patient" : "Opened New Bill" };
       }
 
-      const items = bill.items;
-      return new Promise<EvaActionResult>((resolve) => {
-        const timer = window.setTimeout(() => {
-          setBillPrefill(null);
-          resolve({ ok: false, error: "The bill items could not be filled. Please add them by hand." });
-        }, 15000);
-        setBillPrefill({
-          nonce: crypto.randomUUID(),
-          patientId: billPatientId,
-          startNew: Boolean(billPatientId) && prefillPatient?.patientId !== billPatientId,
-          items,
-          addToExisting: bill.addToExisting,
-          discountPercent: bill.discountPercent,
-          paymentMode: bill.paymentMode,
-          onApplied: (warnings) => {
-            window.clearTimeout(timer);
-            setBillPrefill(null);
-            resolve({
-              ok: true,
-              label: `Filled ${items.length} bill item${items.length === 1 ? "" : "s"} for review`,
-              ...(warnings.length > 0 ? { error: warnings.join(" ") } : {}),
-            });
-          },
-        });
+      return fillBill(bill, {
+        patientId: billPatientId,
+        startNew: Boolean(billPatientId) && prefillPatient?.patientId !== billPatientId,
       });
     },
   });
