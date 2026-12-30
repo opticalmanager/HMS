@@ -30,6 +30,7 @@ import {
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
 import { EvaQuestionCard } from "./EvaQuestionCard";
+import { useIsDialogOpen } from "./EvaLayer";
 import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
 import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import { cn } from "@/lib/utils";
@@ -60,7 +61,7 @@ export function EvaVoiceDock({
     setPendingClarification,
     appendVoiceTurn,
   } = evaStoreActions;
-  const { createActionRun } = useEvaBridgeActions();
+  const { createActionRun, captureRequestContext } = useEvaBridgeActions();
   // Set while the user is picking between patients who fit the spoken name.
   const patientChoiceRef = React.useRef<{
     options: EvaPatientChoice[];
@@ -78,6 +79,7 @@ export function EvaVoiceDock({
   const [showFullTranscript, setShowFullTranscript] = React.useState(false);
   const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);
+  const isDialogOpen = useIsDialogOpen();
   const abortRef = React.useRef<AbortController | null>(null);
   const dockRef = React.useRef<HTMLDivElement>(null);
 
@@ -451,7 +453,7 @@ export function EvaVoiceDock({
       await consumeVoiceCommandStream(
         JSON.stringify({
           text: cleaned,
-          pageContext,
+          pageContext: captureRequestContext(),
           recentTurns: recentVoiceTurns,
           ...(pendingIntent ? { pendingIntent } : {}),
         }),
@@ -462,7 +464,7 @@ export function EvaVoiceDock({
     [
       consumeVoiceCommandStream,
       createActionRun,
-      pageContext,
+      captureRequestContext,
       pendingClarification,
       recentVoiceTurns,
       setPendingClarification,
@@ -474,7 +476,7 @@ export function EvaVoiceDock({
     async (blob: Blob) => {
       const fd = new FormData();
       fd.append("audio", blob, "eva-voice.webm");
-      fd.append("pageContext", JSON.stringify(pageContext));
+      fd.append("pageContext", JSON.stringify(captureRequestContext()));
       if (recentVoiceTurns.length > 0) {
         fd.append("recentTurns", JSON.stringify(recentVoiceTurns));
       }
@@ -490,7 +492,7 @@ export function EvaVoiceDock({
       }
       await consumeVoiceCommandStream(fd, {});
     },
-    [consumeVoiceCommandStream, pageContext, pendingClarification, recentVoiceTurns]
+    [consumeVoiceCommandStream, captureRequestContext, pendingClarification, recentVoiceTurns]
   );
 
   const recorder = useEvaAudioRecorder({
@@ -694,7 +696,10 @@ export function EvaVoiceDock({
     : undefined;
 
   const isOpdPage = pageContext.pathname.startsWith("/opd");
-  const bottomOffsetClass = isOpdPage ? "bottom-16" : "bottom-4";
+  // Pop-ups keep their buttons at the bottom right, so Eva moves to the left corner.
+  const dockPlaceClass = isDialogOpen
+    ? "bottom-3 left-3"
+    : `${isOpdPage ? "bottom-16" : "bottom-4"} left-1/2 -translate-x-1/2`;
 
   const handleContinueInChat = () => {
     stopHardware();
@@ -737,7 +742,7 @@ export function EvaVoiceDock({
         onPointerCancel={handleDragPointerUp}
         className={cn(
           "fixed z-50 print:hidden touch-none select-none",
-          !dragPos && `${bottomOffsetClass} left-1/2 -translate-x-1/2`,
+          !dragPos && dockPlaceClass,
           isDragging ? "cursor-grabbing scale-[1.03]" : "cursor-grab transition-shadow duration-200"
         )}
       >
@@ -846,8 +851,9 @@ export function EvaVoiceDock({
       aria-label="Eva AI Voice Assistant"
       style={positionStyle}
       className={cn(
-        "fixed z-50 w-[min(650px,calc(100vw-24px))] print:hidden",
-        !dragPos && `${bottomOffsetClass} left-1/2 -translate-x-1/2 animate-in fade-in slide-in-from-bottom-5 duration-300`,
+        "fixed z-50 print:hidden",
+        isDialogOpen ? "w-[min(360px,calc(100vw-24px))]" : "w-[min(650px,calc(100vw-24px))]",
+        !dragPos && `${dockPlaceClass} animate-in fade-in slide-in-from-bottom-5 duration-300`,
         isDragging && "scale-[1.01] select-none"
       )}
     >
@@ -907,12 +913,12 @@ export function EvaVoiceDock({
             <div className="flex-1 min-w-0">
               {/* Meta Header */}
               <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 text-[13px] font-bold tracking-tight text-slate-900">
+                <span className="inline-flex items-center gap-1 text-[13px] font-bold tracking-tight text-slate-900 whitespace-nowrap">
                   <GripHorizontal className="h-3.5 w-3.5 text-slate-300 shrink-0" />
                   Eva AI
                   <Sparkles className="h-3 w-3 text-[#2563EB]" />
                 </span>
-                {(pageContext.pageLabel || pageContext.activePatientName) && (
+                {!isDialogOpen && (pageContext.pageLabel || pageContext.activePatientName) && (
                   <span className="inline-flex items-center rounded-full border border-sky-200/80 bg-sky-50/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700 truncate max-w-[230px]">
                     {isOpdPage && pageContext.activePatientName
                       ? `${pageContext.activePatientName}${
@@ -981,14 +987,14 @@ export function EvaVoiceDock({
                   </span>
                 </div>
               ) : (
-                <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-slate-600 truncate">
+                <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-slate-600">
                   {phase === "done" && (
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                   )}
                   {phase === "error" && (
                     <AlertCircle className="h-3.5 w-3.5 text-rose-500 shrink-0" />
                   )}
-                  <span className="truncate">{statusText}</span>
+                  <span className="min-w-0 line-clamp-3">{statusText}</span>
                   {phase === "error" && transcript.trim() && (
                     <button
                       type="button"
@@ -1041,7 +1047,7 @@ export function EvaVoiceDock({
                 className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Chat</span>
+                <span className={isDialogOpen ? "sr-only" : "hidden sm:inline"}>Chat</span>
               </button>
 
               <button
@@ -1124,7 +1130,7 @@ export function EvaVoiceDock({
           )}
 
           {/* Role- & Page-Aware Quick Command Chips */}
-          {!isListening && !isBusy && quickChips.length > 0 && (
+          {!isListening && !isBusy && !isDialogOpen && quickChips.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               {quickChips.map((chip) => (
                 <button

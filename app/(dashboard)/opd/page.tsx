@@ -47,6 +47,8 @@ import { useClinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { matchQueuePatient } from "@/lib/eva/patient-match";
+import { stated } from "@/lib/eva/rx-draft";
+import { buildWorkupScopeKey, readCachedRxDraft } from "@/utils/opd-workup-cache";
 import { readSwrCache, fetchWithSwr, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
 import { getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/utils/appointment-time";
 import type { Appointment, Patient, VitalRecord, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
@@ -300,6 +302,8 @@ export default function OpdPage() {
   const [dbInvoices, setDbInvoices] = React.useState<Array<Record<string, unknown>>>([]);
   const [dbConsultations, setDbConsultations] = React.useState<PatientWorkupRecord[]>([]);
   const [allergyModalOpen, setAllergyModalOpen] = React.useState(false);
+  // Eva opens the allergy pop-up on its form, so that the dictated details can go in.
+  const [allergyDictations, setAllergyDictations] = React.useState(0);
   const [reportModalOpen, setReportModalOpen] = React.useState(false);
   const [uploadModalOpen, setUploadModalOpen] = React.useState(false);
   const [printRxModalOpen, setPrintRxModalOpen] = React.useState(false);
@@ -422,7 +426,55 @@ export default function OpdPage() {
         setPrintUniversalModalOpen(true);
         return true;
       }
-      return false;
+      if (modal === "allergy") {
+        setAllergyDictations((n) => n + 1);
+        setAllergyModalOpen(true);
+      }
+      if (modal === "report") setReportModalOpen(true);
+      if (modal === "upload") setUploadModalOpen(true);
+      return true;
+    },
+    getRxValues: () => {
+      const draft = selectedAppointment
+        ? readCachedRxDraft(
+            buildWorkupScopeKey(selectedAppointment.organizationId, selectedAppointment.id)
+          )
+        : null;
+      if (!draft) return {};
+      const { chiefComplaint, diagnosis, symptoms, clinicalAdvice, items, therapies } = draft;
+      return {
+        ...stated({ chiefComplaint, diagnosis, clinicalAdvice }),
+        ...stated({
+          followUpDays: draft.followUpDays,
+          followUpInstructions: draft.followUpInstructions,
+        }),
+        ...(symptoms?.length ? { symptoms } : {}),
+        ...(items?.length
+          ? {
+              medicines: items.map((i) =>
+                stated({
+                  brandName: i.spokenName,
+                  dosage: i.dosage,
+                  frequency: i.frequency,
+                  durationDays: i.durationDays,
+                  instructions: i.instructions,
+                })
+              ),
+            }
+          : {}),
+        ...(therapies?.length
+          ? {
+              therapies: therapies.map((t) =>
+                stated({
+                  therapyName: t.therapyName,
+                  frequency: t.frequency,
+                  duration: t.duration,
+                  instructions: t.instructions,
+                })
+              ),
+            }
+          : {}),
+      };
     },
     onPrefillRx: (payload) => {
       if (!selectedAppointment) return false;
@@ -437,6 +489,9 @@ export default function OpdPage() {
         remarks: payload.remarks,
         medicines: payload.medicines,
         therapies: payload.therapies,
+        removeMedicines: payload.removeMedicines,
+        removeTherapies: payload.removeTherapies,
+        removeSymptoms: payload.removeSymptoms,
       });
       setRxModalOpen(true);
       return true;
@@ -991,6 +1046,8 @@ export default function OpdPage() {
       />
 
       <PatientAllergyModal
+        key={allergyDictations}
+        startAdding={allergyDictations > 0}
         open={allergyModalOpen}
         onOpenChange={setAllergyModalOpen}
         patientId={selectedAppointment.patientId}

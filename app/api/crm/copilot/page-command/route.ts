@@ -6,6 +6,7 @@ import {
   getEffectiveBranchScope,
   getStaffAccessContext,
 } from "@/lib/auth-guard";
+import { evaPageContextSchema } from "@/modules/ai/copilot/voice-planner";
 import { validateAiInput } from "@/modules/ai/guardrails";
 import { defaultLlmClient } from "@/modules/ai/llm-client";
 import {
@@ -16,30 +17,12 @@ import {
 import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
 import { buildActiveWorkupPromptSection } from "@/modules/ai/copilot/workup-schema-catalog";
 import { defaultChatOrchestrator } from "@/modules/ai/copilot/chat-orchestrator";
-import { OPD_WORKUP_REASONS } from "@/lib/validations/opd-workup";
 
 export const maxDuration = 45;
 
 const pageCommandSchema = z.object({
   transcript: z.string().trim().min(1, "Command cannot be empty").max(3000),
-  pageContext: z
-    .object({
-      pathname: z.string().max(200),
-      pageLabel: z.string().max(80).optional(),
-      activeAppointmentId: z.string().uuid().optional().nullable(),
-      activePatientId: z.string().uuid().optional().nullable(),
-      activePatientName: z.string().max(160).optional().nullable(),
-      activeWorkupReason: z.enum(OPD_WORKUP_REASONS).optional().nullable(),
-      availableWorkupReasons: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
-      activeWorkupSummary: z.record(z.string(), z.unknown()).optional().nullable(),
-      activeBranchId: z.string().uuid().optional().nullable(),
-      activeWorkupStatus: z.enum(["DRAFT", "FINALIZED"]).optional().nullable(),
-      dirtyWorkups: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
-      openModal: z.enum(["rx", "billing", "print"]).optional().nullable(),
-      filledFieldKeys: z.array(z.string().max(120)).max(200).optional(),
-    })
-    .optional()
-    .nullable(),
+  pageContext: evaPageContextSchema.optional().nullable(),
 });
 
 const parsedPlanSchema = z.object({
@@ -101,7 +84,9 @@ export async function POST(request: NextRequest) {
     }
 
     const pageCtx = parsed.data.pageContext ?? null;
+    const evaAccess = { role, ...staffAccess };
     const ctx = await defaultChatOrchestrator.buildContext({
+      staffAccess: evaAccess,
       organizationId: clinicId,
       branchId: null,
       allowedBranchIds: branchScope.isRestricted ? branchScope.allowedBranchIds : undefined,
@@ -110,7 +95,6 @@ export async function POST(request: NextRequest) {
       appointmentId: pageCtx?.activeAppointmentId ?? null,
     });
 
-    const evaAccess = { role, ...staffAccess };
     const authorizedTools = getAuthorizedToolPromptList(evaAccess);
     const workupSchemaSection = buildActiveWorkupPromptSection(
       pageCtx?.activeWorkupReason ?? null,
@@ -123,7 +107,7 @@ Parse the speaker's transcript clause-by-clause and emit ONLY exact tool command
 STRICT ACCURACY & ANTI-HALLUCINATION PROTOCOL:
 1. CLAUSE-BY-CLAUSE COVERAGE: Before responding, mentally split the transcript into clauses (symptoms, duration, history, form tab switches, eye powers/measurements, notes, medicines/Rx, therapies, billing items/prices, patient switch, navigation). Every explicitly stated detail MUST appear in the matching tool call — NEVER silently drop fields the user spoke!
 2. ZERO FABRICATION: NEVER invent, guess, or default any number, measurement, sphere/cyl/axis, duration, drug name, dosage, price, diagnosis, or date that the user did NOT say. Leave unmentioned keys OMITTED from patch objects.
-3. STRICT RBAC: Emit ONLY tools from AUTHORIZED TOOLS for role '${role}'.
+3. STRICT ACCESS: Emit ONLY tools from AUTHORIZED TOOLS, which come from the user's own Staff Access settings.
 4. NEVER NAVIGATE TO CURRENT PAGE: Active Page is '${pageCtx?.pathname || "unknown"}'. If already on '/opd', NEVER call navigate_to_page("opd").
 5. MULTI-TARGET COMMANDS (emit multiple commands in order when spoken):
    - Switch/add workup tab -> "switch_or_add_opd_workup"
@@ -145,7 +129,6 @@ CLINICAL NORMALIZATION:
 
 CURRENT CONTEXT:
 Date: ${ctx.todayDateStr} (${ctx.timezone})
-Role: ${role}
 Active Page: ${pageCtx?.pathname || "unknown"}
 Active Patient: ${pageCtx?.activePatientName || "none"}
 Active OPD Form: ${pageCtx?.activeWorkupReason || "none"}

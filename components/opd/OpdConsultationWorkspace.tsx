@@ -27,9 +27,12 @@ import { OpdReasonSelector } from "@/components/opd/OpdReasonSelector";
 import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
 import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
 import {
+  clearWorkupFields,
   describeFieldPath,
+  describeHiddenRefractionFields,
   mergeWorkupPatch,
   normalizeWorkupPatch,
+  summarizeWorkupValues,
 } from "@/lib/eva/workup-patch";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { toast } from "sonner";
@@ -39,6 +42,7 @@ import { RgpLensForm } from "@/components/opd/workups/RgpLensForm";
 import { ScleralLensForm } from "@/components/opd/workups/ScleralLensForm";
 import { SoftContactLensForm } from "@/components/opd/workups/SoftContactLensForm";
 import { GeneralOpdForm } from "@/components/opd/workups/GeneralOpdForm";
+import { AlsoRecordedFields } from "@/components/opd/workups/AlsoRecordedFields";
 import { OpdAiHighlightProvider } from "@/components/opd/workups/OpdAiHighlightContext";
 import { prefillWorkupFromSources } from "@/lib/opd-workup-autofill";
 import { RefractionForm } from "@/components/opd/workups/RefractionForm";
@@ -225,6 +229,8 @@ export function OpdConsultationWorkspace({
   const [isLoading, setIsLoading] = React.useState(false);
   // Set once this appointment's saved forms are on screen. Eva AI waits for it before filling.
   const [readyAppointmentId, setReadyAppointmentId] = React.useState<string | null>(null);
+  // Without the saved forms the page shows blank ones, which must not pass for empty records.
+  const [loadProblem, setLoadProblem] = React.useState<string | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
   const [isFinalizing, setIsFinalizing] = React.useState(false);
   const [completionModalOpen, setCompletionModalOpen] = React.useState(false);
@@ -279,6 +285,7 @@ export function OpdConsultationWorkspace({
       }
 
       setReadyAppointmentId(null);
+      setLoadProblem(null);
       setIsLoading(true);
       try {
         const res = await fetch(
@@ -317,9 +324,18 @@ export function OpdConsultationWorkspace({
           setConsultationIdsByReason(merged.consultationIdsByReason);
           setStatusByReason(merged.statusByReason);
           setReadyAppointmentId(appointment.id);
+        } else {
+          setLoadProblem(
+            res.status === 403
+              ? "Your account cannot open this patient's saved OPD forms, so nothing can be filled or saved here."
+              : "This patient's saved OPD forms could not be loaded. Reload the page before you enter anything."
+          );
         }
       } catch (err) {
         if (!active) return;
+        setLoadProblem(
+          "This patient's saved OPD forms could not be loaded. Check the connection and reload the page."
+        );
         console.error("Failed to load OPD consultation:", err);
       } finally {
         if (active) setIsLoading(false);
@@ -471,6 +487,7 @@ export function OpdConsultationWorkspace({
     activePatientId: patient?.id || appointment.patientId,
     activePatientName: patient?.fullName || appointment.patientName || null,
     workupReadyAppointmentId: readyAppointmentId,
+    workupLoadProblem: loadProblem,
     activeWorkupReason: selectedReason,
     availableWorkupReasons: [...OPD_WORKUP_REASONS],
     activeWorkupStatus: statusByReason[selectedReason] || "DRAFT",
@@ -521,7 +538,8 @@ export function OpdConsultationWorkspace({
         ? { ok: true, label: "Saved OPD form as draft" }
         : { ok: false, error: "The form was not saved. See the message on the form." };
     },
-    onPatchWorkup: (patch, workupReason, _summary, overwrite) => {
+    getFormValues: () => summarizeWorkupValues(workupsRef.current[selectedReasonRef.current]),
+    onPatchWorkup: (patch, workupReason, _summary, overwrite, clear) => {
       const targetReason: OpdWorkupReason =
         workupReason && OPD_WORKUP_REASONS.includes(workupReason)
           ? workupReason
@@ -542,8 +560,25 @@ export function OpdConsultationWorkspace({
               .map((u) => `${describeFieldPath(u.path)} "${u.value.slice(0, 60)}"`)
               .join(", ")}${unplaced.length > 4 ? ` and ${unplaced.length - 4} more` : ""}.`
           : "";
-      if (Object.keys(cleanPatch).length === 0) {
-        return { ok: false, error: unplacedNote || `No fields matched the ${formLabel} form.` };
+      const removal = clear?.length
+        ? clearWorkupFields({
+            reason: targetReason,
+            current: workupsRef.current[targetReason],
+            defaults: createEmptyWorkupData(targetReason),
+            paths: clear,
+          })
+        : null;
+      const hasPatch = Object.keys(cleanPatch).length > 0;
+      const removalNote = removal?.unknown.length
+        ? `Not found on the form, so not cleared: ${removal.unknown.map(describeFieldPath).join(", ")}.`
+        : "";
+      if (!hasPatch && !removal?.cleared.length) {
+        return {
+          ok: false,
+          error:
+            [unplacedNote, removalNote].filter(Boolean).join(" ") ||
+            `No fields matched the ${formLabel} form.`,
+        };
       }
 
       const before = {
@@ -601,8 +636,17 @@ export function OpdConsultationWorkspace({
           },
         });
 
+      if (removal && removal.cleared.length > 0) {
+        commit(
+          Array.from(new Set([...addedPagesRef.current, targetReason])),
+          targetReason,
+          removal.next,
+          Array.from(new Set([...dirtyReasonsRef.current, targetReason]))
+        );
+      }
       const { appliedPaths, conflicts, conflictPatch } = apply(cleanPatch, overwrite === true);
-      if (appliedPaths.length > 0) showUndo();
+      const changed = appliedPaths.length > 0 || Boolean(removal?.cleared.length);
+      if (changed) showUndo();
 
       let conflictNote = "";
       if (conflicts.length > 0) {
@@ -623,8 +667,10 @@ export function OpdConsultationWorkspace({
         });
       }
 
-      const error = [conflictNote, unplacedNote].filter(Boolean).join(" ");
-      return { ok: appliedPaths.length > 0, ...(error ? { error } : {}) };
+      const hiddenNote =
+        targetReason === "REFRACTION" ? describeHiddenRefractionFields(appliedPaths) : "";
+      const error = [conflictNote, unplacedNote, removalNote, hiddenNote].filter(Boolean).join(" ");
+      return { ok: changed, ...(error ? { error } : {}) };
     },
   });
 
@@ -964,6 +1010,14 @@ export function OpdConsultationWorkspace({
             highlightedFields={activeHighlightedFields}
             clearFieldHighlight={clearFieldHighlight}
           >
+            {loadProblem ? (
+              <p
+                role="alert"
+                className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"
+              >
+                {loadProblem}
+              </p>
+            ) : null}
             {selectedReason === "ORTHOPTICS_BV" && (
               <OrthopticsBvForm
                 data={workupsByReason.ORTHOPTICS_BV as OrthopticsBvData}
@@ -1030,6 +1084,13 @@ export function OpdConsultationWorkspace({
                 isSaving={isSaving}
               />
             )}
+            <AlsoRecordedFields
+              key={`${appointment.id}:${selectedReason}`}
+              reason={selectedReason}
+              data={workupsByReason[selectedReason]}
+              onChange={updateCurrentWorkup}
+              readOnly={isReadOnly}
+            />
           </OpdAiHighlightProvider>
         )}
       </div>

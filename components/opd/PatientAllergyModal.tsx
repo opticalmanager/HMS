@@ -21,6 +21,8 @@ interface PatientAllergyModalProps {
   onOpenChange: (open: boolean) => void;
   patientId: string;
   patientName: string;
+  /** Opens on the form for a new allergy. */
+  startAdding?: boolean;
 }
 
 export function PatientAllergyModal({
@@ -28,6 +30,7 @@ export function PatientAllergyModal({
   onOpenChange,
   patientId,
   patientName,
+  startAdding = false,
 }: PatientAllergyModalProps) {
   const store = useClinicalStore();
 
@@ -36,7 +39,7 @@ export function PatientAllergyModal({
   const [severity, setSeverity] = React.useState<AllergySeverity>("moderate");
   const [reaction, setReaction] = React.useState("");
   const [onsetDate, setOnsetDate] = React.useState("");
-  const [showAddForm, setShowAddForm] = React.useState(false);
+  const [showAddForm, setShowAddForm] = React.useState(startAdding);
 
   const patientAllergies = React.useMemo(() => {
     return store.patientAllergies.filter((a) => a.patientId === patientId);

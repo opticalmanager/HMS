@@ -7,6 +7,7 @@ import {
   getEffectiveBranchScope,
   getStaffAccessContext,
 } from "@/lib/auth-guard";
+import { describeEvaError, isBusyError } from "@/lib/eva/errors";
 import { validateAiInput } from "@/modules/ai/guardrails";
 import { defaultLlmClient } from "@/modules/ai/llm-client";
 import { recordAiAudit } from "@/modules/ai/telemetry";
@@ -17,7 +18,6 @@ import {
   getAuthorizedToolPromptList,
   type EvaPageContext,
 } from "@/modules/ai/copilot/tool-registry";
-import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
 import {
   defaultChatOrchestrator,
   selectVoiceContextTier,
@@ -28,11 +28,13 @@ import {
   recentTurnSchema,
   pendingIntentSchema,
   voicePlanSchema,
-  safeParseToolArgsJson,
   buildVoicePlanResponseSchema,
   buildVoicePlannerSystemPrompt,
-  coercePatchOpdWorkupArgs,
+  prepareCommands,
+  isEmptyPlan,
+  refusesForAccess,
   resolveClarificationQuestion,
+  summarizeOutcome,
   type EvaPendingClarification,
   type VoiceCommandStreamEvent,
   type VoicePlan,
@@ -341,6 +343,7 @@ export async function POST(request: NextRequest) {
             branchId: pageCtx?.activeBranchId ?? null,
             allowedBranchIds,
             actorUserId: user.id,
+            staffAccess: evaAccess,
             patientId: pageCtx?.activePatientId ?? null,
             appointmentId: pageCtx?.activeAppointmentId ?? null,
             tier: activeTier,
@@ -369,9 +372,10 @@ export async function POST(request: NextRequest) {
           const requestPlan = async (
             systemPrompt: string,
             model: string,
-            timeoutMs: number
+            timeoutMs: number,
+            userPrompt = transcript
           ): Promise<VoicePlan> => {
-            const structured = await defaultLlmClient.generateStructured(
+            const ask = () => defaultLlmClient.generateStructured(
               {
                 organizationId: clinicId,
                 traceId,
@@ -381,32 +385,49 @@ export async function POST(request: NextRequest) {
                 task: "voice_turn",
                 modelOverride: model,
                 systemPrompt,
-                userPrompt: transcript,
+                userPrompt,
                 temperature: 0,
                 maxOutputTokens: 8192,
                 maxInputChars: MAX_VOICE_TRANSCRIPT_CHARS,
                 timeoutMs,
+                // A short command normally takes 1 to 6 seconds, so a stuck one is handed over early.
+                primaryTimeoutMs: model === env.AI_MODEL_FAST ? 9000 : Math.round(timeoutMs * 0.6),
                 responseSchema: planResponseSchema,
               },
               voicePlanSchema
             );
+            const structured = await ask().catch(async (err: unknown) => {
+              // Both models can be overloaded for a moment, which passes quickly.
+              if (!isBusyError(err)) throw err;
+              send({ type: "status", stage: "understanding", label: "AI is busy, trying again…" });
+              await new Promise((resolve) => setTimeout(resolve, 1500));
+              return ask();
+            });
             return { ...normalizePlan(structured.data), transcript };
           };
           let plan = await requestPlan(
             plannerSystemPrompt,
             plannerModel,
-            isLongDictation ? 30000 : 20000
+            isLongDictation ? 45000 : 28000
           );
-          // An answer with no action, question or explanation is a model failure, not a result.
-          if (
-            plan.commands.length === 0 &&
-            !plan.clarification &&
-            !plan.summary.trim() &&
-            !plan.needsFullContextRetry &&
-            plannerModel !== env.AI_MODEL_REASONING
-          ) {
-            plan = await requestPlan(plannerSystemPrompt, env.AI_MODEL_REASONING, 25000);
-          }
+          // A model sometimes says that something is done without planning it, or writes
+          // arguments that cannot be read. It is asked again before anything runs.
+          const planOrRecheck = async (systemPrompt: string, first: VoicePlan) => {
+            if (!transcript || refusesForAccess(first)) return first;
+            const { problems } = prepareCommands(first);
+            if (!isEmptyPlan(first) && problems.length === 0) return first;
+            const note = isEmptyPlan(first)
+              ? 'The last plan had no commands. Plan the commands. If this really cannot be done, return no commands and say why in "summary".'
+              : `The last plan had unusable arguments: ${problems.join("; ").slice(0, 600)}. Return the whole plan again, corrected.`;
+            const second = await requestPlan(
+              systemPrompt,
+              env.AI_MODEL_REASONING,
+              25000,
+              `${transcript}\n\n[${note}]`
+            ).catch(() => first);
+            return isEmptyPlan(second) && !isEmptyPlan(first) ? first : second;
+          };
+          plan = await planOrRecheck(plannerSystemPrompt, plan);
           llmMs += Date.now() - llmStart;
 
           // Upgrade to the full context when the model needs the queue or staff list (no 2nd audio upload!)
@@ -422,6 +443,7 @@ export async function POST(request: NextRequest) {
               branchId: pageCtx?.activeBranchId ?? null,
               allowedBranchIds,
               actorUserId: user.id,
+              staffAccess: evaAccess,
               patientId: pageCtx?.activePatientId ?? null,
               appointmentId: pageCtx?.activeAppointmentId ?? null,
               tier: "full",
@@ -438,7 +460,8 @@ export async function POST(request: NextRequest) {
               pendingIntent,
             });
             const retryStart = Date.now();
-            plan = await requestPlan(upgradedPrompt, plannerModel, 20000);
+            plan = await requestPlan(upgradedPrompt, plannerModel, 28000);
+            plan = await planOrRecheck(upgradedPrompt, plan);
             llmMs += Date.now() - retryStart;
           }
 
@@ -451,23 +474,12 @@ export async function POST(request: NextRequest) {
           });
 
           const execStart = Date.now();
-          for (const cmd of plan.commands) {
-            const parsedArgs = safeParseToolArgsJson(cmd.argsJson);
-            if (!parsedArgs.ok) {
-              toolErrors.push(`Invalid args for '${cmd.tool}': ${parsedArgs.error}`);
-              continue;
-            }
-            const normalizedArgs =
-              cmd.tool === "patch_opd_workup"
-                ? coercePatchOpdWorkupArgs(parsedArgs.data)
-                : parsedArgs.data;
-            const checkedArgs = validateCopilotToolArgs(cmd.tool, normalizedArgs);
-            if (!checkedArgs.success) {
-              toolErrors.push(checkedArgs.error);
-              continue;
-            }
-
-            const execRes = await executeCopilotTool(cmd.tool, checkedArgs.data, {
+          const { ready, problems } = prepareCommands(plan);
+          if (problems.length > 0) {
+            toolErrors.push("Part of that could not be understood. Please say it again.");
+          }
+          for (const { tool, args } of ready) {
+            const execRes = await executeCopilotTool(tool, args, {
               organizationId: clinicId,
               branchId: pageCtx?.activeBranchId ?? null,
               allowedBranchIds,
@@ -533,12 +545,12 @@ export async function POST(request: NextRequest) {
 
           send({
             type: "done",
-            summary: plan.summary || (transcript ? "Done." : "No speech detected."),
+            summary: summarizeOutcome(plan, transcript),
             errors: toolErrors,
             meta: { tier: activeTier, llmMs, toolExecMs, totalMs },
           });
         } catch (err) {
-          const msg = err instanceof Error ? err.message : "Voice command failed.";
+          const msg = describeEvaError(err);
           send({ type: "error", message: msg });
           send({
             type: "done",

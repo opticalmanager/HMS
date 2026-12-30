@@ -10,6 +10,8 @@ import {
   softContactLensSchema,
   type OpdWorkupReason,
 } from "@/lib/validations/opd-workup";
+import { HISTORY_CHECKBOX_ITEMS } from "@/lib/opd/workup-options";
+import { getFieldChoices, resolveChoice } from "./workup-choices";
 
 /**
  * Deterministic clean-up and merge of AI-dictated OPD workup patches.
@@ -131,7 +133,8 @@ function repairKeys(patch: Rec): Rec {
 }
 
 const HISTORY_ALIASES: Array<[RegExp, string]> = [
-  [/^(dm|diabet\w*|sugar)$/i, "DM"],
+  [/^(dm|diabet\w*( mellitus)?|sugar)$/i, "DM"],
+  [/^(ocular |eye |past )?surger(y|ies)$/i, "Surgery"],
   [/^(htn|hypertensi\w*|high bp|bp|high blood pressure)$/i, "HTN"],
   [/^(thyroid|hypothyroid\w*|hyperthyroid\w*)$/i, "Thyroid"],
   [/^migraines?$/i, "Migraine"],
@@ -139,15 +142,22 @@ const HISTORY_ALIASES: Array<[RegExp, string]> = [
   [/^(tbi|traumatic brain injury|head injury)$/i, "TBI"],
 ];
 
-const CLINICAL_HISTORY_TAGS = [
-  "No prior ocular surgery",
-  "Spectacle wearer",
-  "Contact lens wearer",
-  "Family history of glaucoma",
-  "Hypertensive",
-  "Diabetic",
-  "No known drug allergies",
-];
+/**
+ * Spoken values that only differ from the form in how they are written:
+ * "6 by 9 partial" is "6/9p", and "+1" is "+1.00".
+ */
+function tidyClinicalValue(key: string, value: string): string {
+  const text = value.replace(/[\u2212\u2013](?=\s*\d)/g, "-").trim();
+  if (/(sph|cyl|power|add|addVal|nra|pra)$/i.test(key)) {
+    const power = /^([+-])\s*(\d{1,2}(?:\.\d{1,2})?)\s*(?:ds|dc|d)?$/i.exec(text);
+    if (power) return `${power[1]}${Number(power[2]).toFixed(2)}`;
+  }
+  const snellen = /^(6|20)\s*(?:\/|by|upon)\s*(\d{1,3})\s*(p|partial)?$/i.exec(text);
+  if (snellen) return `${snellen[1]}/${snellen[2]}${snellen[3] ? "p" : ""}`;
+  const near = /^n\s*[.-]?\s*(\d{1,2})$/i.exec(text);
+  if (near) return `N${Number(near[1])}`;
+  return text;
+}
 
 /** The General OPD form has no "years" unit, so spoken years become months. */
 function convertGeneralOpdYears(patch: Rec): void {
@@ -157,6 +167,24 @@ function convertGeneralOpdYears(patch: Rec): void {
   if (!Number.isFinite(years) || years <= 0) return;
   patch.durationValue = String(Math.round(years * 12));
   patch.durationUnit = "months";
+}
+
+const EYE_WORD = /left|right|od|os|ou|re|le/i;
+
+/** The form's own key for a model key: the same key, or a longer name such as "amslerGrid". */
+function findShapeKey(shape: z.ZodRawShape, key: string): string | undefined {
+  if (key in shape) return key;
+  const wanted = key.toLowerCase();
+  const keys = Object.keys(shape);
+  const same = keys.find((k) => k.toLowerCase() === wanted);
+  if (same) return same;
+  const longer = keys.filter(
+    (k) =>
+      k.length >= 5 &&
+      wanted.startsWith(k.toLowerCase()) &&
+      !EYE_WORD.test(key.slice(k.length))
+  );
+  return longer.length === 1 ? longer[0] : undefined;
 }
 
 /**
@@ -200,17 +228,29 @@ export function normalizeWorkupPatch(
       return items.length > 0 ? items : undefined;
     }
     if (inner instanceof z.ZodString) {
-      if (typeof value === "string") return value.trim() || undefined;
-      if (typeof value === "number") return String(value);
-      if (typeof value === "boolean") return value ? "Yes" : "No";
-      if (Array.isArray(value) && value.every((v) => typeof v !== "object")) return value.join(", ");
-      unplaced.push({ path, value: display(value) });
+      let text: string;
+      if (typeof value === "string") text = value;
+      else if (typeof value === "number") text = String(value);
+      else if (typeof value === "boolean") text = value ? "Yes" : "No";
+      else if (Array.isArray(value) && value.every((v) => typeof v !== "object")) text = value.join(", ");
+      else {
+        unplaced.push({ path, value: display(value) });
+        return undefined;
+      }
+      const leaf = path.replace(/\[\d+\]$/, "").split(".").pop() ?? "";
+      text = tidyClinicalValue(leaf, text);
+      if (!text) return undefined;
+      const choices = getFieldChoices(reason, path);
+      if (!choices) return text;
+      const match = resolveChoice(text, choices.options);
+      if (match) return match;
+      if (!choices.strict) return text;
+      // The form shows this field as buttons, so any other text would be invisible.
+      unplaced.push({ path, value: text });
       return undefined;
     }
     if (inner instanceof z.ZodEnum) {
-      const options = inner.options as string[];
-      const norm = (s: string) => s.trim().toLowerCase().replace(/s$/, "");
-      const match = options.find((o) => norm(o) === norm(String(value)));
+      const match = resolveChoice(String(value), inner.options as string[]);
       if (match) return match;
       unplaced.push({ path, value: display(value) });
       return undefined;
@@ -222,6 +262,12 @@ export function normalizeWorkupPatch(
       unplaced.push({ path, value: display(value) });
       return undefined;
     }
+    if (inner instanceof z.ZodRecord && isRec(value)) {
+      // {"Surgery": "Cataract"} means one entry in the Surgery list.
+      value = Object.fromEntries(
+        Object.entries(value).map(([k, v]) => [k, Array.isArray(v) ? v.map(String) : [display(v)]])
+      );
+    }
     const parsed = inner.safeParse(value);
     if (parsed.success) return parsed.data;
     unplaced.push({ path, value: display(value) });
@@ -232,8 +278,7 @@ export function normalizeWorkupPatch(
     const result: Rec = {};
     for (const [key, fieldValue] of Object.entries(value)) {
       const path = prefix ? `${prefix}.${key}` : key;
-      const shapeKey =
-        key in shape ? key : Object.keys(shape).find((k) => k.toLowerCase() === key.toLowerCase());
+      const shapeKey = findShapeKey(shape, key);
       if (shapeKey) {
         const coerced = coerce(shape[shapeKey], fieldValue, path);
         if (coerced !== undefined && !(isRec(coerced) && Object.keys(coerced).length === 0)) {
@@ -264,17 +309,42 @@ export function normalizeWorkupPatch(
   }
 
   if (reason === "GENERAL_OPD") {
-    if (Array.isArray(out.historyChecklist)) {
-      out.historyChecklist = out.historyChecklist.map((item) => {
-        const text = String(item).trim();
-        return HISTORY_ALIASES.find(([re]) => re.test(text))?.[1] ?? text;
-      });
+    // The form has no box for tags. The history list next to it holds the same facts.
+    const itemName = (text: string) =>
+      HISTORY_ALIASES.find(([re]) => re.test(text))?.[1] ??
+      resolveChoice(text, HISTORY_CHECKBOX_ITEMS) ??
+      text;
+    const details = isRec(out.historyDetails) ? out.historyDetails : null;
+    if (details) {
+      out.historyDetails = Object.fromEntries(
+        Object.entries(details).map(([name, list]) => [itemName(name), list])
+      );
     }
-    if (Array.isArray(out.clinicalHistoryTags)) {
-      out.clinicalHistoryTags = out.clinicalHistoryTags.map((item) => {
-        const text = String(item).trim();
-        return CLINICAL_HISTORY_TAGS.find((t) => t.toLowerCase() === text.toLowerCase()) ?? text;
-      });
+    const history = [
+      out.historyChecklist,
+      out.clinicalHistoryTags,
+      details ? Object.keys(details) : [],
+    ].flatMap((list) => (Array.isArray(list) ? list.map(String) : []));
+    delete out.clinicalHistoryTags;
+    if (history.length > 0) {
+      const items = history.map(itemName);
+      out.historyChecklist = [...new Set(items)];
+      // An item outside the printed list only shows on the form when it is also a custom item.
+      const standard = new Set<string>([...HISTORY_CHECKBOX_ITEMS, "Others"]);
+      const custom = items.filter((item) => !standard.has(item));
+      if (custom.length > 0) {
+        const stated = Array.isArray(out.customHistoryItems) ? out.customHistoryItems : [];
+        out.customHistoryItems = [...new Set([...stated, ...custom])];
+      }
+    }
+    if (typeof out.historyOthers === "string") {
+      const list = Array.isArray(out.historyChecklist) ? out.historyChecklist : [];
+      out.historyChecklist = [...new Set([...list, "Others"])];
+    }
+  }
+  if (reason === "REFRACTION" && !("intermediateVisionOpen" in out)) {
+    if (["ivReAdd", "ivLeAdd", "ivWorkingDistanceCm", "ivNotes"].some((key) => key in out)) {
+      out.intermediateVisionOpen = true;
     }
   }
 
@@ -309,11 +379,27 @@ function mergeDeep(base: Rec, patch: Rec): Rec {
   return result;
 }
 
+/** The eye a row field belongs to: "rightSph", "le.sph" and "od.vault" each name one. */
+function eyeOf(path: string): "right" | "left" | null {
+  if (/^(right|re|od)(?=[A-Z.]|$)/.test(path)) return "right";
+  if (/^(left|le|os)(?=[A-Z.]|$)/.test(path)) return "left";
+  return null;
+}
+
+function completesOtherEye(existing: unknown, incoming: Rec): boolean {
+  const leaves = changedLeaves(undefined, incoming, []);
+  const eyes = new Set(leaves.map(eyeOf));
+  if (eyes.size !== 1 || eyes.has(null)) return false;
+  const taken = changedLeaves(undefined, isRec(existing) ? existing : {}, []);
+  return !taken.some((path) => eyes.has(eyeOf(path)));
+}
+
 function mergeRows(
   element: z.ZodTypeAny,
   existing: unknown[],
   incoming: unknown[],
-  overwrite: boolean
+  overwrite: boolean,
+  defaultRows: unknown[]
 ): unknown[] {
   if (!getShape(element)) {
     const seen = new Set(existing.map((v) => String(v).toLowerCase()));
@@ -328,7 +414,10 @@ function mergeRows(
     ];
   }
 
-  const blank = blankFor(element) as Rec;
+  // A form's first row starts with defaults, such as the unit "Days", and is still blank.
+  const blank = isRec(defaultRows[0])
+    ? mergeDeep(blankFor(element) as Rec, { ...defaultRows[0], id: "" })
+    : (blankFor(element) as Rec);
   const blankKey = stripId(blank);
   const rows = [...existing];
   // A correction such as "change the axial length to 24.6" targets the only filled row.
@@ -345,6 +434,16 @@ function mergeRows(
     const row = mergeDeep(blank, item as Rec);
     if ("checked" in blank && !("checked" in (item as Rec)) && row.name) row.checked = true;
     if (rows.some((r) => stripId(r) === stripId(row))) continue;
+    // "Left eye 24.5" after "right eye 24.2" completes the same row.
+    const last = rows.findLastIndex(
+      (r) => stripId(isRec(r) ? mergeDeep(blank, r) : r) !== blankKey
+    );
+    if (last >= 0 && completesOtherEye(rows[last], item as Rec)) {
+      const rest = { ...(item as Rec) };
+      delete rest.id;
+      rows[last] = mergeDeep(rows[last] as Rec, rest);
+      continue;
+    }
     const slot = rows.findIndex(
       (r) => stripId(isRec(r) ? mergeDeep(blank, r) : r) === blankKey
     );
@@ -359,6 +458,40 @@ function mergeRows(
     else rows.push(row);
   }
   return rows;
+}
+
+/**
+ * The Case Sheet shows one complaint line. Further complaints are joined into it, and what
+ * was said about their eye or duration goes to the notes, so that nothing is hidden.
+ */
+function joinComplaints(sheet: Rec): void {
+  const rows = Array.isArray(sheet.chiefComplaints) ? sheet.chiefComplaints.filter(isRec) : [];
+  if (rows.length < 2) return;
+  const text = (v: unknown) => String(v ?? "").trim();
+  const first = rows[0];
+  const notes = text(sheet.chiefComplaintsNotes);
+  const details = rows.slice(1).flatMap((row) => {
+    const duration = text(row.durationValue)
+      ? `${text(row.durationValue)} ${text(row.durationUnit) || "Days"}`.toLowerCase()
+      : "";
+    const extra = [text(row.eye), duration].filter(Boolean).join(", ");
+    return text(row.complaint) && extra ? [`${text(row.complaint)}: ${extra}`] : [];
+  });
+  sheet.chiefComplaints = [
+    { ...first, complaint: rows.map((r) => text(r.complaint)).filter(Boolean).join(", ") },
+  ];
+  if (details.length > 0) sheet.chiefComplaintsNotes = [notes, ...details].filter(Boolean).join("\n");
+}
+
+/** Paths of the filled values in `next` that `prev` did not have. */
+function changedLeaves(prev: unknown, next: Rec, prefix: string[]): string[] {
+  const before = isRec(prev) ? prev : {};
+  return Object.entries(next).flatMap(([key, value]) => {
+    if (key === "id") return [];
+    if (isRec(value)) return changedLeaves(before[key], value, [...prefix, key]);
+    const filled = typeof value === "string" ? value.trim() !== "" : Boolean(value);
+    return filled && value !== before[key] ? [[...prefix, key].join(".")] : [];
+  });
 }
 
 /**
@@ -385,7 +518,8 @@ export function mergeWorkupPatch<T>(params: {
     base: Rec,
     defaults: Rec,
     patch: Rec,
-    prefix: string[]
+    prefix: string[],
+    conflictOut: Rec
   ): Rec => {
     const result: Rec = { ...base };
     const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -405,20 +539,76 @@ export function mergeWorkupPatch<T>(params: {
       const path = [...prefix, key];
       const nested = getShape(shape[key]);
       if (nested && isRec(value)) {
+        const nestedConflicts: Rec = {};
         result[key] = mergeObject(
           nested,
           isRec(base[key]) ? (base[key] as Rec) : {},
           isRec(defaults[key]) ? (defaults[key] as Rec) : {},
           value,
-          path
+          path,
+          nestedConflicts
         );
+        if (Object.keys(nestedConflicts).length > 0) conflictOut[key] = nestedConflicts;
         continue;
       }
 
       const field = unwrap(shape[key]);
       if (field instanceof z.ZodArray && Array.isArray(value)) {
+        const element = field.element as z.ZodTypeAny;
+        const rowShape = getShape(element);
         const prev = Array.isArray(base[key]) ? (base[key] as unknown[]) : [];
-        result[key] = mergeRows(field.element as z.ZodTypeAny, prev, value, overwrite);
+        const rows = [...prev];
+        const added: unknown[] = [];
+        const rowConflicts: Rec[] = [];
+        for (const item of value) {
+          // A row that names an existing id changes that row. Any other row is a new one.
+          const id = rowShape && isRec(item) ? String(item.id ?? "") : "";
+          const at = id ? rows.findIndex((r) => isRec(r) && String(r.id ?? "") === id) : -1;
+          if (at < 0 || !rowShape) {
+            added.push(item);
+            continue;
+          }
+          const change = { ...(item as Rec) };
+          delete change.id;
+          const conflict: Rec = {};
+          rows[at] = mergeObject(
+            rowShape,
+            rows[at] as Rec,
+            blankFor(element) as Rec,
+            change,
+            [...path, String(at)],
+            conflict
+          );
+          if (Object.keys(conflict).length > 0) rowConflicts.push({ id, ...conflict });
+        }
+        if (rowConflicts.length > 0) conflictOut[key] = rowConflicts;
+        const nextRows =
+          added.length > 0
+            ? mergeRows(
+                element,
+                rows,
+                added,
+                overwrite,
+                Array.isArray(defaults[key]) ? (defaults[key] as unknown[]) : []
+              )
+            : rows;
+        result[key] = nextRows;
+        if (added.length > 0) {
+          appliedPaths.push(path.join("."));
+          nextRows.forEach((row, i) => {
+            if (isRec(row)) appliedPaths.push(...changedLeaves(rows[i], row, [...path, String(i)]));
+          });
+        }
+        continue;
+      }
+
+      if (field instanceof z.ZodRecord && isRec(value)) {
+        const lists: Rec = { ...(isRec(base[key]) ? (base[key] as Rec) : {}) };
+        for (const [name, items] of Object.entries(value)) {
+          const prev = Array.isArray(lists[name]) ? (lists[name] as unknown[]) : [];
+          lists[name] = [...new Set([...prev, ...(Array.isArray(items) ? items : [items])])];
+        }
+        result[key] = lists;
         appliedPaths.push(path.join("."));
         continue;
       }
@@ -432,7 +622,7 @@ export function mergeWorkupPatch<T>(params: {
       if (!overwrite && typeof value === "string" && ((differs && !isDefault) || blocked)) {
         if (existing !== proposed) {
           conflicts.push({ path: path.join("."), existingValue: existing, proposedValue: proposed });
-          setPath(conflictPatch, path, value);
+          conflictOut[key] = value;
         }
         continue;
       }
@@ -447,9 +637,136 @@ export function mergeWorkupPatch<T>(params: {
     isRec(params.current) ? params.current : {},
     isRec(params.defaults) ? params.defaults : {},
     params.patch,
-    []
+    [],
+    conflictPatch
   );
+  if (params.reason === "CASE_SHEET") joinComplaints(next);
   return { next: next as T, appliedPaths, conflicts, conflictPatch };
+}
+
+/**
+ * Empties the fields the doctor asked to remove. A path is written like the form data:
+ * `prescription.odSph`, `axialLengthEntries[<row id>]` for a whole row, or
+ * `historyChecklist[DM]` for one item of a list. Paths that do not exist are returned.
+ */
+export function clearWorkupFields<T>(params: {
+  reason: OpdWorkupReason;
+  current: T;
+  defaults: unknown;
+  paths: string[];
+}): { next: T; cleared: string[]; unknown: string[] } {
+  const next = structuredClone(params.current) as Rec;
+  const cleared: string[] = [];
+  const unknown: string[] = [];
+
+  const findItem = (list: unknown[], wanted: string): number => {
+    const target = wanted.trim().toLowerCase();
+    const alias = HISTORY_ALIASES.find(([re]) => re.test(target))?.[1].toLowerCase();
+    return list.findIndex((item) => {
+      const names = isRec(item) ? [item.id, item.name] : [item];
+      return names.some((n) => {
+        const text = String(n ?? "").toLowerCase();
+        return text !== "" && (text === target || text === alias);
+      });
+    });
+  };
+
+  const clearAt = (path: string): boolean => {
+    const segments = path.split(/[.[\]]+/).map((s) => s.trim()).filter(Boolean);
+    if (segments.length === 0 || segments.some((s) => UNSAFE_KEYS.has(s))) return false;
+    let schema: z.ZodTypeAny = WORKUP_SCHEMA_BY_REASON[params.reason];
+    let node: unknown = next;
+    let blank: unknown = params.defaults;
+    for (let i = 0; i < segments.length; i++) {
+      const isLast = i === segments.length - 1;
+      const shape = getShape(schema);
+      if (shape && isRec(node)) {
+        const key = Object.keys(shape).find((k) => k.toLowerCase() === segments[i].toLowerCase());
+        if (!key) return false;
+        const blankValue = isRec(blank) && key in blank ? blank[key] : blankFor(shape[key]);
+        if (isLast) {
+          node[key] = structuredClone(blankValue);
+          return true;
+        }
+        schema = shape[key];
+        node = node[key];
+        blank = blankValue;
+        continue;
+      }
+      const inner = unwrap(schema);
+      if (!(inner instanceof z.ZodArray) || !Array.isArray(node)) return false;
+      const at = findItem(node, segments[i]);
+      if (at < 0) return false;
+      const element = inner.element as z.ZodTypeAny;
+      if (isLast) {
+        const removed = node[at];
+        if (isRec(removed) && !("id" in removed)) node[at] = blankFor(element);
+        else node.splice(at, 1);
+        return true;
+      }
+      schema = element;
+      blank = blankFor(element);
+      node = node[at];
+    }
+    return false;
+  };
+
+  for (const path of params.paths) {
+    if (clearAt(path)) {
+      cleared.push(path);
+      // A custom history item is listed twice: as an item of its own and as ticked.
+      const item = /^historyChecklist\[(.+)\]$/i.exec(path);
+      if (item) clearAt(`customHistoryItems[${item[1]}]`);
+    } else {
+      unknown.push(path);
+    }
+  }
+  return { next: next as T, cleared, unknown };
+}
+
+const MAX_VALUES_CHARS = 6000;
+
+/**
+ * The filled values of a form, without its blanks, so that Eva can answer and act on
+ * "copy the right eye to the left" or "change the second trial".
+ */
+export function summarizeWorkupValues(data: unknown): Record<string, unknown> {
+  const prune = (value: unknown): unknown => {
+    if (typeof value === "string") return value.trim() || undefined;
+    if (typeof value === "number") return value;
+    if (typeof value === "boolean") return value || undefined;
+    if (Array.isArray(value)) {
+      const list = value.map(prune).filter((v) => v !== undefined);
+      return list.length > 0 ? list : undefined;
+    }
+    if (!isRec(value)) return undefined;
+    const entries = Object.entries(value)
+      .map(([k, v]) => [k, prune(v)] as const)
+      .filter(([, v]) => v !== undefined);
+    return entries.some(([k]) => k !== "id") ? Object.fromEntries(entries) : undefined;
+  };
+  const pruned = prune(data);
+  const summary: Record<string, unknown> = {};
+  let size = 0;
+  for (const [key, value] of Object.entries(isRec(pruned) ? pruned : {})) {
+    size += JSON.stringify(value).length + key.length;
+    if (size > MAX_VALUES_CHARS) break;
+    summary[key] = value;
+  }
+  return summary;
+}
+
+/** Names the buttons that some just-filled refraction fields sit behind. */
+export function describeHiddenRefractionFields(appliedPaths: string[]): string {
+  const places: Array<[RegExp, string]> = [
+    [/^ishihara/, "Ishihara Test"],
+    [/^retinoscopyBlocks\.(\d+\.(re|le)\.(method|notes|[vh](Power|Axis))|[1-9])/, "Cross / Method"],
+    [/^(lens(Material|Type|Tint|SurfaceCoating)|modeOfWear|frameMaterial|special|refractionDiagnosis)/, "Specs / Dx"],
+  ];
+  const buttons = places
+    .filter(([re]) => appliedPaths.some((path) => re.test(path)))
+    .map(([, name]) => `"${name}"`);
+  return buttons.length > 0 ? `Some values are behind the ${buttons.join(" and ")} button.` : "";
 }
 
 /** "prescription.odSph" -> "prescription od sph", for messages a doctor reads. */

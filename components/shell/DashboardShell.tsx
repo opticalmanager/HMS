@@ -8,6 +8,7 @@ import { AppSidebar, type ClinicBranding } from "@/components/shell/AppSidebar";
 import { AppTopbar } from "@/components/shell/AppTopbar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { RouteProgressBar } from "@/components/shell/RouteProgressBar";
+import { EvaLayer } from "@/components/copilot/EvaLayer";
 import { EvaFloatingLauncher } from "@/components/copilot/EvaFloatingLauncher";
 import { EvaAssistantProvider } from "@/components/copilot/EvaAssistantProvider";
 import { EvaVoiceDock } from "@/components/copilot/EvaVoiceDock";
@@ -158,11 +159,11 @@ export function DashboardShell({
       </div>
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
       {canUseAiCopilot && (
-        <>
+        <EvaLayer>
           <EvaVoiceDock access={evaAccess} />
           <EvaFloatingChatCard access={evaAccess} />
           <EvaFloatingLauncher />
-        </>
+        </EvaLayer>
       )}
     </div>
     </EvaAssistantProvider>

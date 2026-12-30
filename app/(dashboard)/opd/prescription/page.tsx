@@ -26,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import { cn } from "@/lib/utils";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
+import { mergeDictatedList, stated } from "@/lib/eva/rx-draft";
 import { readSwrCache } from "@/lib/client-swr";
 
 interface RxLineItem {
@@ -449,10 +450,17 @@ function OpdPrescriptionContent() {
       }
       if (payload.chiefComplaint) setChiefComplaint(payload.chiefComplaint);
       if (payload.diagnosis) setDiagnosis(payload.diagnosis);
-      const existing = new Set(items.map((i) => i.brandName.toLowerCase()));
-      const additions = (payload.medicines ?? [])
-        .filter((m) => !existing.has(m.brandName.toLowerCase()))
-        .map((m) => ({
+      const merged = mergeDictatedList({
+        existing: items,
+        spoken: payload.medicines,
+        remove: payload.removeMedicines,
+        nameOf: (item) => item.brandName,
+        spokenNameOf: (m) => m.brandName,
+        update: (item, { dosage, frequency, durationDays, instructions }) => ({
+          ...item,
+          ...stated({ dosage, frequency, durationDays, instructions }),
+        }),
+        create: (m): RxLineItem => ({
           id: `eva-${crypto.randomUUID()}`,
           brandName: m.brandName,
           dosage: m.dosage || "",
@@ -460,10 +468,11 @@ function OpdPrescriptionContent() {
           // 0 means the doctor did not say it. It is shown as missing and must be entered.
           durationDays: m.durationDays || 0,
           instructions: m.instructions || "",
-        }));
-      if (additions.length > 0) {
-        setItems((prev) => [...prev, ...additions]);
-        const incomplete = additions.filter((i) => !i.dosage || !i.frequency || !i.durationDays);
+        }),
+      });
+      setItems(merged.items);
+      const incomplete = merged.added.filter((i) => !i.dosage || !i.frequency || !i.durationDays);
+      if (incomplete.length > 0) {
         setEditingIds((prev) => new Set([...prev, ...incomplete.map((i) => i.id)]));
       }
       const notHere = [
@@ -472,10 +481,19 @@ function OpdPrescriptionContent() {
         payload.therapies?.length && "therapies",
         payload.symptoms?.length && "symptoms",
       ].filter(Boolean);
-      return notHere.length > 0
-        ? { ok: true, error: `Not filled on this page: ${notHere.join(", ")}.` }
-        : { ok: true };
+      const problems = [
+        notHere.length > 0 && `Not filled on this page: ${notHere.join(", ")}.`,
+        merged.notFound.length > 0 &&
+          `Not on this prescription, so nothing was removed: ${merged.notFound.join(", ")}.`,
+      ].filter(Boolean);
+      return problems.length > 0 ? { ok: true, error: problems.join(" ") } : { ok: true };
     },
+    getRxValues: () => ({
+      ...stated({ chiefComplaint, diagnosis }),
+      medicines: items.map(({ brandName, dosage, frequency, durationDays, instructions }) =>
+        stated({ brandName, dosage, frequency, durationDays, instructions })
+      ),
+    }),
   });
 
   if (loading) {

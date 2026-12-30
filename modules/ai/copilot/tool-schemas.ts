@@ -322,12 +322,15 @@ export const COPILOT_TOOL_SCHEMAS = {
         .pipe(z.enum(OPD_WORKUP_REASONS))
         .optional(),
       summary: z.string().trim().max(300).optional(),
-      patch: z
-        .record(z.string(), z.unknown())
-        .refine((obj) => Object.keys(obj).length > 0, "Non-empty patch object is required."),
+      patch: z.record(z.string(), z.unknown()).optional(),
       overwrite: z.boolean().optional(),
+      clear: z.array(z.string().trim().min(1).max(160)).max(40).optional(),
     })
-    .strict(),
+    .strict()
+    .refine(
+      (args) => Object.keys(args.patch ?? {}).length > 0 || (args.clear?.length ?? 0) > 0,
+      "A non-empty patch or clear list is required."
+    ),
 
   save_opd_workup: z.object({}).strict(),
 
@@ -337,7 +340,7 @@ export const COPILOT_TOOL_SCHEMAS = {
         .string()
         .trim()
         .transform((v) => v.toLowerCase())
-        .pipe(z.enum(["rx", "billing", "print"])),
+        .pipe(z.enum(["rx", "billing", "print", "allergy", "report", "upload"])),
     })
     .strict(),
 
@@ -353,6 +356,29 @@ export const COPILOT_TOOL_SCHEMAS = {
       remarks: z.string().max(1000).optional(),
       medicines: z.array(medicineDraftItemSchema).max(25).optional(),
       therapies: z.array(therapyDraftItemSchema).max(20).optional(),
+      removeMedicines: z.array(z.string().trim().min(1).max(160)).max(25).optional(),
+      removeTherapies: z.array(z.string().trim().min(1).max(160)).max(20).optional(),
+      removeSymptoms: z.array(z.string().trim().min(1).max(160)).max(30).optional(),
+    })
+    .strict(),
+
+  fill_screen_fields: z
+    .object({
+      summary: z.string().trim().max(300).optional(),
+      fields: z
+        .array(
+          z.object({
+            id: z.string().trim().max(10).optional(),
+            label: z.string().trim().max(120).default(""),
+            value: z.preprocess(
+              (v) => (typeof v === "number" || typeof v === "boolean" ? String(v) : v),
+              z.string().trim().max(2000)
+            ),
+          })
+        )
+        .min(1)
+        .max(60),
+      overwrite: z.boolean().optional(),
     })
     .strict(),
 

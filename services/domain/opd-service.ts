@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import {
   opdConsultations,
@@ -34,6 +34,16 @@ export class OpdValidationError extends Error {
   }
 }
 
+export const FINALIZED_MESSAGE =
+  "This OPD form is finalized. Only someone who can approve OPD notes may change it.";
+
+export class OpdLockedError extends Error {
+  constructor() {
+    super(FINALIZED_MESSAGE);
+    this.name = "OpdLockedError";
+  }
+}
+
 export interface UpsertOpdConsultationInput {
   appointmentId?: string | null;
   patientId: string;
@@ -61,6 +71,19 @@ function generateConsultationNumber(): string {
 }
 
 export class OpdDomainService {
+  /** The branch of an appointment, or null when it has none or is not in this clinic. */
+  static async getAppointmentBranchId(
+    clinicId: string,
+    appointmentId: string
+  ): Promise<string | null> {
+    const [row] = await db
+      .select({ branchId: appointments.branchId })
+      .from(appointments)
+      .where(and(eq(appointments.id, appointmentId), eq(appointments.organizationId, clinicId)))
+      .limit(1);
+    return row?.branchId ?? null;
+  }
+
   /**
    * Loads the saved OPD consultation + workup for a given appointment, along with
    * the inferred OPD workup reason from the appointment's AppointmentType.
@@ -146,15 +169,17 @@ export class OpdDomainService {
   static async listPatientWorkupHistory(
     clinicId: string,
     patientId: string,
-    limit = 20
+    { limit = 20, allowedBranchIds }: { limit?: number; allowedBranchIds?: string[] } = {}
   ): Promise<OpdConsultationEntity[]> {
+    if (allowedBranchIds && allowedBranchIds.length === 0) return [];
     return db
       .select()
       .from(opdConsultations)
       .where(
         and(
           eq(opdConsultations.organizationId, clinicId),
-          eq(opdConsultations.patientId, patientId)
+          eq(opdConsultations.patientId, patientId),
+          allowedBranchIds ? inArray(opdConsultations.branchId, allowedBranchIds) : undefined
         )
       )
       .orderBy(desc(opdConsultations.consultationDate), desc(opdConsultations.updatedAt))
@@ -167,7 +192,8 @@ export class OpdDomainService {
    */
   static async upsertConsultationWorkup(
     clinicId: string,
-    input: UpsertOpdConsultationInput
+    input: UpsertOpdConsultationInput,
+    { allowFinalized = true }: { allowFinalized?: boolean } = {}
   ): Promise<OpdConsultationEntity> {
     const validated = validateWorkupData(input.workupReason, input.workupData);
     if (!validated.success) {
@@ -267,6 +293,8 @@ export class OpdDomainService {
 
       const cleanWorkupData = validated.data as Record<string, unknown>;
       const now = new Date();
+
+      if (existing?.status === "FINALIZED" && !allowFinalized) throw new OpdLockedError();
 
       if (existing) {
         const [updated] = await tx

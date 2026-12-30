@@ -3,6 +3,7 @@ import {
   OPD_WORKUP_META,
   type OpdWorkupReason,
 } from "@/lib/validations/opd-workup";
+import { describeChoices } from "@/lib/eva/workup-choices";
 
 /**
  * Compact, exact field-path specifications matching `lib/validations/opd-workup.ts`.
@@ -11,11 +12,11 @@ import {
  * for 2 years" succeed in a single shot.
  */
 export const WORKUP_SCHEMA_SPECS: Record<OpdWorkupReason, string> = {
-  GENERAL_OPD: `GENERAL_OPD: referredBy, place, chiefComplaint, durationValue (digits e.g. "4"), durationUnit ("days"|"weeks"|"months"), historyChecklist (string[]), historyOthers, clinicalHistoryTags (string[]), investigations ([{checked,name}]), unaided:{odDistance,odPh,odNear,osDistance,osPh,osNear}, aidedPgp:{odSph,odCyl,odAxis,odVa,osSph,osCyl,osAxis,osVa,addPower,addVa,wfdt,coverTest,stereoacuity,pupillaryResponse}, prescription:{odSph,odCyl,odAxis,odBcva,osSph,osCyl,osAxis,osBcva,addPower,addBcva}, remarks, ocularExamination, diagnosisSummary, advice, followUpDate ("YYYY-MM-DD")`,
+  GENERAL_OPD: `GENERAL_OPD: referredBy, place, chiefComplaint, durationValue (digits e.g. "4"), durationUnit ("days"|"weeks"|"months"), historyChecklist (string[], every past illness, allergy or habit by name), historyDetails ({"<history item>": string[]}, e.g. {"Surgery":["Cataract RE 2021"]}), customHistoryItems (set by the app), historyOthers, investigations ([{checked,name}]), unaided:{odDistance,odPh,odNear,osDistance,osPh,osNear}, aidedPgp:{odSph,odCyl,odAxis,odVa,osSph,osCyl,osAxis,osVa,addPower,addVa,wfdt,coverTest,stereoacuity,pupillaryResponse}, prescription:{odSph,odCyl,odAxis,odBcva,osSph,osCyl,osAxis,osBcva,addPower,addBcva}, remarks, ocularExamination, diagnosisSummary, advice, followUpDate ("YYYY-MM-DD")`,
 
-  REFRACTION: `REFRACTION: vaUnit ("Meter"|"Feet"|"LogMAR"), vaRe/vaLe:{unaidedDist,unaidedNear,aidedGlassesDist,aidedGlassesNear,aidedClDist,aidedClNear,pinhole,nvVal,nvRs,nvCms,nvChart,colorVision,tac,stereopsis,amsler,misc}, ishiharaRe, ishiharaLe, pgpDistanceType ("Distance"|"Near"|"Bifocal"|"Progressive"), pgpEntries:[{id,reSph,reCyl,reAxis,reAdd,leSph,leCyl,leAxis,leAdd,lensType,remarks}], retinoscopyBlocks:[{id,re/le:{vPower,hPower,vAxis,hAxis,method,sph,cyl,axis,notes}}], fsrRe/fsrLe/gpRe/gpLe:{sph,cyl,axis,prism,base,bcva,addVal,addNv,remarks} (fsr = subjective refraction, use it for a plain spoken "right eye minus 3"; gp = glasses prescription, only when glasses are mentioned), intermediateVisionOpen(boolean), ivReAdd, ivLeAdd, ivWorkingDistanceCm, ivNotes, lensMaterial, lensType, lensTint, lensSurfaceCoating, modeOfWear, frameMaterial, specialityLens, specialInstruction, dispensingRemarks, refractionDiagnosis, refractionDiagnosisNotes`,
+  REFRACTION: `REFRACTION: vaUnit ("Meter"|"Inch"|"Feet"|"LogMAR"), vaRe/vaLe:{unaidedDist,unaidedNear,aidedGlassesDist,aidedGlassesNear,aidedClDist,aidedClNear,pinhole,nvVal,nvRs,nvCms,nvChart,colorVision,tac,stereopsis,amsler,misc}, ishiharaRe, ishiharaLe, pgpEntries:[{id,reSph,reCyl,reAxis,reAdd,leSph,leCyl,leAxis,leAdd,lensType,remarks}], retinoscopyBlocks:[{id,re/le:{vPower,hPower,vAxis,hAxis,method,sph,cyl,axis,notes}}], fsrRe/fsrLe/gpRe/gpLe:{sph,cyl,axis,prism,base,bcva,addVal,addNv,remarks} (fsr = subjective refraction, use it for a plain spoken "right eye minus 3"; gp = glasses prescription, only when glasses are mentioned), intermediateVisionOpen(boolean), ivReAdd, ivLeAdd, ivWorkingDistanceCm, ivNotes, lensMaterial, lensType, lensTint, lensSurfaceCoating, modeOfWear, frameMaterial, specialityLens, specialInstruction, dispensingRemarks, refractionDiagnosis, refractionDiagnosisNotes`,
 
-  CASE_SHEET: `CASE_SHEET: chiefComplaints:[{id,complaint,eye("RE"|"LE"|"BE"),durationValue,durationUnit("Days"|"Weeks"|"Months"|"Years")}], chiefComplaintsNotes, heightCms, weightKgs, bmi, bpSystolic, bpDiastolic, historyPresentIllness, pastIllnesses:[{id,disease,durationValue,durationUnit}], historyPastIllnessNotes, familyHistoryRows:[{id,relation,disease}], familyHistoryNotes, surgeries:[{id,procedure,eye("RE"|"LE"|"BE"),date("YYYY-MM-DD"),remarks}], surgeriesNotes, allergies, currentTreatment, personalHistory, nutritionalAssessment("Malnourished"|"Normal"|"Obese"), differentlyAbled("No"|"Yes"), generalExamination, systemicExamination, psychosocialAssessment`,
+  CASE_SHEET: `CASE_SHEET: chiefComplaints (one row on screen) :[{id,complaint,eye("RE"|"LE"|"BE"),durationValue,durationUnit("Days"|"Weeks"|"Months"|"Years")}], chiefComplaintsNotes, heightCms, weightKgs, bmi, bpSystolic, bpDiastolic, historyPresentIllness, pastIllnesses:[{id,disease,durationValue,durationUnit}], historyPastIllnessNotes, familyHistoryRows:[{id,relation,disease}], familyHistoryNotes, surgeries:[{id,procedure,eye("RE"|"LE"|"BE"),date("YYYY-MM-DD"),remarks}], surgeriesNotes, allergies, currentTreatment, personalHistory, nutritionalAssessment("Malnourished"|"Normal"|"Obese"), differentlyAbled("No"|"Yes"), generalExamination, systemicExamination, psychosocialAssessment`,
 
   ORTHOPTICS_BV: `ORTHOPTICS_BV: chiefComplaints, distanceBcva:{right,left,both}, nearBcva:{right,left,both}, retinoscopyEntries:[{id,rightEye:{top,bottom,left,right,method,sph,cyl,axis,notes},leftEye:{top,bottom,left,right,method,sph,cyl,axis,notes}}], npa:{method,odCm,osCm,ouCm}, npc:{ouCm1,target1,ouCm2,target2}, accommodativeFacility:{odCpm,osCpm,ouCpm,flipperUsedD}, vergenceFacility:{ouCpm,flipperUsedPrism}, fusionVergenceRange:{withPrismBar,nfvBlur,nfvBreak,nfvRecovery,pfvBlur,pfvBreak,pfvRecovery}, vts:{workingDistanceInches,biBreak,biRecovery,boBreak,boRecovery,notes}, nra, pra, sphericalAdds:{odPlus,odMinus,osPlus,osMinus}, otherInvestigations, otherComments`,
 
@@ -42,11 +43,12 @@ export function buildActiveWorkupPromptSection(
 
   const lines = reasons.map((r) => {
     const tag = r === activeReason ? "[ACTIVE] " : "";
-    return `* ${tag}${OPD_WORKUP_META[r].shortLabel} — ${WORKUP_SCHEMA_SPECS[r]}`;
+    return `* ${tag}${OPD_WORKUP_META[r].shortLabel} — ${WORKUP_SCHEMA_SPECS[r]}\n  CHOICES (the form's usual answers, * = Od/Os or right/left): ${describeChoices(r)}`;
   });
 
   return [
     `OPD WORKUP SCHEMAS (use ONLY these exact keys, and place them INSIDE the "patch" object of patch_opd_workup — e.g. {"workupReason":"GENERAL_OPD","summary":"...","patch":{"chiefComplaint":"...","prescription":{"odSph":"-2.00"}}}. When targeting a non-active sheet, emit switch_or_add_opd_workup first AND patch_opd_workup with an explicit workupReason):`,
+    `CHOICES RULE: write what was said. Use a listed option only when it means exactly the same, and never one that adds or changes a number, range, dose or grade: "8 hours" is "8", not "8-10", and "mild" is "mild", not "Present". Only fields marked "(only these)" must use a listed option; when none fits, leave the field out and put the spoken words in the form's notes or remarks.`,
     ...lines,
   ].join("\n");
 }

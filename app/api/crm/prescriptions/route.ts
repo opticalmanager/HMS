@@ -1,6 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
+import {
+  assertInBranchLimit,
+  getEffectiveBranchScope,
+  handleAuthError,
+  requireOpdAccess,
+} from "@/lib/auth-guard";
+import { OpdDomainService } from "@/services/domain/opd-service";
 import { PrescriptionDomainService } from "@/services/domain/prescription-service";
 import { VisitExtractionSchema } from "@/lib/validations/clinical-ai";
 
@@ -15,10 +21,11 @@ const createPrescriptionApiSchema = z.object({
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireApiAccess(
-      { prescription: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
-    );
+    const { clinicId, role, user } = await requireOpdAccess("read", {
+      headers: request.headers,
+      redirectIfUnauthorized: false,
+      pathname: request.nextUrl.pathname,
+    });
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const { searchParams } = new URL(request.url);
@@ -53,10 +60,11 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireApiAccess(
-      { prescription: ["draft"] },
-      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
-    );
+    const { clinicId, role, user, branchLimit } = await requireOpdAccess("draft", {
+      headers: request.headers,
+      redirectIfUnauthorized: false,
+      pathname: request.nextUrl.pathname,
+    });
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     let body: unknown;
@@ -85,6 +93,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: "Forbidden: You do not have access to this branch" },
         { status: 403 }
+      );
+    }
+
+    if (branchLimit) {
+      const { appointmentId, branchId } = parsed.data;
+      assertInBranchLimit(
+        branchLimit,
+        appointmentId
+          ? await OpdDomainService.getAppointmentBranchId(clinicId, appointmentId)
+          : branchId
       );
     }
 

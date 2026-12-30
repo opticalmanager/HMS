@@ -61,14 +61,15 @@ describe("Better Auth Multi-Tenant RBAC & Clinical Access Control Suite", () => 
       assert.strictEqual(adminRole.authorize({ prescription: ["approve"] }).success, false);
     });
 
-    it("doctor has clinical & prescription authority, but CANNOT manage team, delete clinic, or issue final bills", () => {
+    it("doctor has clinical & prescription authority, but CANNOT manage team, delete clinic, or void bills", () => {
       // Allowed doctor actions
       assert.strictEqual(doctorRole.authorize({ clinic: ["read"] }).success, true);
       assert.strictEqual(doctorRole.authorize({ patient: ["read", "create", "update"] }).success, true);
       assert.strictEqual(doctorRole.authorize({ appointment: ["read", "create", "update", "cancel"] }).success, true);
       assert.strictEqual(doctorRole.authorize({ schedule: ["read", "manage_own"] }).success, true);
       assert.strictEqual(doctorRole.authorize({ prescription: ["read", "draft", "approve"] }).success, true);
-      assert.strictEqual(doctorRole.authorize({ billing: ["read", "draft"] }).success, true);
+      // Issuing also needs the "Issue Bills" tick in the doctor's own Staff Access.
+      assert.strictEqual(doctorRole.authorize({ billing: ["read", "draft", "issue"] }).success, true);
       assert.strictEqual(doctorRole.authorize({ knowledge: ["read"] }).success, true);
 
       // Disallowed doctor actions
@@ -77,7 +78,6 @@ describe("Better Auth Multi-Tenant RBAC & Clinical Access Control Suite", () => 
       assert.strictEqual(doctorRole.authorize({ organization: ["delete"] }).success, false);
       assert.strictEqual(doctorRole.authorize({ team: ["invite"] }).success, false);
       assert.strictEqual(doctorRole.authorize({ schedule: ["manage_all"] }).success, false);
-      assert.strictEqual(doctorRole.authorize({ billing: ["issue"] }).success, false);
       assert.strictEqual(doctorRole.authorize({ billing: ["void"] }).success, false);
       assert.strictEqual(doctorRole.authorize({ aiSettings: ["manage"] }).success, false);
     });

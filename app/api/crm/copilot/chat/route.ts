@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireApiAccess, handleAuthError, getEffectiveBranchScope, getStaffAccessContext } from "@/lib/auth-guard";
+import { evaPageContextSchema } from "@/modules/ai/copilot/voice-planner";
+import { describeEvaError } from "@/lib/eva/errors";
 import { validateAiInput } from "@/modules/ai/guardrails";
 import { defaultChatOrchestrator, type CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
-import { OPD_WORKUP_REASONS } from "@/lib/validations/opd-workup";
 
 export const maxDuration = 60;
 
@@ -53,27 +54,7 @@ const chatSchema = z.object({
     })
     .optional()
     .nullable(),
-  pageContext: z
-    .object({
-      pathname: z.string().max(200),
-      pageLabel: z.string().max(80).optional(),
-      activeAppointmentId: z.string().uuid().optional().nullable(),
-      activePatientId: z.string().uuid().optional().nullable(),
-      activePatientName: z.string().max(160).optional().nullable(),
-      activeWorkupReason: z.enum(OPD_WORKUP_REASONS).optional().nullable(),
-      availableWorkupReasons: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
-      activeWorkupSummary: z.record(z.string(), z.unknown()).optional().nullable(),
-      activeBranchId: z.string().uuid().optional().nullable(),
-      activeWorkupStatus: z.enum(["DRAFT", "FINALIZED"]).optional().nullable(),
-      dirtyWorkups: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
-      openModal: z.enum(["rx", "billing", "print"]).optional().nullable(),
-      filledFieldKeys: z.array(z.string().max(120)).max(200).optional(),
-      moduleState: z
-        .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
-        .optional(),
-    })
-    .optional()
-    .nullable(),
+  pageContext: evaPageContextSchema.optional().nullable(),
   history: z
     .array(
       z.object({
@@ -153,10 +134,10 @@ export async function POST(request: NextRequest) {
             controller.enqueue(encoder.encode(line));
           }
           controller.close();
-        } catch (err: any) {
+        } catch (err) {
           const errEvent: CopilotStreamEvent = {
             type: "error",
-            message: err?.message || "Stream failed unexpectedly",
+            message: describeEvaError(err),
           };
           controller.enqueue(encoder.encode(JSON.stringify(errEvent) + "\n"));
           controller.close();

@@ -3,9 +3,14 @@
 import * as React from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { toast } from "sonner";
-import type { EvaPageAction, EvaPageContext } from "@/modules/ai/copilot/tool-registry";
+import type {
+  EvaOpdModal,
+  EvaPageAction,
+  EvaPageContext,
+} from "@/modules/ai/copilot/tool-registry";
 import type { OpdWorkupReason } from "@/lib/validations/opd-workup";
 import { matchQueuePatient } from "@/lib/eva/patient-match";
+import { fillScreen, readScreen, type EvaScreenSnapshot } from "@/lib/eva/screen-fields";
 import {
   evaStoreActions,
   useEvaMode,
@@ -83,6 +88,8 @@ export interface EvaPageBridge {
   queueReady?: boolean;
   /** Appointment whose saved forms have finished loading into the OPD workspace. */
   workupReadyAppointmentId?: string | null;
+  /** Why the saved forms of the open patient could not be loaded. */
+  workupLoadProblem?: string | null;
   activeWorkupReason?: OpdWorkupReason | null;
   availableWorkupReasons?: OpdWorkupReason[];
   activeBranchId?: string | null;
@@ -102,10 +109,15 @@ export interface EvaPageBridge {
     patch: Record<string, unknown>,
     workupReason?: OpdWorkupReason,
     summary?: string,
-    overwrite?: boolean
+    overwrite?: boolean,
+    clear?: string[]
   ) => HandlerResult;
+  /** Values on the open form, read at the moment a command is sent. */
+  getFormValues?: () => Record<string, unknown>;
+  /** The prescription on screen, read at the moment a command is sent. */
+  getRxValues?: () => Record<string, unknown>;
   onSaveWorkup?: () => Promise<EvaActionResult>;
-  onOpenModal?: (modal: "rx" | "print") => HandlerResult;
+  onOpenModal?: (modal: Exclude<EvaOpdModal, "billing">) => HandlerResult;
   onPrefillRx?: (payload: Extract<EvaPageAction, { type: "OPD_PREFILL_RX" }>) => HandlerResult;
   onAppointmentsControl?: (
     payload: Extract<EvaPageAction, { type: "APPOINTMENTS_CONTROL" }>
@@ -124,7 +136,9 @@ export interface EvaPageBridge {
 interface EvaBridgeContextValue {
   registerPageBridge: (id: string, bridge: EvaPageBridge) => () => void;
   unregisterPageBridge: (id: string) => void;
-  /** Call once per command, at the moment the command is sent. */
+  /** Page context plus what the open form, prescription or pop-up holds right now. */
+  captureRequestContext: () => EvaPageContext;
+  /** Call once per command, after `captureRequestContext`, when the command is sent. */
   createActionRun: () => EvaActionRun;
 }
 
@@ -227,8 +241,25 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     [syncPageContext, unregisterPageBridge]
   );
 
+  const screenRef = React.useRef<EvaScreenSnapshot | null>(null);
+
+  const captureRequestContext = React.useCallback((): EvaPageContext => {
+    const merged = mergeBridges(bridgesRef.current);
+    const snapshot = readScreen();
+    // The OPD forms have their own commands, so their boxes are not listed a second time.
+    const isOpdForm = Boolean(merged.getFormValues) && !snapshot?.screen.isPopup;
+    screenRef.current = isOpdForm ? null : snapshot;
+    return {
+      ...buildPageContext(pathnameRef.current, merged),
+      activeWorkupSummary: merged.getFormValues?.() ?? null,
+      rxSummary: merged.getRxValues?.() ?? null,
+      screen: screenRef.current?.screen.fields.length ? screenRef.current.screen : null,
+    };
+  }, []);
+
   const createActionRun = React.useCallback((): EvaActionRun => {
     const bridge = () => mergeBridges(bridgesRef.current);
+    const screen = screenRef.current;
     // The patient on screen when the command was sent. Form actions only ever apply to this
     // patient, or to one that the command itself selects.
     let targetAppointmentId = bridge().activeAppointmentId ?? null;
@@ -257,9 +288,13 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
       if (problem) return problem;
       if (!bridge().onSelectPatient) return "Go back to the OPD page to fill this patient's forms.";
       const ready = await waitUntil(
-        () => bridge().workupReadyAppointmentId === targetAppointmentId,
+        () =>
+          bridge().workupReadyAppointmentId === targetAppointmentId ||
+          Boolean(bridge().workupLoadProblem),
         PATIENT_LOAD_TIMEOUT_MS
       );
+      const loadProblem = bridge().workupLoadProblem;
+      if (loadProblem) return loadProblem;
       if (!ready) return "The patient's saved forms did not finish loading, so I did not fill anything.";
       return checkPatient();
     };
@@ -355,7 +390,8 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
               action.patch,
               action.workupReason,
               action.summary,
-              action.overwrite
+              action.overwrite,
+              action.clear
             ) ?? false,
             action.summary,
             "Could not fill the form."
@@ -385,7 +421,13 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
               },
             });
           }
-          const name = action.modal === "rx" ? "Prescription" : "Print Preview";
+          const name = {
+            rx: "Prescription",
+            print: "Print Preview",
+            allergy: "Allergies",
+            report: "Patient Report",
+            upload: "Upload Document",
+          }[action.modal];
           return toActionResult(
             bridge().onOpenModal?.(action.modal) ?? false,
             `Opened ${name}`,
@@ -457,6 +499,19 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           return { ok: true, label: "Bill ready to open" };
         }
 
+        case "SCREEN_FILL": {
+          const { filled, problems } = await fillScreen(
+            screen,
+            action.fields,
+            action.overwrite === true
+          );
+          return {
+            ok: filled.length > 0,
+            label: `Filled ${filled.join(", ")}`,
+            ...(problems.length > 0 ? { error: problems.join(" ") } : {}),
+          };
+        }
+
         case "APPOINTMENTS_CONTROL":
           return runModule(action, "/appointments", "Appointments", (b) => b.onAppointmentsControl);
         case "PATIENTS_CONTROL":
@@ -471,7 +526,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     return {
       heldActions: () => [...held],
       run: async (action) => {
-        const isPatientAction = action.type.startsWith("OPD_");
+        const isPatientAction = action.type.startsWith("OPD_") || action.type === "SCREEN_FILL";
         if (stopReason && isPatientAction && action.type !== "OPD_SELECT_PATIENT") {
           held.push(action);
           return { ok: false };
@@ -490,9 +545,10 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     () => ({
       registerPageBridge,
       unregisterPageBridge,
+      captureRequestContext,
       createActionRun,
     }),
-    [registerPageBridge, unregisterPageBridge, createActionRun]
+    [registerPageBridge, unregisterPageBridge, captureRequestContext, createActionRun]
   );
 
   return (
@@ -571,6 +627,7 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
   const activeDoctorId = bridge?.activeDoctorId;
   const queueReady = bridge?.queueReady;
   const workupReadyAppointmentId = bridge?.workupReadyAppointmentId;
+  const workupLoadProblem = bridge?.workupLoadProblem;
   const openModal = bridge?.openModal;
   const dirtyWorkupsKey = bridge?.dirtyWorkups?.join(",") ?? "";
   const availableWorkupReasonsKey = bridge?.availableWorkupReasons?.join(",") ?? "";
@@ -579,6 +636,8 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
   const hasSelectPatient = Boolean(bridge?.onSelectPatient);
   const hasSwitchOrAddWorkup = Boolean(bridge?.onSwitchOrAddWorkup);
   const hasPatchWorkup = Boolean(bridge?.onPatchWorkup);
+  const hasFormValues = Boolean(bridge?.getFormValues);
+  const hasRxValues = Boolean(bridge?.getRxValues);
   const hasOpenModal = Boolean(bridge?.onOpenModal);
   const hasPrefillRx = Boolean(bridge?.onPrefillRx);
   const hasSaveWorkup = Boolean(bridge?.onSaveWorkup);
@@ -600,6 +659,7 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
       ...(activeDoctorId !== undefined ? { activeDoctorId } : {}),
       ...(queueReady !== undefined ? { queueReady } : {}),
       ...(workupReadyAppointmentId !== undefined ? { workupReadyAppointmentId } : {}),
+      ...(workupLoadProblem !== undefined ? { workupLoadProblem } : {}),
       ...(openModal !== undefined ? { openModal } : {}),
       ...(latestRef.current?.availableWorkupReasons !== undefined
         ? { availableWorkupReasons: latestRef.current.availableWorkupReasons }
@@ -627,6 +687,10 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
         : {}),
       ...(hasPatchWorkup
         ? { onPatchWorkup: (...args) => latestRef.current?.onPatchWorkup?.(...args) ?? false }
+        : {}),
+      ...(hasRxValues ? { getRxValues: () => latestRef.current?.getRxValues?.() ?? {} } : {}),
+      ...(hasFormValues
+        ? { getFormValues: () => latestRef.current?.getFormValues?.() ?? {} }
         : {}),
       ...(hasOpenModal
         ? { onOpenModal: (...args) => latestRef.current?.onOpenModal?.(...args) ?? false }
@@ -679,6 +743,7 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
     activeDoctorId,
     queueReady,
     workupReadyAppointmentId,
+    workupLoadProblem,
     openModal,
     dirtyWorkupsKey,
     availableWorkupReasonsKey,
@@ -687,6 +752,8 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
     hasSelectPatient,
     hasSwitchOrAddWorkup,
     hasPatchWorkup,
+    hasFormValues,
+    hasRxValues,
     hasOpenModal,
     hasPrefillRx,
     hasSaveWorkup,

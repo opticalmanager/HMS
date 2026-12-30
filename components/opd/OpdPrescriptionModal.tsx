@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { mergeDictatedList, stated } from "@/lib/eva/rx-draft";
 import {
   Dialog,
   DialogContent,
@@ -87,6 +88,68 @@ export interface EvaRxPrefillSeed {
     duration?: string;
     instructions?: string;
   }>;
+  removeMedicines?: string[];
+  removeTherapies?: string[];
+  removeSymptoms?: string[];
+}
+
+/** Adds, changes and removes only what was dictated. */
+function applyRxSeed(
+  seed: EvaRxPrefillSeed,
+  current: {
+    symptoms: string[];
+    items: CachedRxDraftItem[];
+    therapies: CachedRxDraftTherapy[];
+  }
+) {
+  const now = Date.now();
+  const dropped = new Set((seed.removeSymptoms ?? []).map((s) => s.toLowerCase()));
+  return {
+    symptoms: Array.from(
+      new Set([
+        ...current.symptoms.filter((s) => !dropped.has(s.toLowerCase())),
+        ...(seed.symptoms ?? []),
+      ])
+    ),
+    medicines: mergeDictatedList({
+      existing: current.items,
+      spoken: seed.medicines,
+      remove: seed.removeMedicines,
+      nameOf: (item) => item.spokenName,
+      spokenNameOf: (m) => m.brandName,
+      update: (item, { dosage, frequency, durationDays, instructions }) => ({
+        ...item,
+        ...stated({ dosage, frequency, durationDays, instructions }),
+      }),
+      create: (m, idx): CachedRxDraftItem => ({
+        id: `eva-med-${now}-${idx}`,
+        spokenName: m.brandName,
+        dosage: m.dosage || "",
+        frequency: m.frequency || "",
+        // 0 means the doctor did not say it. It is shown as missing and must be entered.
+        durationDays: m.durationDays || 0,
+        instructions: m.instructions || "",
+      }),
+    }),
+    therapies: mergeDictatedList({
+      existing: current.therapies,
+      spoken: seed.therapies,
+      remove: seed.removeTherapies,
+      nameOf: (item) => item.therapyName,
+      spokenNameOf: (t) => t.therapyName,
+      update: (item, { frequency, duration, instructions }) => ({
+        ...item,
+        ...stated({ frequency, duration, instructions }),
+      }),
+      create: (t, idx): CachedRxDraftTherapy => ({
+        id: `eva-th-${now}-${idx}`,
+        therapyName: t.therapyName,
+        frequency: t.frequency || "",
+        duration: t.duration || "",
+        instructions: t.instructions || "",
+      }),
+    }),
+  };
 }
 
 interface OpdPrescriptionModalProps {
@@ -238,6 +301,15 @@ export function OpdPrescriptionModal({
     };
   }, [open, appointment, patient, scopeKey, initialChiefComplaint, initialDiagnosis]);
 
+  const symptomsRef = React.useRef(symptoms);
+  const itemsRef = React.useRef(items);
+  const therapiesRef = React.useRef(therapies);
+  React.useEffect(() => {
+    symptomsRef.current = symptoms;
+    itemsRef.current = items;
+    therapiesRef.current = therapies;
+  }, [symptoms, items, therapies]);
+
   // Apply Eva AI pre-fill seed deterministically using nonce (no setTimeout race)
   const aiSeedNonce = aiSeed?.nonce ?? null;
   React.useEffect(() => {
@@ -253,41 +325,19 @@ export function OpdPrescriptionModal({
     if (seed.followUpDays) setFollowUpDays(seed.followUpDays);
     if (seed.followUpInstructions) setFollowUpInstructions(seed.followUpInstructions);
     if (seed.remarks) setRxRemarks(seed.remarks);
-    if (seed.symptoms?.length) {
-      setSymptoms((prev) => Array.from(new Set([...prev, ...seed.symptoms!])));
-    }
-    if (seed.medicines?.length) {
-      const now = Date.now();
-      setItems((prev) => {
-        const existingNames = new Set(prev.map((i) => i.spokenName.toLowerCase()));
-        const additions: CachedRxDraftItem[] = seed
-          .medicines!.filter((m) => !existingNames.has(m.brandName.toLowerCase()))
-          .map((m, idx) => ({
-            id: `eva-med-${now}-${idx}`,
-            spokenName: m.brandName,
-            dosage: m.dosage || "",
-            frequency: m.frequency || "",
-            // 0 means the doctor did not say it. It is shown as missing and must be entered.
-            durationDays: m.durationDays || 0,
-            instructions: m.instructions || "",
-          }));
-        return [...prev, ...additions];
-      });
-    }
-    if (seed.therapies?.length) {
-      const now = Date.now();
-      setTherapies((prev) => {
-        const existingNames = new Set(prev.map((t) => t.therapyName.toLowerCase()));
-        const additions: CachedRxDraftTherapy[] = seed
-          .therapies!.filter((t) => !existingNames.has(t.therapyName.toLowerCase()))
-          .map((t, idx) => ({
-            id: `eva-th-${now}-${idx}`,
-            therapyName: t.therapyName,
-            frequency: t.frequency || "",
-            duration: t.duration || "",
-            instructions: t.instructions || "",
-          }));
-        return [...prev, ...additions];
+    const { symptoms: allSymptoms, medicines, therapies: allTherapies } = applyRxSeed(seed, {
+      symptoms: symptomsRef.current,
+      items: itemsRef.current,
+      therapies: therapiesRef.current,
+    });
+    setSymptoms(allSymptoms);
+    setItems(medicines.items);
+    setTherapies(allTherapies.items);
+    const notFound = [...medicines.notFound, ...allTherapies.notFound];
+    if (notFound.length > 0) {
+      setFeedback({
+        type: "error",
+        message: `Not on this prescription, so nothing was removed: ${notFound.join(", ")}.`,
       });
     }
     onAiSeedConsumedRef.current?.();

@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
-import { clinicRoles } from "@/lib/auth-permissions";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope, getStaffAccessContext, roleHasPermission } from "@/lib/auth-guard";
 import { PrescriptionDomainService } from "@/services/domain/prescription-service";
 import { BillingDomainService } from "@/services/domain/billing-service";
 import { NotificationDomainService } from "@/services/domain/notification-service";
@@ -63,7 +62,12 @@ export async function POST(request: NextRequest) {
     let invoiceStatus = "NO_INVOICE";
 
     if (parsed.data.invoiceId) {
-      const canIssueBilling = Boolean(clinicRoles[role]?.authorize({ billing: ["issue"] }).success);
+      const access = await getStaffAccessContext(clinicId, user.id, role);
+      const canIssueBilling =
+        role === "owner" ||
+        (roleHasPermission(role, { billing: ["issue"] }) &&
+          access.allowedPages.includes("billing") &&
+          access.controls.canIssueInvoices === true);
 
       if (canIssueBilling && parsed.data.issueInvoiceNow) {
         approvedInvoice = await BillingDomainService.issueInvoice({
@@ -73,7 +77,7 @@ export async function POST(request: NextRequest) {
         });
         invoiceStatus = "ISSUED";
       } else {
-        // If doctor or no issue flag, keep invoice safely as DRAFT in DB for billing counter / receptionist
+        // Without the Billing page, the "Issue Bills" control or the issue flag, keep invoice safely as DRAFT in DB for billing counter / receptionist
         approvedInvoice = await BillingDomainService.getInvoiceById(clinicId, parsed.data.invoiceId);
         invoiceStatus = "DRAFT_READY_FOR_DESK";
       }

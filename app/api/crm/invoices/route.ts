@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireApiAccess, handleAuthError, getEffectiveBranchScope, assertControl } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope, assertControl, roleHasPermission, ForbiddenError } from "@/lib/auth-guard";
 import {
   BillingDomainService,
   type GroundedInvoiceItem,
@@ -129,6 +129,15 @@ export async function POST(request: NextRequest) {
     );
     if (requestsDiscount) {
       await assertControl(clinicId, user.id, role, "canGiveDiscounts");
+    }
+
+    // Issuing a bill or taking a payment follows the person's "Issue Bills" toggle, the same
+    // as the /issue and /payments routes.
+    if (parsed.data.issueImmediately || (parsed.data.payment?.amount ?? 0) > 0) {
+      if (!roleHasPermission(role, { billing: ["issue"] })) {
+        throw new ForbiddenError("Access forbidden: you cannot issue bills");
+      }
+      await assertControl(clinicId, user.id, role, "canIssueInvoices");
     }
 
     if (

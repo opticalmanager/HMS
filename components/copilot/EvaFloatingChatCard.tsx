@@ -63,7 +63,7 @@ export function EvaFloatingChatCard({
   const pageContext = useEvaPageContext();
   const pendingClarification = useEvaPendingClarification();
   const { setMode, setMessages, setIsStreaming, clearChat, setPendingClarification } = evaStoreActions;
-  const { createActionRun } = useEvaBridgeActions();
+  const { createActionRun, captureRequestContext } = useEvaBridgeActions();
 
   const [input, setInput] = React.useState("");
   const [statusLabel, setStatusLabel] = React.useState("");
@@ -127,6 +127,7 @@ export function EvaFloatingChatCard({
 
     setIsStreaming(true);
     setStatusLabel("Eva AI is thinking...");
+    const requestContext = captureRequestContext();
     const actionRun = createActionRun();
     const notes: string[] = [];
 
@@ -136,9 +137,9 @@ export function EvaFloatingChatCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: text,
-          patientId: pageContext.activePatientId ?? null,
-          appointmentId: pageContext.activeAppointmentId ?? null,
-          pageContext,
+          patientId: requestContext.activePatientId ?? null,
+          appointmentId: requestContext.activeAppointmentId ?? null,
+          pageContext: requestContext,
           history,
         }),
       });
@@ -359,6 +360,7 @@ export function EvaFloatingChatCard({
     ]);
     setIsStreaming(true);
     setStatusLabel("Applying your reply...");
+    const requestContext = captureRequestContext();
     const actionRun = createActionRun();
     const notes: string[] = [];
 
@@ -368,7 +370,7 @@ export function EvaFloatingChatCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: replyText,
-          pageContext,
+          pageContext: requestContext,
           pendingIntent: {
             tool: activeClarification.pendingIntentTool,
             argsJson: activeClarification.pendingIntentArgsJson,
