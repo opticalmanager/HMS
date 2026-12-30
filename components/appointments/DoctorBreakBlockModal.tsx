@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BREAK_REASONS, describeBreak, type DoctorBreak } from "@/lib/doctor-breaks";
 import { invalidateSwrCache } from "@/lib/client-swr";
+import { cn } from "@/lib/utils";
 
 interface DoctorBreakBlockModalProps {
   open: boolean;
@@ -25,6 +26,16 @@ interface DoctorBreakBlockModalProps {
   /** Null when the page shows all branches. The break then counts at every branch. */
   branchId: string | null;
   onChanged: () => void | Promise<void>;
+  /** What Eva heard. Whatever is left out stays empty and is asked for. */
+  seed?: {
+    doctorId?: string;
+    startDate?: string;
+    endDate?: string;
+    startTime?: string;
+    endTime?: string;
+    isFullDay?: boolean;
+    reason?: string;
+  };
 }
 
 interface BookedAppointment {
@@ -65,6 +76,7 @@ export function DoctorBreakBlockModal({
   breaks,
   branchId,
   onChanged,
+  seed,
 }: DoctorBreakBlockModalProps) {
   const [doctorId, setDoctorId] = React.useState("all");
   const [startDate, setStartDate] = React.useState(selectedDate);
@@ -87,9 +99,24 @@ export function DoctorBreakBlockModal({
       setEndDate(selectedDate);
       setBooked(null);
       setProblem(null);
+      if (!seed) return;
+      const spokenReason = seed.reason?.trim() ?? "";
+      const listed = BREAK_REASONS.find((r) =>
+        spokenReason.toLowerCase().includes(r.toLowerCase().split(" ")[0])
+      );
+      setDoctorId(seed.doctorId ?? "");
+      setStartDate(seed.startDate ?? "");
+      setEndDate(seed.endDate ?? seed.startDate ?? "");
+      setIsFullDay(seed.isFullDay === true);
+      setStartTime(seed.startTime ?? "");
+      setEndTime(seed.endTime ?? "");
+      setReason(listed ?? "Other");
+      const isOnlyListed = listed?.toLowerCase() === spokenReason.toLowerCase();
+      setNotes(isOnlyListed ? "" : spokenReason.slice(0, 200));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [open, selectedDate]);
+  }, [open, selectedDate, seed]);
+  const missing = (value: string) => seed && !value && "border-amber-400 bg-amber-50";
 
   /** A change to the form makes the answer about booked appointments out of date. */
   const edit = (change: () => void) => {
@@ -181,8 +208,10 @@ export function DoctorBreakBlockModal({
             <select
               value={doctorId}
               onChange={(e) => edit(() => setDoctorId(e.target.value))}
-              className={FIELD}
+              required
+              className={cn(FIELD, missing(doctorId))}
             >
+              {!doctorId && <option value="">Choose a doctor</option>}
               <option value="all">All doctors</option>
               {doctors.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -205,7 +234,7 @@ export function DoctorBreakBlockModal({
                     if (endDate < e.target.value) setEndDate(e.target.value);
                   })
                 }
-                className="h-9 text-[13px]"
+                className={cn("h-9 text-[13px]", missing(startDate))}
               />
             </label>
             <label>
@@ -216,7 +245,7 @@ export function DoctorBreakBlockModal({
                 min={startDate}
                 value={endDate}
                 onChange={(e) => edit(() => setEndDate(e.target.value))}
-                className="h-9 text-[13px]"
+                className={cn("h-9 text-[13px]", missing(endDate))}
               />
             </label>
           </div>
@@ -241,7 +270,7 @@ export function DoctorBreakBlockModal({
                   step={300}
                   value={startTime}
                   onChange={(e) => edit(() => setStartTime(e.target.value))}
-                  className="h-9 text-[13px]"
+                  className={cn("h-9 text-[13px]", missing(startTime))}
                 />
               </label>
               <label>
@@ -252,7 +281,7 @@ export function DoctorBreakBlockModal({
                   step={300}
                   value={endTime}
                   onChange={(e) => edit(() => setEndTime(e.target.value))}
-                  className="h-9 text-[13px]"
+                  className={cn("h-9 text-[13px]", missing(endTime))}
                 />
               </label>
             </div>

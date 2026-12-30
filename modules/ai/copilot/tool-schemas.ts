@@ -263,8 +263,11 @@ export const COPILOT_TOOL_SCHEMAS = {
     .object({
       doctorName: spokenName,
       doctorId: z.string().trim().min(1).optional(),
-      startAt: z.string().trim().min(1).optional(),
-      endAt: z.string().trim().min(1).optional(),
+      startDate: dateYmd.optional(),
+      endDate: dateYmd.optional(),
+      startTime: clockTime.optional(),
+      endTime: clockTime.optional(),
+      wholeDay: z.boolean().optional(),
       reason: z.string().trim().max(300).optional(),
     })
     .strict(),
@@ -272,8 +275,8 @@ export const COPILOT_TOOL_SCHEMAS = {
   prepare_register_patient: z
     .object({
       fullName: z.string().trim().min(2, "fullName is required").max(160),
-      phone: z.string().trim().min(7, "phone is required").max(32),
-      gender: z.enum(["male", "female", "other"]),
+      phone: z.string().trim().max(32).optional(),
+      gender: z.enum(["male", "female", "other"]).optional(),
       age: z.number().finite().min(0).max(120).optional(),
       city: z.string().trim().max(120).optional(),
       allergies: z.array(z.string().trim().min(1)).max(30).optional(),
@@ -296,7 +299,7 @@ export const COPILOT_TOOL_SCHEMAS = {
   prepare_create_enquiry: z
     .object({
       patientName: z.string().trim().min(2, "patientName is required").max(160),
-      phone: z.string().trim().min(7, "phone is required").max(32),
+      phone: z.string().trim().max(32).optional(),
       chiefComplaint: z.string().trim().max(500).optional(),
       preferredDate: dateYmd.optional(),
       channel: z

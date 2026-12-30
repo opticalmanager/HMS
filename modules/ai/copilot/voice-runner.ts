@@ -206,6 +206,8 @@ export async function runVoiceCommand(
   let pickQuestion = "";
   let changedScreen = false;
   let cardSummary = "";
+  /** What each opened form says about itself, with the dates that are really in it. */
+  const formSummaries: string[] = [];
   const done: Command[] = [];
   const doneKeys = new Set<string>();
   /** Notes that are being checked against the form's own fields. */
@@ -284,6 +286,10 @@ export async function runVoiceCommand(
       return;
     }
     if (streamEvent?.type === "page_action") {
+      if (streamEvent.action.type === "OPEN_FORM") {
+        cardSummary = String(result.message ?? "");
+        formSummaries.push(cardSummary);
+      }
       if (streamEvent.action.type === "OPD_PATCH_WORKUP") checkNotes(streamEvent.action);
       else sendAction(streamEvent.action);
     } else if (streamEvent?.type === "action_card") {
@@ -536,6 +542,8 @@ export async function runVoiceCommand(
       ? pickQuestion
       : picked && cardSummary
       ? cardSummary
+      : formSummaries.length > 0 && formSummaries.length === done.length && findings.length === 0
+      ? formSummaries.join("\n")
       : summarizeOutcome(plan, transcript, {
           lookedUp: findings.length > 0,
           changed: done.length > 0,

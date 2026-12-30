@@ -10,6 +10,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { splitListText } from "@/lib/allergies";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { formatSequenceNumber } from "@/utils/document-series";
 import type { Patient, PatientGender, BloodGroup } from "@/types/hms";
@@ -25,6 +27,9 @@ export interface EvaPatientRegisterSeed {
   phone?: string;
   age?: string;
   gender?: PatientGender;
+  city?: string;
+  allergies?: string[];
+  chronicConditions?: string[];
 }
 
 interface QuickPatientRegistrationModalProps {
@@ -46,16 +51,21 @@ export function QuickPatientRegistrationModal({
   const [activeTab, setActiveTab] = React.useState<"basic" | "kin">("basic");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+  /** Filled by Eva, so required boxes that are still empty are marked. */
+  const [isFromEva, setIsFromEva] = React.useState(false);
+  const missing = (value: string) => isFromEva && !value.trim() && "border-amber-400 bg-amber-50";
 
   const [form, setForm] = React.useState({
     title: "Mr.",
     fullName: "",
-    gender: "male" as PatientGender,
+    gender: "male" as PatientGender | "",
     age: "",
     dateOfBirth: "",
     phone: "",
     email: "",
-    bloodGroup: "B+" as BloodGroup,
+    bloodGroup: "" as BloodGroup | "",
+    allergies: "",
+    chronicConditions: "",
     address: "",
     city: "",
     pincode: "",
@@ -115,6 +125,7 @@ export function QuickPatientRegistrationModal({
       setSharedPhoneCandidates([]);
       setSharedPhoneDialogOpen(false);
       setRegisterNewWithSharedPhone(false);
+      setIsFromEva(false);
       promptedPhoneRef.current = "";
       setForm({
         title: "Mr.",
@@ -124,7 +135,9 @@ export function QuickPatientRegistrationModal({
         dateOfBirth: "",
         phone: "",
         email: "",
-        bloodGroup: "B+",
+        bloodGroup: "",
+        allergies: "",
+        chronicConditions: "",
         address: "",
         city: "",
         pincode: "",
@@ -152,10 +165,16 @@ export function QuickPatientRegistrationModal({
       setForm((prev) => ({
         ...prev,
         ...(seed.fullName ? { fullName: seed.fullName } : {}),
-        ...(seed.phone ? { phone: seed.phone } : {}),
+        ...(seed.phone ? { phone: seed.phone.replace(/\D/g, "").slice(-10) } : {}),
         ...(seed.age ? { age: seed.age } : {}),
-        ...(seed.gender ? { gender: seed.gender } : {}),
+        ...(seed.city ? { city: seed.city } : {}),
+        // What was not spoken is asked for, and not taken from the usual start values.
+        title: "",
+        gender: seed.gender ?? "",
+        allergies: (seed.allergies ?? []).join(", "),
+        chronicConditions: (seed.chronicConditions ?? []).join(", "),
       }));
+      setIsFromEva(true);
       onAiSeedConsumedRef.current?.();
     }, 0);
     return () => window.clearTimeout(id);
@@ -281,7 +300,9 @@ export function QuickPatientRegistrationModal({
         age: form.age ? Number(form.age) : undefined,
         dateOfBirth: form.dateOfBirth || undefined,
         email: form.email ? form.email.trim() : undefined,
-        bloodGroup: form.bloodGroup,
+        bloodGroup: form.bloodGroup || undefined,
+        allergies: splitListText(form.allergies),
+        chronicConditions: splitListText(form.chronicConditions),
         address: form.address || undefined,
         city: form.city || undefined,
         pincode: form.pincode || undefined,
@@ -418,6 +439,7 @@ export function QuickPatientRegistrationModal({
                     onChange={(e) => handleChange("title", e.target.value)}
                     className="w-full h-9 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800"
                   >
+                    {!form.title && <option value="">Choose</option>}
                     <option value="Mr.">Mr.</option>
                     <option value="Ms.">Ms.</option>
                     <option value="Mrs.">Mrs.</option>
@@ -434,7 +456,7 @@ export function QuickPatientRegistrationModal({
                     value={form.fullName}
                     onChange={(e) => handleChange("fullName", e.target.value)}
                     placeholder="Enter patient full name"
-                    className="h-9 text-xs"
+                    className={cn("h-9 text-xs", missing(form.fullName))}
                     required
                   />
                 </div>
@@ -447,8 +469,13 @@ export function QuickPatientRegistrationModal({
                   <select
                     value={form.gender}
                     onChange={(e) => handleChange("gender", e.target.value as PatientGender)}
-                    className="w-full h-9 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800"
+                    required
+                    className={cn(
+                      "w-full h-9 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800",
+                      missing(form.gender)
+                    )}
                   >
+                    {!form.gender && <option value="">Choose</option>}
                     <option value="male">Male</option>
                     <option value="female">Female</option>
                     <option value="other">Other</option>
@@ -491,6 +518,7 @@ export function QuickPatientRegistrationModal({
                     onChange={(e) => handleChange("bloodGroup", e.target.value as BloodGroup)}
                     className="w-full h-9 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800"
                   >
+                    <option value="">Not known</option>
                     <option value="A+">A+</option>
                     <option value="A-">A-</option>
                     <option value="B+">B+</option>
@@ -553,6 +581,31 @@ export function QuickPatientRegistrationModal({
                 )}
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label>
+                  <span className="block text-xs font-semibold text-slate-700 mb-1">
+                    Allergies (comma separated)
+                  </span>
+                  <Input
+                    value={form.allergies}
+                    onChange={(e) => handleChange("allergies", e.target.value)}
+                    placeholder="e.g. Penicillin, Sulfa"
+                    className="h-9 text-xs"
+                  />
+                </label>
+                <label>
+                  <span className="block text-xs font-semibold text-slate-700 mb-1">
+                    Long-term conditions (comma separated)
+                  </span>
+                  <Input
+                    value={form.chronicConditions}
+                    onChange={(e) => handleChange("chronicConditions", e.target.value)}
+                    placeholder="e.g. Diabetes, High blood pressure"
+                    className="h-9 text-xs"
+                  />
+                </label>
+              </div>
+
               <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 p-2.5 rounded-lg border border-slate-200 cursor-pointer">
                 <input
                   type="checkbox"
@@ -579,7 +632,7 @@ export function QuickPatientRegistrationModal({
                     value={form.phone}
                     onChange={(e) => handleChange("phone", e.target.value.replace(/\D/g, ""))}
                     placeholder="Enter 10-digit mobile number"
-                    className="h-9 text-xs font-mono"
+                    className={cn("h-9 text-xs font-mono", missing(form.phone))}
                     required
                   />
                 </div>
@@ -598,7 +651,7 @@ export function QuickPatientRegistrationModal({
 
               {/* Address & City */}
               <div className="grid grid-cols-12 gap-3">
-                <div className="col-span-8">
+                <div className="col-span-12 sm:col-span-6">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Street Address</label>
                   <Input
                     value={form.address}
@@ -607,7 +660,15 @@ export function QuickPatientRegistrationModal({
                     className="h-9 text-xs"
                   />
                 </div>
-                <div className="col-span-4">
+                <div className="col-span-6 sm:col-span-3">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">City</label>
+                  <Input
+                    value={form.city}
+                    onChange={(e) => handleChange("city", e.target.value)}
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div className="col-span-6 sm:col-span-3">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Pincode</label>
                   <Input
                     value={form.pincode}

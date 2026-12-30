@@ -13,6 +13,7 @@ import { EvaLayer } from "@/components/copilot/EvaLayer";
 import { EvaFloatingLauncher } from "@/components/copilot/EvaFloatingLauncher";
 import { EvaAssistantProvider } from "@/components/copilot/EvaAssistantProvider";
 import { EvaCommandProvider } from "@/components/copilot/EvaCommandProvider";
+import { EvaFormHost } from "@/components/copilot/EvaFormHost";
 import { EvaVoiceDock } from "@/components/copilot/EvaVoiceDock";
 import { EvaFloatingChatCard } from "@/components/copilot/EvaFloatingChatCard";
 import { cn } from "@/lib/utils";
@@ -165,11 +166,14 @@ export function DashboardShell({
       </div>
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
       {canUseAiCopilot && (
+        <>
+        <EvaFormHost />
         <EvaLayer>
           <EvaVoiceDock access={evaAccess} />
           <EvaFloatingChatCard access={evaAccess} />
           <EvaFloatingLauncher />
         </EvaLayer>
+        </>
       )}
     </div>
       </EvaCommandProvider>

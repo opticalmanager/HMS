@@ -722,7 +722,7 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 - **Response**: `{ success: true, prescription: {...}, invoice: {...}, invoiceStatus: "DRAFT_READY_FOR_DESK" | "ISSUED", message: "..." }`
 
 ### 28. `POST /api/crm/copilot/chat`
-- **Purpose**: Context-aware clinical assistant streaming NDJSON events (`status`, `token`, `action_card`, `done`). Validates inputs against prompt injection heuristically, bounds agent loops to max 5 iterations, and presents structured action cards for slot blocks and follow-up bookings.
+- **Purpose**: Context-aware clinical assistant streaming NDJSON events (`status`, `token`, `page_action`, `action_card`, `done`). Validates inputs against prompt injection heuristically, bounds agent loops to max 5 iterations, opens built-in forms for bookings, blocked time, patients and enquiries, and shows action cards for status changes and staff notifications.
 - **RBAC Requirement**: `{ prescription: ["draft"] }`
 - **Payload**: `{ message: string, patientId?: string, doctorId?: string, history?: Array<{ role, content }> }`
 - **Response**: Streaming HTTP response (`Content-Type: application/x-ndjson`)
@@ -1046,7 +1046,8 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **`POST /api/crm/copilot/chat` (`pageContext` extension)**: Accepts an optional Zod-validated `pageContext` (shared `evaPageContextSchema`: `pathname`, `pageLabel`, `activeAppointmentId`, `activePatientId`, `activePatientName`, `activeWorkupReason`, `availableWorkupReasons`, plus the size-limited live content `activeWorkupSummary`, `rxSummary` and `screen`) and derives `allowedPages` server-side via `getStaffAccessContext`. Streams `page_action` NDJSON events alongside `status`, `token`, `action_card`, and `done`.
 - **RBAC-Gated `page_action` Tools (`modules/ai/copilot/tool-registry.ts`)**:
   - `navigate_to_page`: Checks server-derived `allowedPages` against `EVA_ROUTE_MAP` before emitting a `NAVIGATE` event.
-  - `prepare_reschedule_appointment`, `prepare_appointment_status_update`: find the appointment by spoken patient name (or the open patient) and return a confirmation card. Appointment ids written by the model are not trusted.
+  - `prepare_register_patient`, `prepare_update_patient`, `prepare_followup_booking`, `prepare_reschedule_appointment`, `preview_block_doctor_slot`, `prepare_create_enquiry`: Emit `OPEN_FORM` with `{ form: EvaFormRequest, label }` (`lib/eva/form-request.ts`). The screen opens the built-in form with these values, and the person saves it through the form's own endpoint. Only a name is needed to register or to log an enquiry. `preview_block_doctor_slot` takes `startDate`, `endDate`, `startTime`, `endTime` and `wholeDay` in clinic time. A day that was given without a year is the next one to come.
+  - `prepare_appointment_status_update`: Returns a confirmation card. This and `prepare_reschedule_appointment` find the appointment by spoken patient name (or the open patient). Appointment ids written by the model are not trusted.
   - `open_patient_profile`: Emits `NAVIGATE` to `/patients/:id` (needs the `patients` page).
   - `select_opd_patient`: Emits `OPD_SELECT_PATIENT` for reversible in-page patient selection on `/opd`. When several patients match, it emits no id and the screen asks which one. Later actions of the same command wait for the choice.
   - `switch_or_add_opd_workup`: Emits `OPD_SWITCH_WORKUP` to switch or add an OPD workup form tab (`GENERAL_OPD`, `ORTHOPTICS_BV`, `MYOPIA_CASE_SHEET`, `RGP_LENS`, `SCLERAL_LENS`, `SOFT_CONTACT_LENS`).

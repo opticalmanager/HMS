@@ -10,10 +10,9 @@ import { invoices } from "@/db/schema/billing";
 import { enquiryTickets } from "@/db/schema/enquiry-tickets";
 import { waitlistEntries } from "@/db/schema/waitlist";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
-import { ScheduleService } from "@/services/domain/schedule-service";
+import type { EvaFormRequest } from "@/lib/eva/form-request";
 import { fuzzyMatchMedicines, fuzzyMatchTariffs } from "@/lib/fuzzy-search";
 import { EvaLookupService, type EvaLookupScope } from "@/services/domain/eva-lookup-service";
-import { addAllergies } from "@/lib/allergies";
 import { isUuid, lookUpDoctor, lookUpPatient, type NeedsChoice } from "@/modules/ai/copilot/named-people";
 import { clinicRoles, type ClinicRole, type ClinicPermissionStatement } from "@/lib/auth-permissions";
 import { OPD_WORKUP_REASONS, type OpdWorkupReason } from "@/lib/validations/opd-workup";
@@ -47,6 +46,12 @@ export interface SpokenBillItem {
 export type SpokenPaymentMode = "cash" | "upi" | "card" | "insurance" | "netbanking";
 
 export type EvaPageAction =
+  | {
+      /** A built-in form to check and save, opened over whichever page is on the screen. */
+      type: "OPEN_FORM";
+      form: EvaFormRequest;
+      label: string;
+    }
   | {
       type: "NAVIGATE";
       href: string;
@@ -513,7 +518,7 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   {
     name: "prepare_followup_booking",
     description:
-      "Prepare a confirmation card to book an appointment or follow-up. Leave patientQuery out for the open patient, and timeSlot out for the first open time.",
+      "Open the booking form, filled in, for an appointment or follow-up. Leave patientQuery out for the open patient, and timeSlot out for the first open time.",
     argsHint:
       '{"patientQuery"?: string, "doctorName"?: string, "date": "YYYY-MM-DD", "timeSlot"?: "HH:mm", "chiefComplaints"?: string}',
     isAllowed: (role) => hasRolePermission(role, "appointment", "create"),
@@ -530,9 +535,9 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   {
     name: "prepare_reschedule_appointment",
     description:
-      "Prepare a confirmation card to move an existing appointment to another date or time. currentDate is the date it is on now, only when it was spoken.",
+      "Open an existing appointment with its new date or time filled in. currentDate is the date it is on now, only when it was spoken.",
     argsHint:
-      '{"patientQuery"?: string, "currentDate"?: "YYYY-MM-DD", "date": "YYYY-MM-DD", "timeSlot"?: "HH:mm", "reason"?: string}',
+      '{"patientQuery"?: string, "currentDate"?: "YYYY-MM-DD", "date": "YYYY-MM-DD", "timeSlot"?: "HH:mm"}',
     isAllowed: (role) => hasRolePermission(role, "appointment", "update"),
   },
   {
@@ -543,31 +548,31 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   },
   {
     name: "preview_block_doctor_slot",
-    description: "Run dryRun conflict check for blocking a doctor's schedule and present a 2-step confirmation card.",
-    argsHint: '{"doctorName"?: string, "startAt": "ISO timestamp", "endAt": "ISO timestamp", "reason": string}',
+    description: "Open the form that blocks a doctor's time, filled in. Give only spoken days and times. wholeDay is true for leave or a full day.",
+    argsHint: '{"doctorName"?: string, "startDate"?: "YYYY-MM-DD", "endDate"?: "YYYY-MM-DD", "startTime"?: "HH:mm", "endTime"?: "HH:mm", "wholeDay"?: boolean, "reason"?: string}',
     isAllowed: (role) =>
       hasRolePermission(role, "schedule", "manage_own") || hasRolePermission(role, "schedule", "manage_all"),
   },
   {
     name: "prepare_register_patient",
-    description: "Prepare an interactive confirmation card to register a new patient in the CRM.",
+    description: "Open the registration form for a new patient, filled in. Leave out what was not spoken.",
     argsHint:
-      '{"fullName": string, "phone": string, "gender": "male"|"female"|"other", "age"?: number, "city"?: string, "allergies"?: string[], "chronicConditions"?: string[]}',
+      '{"fullName": string, "phone"?: string, "gender"?: "male"|"female"|"other", "age"?: number, "city"?: string, "allergies"?: string[], "chronicConditions"?: string[]}',
     isAllowed: (role) => hasRolePermission(role, "patient", "create"),
   },
   {
     name: "prepare_update_patient",
     description:
-      "Prepare a confirmation card to update a patient's phone, city or address, or to ADD allergies or chronic conditions. Leave patientQuery out for the open patient.",
+      "Open a patient's details with changes filled in: a new phone, city or address, or to ADD allergies or chronic conditions. Leave patientQuery out for the open patient.",
     argsHint:
       '{"patientQuery"?: string, "phone"?: string, "city"?: string, "address"?: string, "allergies"?: string[], "chronicConditions"?: string[]}',
     isAllowed: (role) => hasRolePermission(role, "patient", "update"),
   },
   {
     name: "prepare_create_enquiry",
-    description: "Prepare an interactive confirmation card to log a new patient enquiry/lead ticket.",
+    description: "Open the enquiry form for a new enquiry or lead, filled in. Leave out what was not spoken.",
     argsHint:
-      '{"patientName": string, "phone": string, "chiefComplaint"?: string, "preferredDate"?: "YYYY-MM-DD", "channel"?: "WALK_IN"|"WHATSAPP"|"PHONE_IVR"|"WEBSITE"|"GOOGLE", "notes"?: string}',
+      '{"patientName": string, "phone"?: string, "chiefComplaint"?: string, "preferredDate"?: "YYYY-MM-DD", "channel"?: "WALK_IN"|"WHATSAPP"|"PHONE_IVR"|"WEBSITE"|"GOOGLE", "notes"?: string}',
     isAllowed: (role) => hasRolePermission(role, "enquiry", "create"),
   },
   {
@@ -756,6 +761,32 @@ export function getAuthorizedToolPromptList(
   );
 }
 
+const text = (value: unknown): string | undefined =>
+  (typeof value === "string" && value.trim()) || undefined;
+
+/**
+ * For a day that lies ahead. The model often gives "5 January" the current year in December,
+ * so a day long past moves to the next year, unless that year was really spoken.
+ */
+function comingDate(value: unknown, today: string, spokenText?: string): string | undefined {
+  const date = text(value);
+  if (!date || !today || spokenText?.includes(date.slice(0, 4))) return date;
+  const daysAgo = (Date.parse(today) - Date.parse(date)) / 86_400_000;
+  return daysAgo > 60 && daysAgo < 366 ? `${Number(date.slice(0, 4)) + 1}${date.slice(4)}` : date;
+}
+
+/** Opens a built-in form with the spoken values in it. Only the person saves it. */
+const openForm = (form: EvaFormRequest, label: string, details = "") => ({
+  result: {
+    formOpened: true,
+    message: `Opened the ${label}, not saved yet. ${details}`.trim(),
+  },
+  streamEvent: {
+    type: "page_action" as const,
+    action: { type: "OPEN_FORM" as const, form, label },
+  },
+});
+
 function nameList(value: unknown): string[] | undefined {
   return Array.isArray(value) && value.length > 0 ? value.map(String) : undefined;
 }
@@ -799,6 +830,8 @@ export async function executeCopilotTool(
     if (/\d/.test(trimmed)) return trimmed;
     return (options.spokenText && spokenPartOfName(trimmed, options.spokenText)) || trimmed;
   };
+
+  const aheadDate = (value: unknown) => comingDate(value, ctx.todayDateStr, options.spokenText);
 
   /** Like `asSpoken`, for a patient whose record is changed. A guessed name is dropped. */
   const mentionedPatient = (query?: string) => {
@@ -1222,7 +1255,7 @@ export async function executeCopilotTool(
         doctor = only.value;
         targetDocId = only.value.id;
       }
-      const date = typeof args.date === "string" && args.date ? args.date : ctx.todayDateStr;
+      const date = aheadDate(args.date) ?? ctx.todayDateStr;
       const { slots, unavailableReason } = await AppointmentDomainService.getAvailableSlotsWithContext({
         organizationId,
         doctorId: targetDocId,
@@ -1545,9 +1578,7 @@ export async function executeCopilotTool(
     case "prepare_followup_booking": {
       const targetPatId = isUuid(args.patientId) ? args.patientId : openPatientId;
       if (!targetPatId) return { result: { error: "Which patient should I book?" } };
-      const date =
-        (typeof args.date === "string" && args.date) ||
-        (typeof args.appointmentDate === "string" && args.appointmentDate);
+      const date = aheadDate(args.date ?? args.appointmentDate);
       if (!date) return { result: { error: "Which date should I book?" } };
 
       let doctor = namedDoctor ?? (ctx.doctor?.id === (doctorId || ctx.doctor?.id) ? ctx.doctor : null);
@@ -1582,25 +1613,22 @@ export async function executeCopilotTool(
       }
       const isListed = slots.some((slot) => slot.timeSlot === timeSlot);
       const patientName = namedPatient?.fullName ?? openPatientName ?? "the open patient";
-      const payload = {
-        patientId: targetPatId,
-        patientName,
-        doctorId: doctor.id,
-        doctorName: doctor.fullName,
-        branchId: branchId || null,
-        department: doctor.specialty || "General Medicine",
-        appointmentDate: date,
-        timeSlot,
-        chiefComplaints:
-          (typeof args.chiefComplaints === "string" && args.chiefComplaints) || "Follow-up consultation",
-        summary: `Book ${patientName} with ${doctor.fullName} on ${showDate(date)} at ${timeSlot}.${
+      return openForm(
+        {
+          form: "book_appointment",
+          patientId: targetPatId,
+          doctorId: doctor.id,
+          date,
+          timeSlot,
+          ...(typeof args.chiefComplaints === "string" && args.chiefComplaints
+            ? { chiefComplaints: args.chiefComplaints }
+            : {}),
+        },
+        `booking form for ${patientName}`,
+        `${doctor.fullName}, ${showDate(date)} at ${timeSlot}.${
           isListed ? "" : " This time is not in the doctor's open times."
-        }`,
-      };
-      return {
-        result: { prepared: true, cardType: "BOOK_FOLLOWUP", message: payload.summary },
-        streamEvent: { type: "action_card", cardType: "BOOK_FOLLOWUP", payload },
-      };
+        }`
+      );
     }
 
     case "prepare_appointment_status_update":
@@ -1677,19 +1705,14 @@ export async function executeCopilotTool(
         };
       }
 
-      const newDate = String(args.date);
+      const newDate = aheadDate(args.date) ?? visit.appointmentDate;
       const newTimeSlot =
         typeof args.timeSlot === "string" ? args.timeSlot.padStart(5, "0") : visit.timeSlot;
-      const payload = {
-        ...shared,
-        newDate,
-        newTimeSlot,
-        summary: `Move ${person}'s appointment from ${current} to ${showDate(newDate)} at ${newTimeSlot}.`,
-      };
-      return {
-        result: { prepared: true, cardType: "RESCHEDULE_APPOINTMENT", message: payload.summary },
-        streamEvent: { type: "action_card", cardType: "RESCHEDULE_APPOINTMENT", payload },
-      };
+      return openForm(
+        { form: "edit_appointment", appointmentId: visit.id, date: newDate, timeSlot: newTimeSlot },
+        `appointment form of ${person}`,
+        `From ${current} to ${showDate(newDate)} at ${newTimeSlot}.`
+      );
     }
 
     case "open_patient_profile": {
@@ -1706,206 +1729,78 @@ export async function executeCopilotTool(
     }
 
     case "preview_block_doctor_slot": {
-      let targetDocId = (typeof args.doctorId === "string" && args.doctorId) || doctorId || ctx.doctor?.id;
-      if (actorRole === "doctor" && ctx.linkedDoctorId) {
-        targetDocId = ctx.linkedDoctorId;
-      }
-      if (!targetDocId) {
-        return { result: { error: "Doctor ID is required to preview slot blocking." } };
-      }
-
-      const startAt =
-        typeof args.startAt === "string" ? new Date(args.startAt) : new Date(Date.now() + 60 * 60 * 1000);
-      const endAt =
-        typeof args.endAt === "string" ? new Date(args.endAt) : new Date(startAt.getTime() + 2 * 60 * 60 * 1000);
-
-      try {
-        const blockDryRun = await ScheduleService.blockDoctorSlot(organizationId, {
-          doctorId: targetDocId,
-          startAt,
-          endAt,
-          reason: (typeof args.reason === "string" && args.reason) || "Doctor leave / surgery preview",
-          dryRun: true,
-        });
-
-        const payload = {
-          doctorId: targetDocId,
-          doctorName: ctx.doctor?.fullName || "Assigned Doctor",
-          startAt: startAt.toISOString(),
-          endAt: endAt.toISOString(),
-          reason: (typeof args.reason === "string" && args.reason) || "Doctor leave / surgery",
-          conflictCount: blockDryRun.conflictCount,
-          conflicts: blockDryRun.conflicts,
-          requiresConfirmation: true,
-        };
-
-        return {
-          result: {
-            dryRun: true,
-            conflictCount: blockDryRun.conflictCount,
-            conflicts: blockDryRun.conflicts,
-            message: `Simulated slot block. Found ${blockDryRun.conflictCount} conflict(s). Action card presented for confirmation.`,
-          },
-          streamEvent: {
-            type: "action_card",
-            cardType: "BLOCK_SLOT",
-            payload,
-          },
-        };
-      } catch (err: unknown) {
-        return {
-          result: { error: err instanceof Error ? err.message : "Failed to simulate slot block." },
-        };
-      }
+      // A doctor may only block their own time. Anybody else says whose time it is.
+      const targetDocId = actorRole === "doctor" ? ctx.linkedDoctorId : namedDoctor?.id;
+      const startDate = aheadDate(args.startDate);
+      const isFullDay = args.wholeDay === true;
+      return openForm(
+        {
+          form: "block_time",
+          doctorId: targetDocId ?? undefined,
+          startDate,
+          endDate: aheadDate(args.endDate) ?? startDate,
+          startTime: isFullDay ? undefined : text(args.startTime)?.padStart(5, "0"),
+          endTime: isFullDay ? undefined : text(args.endTime)?.padStart(5, "0"),
+          isFullDay,
+          reason: text(args.reason),
+        },
+        "form to block time",
+        "The form lists the appointments that are already booked in this time."
+      );
     }
 
     case "prepare_register_patient": {
-      const fullName = String(args.fullName || "").trim();
-      const phone = String(args.phone || "").trim();
-      const gender = String(args.gender || "").toLowerCase();
-      if (!fullName || !phone || !["male", "female", "other"].includes(gender)) {
-        return {
-          result: {
-            error: "fullName, phone, and gender (male/female/other) are required to register a patient.",
-          },
-        };
-      }
-
-      const payload = {
-        fullName,
-        phone,
-        gender: gender as "male" | "female" | "other",
-        age: typeof args.age === "number" && Number.isFinite(args.age) ? Math.floor(args.age) : null,
-        city: typeof args.city === "string" ? args.city.trim() || null : null,
-        allergies: Array.isArray(args.allergies) ? args.allergies.map(String).filter(Boolean) : [],
-        chronicConditions: Array.isArray(args.chronicConditions)
-          ? args.chronicConditions.map(String).filter(Boolean)
-          : [],
-        branchId: branchId || null,
-      };
-
-      return {
-        result: {
-          prepared: true,
-          cardType: "REGISTER_PATIENT",
-          payload,
-          message: `Prepared patient registration card for ${fullName}. User must confirm to create record.`,
+      const fullName = String(args.fullName);
+      const gender = text(args.gender);
+      return openForm(
+        {
+          form: "register_patient",
+          fullName,
+          phone: text(args.phone),
+          gender: gender === "male" || gender === "female" || gender === "other" ? gender : undefined,
+          age: typeof args.age === "number" ? String(Math.floor(args.age)) : undefined,
+          city: text(args.city),
+          allergies: nameList(args.allergies),
+          chronicConditions: nameList(args.chronicConditions),
         },
-        streamEvent: {
-          type: "action_card",
-          cardType: "REGISTER_PATIENT",
-          payload,
-        },
-      };
+        `registration form for ${fullName}`
+      );
     }
 
     case "prepare_update_patient": {
       const targetPatId = isUuid(args.patientId) ? args.patientId : openPatientId;
-      if (!targetPatId) {
-        return { result: { error: "Please select or specify a patient to update." } };
-      }
-
-      const [existing] = await db
-        .select({
-          id: patients.id,
-          fullName: patients.fullName,
-          uhid: patients.uhid,
-          allergies: patients.allergies,
-          chronicConditions: patients.chronicConditions,
-        })
-        .from(patients)
-        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, targetPatId)))
-        .limit(1);
-
-      if (!existing) {
-        return { result: { error: "Patient not found in this clinic." } };
-      }
-
-      const updates: Record<string, unknown> = {};
-      if (typeof args.phone === "string" && args.phone.trim()) updates.phone = args.phone.trim();
-      if (typeof args.city === "string" && args.city.trim()) updates.city = args.city.trim();
-      if (typeof args.address === "string" && args.address.trim()) updates.address = args.address.trim();
-      // These lists are added to. Sending only the new entry must never drop a known allergy.
-      if (Array.isArray(args.allergies)) {
-        updates.allergies = addAllergies(existing.allergies ?? [], args.allergies.map(String));
-      }
-      if (Array.isArray(args.chronicConditions)) {
-        updates.chronicConditions = Array.from(
-          new Set([
-            ...(existing.chronicConditions ?? []),
-            ...args.chronicConditions.map((c) => String(c).trim()).filter(Boolean),
-          ])
-        );
-      }
-
-      if (Object.keys(updates).length === 0) {
-        return { result: { error: "No valid patient fields provided to update." } };
-      }
-
-      const payload = {
-        patientId: existing.id,
-        patientName: existing.fullName,
-        patientUhid: existing.uhid,
-        updates,
-        summary: `Update ${existing.fullName}: ${Object.entries(updates)
-          .map(([key, value]) => `${UPDATE_LABELS[key] ?? key} ${Array.isArray(value) ? value.join(", ") : value}`)
-          .join("; ")}.`,
+      if (!targetPatId) return { result: { error: "Whose details should I change?" } };
+      const changes = {
+        phone: text(args.phone),
+        city: text(args.city),
+        address: text(args.address),
+        allergies: nameList(args.allergies),
+        chronicConditions: nameList(args.chronicConditions),
       };
-
-      return {
-        result: {
-          prepared: true,
-          cardType: "UPDATE_PATIENT",
-          payload,
-          message: `Prepared update confirmation card for ${existing.fullName}.`,
-        },
-        streamEvent: {
-          type: "action_card",
-          cardType: "UPDATE_PATIENT",
-          payload,
-        },
-      };
+      const changed = Object.entries(changes).filter(([, value]) => value);
+      if (changed.length === 0) {
+        return { result: { error: "What should I change in the patient's details?" } };
+      }
+      return openForm(
+        { form: "edit_patient", patientId: targetPatId, ...changes },
+        `details of ${namedPatient?.fullName ?? openPatientName ?? "the open patient"}`,
+        `Filled in: ${changed.map(([key]) => UPDATE_LABELS[key] ?? key).join(", ")}.`
+      );
     }
 
     case "prepare_create_enquiry": {
-      const patientName = String(args.patientName || "").trim();
-      const phone = String(args.phone || "").trim();
-      if (!patientName || !phone) {
-        return { result: { error: "patientName and phone are required to log an enquiry." } };
-      }
-
-      const payload = {
-        patientName,
-        phone,
-        chiefComplaint: typeof args.chiefComplaint === "string" ? args.chiefComplaint.trim() || null : null,
-        preferredDate:
-          typeof args.preferredDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.preferredDate)
-            ? args.preferredDate
-            : null,
-        channel:
-          typeof args.channel === "string" &&
-          ["WALK_IN", "WHATSAPP", "PHONE_IVR", "WEBSITE", "GOOGLE", "JUSTDIAL", "SOCIAL_MEDIA"].includes(
-            args.channel
-          )
-            ? args.channel
-            : "WALK_IN",
-        notes: typeof args.notes === "string" ? args.notes.trim() || null : null,
-        branchId: branchId || null,
-      };
-
-      return {
-        result: {
-          prepared: true,
-          cardType: "CREATE_ENQUIRY",
-          payload,
-          message: `Prepared enquiry ticket card for ${patientName}.`,
+      const patientName = String(args.patientName);
+      return openForm(
+        {
+          form: "new_enquiry",
+          patientName,
+          phone: text(args.phone),
+          chiefComplaint: [text(args.chiefComplaint), text(args.notes)].filter(Boolean).join(". "),
+          preferredDate: aheadDate(args.preferredDate),
+          channel: text(args.channel),
         },
-        streamEvent: {
-          type: "action_card",
-          cardType: "CREATE_ENQUIRY",
-          payload,
-        },
-      };
+        `enquiry form for ${patientName}`
+      );
     }
 
     case "prepare_staff_notification": {

@@ -22,6 +22,7 @@ import {
 import {
   evaStoreActions,
   useEvaMode,
+  useEvaOpenForm,
   useEvaMessages,
   useEvaStreaming,
   useEvaPageContext,
@@ -57,6 +58,7 @@ export function EvaFloatingChatCard({
 } = {}) {
   const router = useRouter();
   const mode = useEvaMode();
+  const openForm = useEvaOpenForm();
   const messages = useEvaMessages();
   const isStreaming = useEvaStreaming();
   const pageContext = useEvaPageContext();
@@ -401,6 +403,8 @@ export function EvaFloatingChatCard({
       aria-label="Eva AI Assistant Chat"
       className={cn(
         "fixed right-4 z-50 flex h-[min(590px,calc(100vh-84px))] w-[min(390px,calc(100vw-24px))] flex-col overflow-hidden rounded-[22px] border border-slate-200/90 bg-white shadow-2xl print:hidden animate-in fade-in slide-in-from-bottom-4 duration-250",
+        // On a phone the chat would cover the form that it just opened.
+        openForm && "max-sm:hidden",
         isOpdPage ? "bottom-16" : "bottom-4"
       )}
     >

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { isDialogOpen } from "@/components/copilot/EvaLayer";
 import { useRouter, usePathname } from "next/navigation";
 import { toast } from "sonner";
 import type {
@@ -191,6 +192,7 @@ const WAITING_TOAST = { duration: Infinity, position: "bottom-left", closeButton
 
 const PAGE_OPEN_TIMEOUT_MS = 20_000;
 const PATIENT_LOAD_TIMEOUT_MS = 15_000;
+const FORM_OPEN_TIMEOUT_MS = 8_000;
 
 function whichPatient(choices: EvaPatientChoice[]): { choices: EvaPatientChoice[]; error: string } {
   return {
@@ -544,6 +546,17 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
               ? afterPrescription(`${action.label} is next`, "Open", open)
               : open();
           }
+
+        case "OPEN_FORM": {
+          if (!evaStoreActions.openForm(action.form)) {
+            return {
+              ok: false,
+              error: `The ${action.label} is already open. Say which box to change.`,
+            };
+          }
+          await waitUntil(isDialogOpen, FORM_OPEN_TIMEOUT_MS);
+          return { ok: true, label: `Opened the ${action.label}` };
+        }
 
         case "OPD_SELECT_PATIENT": {
           remindOfPrescription();
