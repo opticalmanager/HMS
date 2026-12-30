@@ -304,6 +304,7 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 
 ### Billing & Invoice Printout Flow (`/billing` & `/billing/invoices/[id]`)
 - **Invoice Builder (`/billing`)**: Includes typable **Place of Supply** (36 Indian States/UTs), **GST Mode** (`Exclude`, `Include`, `Exempt`), per-row editable **Qty**, **Unit Rate**, **Discount (₹)**, and **GST (%)**, plus **Full / Partial / Unpaid** settlement options with remembered preferences.
+- **Bill inside another page**: `InvoiceBuilder` takes `embedded` (stay on the page after issuing), `active` (its keyboard shortcuts are off while it is hidden), `draft` (continue a saved draft, read by `lib/billing/draft-bill.ts`) and `onDraftSaved`. One form saves to one draft: the first save creates it (`POST`), later saves update it (`PUT /api/crm/invoices/:id`).
 - **Invoice View & Printout (`/billing/invoices/[id]`)**: Displays live payment status (`PAID`, `PARTIALLY PAID`, `UNPAID`), allows collecting remaining balance / marking fully paid (`POST /api/crm/invoices/:id/payments`), and renders the clinic's saved Print Settings template (`opd_billing`, `opd_receipt`, `thermal_print`).
 
 
