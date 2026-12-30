@@ -679,6 +679,7 @@ export function OpdConsultationWorkspace({
       });
       return true;
     },
+    ...(onOpenPrescriptionModal ? { onOpenPrescription: () => handleOpenPrescription() } : {}),
     onSaveWorkup: async () => {
       if (statusByReasonRef.current[selectedReasonRef.current] === "FINALIZED") {
         return { ok: false, error: "This form is finalized, so there is nothing to save." };

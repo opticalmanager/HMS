@@ -128,6 +128,8 @@ export interface EvaPageBridge {
   getRxValues?: () => Record<string, unknown>;
   onSaveWorkup?: () => Promise<EvaActionResult>;
   onOpenModal?: (modal: Exclude<EvaOpdModal, "billing">) => HandlerResult;
+  /** Opens the clinic's prescription form for the open patient, like the Prescription button. */
+  onOpenPrescription?: () => void;
   onPrefillRx?: (payload: Extract<EvaPageAction, { type: "OPD_PREFILL_RX" }>) => HandlerResult;
   onAppointmentsControl?: (
     payload: Extract<EvaPageAction, { type: "APPOINTMENTS_CONTROL" }>
@@ -171,6 +173,9 @@ const NOT_ON_OPD_PAGE = new Set<EvaPageAction["type"]>([
   "OPD_SELECT_PATIENT",
   "OPD_PREFILL_BILLING",
 ]);
+
+/** Stays until it is used, away from the save and approve buttons at the top of the forms. */
+const WAITING_TOAST = { duration: Infinity, position: "bottom-left", closeButton: true } as const;
 
 const PAGE_OPEN_TIMEOUT_MS = 20_000;
 const PATIENT_LOAD_TIMEOUT_MS = 15_000;
@@ -302,7 +307,11 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     // The patient on screen when the command was sent. Form actions only ever apply to this
     // patient, or to one that the command itself selects.
     let targetAppointmentId = before?.targetAppointmentId ?? bridge().activeAppointmentId ?? null;
-    let leftOpd = before?.leftOpd ?? false;
+    const isOnPrescription = (b: EvaPageBridge) =>
+      Boolean(b.getRxValues && b.activeAppointmentId && !b.onSelectPatient);
+    // The prescription is written on a page of its own, and the forms of the same visit are
+    // one step back from it.
+    let leftOpd = before?.leftOpd ?? isOnPrescription(bridge());
     let stopReason: string | null = null;
     let rxOpened = before?.rxOpened ?? false;
     const held: EvaPageAction[] = [];
@@ -330,7 +339,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     ): EvaActionResult => {
       toast(title, {
         description: "Check and save the prescription first, then continue.",
-        duration: Infinity,
+        ...WAITING_TOAST,
         action: {
           label: button,
           onClick: () => {
@@ -343,11 +352,53 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
       return { ok: true, error: `${title}. Check and save the prescription first, then tap ${button}.` };
     };
 
+    /** The filled prescription is kept as a draft, so the run may go on and it is found again. */
+    const remindOfPrescription = () => {
+      const b = bridge();
+      if (!rxOpened || !isOnPrescription(b)) return;
+      rxOpened = false;
+      const query = new URLSearchParams({
+        ...(b.activePatientId ? { patientId: b.activePatientId } : {}),
+        ...(b.activeAppointmentId ? { appointmentId: b.activeAppointmentId } : {}),
+        ...(b.activeDoctorId ? { doctorId: b.activeDoctorId } : {}),
+      });
+      toast(`The prescription${b.activePatientName ? ` for ${b.activePatientName}` : ""} is waiting`, {
+        description: "It is filled in but not saved or approved yet.",
+        ...WAITING_TOAST,
+        action: {
+          label: "Open prescription",
+          onClick: () => routerRef.current.push(`/opd/prescription?${query}`),
+        },
+      });
+    };
+
+    /** Opens the prescription form of the open patient and waits until it can be filled. */
+    const openPrescription = async (): Promise<EvaActionResult> => {
+      if (!bridge().onPrefillRx) {
+        if (!isOnPrescription(bridge())) {
+          const problem = await checkWorkspace();
+          if (problem) return { ok: false, error: problem };
+          if (!bridge().onOpenPrescription) {
+            return { ok: false, error: "The prescription form is not available on this page." };
+          }
+          if (pathnameRef.current === "/opd") leftOpd = true;
+          bridge().onOpenPrescription!();
+        }
+        const ready = await waitUntil(() => Boolean(bridge().onPrefillRx), PAGE_OPEN_TIMEOUT_MS);
+        if (!ready) {
+          return { ok: false, error: "The prescription form did not open. Please try again." };
+        }
+      }
+      const problem = await checkPatient();
+      return problem ? { ok: false, error: problem } : { ok: true };
+    };
+
     /** Back to the patient of this request, when a step of it went to another page. */
     const returnToPatient = async () => {
       const here = bridge();
       if (!targetAppointmentId || !leftOpd) return;
       if (here.onSelectPatient && here.activeAppointmentId === targetAppointmentId) return;
+      remindOfPrescription();
       if (!(await openPage("/opd", (b) => Boolean(b.onSelectPatient)))) return;
       await waitUntil(() => bridge().queueReady === true, PATIENT_LOAD_TIMEOUT_MS);
       if (bridge().activeAppointmentId !== targetAppointmentId) {
@@ -447,6 +498,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           }
 
         case "OPD_SELECT_PATIENT": {
+          remindOfPrescription();
           const opened = await openPage("/opd", (b) => Boolean(b.onSelectPatient));
           if (!opened) return { ok: false, error: "The OPD page did not open. Please try again." };
           await waitUntil(() => bridge().queueReady === true, PATIENT_LOAD_TIMEOUT_MS);
@@ -523,8 +575,16 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
               },
             });
           }
+          if (action.modal === "rx") {
+            const opened = await openPrescription();
+            if (!opened.ok) return opened;
+            return toActionResult(
+              bridge().onOpenModal?.("rx") ?? true,
+              "Opened Prescription",
+              "Could not open Prescription."
+            );
+          }
           const name = {
-            rx: "Prescription",
             print: "Print Preview",
             allergy: "Allergies",
             report: "Patient Report",
@@ -540,8 +600,10 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
         case "OPD_PREFILL_RX": {
           const problem = await checkPatient();
           if (problem) return { ok: false, error: problem };
+          const opened = await openPrescription();
+          if (!opened.ok) return opened;
           const result = toActionResult(
-            bridge().onPrefillRx?.(action) ?? false,
+            bridge().onPrefillRx!(action),
             action.summary,
             "Could not fill the prescription."
           );
@@ -621,7 +683,13 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           held.push(action);
           return { ok: false };
         }
-        if (needsOpd) await returnToPatient();
+        const here = bridge();
+        const staysOnPrescription =
+          isOnPrescription(here) &&
+          here.activeAppointmentId === targetAppointmentId &&
+          (action.type === "OPD_PREFILL_RX" ||
+            (action.type === "OPD_OPEN_MODAL" && ["rx", "print", "billing"].includes(action.modal)));
+        if (needsOpd && !staysOnPrescription) await returnToPatient();
         const result = await execute(action);
         if (action.type === "OPD_SELECT_PATIENT") {
           stopReason = result.ok ? null : result.error || "Patient not selected";
@@ -738,6 +806,7 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
   const hasRxValues = Boolean(bridge?.getRxValues);
   const hasOpenModal = Boolean(bridge?.onOpenModal);
   const hasPrefillRx = Boolean(bridge?.onPrefillRx);
+  const hasOpenPrescription = Boolean(bridge?.onOpenPrescription);
   const hasSaveWorkup = Boolean(bridge?.onSaveWorkup);
   const hasAppointmentsControl = Boolean(bridge?.onAppointmentsControl);
   const hasPatientsControl = Boolean(bridge?.onPatientsControl);
@@ -792,6 +861,9 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
         : {}),
       ...(hasOpenModal
         ? { onOpenModal: (...args) => latestRef.current?.onOpenModal?.(...args) ?? false }
+        : {}),
+      ...(hasOpenPrescription
+        ? { onOpenPrescription: () => latestRef.current?.onOpenPrescription?.() }
         : {}),
       ...(hasPrefillRx
         ? { onPrefillRx: (...args) => latestRef.current?.onPrefillRx?.(...args) ?? false }
@@ -854,6 +926,7 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
     hasRxValues,
     hasOpenModal,
     hasPrefillRx,
+    hasOpenPrescription,
     hasSaveWorkup,
     hasAppointmentsControl,
     hasPatientsControl,

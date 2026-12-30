@@ -22,14 +22,11 @@ import { Button } from "@/components/ui/button";
 // Sub-components & Modals
 import { OpdPatientQueueDrawer } from "@/components/opd/OpdPatientQueueDrawer";
 import { OpdConsultationWorkspace } from "@/components/opd/OpdConsultationWorkspace";
-import { OpdPrescriptionModal } from "@/components/opd/OpdPrescriptionModal";
-import type { EvaRxPrefillSeed } from "@/lib/eva/rx-draft";
 import { usePatientAllergies } from "@/hooks/usePatientAllergies";
-import { findAllergyConflicts, isRealAllergy, parseAllergy } from "@/lib/allergies";
+import { isRealAllergy, parseAllergy } from "@/lib/allergies";
 import { PatientAllergyModal } from "@/components/opd/PatientAllergyModal";
 import { ComprehensivePatientReportModal } from "@/components/opd/ComprehensivePatientReportModal";
 import { UploadAttachmentModal } from "@/components/opd/UploadAttachmentModal";
-import { PrescriptionPrintModal } from "@/components/clinical/PrescriptionPrintModal";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import type { PrintableWorkupForm } from "@/components/print/PrintoutEngine";
 import { ConsentStatusChip } from "@/components/forms/ConsentStatusChip";
@@ -289,12 +286,6 @@ export default function OpdPage() {
   }, []);
 
   // Modals state (declared above useEvaPageBridge so openModal telemetry stays live)
-  const [rxModalOpen, setRxModalOpen] = React.useState(false);
-  const [evaRxSeed, setEvaRxSeed] = React.useState<EvaRxPrefillSeed | null>(null);
-  const [rxSeedContext, setRxSeedContext] = React.useState<{
-    chiefComplaint?: string;
-    diagnosis?: string;
-  }>({});
   const [patientRxItems, setPatientRxItems] = React.useState<PrescriptionItem[]>([]);
   const [patientRxCount, setPatientRxCount] = React.useState(0);
   const [patientDiagnoses, setPatientDiagnoses] = React.useState<DiagnosisEntry[]>([]);
@@ -305,12 +296,9 @@ export default function OpdPage() {
   const [allergyDictations, setAllergyDictations] = React.useState(0);
   const [reportModalOpen, setReportModalOpen] = React.useState(false);
   const [uploadModalOpen, setUploadModalOpen] = React.useState(false);
-  const [printRxModalOpen, setPrintRxModalOpen] = React.useState(false);
   const [printUniversalModalOpen, setPrintUniversalModalOpen] = React.useState(false);
 
-  const openModalTelemetry: "rx" | "billing" | "print" | null = rxModalOpen
-    ? "rx"
-    : printUniversalModalOpen || printRxModalOpen
+  const openModalTelemetry: "rx" | "billing" | "print" | null = printUniversalModalOpen
     ? "print"
     : null;
 
@@ -417,10 +405,6 @@ export default function OpdPage() {
     },
     onOpenModal: (modal) => {
       if (!selectedAppointment) return false;
-      if (modal === "rx") {
-        setRxModalOpen(true);
-        return true;
-      }
       if (modal === "print") {
         setPrintOpdTemplate("opd_treatment");
         setPrintWorkupReason(activeWorkupReason);
@@ -474,36 +458,6 @@ export default function OpdPage() {
                 })
               ),
             }
-          : {}),
-      };
-    },
-    onPrefillRx: (payload) => {
-      if (!selectedAppointment) return false;
-      setEvaRxSeed({
-        nonce: crypto.randomUUID(),
-        chiefComplaint: payload.chiefComplaint,
-        diagnosis: payload.diagnosis,
-        symptoms: payload.symptoms,
-        clinicalAdvice: payload.clinicalAdvice,
-        followUpDays: payload.followUpDays,
-        followUpInstructions: payload.followUpInstructions,
-        remarks: payload.remarks,
-        medicines: payload.medicines,
-        therapies: payload.therapies,
-        removeMedicines: payload.removeMedicines,
-        removeTherapies: payload.removeTherapies,
-        removeSymptoms: payload.removeSymptoms,
-      });
-      setRxModalOpen(true);
-      const conflicts = (payload.medicines ?? []).flatMap((m) =>
-        findAllergyConflicts(allergyRecord.allergies, [m.brandName]).map(
-          (allergen) => `${m.brandName} may conflict with the patient's ${allergen} allergy.`
-        )
-      );
-      return {
-        ok: true,
-        ...(conflicts.length > 0 || allergyRecord.loadError
-          ? { error: [...conflicts, allergyRecord.loadError].filter(Boolean).join(" ") }
           : {}),
       };
     },
@@ -1020,34 +974,6 @@ export default function OpdPage() {
       {selectedAppointment && (
         <>
 
-      <OpdPrescriptionModal
-        open={rxModalOpen}
-        onOpenChange={setRxModalOpen}
-        appointment={selectedAppointment}
-        patient={currentPatient}
-        allergies={allergyRecord.allergies}
-        allergyProblem={allergyRecord.loadError}
-        initialChiefComplaint={rxSeedContext.chiefComplaint}
-        initialDiagnosis={rxSeedContext.diagnosis}
-        aiSeed={evaRxSeed}
-        onAiSeedConsumed={() => setEvaRxSeed(null)}
-        onSavedPrescription={(items, diag) => {
-          setPatientRxItems(items);
-          setPatientRxCount((c) => c + 1);
-          if (diag) {
-            setPatientDiagnoses([{ icdCode: "OPD", description: diag, type: "provisional" }]);
-          }
-        }}
-        onOpenPrintRx={(items, diag) => {
-          setPatientRxItems(items);
-          if (diag) {
-            setPatientDiagnoses([{ icdCode: "OPD", description: diag, type: "provisional" }]);
-          }
-          setRxModalOpen(false);
-          setPrintRxModalOpen(true);
-        }}
-      />
-
       <PatientAllergyModal
         key={allergyDictations}
         startAdding={allergyDictations > 0}
@@ -1075,16 +1001,6 @@ export default function OpdPage() {
         appointmentId={selectedAppointment.id}
         patientId={selectedAppointment.patientId}
         patientName={selectedAppointment.patientName || "Patient"}
-      />
-
-      <PrescriptionPrintModal
-        open={printRxModalOpen}
-        onOpenChange={setPrintRxModalOpen}
-        patient={selectedAppointment}
-        diagnoses={patientDiagnoses}
-        prescriptions={patientRxItems}
-        clinicalNotes={selectedAppointment.notes || ""}
-        letterhead={letterhead}
       />
 
       <UniversalPrintModal
