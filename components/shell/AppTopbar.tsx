@@ -18,6 +18,7 @@ import {
   Check,
 } from "lucide-react";
 import { useSession, signOut, authClient } from "@/lib/auth-client";
+import { evaConversations } from "@/lib/eva/conversations";
 import { invalidateSwrCache } from "@/lib/client-swr";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
 import { usePwaInstall, clearServiceWorkerCaches } from "@/components/pwa/PwaProvider";
@@ -164,7 +165,7 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
     if (targetOrgId === activeOrgId || switchingOrgId) return;
     setSwitchingOrgId(targetOrgId);
     try {
-      await sendBeforeSignOut();
+      await Promise.all([sendBeforeSignOut(), evaConversations.forget()]);
       await authClient.organization.setActive({ organizationId: targetOrgId });
       clearClientTenantState();
       if (typeof window !== "undefined") {
@@ -177,7 +178,7 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
   };
 
   const handleSignOut = async () => {
-    await sendBeforeSignOut();
+    await Promise.all([sendBeforeSignOut(), evaConversations.forget()]);
     clearClientTenantState();
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("hms_last_active_user_id");

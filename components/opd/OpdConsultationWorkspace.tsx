@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { announceFormsChanged } from "@/lib/eva/forms-changed";
 import Link from "next/link";
 import {
   Save,
@@ -991,6 +992,7 @@ export function OpdConsultationWorkspace({
         type: "success",
         message: "Patient records added successfully & consultation finalized.",
       });
+      announceFormsChanged();
       if (mentionedStaff.length > 0) {
         void sendStaffHandoffNotifications();
       }

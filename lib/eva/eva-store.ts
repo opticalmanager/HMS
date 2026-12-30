@@ -3,9 +3,15 @@
 import * as React from "react";
 import type { EvaPageContext } from "@/modules/ai/copilot/tool-registry";
 import { isSameEvaForm, type EvaFormRequest } from "@/lib/eva/form-request";
+import type {
+  EvaChatMessage,
+  EvaFormRef,
+  EvaVisit,
+  UnsavedBill,
+} from "@/lib/validations/eva-conversation";
 import type { EvaPendingClarification } from "@/modules/ai/copilot/voice-planner";
 
-export type { EvaPendingClarification };
+export type { EvaChatMessage, EvaFormRef, EvaPendingClarification, EvaVisit };
 
 export type EvaAssistantMode = "closed" | "menu" | "dictate" | "chat";
 
@@ -18,24 +24,19 @@ export type EvaVoiceStatus =
   | "done"
   | "error";
 
-export interface EvaVoiceTurn {
-  role: "user" | "assistant";
-  text: string;
-}
+export type EvaChatActionCard = NonNullable<EvaChatMessage["actionCards"]>[number];
 
-export interface EvaChatActionCard {
-  id: string;
-  cardType: string;
-  payload: Record<string, unknown>;
-  status: "pending" | "confirming" | "confirmed" | "cancelled";
-}
+export type EvaConversationTab = "rx" | "bill" | null;
 
-export interface EvaChatMessage {
+/** The open conversation. It is about one patient at most, and keeps what belongs to them. */
+export interface EvaConversation {
   id: string;
-  role: "user" | "assistant";
-  content: string;
-  actionCards?: EvaChatActionCard[];
-  appliedActions?: string[];
+  visit: EvaVisit | null;
+  messages: EvaChatMessage[];
+  /** The tab that is open next to the OPD forms on EVA's page. */
+  tab: EvaConversationTab;
+  /** What stands in the bill form of this visit and is not saved in a bill yet. */
+  bill: UnsavedBill | null;
 }
 
 export interface EvaOpenForm {
@@ -45,22 +46,45 @@ export interface EvaOpenForm {
 
 export interface EvaStoreState {
   mode: EvaAssistantMode;
-  messages: EvaChatMessage[];
+  conversation: EvaConversation;
+  /** False until it is known which conversation this person goes on with. */
+  isConversationReady: boolean;
   isStreaming: boolean;
   voiceStatus: EvaVoiceStatus;
   pageContext: EvaPageContext;
   lastError: string | null;
   pendingClarification: EvaPendingClarification | null;
-  recentVoiceTurns: EvaVoiceTurn[];
-  voiceScopeKey: string;
   /** Built-in forms that wait to be checked. The first one is on the screen. */
   forms: EvaOpenForm[];
 }
 
-const MAX_RECENT_VOICE_TURNS = 4;
+export const newConversation = (over: Partial<EvaConversation> = {}): EvaConversation => ({
+  id: crypto.randomUUID(),
+  visit: null,
+  messages: [],
+  tab: null,
+  bill: null,
+  ...over,
+});
 
-function computeVoiceScopeKey(ctx: EvaPageContext): string {
-  return `${ctx.pathname}::${ctx.activePatientId ?? ""}`;
+/** Pop-up forms that were saved, also before the message about them was written. */
+const savedForms = new Map<string, NonNullable<EvaFormRef["saved"]>>();
+
+export const withSavedForms = (forms: EvaFormRef[]): EvaFormRef[] =>
+  forms.map((form) => {
+    const saved = savedForms.get(form.key);
+    return saved ? { ...form, saved } : form;
+  });
+
+/** A message with its time. A pair made at once keeps its order. */
+export function evaMessage(
+  role: EvaChatMessage["role"],
+  content: string,
+  more: Partial<EvaChatMessage> = {}
+): EvaChatMessage {
+  const at = new Date(Date.now() + (role === "assistant" ? 1 : 0)).toISOString();
+  const forms = more.forms ? withSavedForms(more.forms) : undefined;
+  return { id: crypto.randomUUID(), at, role, content, ...more, ...(forms ? { forms } : {}) };
 }
 
 const DEFAULT_PAGE_CONTEXT: EvaPageContext = {
@@ -78,14 +102,13 @@ const DEFAULT_PAGE_CONTEXT: EvaPageContext = {
 
 const INITIAL_STATE: EvaStoreState = {
   mode: "closed",
-  messages: [],
+  conversation: { id: "", visit: null, messages: [], tab: null, bill: null },
+  isConversationReady: false,
   isStreaming: false,
   voiceStatus: "idle",
   pageContext: DEFAULT_PAGE_CONTEXT,
   lastError: null,
   pendingClarification: null,
-  recentVoiceTurns: [],
-  voiceScopeKey: computeVoiceScopeKey(DEFAULT_PAGE_CONTEXT),
   forms: [],
 };
 
@@ -100,7 +123,8 @@ function emit() {
   }
 }
 
-function subscribe(listener: () => void) {
+/** For code that is not a component, such as the saving of conversations. */
+export function subscribeToEva(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -160,12 +184,42 @@ export const evaStoreActions = {
     state = { ...state, mode };
     emit();
   },
-  setMessages(updater: React.SetStateAction<EvaChatMessage[]>) {
-    const nextMessages =
-      typeof updater === "function" ? updater(state.messages) : updater;
-    if (Object.is(nextMessages, state.messages)) return;
-    state = { ...state, messages: nextMessages };
+  setConversation(conversation: EvaConversation) {
+    state = {
+      ...state,
+      conversation,
+      isConversationReady: true,
+      pendingClarification: null,
+      lastError: null,
+    };
     emit();
+  },
+  /** Changes the open conversation. Nothing happens when `id` is no longer the open one. */
+  updateConversation(id: string, change: Partial<Omit<EvaConversation, "id">>) {
+    const now = state.conversation;
+    const keys = Object.keys(change) as Array<keyof typeof change>;
+    if (now.id !== id || keys.every((key) => Object.is(now[key], change[key]))) return;
+    state = { ...state, conversation: { ...now, ...change } };
+    emit();
+  },
+  setMessages(updater: React.SetStateAction<EvaChatMessage[]>) {
+    const { id, messages } = state.conversation;
+    evaStoreActions.updateConversation(id, {
+      messages: typeof updater === "function" ? updater(messages) : updater,
+    });
+  },
+  /** Marks a pop-up form in the conversation as saved by the person. */
+  markFormSaved(key: string, saved: NonNullable<EvaFormRef["saved"]>) {
+    savedForms.set(key, saved);
+    evaStoreActions.setMessages((messages) =>
+      messages.some((m) => m.forms?.some((form) => form.key === key))
+        ? messages.map((m) =>
+            m.forms?.some((form) => form.key === key)
+              ? { ...m, forms: m.forms.map((f) => (f.key === key ? { ...f, saved } : f)) }
+              : m
+          )
+        : messages
+    );
   },
   setIsStreaming(updater: React.SetStateAction<boolean>) {
     const nextStreaming =
@@ -181,25 +235,26 @@ export const evaStoreActions = {
   },
   setPageContext(nextContext: EvaPageContext) {
     if (isEvaPageContextEqual(state.pageContext, nextContext)) return;
-    const nextScopeKey = computeVoiceScopeKey(nextContext);
-    const scopeChanged = nextScopeKey !== state.voiceScopeKey;
+    const { activePatientId } = state.pageContext;
+    // A question about one patient must not be answered for the next one.
+    const isOtherPatient =
+      Boolean(nextContext.activePatientId) &&
+      Boolean(activePatientId) &&
+      nextContext.activePatientId !== activePatientId;
     state = {
       ...state,
       pageContext: nextContext,
-      voiceScopeKey: nextScopeKey,
-      ...(scopeChanged
-        ? {
-            pendingClarification: null,
-            recentVoiceTurns: [],
-          }
-        : {}),
+      ...(isOtherPatient ? { pendingClarification: null } : {}),
     };
     emit();
   },
-  /** Returns false when this form is already open or waiting. */
-  openForm(request: EvaFormRequest): boolean {
+  /**
+   * Returns false when this form is already open or waiting. The `id` names its card in the
+   * conversation, so that the card knows when the form was saved.
+   */
+  openForm(request: EvaFormRequest, id: string = crypto.randomUUID()): boolean {
     if (state.forms.some((form) => isSameEvaForm(form.request, request))) return false;
-    state = { ...state, forms: [...state.forms, { id: crypto.randomUUID(), request }] };
+    state = { ...state, forms: [...state.forms, { id, request }] };
     emit();
     return true;
   },
@@ -218,40 +273,11 @@ export const evaStoreActions = {
     state = { ...state, pendingClarification };
     emit();
   },
-  appendVoiceTurn(turn: EvaVoiceTurn) {
-    const trimmed = turn.text.trim();
-    if (!trimmed) return;
-    const next = [
-      ...state.recentVoiceTurns,
-      { role: turn.role, text: trimmed.slice(0, 600) },
-    ].slice(-MAX_RECENT_VOICE_TURNS);
-    state = { ...state, recentVoiceTurns: next };
-    emit();
-  },
-  clearVoiceSession() {
-    if (
-      state.pendingClarification === null &&
-      state.recentVoiceTurns.length === 0
-    ) {
-      return;
-    }
-    state = {
-      ...state,
-      pendingClarification: null,
-      recentVoiceTurns: [],
-    };
-    emit();
-  },
-  clearChat() {
-    if (state.messages.length === 0 && state.lastError === null) return;
-    state = { ...state, messages: [], lastError: null };
-    emit();
-  },
 };
 
 export function useEvaOpenForm(): EvaOpenForm | null {
   return React.useSyncExternalStore(
-    subscribe,
+    subscribeToEva,
     () => state.forms[0] ?? NO_FORM,
     () => NO_FORM
   );
@@ -259,7 +285,7 @@ export function useEvaOpenForm(): EvaOpenForm | null {
 
 export function useEvaMode(): EvaAssistantMode {
   return React.useSyncExternalStore(
-    subscribe,
+    subscribeToEva,
     () => state.mode,
     () => INITIAL_STATE.mode
   );
@@ -267,15 +293,31 @@ export function useEvaMode(): EvaAssistantMode {
 
 export function useEvaMessages(): EvaChatMessage[] {
   return React.useSyncExternalStore(
-    subscribe,
-    () => state.messages,
-    () => INITIAL_STATE.messages
+    subscribeToEva,
+    () => state.conversation.messages,
+    () => INITIAL_STATE.conversation.messages
+  );
+}
+
+export function useEvaConversation(): EvaConversation {
+  return React.useSyncExternalStore(
+    subscribeToEva,
+    () => state.conversation,
+    () => INITIAL_STATE.conversation
+  );
+}
+
+export function useEvaConversationReady(): boolean {
+  return React.useSyncExternalStore(
+    subscribeToEva,
+    () => state.isConversationReady,
+    () => false
   );
 }
 
 export function useEvaStreaming(): boolean {
   return React.useSyncExternalStore(
-    subscribe,
+    subscribeToEva,
     () => state.isStreaming,
     () => INITIAL_STATE.isStreaming
   );
@@ -283,7 +325,7 @@ export function useEvaStreaming(): boolean {
 
 export function useEvaVoiceStatus(): EvaVoiceStatus {
   return React.useSyncExternalStore(
-    subscribe,
+    subscribeToEva,
     () => state.voiceStatus,
     () => INITIAL_STATE.voiceStatus
   );
@@ -291,7 +333,7 @@ export function useEvaVoiceStatus(): EvaVoiceStatus {
 
 export function useEvaPageContext(): EvaPageContext {
   return React.useSyncExternalStore(
-    subscribe,
+    subscribeToEva,
     () => state.pageContext,
     () => INITIAL_STATE.pageContext
   );
@@ -299,7 +341,7 @@ export function useEvaPageContext(): EvaPageContext {
 
 export function useEvaLastError(): string | null {
   return React.useSyncExternalStore(
-    subscribe,
+    subscribeToEva,
     () => state.lastError,
     () => INITIAL_STATE.lastError
   );
@@ -307,17 +349,9 @@ export function useEvaLastError(): string | null {
 
 export function useEvaPendingClarification(): EvaPendingClarification | null {
   return React.useSyncExternalStore(
-    subscribe,
+    subscribeToEva,
     () => state.pendingClarification,
     () => INITIAL_STATE.pendingClarification
-  );
-}
-
-export function useEvaRecentVoiceTurns(): EvaVoiceTurn[] {
-  return React.useSyncExternalStore(
-    subscribe,
-    () => state.recentVoiceTurns,
-    () => INITIAL_STATE.recentVoiceTurns
   );
 }
 

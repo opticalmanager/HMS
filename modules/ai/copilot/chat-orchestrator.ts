@@ -15,7 +15,7 @@ import { defaultLlmClient, LlmClient } from "../llm-client";
 import { DOCTOR_COPILOT_CHAT_PROMPT_V1 } from "../prompts";
 import type { ClinicRole } from "@/lib/auth-permissions";
 import { limitContextToAccess, type EvaAccessSnapshot } from "./access-policy";
-import { buildScreenValuesSection } from "./voice-planner";
+import { buildScreenValuesSection, conversationPatientNote } from "./voice-planner";
 import {
   executeCopilotTool,
   getAuthorizedToolPromptList,
@@ -538,7 +538,7 @@ Chronic Conditions: ${JSON.stringify(ctx.selectedPatient.chronicConditions || []
 
     const activePageSummary = pageContext
       ? `Route: ${pageContext.pathname}${pageContext.pageLabel ? ` (${pageContext.pageLabel})` : ""}${
-          pageContext.activePatientName ? ` | Active Patient: ${pageContext.activePatientName}` : ""
+          pageContext.activePatientName ? ` | Active Patient: ${pageContext.activePatientName}${conversationPatientNote(pageContext)}` : ""
         }${
           pageContext.activeWorkupReason ? ` | Active OPD Form: ${pageContext.activeWorkupReason}` : ""
         }${

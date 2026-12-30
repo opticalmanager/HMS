@@ -185,6 +185,12 @@ export interface EvaPageContext {
   activeAppointmentId?: string | null;
   activePatientId?: string | null;
   activePatientName?: string | null;
+  /** Who the conversation is about, also while their record is not on the screen. */
+  conversationPatient?: {
+    patientId: string;
+    appointmentId: string | null;
+    patientName: string;
+  } | null;
   activeWorkupReason?: OpdWorkupReason | null;
   availableWorkupReasons?: OpdWorkupReason[];
   activeWorkupSummary?: Record<string, unknown> | null;
@@ -1888,6 +1894,10 @@ export async function executeCopilotTool(
         };
       }
 
+      // Not in today's queue, but the conversation knows which visit is meant.
+      const talkedAbout =
+        isOpen && !queueMatch ? options.pageContext?.conversationPatient ?? undefined : undefined;
+
       return {
         result: {
           selected: true,
@@ -1899,8 +1909,9 @@ export async function executeCopilotTool(
           type: "page_action",
           action: {
             type: "OPD_SELECT_PATIENT",
-            appointmentId: queueMatch?.id,
-            patientId: queueMatch?.patientId ?? (q ? undefined : reqPatId),
+            appointmentId: queueMatch?.id ?? talkedAbout?.appointmentId ?? undefined,
+            patientId:
+              queueMatch?.patientId ?? talkedAbout?.patientId ?? (q ? undefined : reqPatId),
             query: q || undefined,
             patientName: queueMatch?.patientName || q || undefined,
           },

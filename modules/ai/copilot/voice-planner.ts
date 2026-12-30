@@ -22,12 +22,44 @@ function shortRecord(maxChars: number) {
     .catch(null);
 }
 
+/**
+ * On a page that shows no patient, the conversation still says who is meant. They become the
+ * active patient, so that "now make the bill" works on every page.
+ */
+export function withConversationPatient(context: EvaPageContext | null): EvaPageContext | null {
+  const patient = context?.conversationPatient;
+  if (!context || !patient) return context;
+  if (context.activePatientId) return { ...context, conversationPatient: null };
+  return {
+    ...context,
+    activePatientId: patient.patientId,
+    activePatientName: patient.patientName.slice(0, 160),
+    activeAppointmentId: patient.appointmentId,
+  };
+}
+
+/** For the prompt, when the active patient comes from the conversation and not from the page. */
+export function conversationPatientNote(context?: EvaPageContext | null): string {
+  return context?.conversationPatient
+    ? " (from this conversation, not open on this page. A command without a name is about this patient, and the app opens their forms by itself. A request that is not about a patient is not about them.)"
+    : "";
+}
+
 export const evaPageContextSchema = z.object({
   pathname: z.string().max(200),
   pageLabel: z.string().max(80).optional(),
   activeAppointmentId: z.string().uuid().optional().nullable(),
   activePatientId: z.string().uuid().optional().nullable(),
   activePatientName: z.string().max(160).optional().nullable(),
+  conversationPatient: z
+    .object({
+      patientId: z.string().uuid(),
+      appointmentId: z.string().uuid().nullable(),
+      patientName: z.string().max(200),
+    })
+    .optional()
+    .nullable()
+    .catch(null),
   activeWorkupReason: z.enum(OPD_WORKUP_REASONS).optional().nullable(),
   availableWorkupReasons: z.array(z.enum(OPD_WORKUP_REASONS)).optional(),
   activeWorkupSummary: shortRecord(9000),
@@ -696,7 +728,7 @@ GRANTED PAGES: ${role === "owner" ? "ALL" : allowedPages?.join(", ") || "none"}
 CURRENT CONTEXT (tier=${tier}):
 Date: ${weekdayOf(ctx.todayDateStr)}, ${ctx.todayDateStr} (${ctx.timezone})
 Active Page: ${pageCtx?.pathname || "unknown"} | Open Modal: ${pageCtx?.openModal || "none"}
-Active Patient: ${pageCtx?.activePatientName || "none"}
+Active Patient: ${pageCtx?.activePatientName || "none"}${conversationPatientNote(pageCtx)}
 Active OPD Form: ${pageCtx?.activeWorkupReason || "none"} (status: ${pageCtx?.activeWorkupStatus || "none"})
 Already-Filled Keys: ${filledLine}${moduleStateEntries ? `\nActive Screen State: ${moduleStateEntries}` : ""}
 Queue Patients: ${queueLine}

@@ -61,7 +61,11 @@ flowchart LR
 4. **Forms as tabs:** The open patient's OPD forms, the **Prescription** and the **Bill** are tabs at the top. They are the same forms as on the OPD, Prescription and Billing pages, with the same drafts, checks and buttons. On a phone the tabs scroll sideways.
 5. **Which form a finding goes into:** the form that was named, else the open form, else the form of the appointment type, else the only form with a field for it. When this does not settle it, EVA asks once. One dictation can fill several forms, the prescription and the bill.
 6. **Dictating more:** The microphone bar stays at the bottom. Words appear while speaking, **Auto-send** runs the command after a pause, and the conversation is next to the forms on wide screens. "Make it 10 days" changes the prescription. Values already on a form are kept unless the person says to change them.
-7. **Switching patients:** Forms and prescriptions are saved as drafts. A bill stays while the page is open and is kept with **Save Draft**.
+7. **Switching patients:** Every patient has their own conversation. Forms and prescriptions are saved as drafts. A bill that is not saved stays with the conversation as **Not saved** and becomes a draft bill only with **Save Draft**.
+   - **Coming back:** After another page, a refresh or on another computer, EVA's page opens with the same patient, tab, chat and entries.
+   - **New conversation:** The button is above the chat. The earlier conversation stays in **Earlier conversations** with its patient, time and number of unfinished forms. Opening it brings back its chat and forms. After 12 hours EVA starts clean, and the earlier ones are in the list.
+   - **Cards:** Each form that EVA filled is a card in the chat with its patient, what was filled and where it stands now: Not saved, Draft, Saved, Finalized, Approved, Issued or Cancelled. A tap opens the form.
+   - **Privacy:** Conversations are visible only to the person who had them. Deleting one never deletes a form, prescription or saved bill.
 8. **Access:** The OPD forms, the prescription and the patient tools need the OPD page. The Bill tab needs the Billing page. Someone with only one of them sees only that part.
 9. **Other forms:** "Register Sunita, 42, from Pune", "book Asha on 5 January at 11", "move her appointment to Friday", "change his city", "Dr Mehta is on leave tomorrow" and "log an enquiry" open the clinic's own form, already filled in. This works on every page, from the sticky icon and in the chat. Missing details stay empty and required ones are yellow. The person can type them or dictate more into the open form. When several forms were asked for, the next one opens after the first is saved or closed. If the asked time is not open, the form says so and no other time is chosen.
 10. **Always a person's click:** finalizing a form, approving a prescription, issuing a bill, and saving a patient, a booking, blocked time or an enquiry.
@@ -122,6 +126,8 @@ flowchart LR
 9. **Other pages and pop-ups:** EVA stays usable while a pop-up is open and fills its boxes, for example patient registration, booking and allergies. The person checks them and presses Save.
 10. **Always a person's click:** finalizing a form, approving a prescription, issuing an invoice, booking, moving or cancelling an appointment, and saving a pop-up.
 11. **Access:** the icon appears only for staff who have both **Use AI Copilot** and the **Eva AI** page. EVA follows that person's own Staff Access, not their designation. Anyone with the OPD page can fill and save OPD drafts. Issuing a bill needs the Billing page and **Issue Bills & Collect Payments**.
+
+12. **One conversation on every page:** the icon and EVA's page share it, dictated or typed. "Now make the bill" works on any page for the patient the conversation is about. When the page shows another patient, EVA goes on in that patient's conversation. **New conversation** is in the voice dock and in the chat, and the chat also lists the earlier ones.
 
 ### OPD Allergy Records
 The allergy pop-up on the OPD page saves to the patient's record. The same list shows on the patient page, in reports and on printouts, and a prescription with a conflicting medicine shows a warning, also for medicines of the same group.

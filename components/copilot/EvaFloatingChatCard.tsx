@@ -8,26 +8,32 @@ import {
   Mic,
   Square,
   Maximize2,
-  Trash2,
   Loader2,
   Sparkles,
 } from "lucide-react";
 import { EvaAvatar } from "./EvaAvatar";
+import { EvaConversationButtons, EvaConversationList } from "./EvaConversationList";
 import { EvaMessageList } from "./EvaMessageList";
 import {
   useEvaBridgeActions,
   type EvaChatActionCard,
   type EvaActionResult,
+  type EvaChatMessage,
 } from "./EvaAssistantProvider";
 import {
   evaStoreActions,
   useEvaMode,
+  evaMessage,
+  getEvaState,
+  useEvaConversation,
   useEvaOpenForm,
-  useEvaMessages,
   useEvaStreaming,
   useEvaPageContext,
   useEvaPendingClarification,
 } from "@/lib/eva/eva-store";
+import { evaConversations } from "@/lib/eva/conversations";
+import { addForm } from "@/lib/eva/form-refs";
+import { recentTurns } from "@/lib/eva/recent-turns";
 import { useEvaLiveSpeech } from "@/hooks/useEvaLiveSpeech";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
@@ -59,16 +65,20 @@ export function EvaFloatingChatCard({
   const router = useRouter();
   const mode = useEvaMode();
   const openForm = useEvaOpenForm();
-  const messages = useEvaMessages();
+  const { id: conversationId, messages, visit } = useEvaConversation();
   const isStreaming = useEvaStreaming();
   const pageContext = useEvaPageContext();
   const pendingClarification = useEvaPendingClarification();
-  const { setMode, setMessages, setIsStreaming, clearChat, setPendingClarification } = evaStoreActions;
-  const { createActionRun, captureRequestContext } = useEvaBridgeActions();
+  const { setMode, setMessages, setIsStreaming, setPendingClarification } = evaStoreActions;
+  const { createActionRun, prepareRequest } = useEvaBridgeActions();
 
   const [input, setInput] = React.useState("");
   const [statusLabel, setStatusLabel] = React.useState("");
   const [isTranscribingMic, setIsTranscribingMic] = React.useState(false);
+  /** The conversation from which the earlier ones are looked at. */
+  const [listOpenIn, setListOpenIn] = React.useState<string | null>(null);
+  const isListOpen = listOpenIn === conversationId && mode === "chat";
+  const preparingRef = React.useRef(false);
   const bottomRef = React.useRef<HTMLDivElement>(null);
 
   /** What was typed before the microphone was tapped. The spoken words go after it. */
@@ -118,28 +128,45 @@ export function EvaFloatingChatCard({
 
   if (mode !== "chat") return null;
 
+  const changeAnswer = (id: string, change: (message: EvaChatMessage) => EvaChatMessage) =>
+    setMessages((prev) => prev.map((m) => (m.id === id ? change(m) : m)));
+
+  /** Notes a step that worked, as a card for a form and as a label for anything else. */
+  const noteDone = (id: string, { ok, form, label }: EvaActionResult) => {
+    if (!ok) return;
+    if (form) changeAnswer(id, (m) => ({ ...m, forms: addForm(m.forms ?? [], form) }));
+    else if (label) {
+      changeAnswer(id, (m) => ({ ...m, appliedActions: [...(m.appliedActions ?? []), label] }));
+    }
+  };
+
+  /** The conversation of the patient on the screen, with what was said before this message. */
+  const prepare = async () => {
+    if (preparingRef.current) return null;
+    preparingRef.current = true;
+    try {
+      const requestContext = await prepareRequest();
+      return { requestContext, turns: recentTurns(getEvaState().conversation.messages) };
+    } finally {
+      preparingRef.current = false;
+    }
+  };
+
   const sendMessage = async (textOverride?: string) => {
     const text = (textOverride ?? input).trim();
-    if (!text || isStreaming || inlineRecorder.isRecording || isTranscribingMic) return;
+    if (!text || isStreaming || preparingRef.current || inlineRecorder.isRecording || isTranscribingMic) return;
     setInput("");
+    setListOpenIn(null);
+    const prepared = await prepare();
+    if (!prepared) return;
+    const { requestContext, turns } = prepared;
 
-    const userMsgId = `u-${Date.now()}`;
-    const assistantMsgId = `a-${Date.now() + 1}`;
-
-    const history = messages.slice(-8).map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-
-    setMessages((prev) => [
-      ...prev,
-      { id: userMsgId, role: "user", content: text },
-      { id: assistantMsgId, role: "assistant", content: "", actionCards: [], appliedActions: [] },
-    ]);
+    const answer = evaMessage("assistant", "");
+    const assistantMsgId = answer.id;
+    setMessages((prev) => [...prev, evaMessage("user", text), answer]);
 
     setIsStreaming(true);
     setStatusLabel("Eva AI is thinking...");
-    const requestContext = captureRequestContext();
     const actionRun = createActionRun();
     const notes: string[] = [];
 
@@ -152,7 +179,7 @@ export function EvaFloatingChatCard({
           patientId: requestContext.activePatientId ?? null,
           appointmentId: requestContext.activeAppointmentId ?? null,
           pageContext: requestContext,
-          history,
+          history: turns.map((turn) => ({ role: turn.role, content: turn.text })),
         }),
       });
 
@@ -185,20 +212,11 @@ export function EvaFloatingChatCard({
             );
           } else if (event.type === "page_action") {
             const result = await actionRun.run(event.action);
-            const appliedLabel = result.ok ? result.label : undefined;
             if (result.error) notes.push(describeActionProblem(result));
-            if (appliedLabel) {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantMsgId
-                    ? { ...m, appliedActions: [...(m.appliedActions || []), appliedLabel] }
-                    : m
-                )
-              );
-            }
+            noteDone(assistantMsgId, result);
           } else if (event.type === "action_card") {
             const newCard: EvaChatActionCard = {
-              id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              id: crypto.randomUUID(),
               cardType: event.cardType,
               payload: event.payload,
               status: "pending",
@@ -258,6 +276,7 @@ export function EvaFloatingChatCard({
           const hasAnyOutput =
             Boolean(m.content?.trim()) ||
             Boolean(m.appliedActions?.length) ||
+            Boolean(m.forms?.length) ||
             Boolean(m.actionCards?.length);
           return hasAnyOutput
             ? m
@@ -289,16 +308,14 @@ export function EvaFloatingChatCard({
       return;
     }
 
-    const userMsgId = `u-${Date.now()}`;
-    const assistantMsgId = `a-${Date.now() + 1}`;
-    setMessages((prev) => [
-      ...prev,
-      { id: userMsgId, role: "user", content: replyText },
-      { id: assistantMsgId, role: "assistant", content: "", actionCards: [], appliedActions: [] },
-    ]);
+    const prepared = await prepare();
+    if (!prepared) return;
+    const { requestContext, turns } = prepared;
+    const answer = evaMessage("assistant", "");
+    const assistantMsgId = answer.id;
+    setMessages((prev) => [...prev, evaMessage("user", replyText), answer]);
     setIsStreaming(true);
     setStatusLabel("Applying your reply...");
-    const requestContext = captureRequestContext();
     const actionRun = createActionRun();
     const notes: string[] = [];
 
@@ -309,6 +326,7 @@ export function EvaFloatingChatCard({
         body: JSON.stringify({
           text: replyText,
           pageContext: requestContext,
+          recentTurns: turns,
           pendingIntent: {
             tool: activeClarification.pendingIntentTool,
             argsJson: activeClarification.pendingIntentArgsJson,
@@ -332,17 +350,8 @@ export function EvaFloatingChatCard({
             setStatusLabel(ev.label);
           } else if (ev.type === "page_action") {
             const result = await actionRun.run(ev.action);
-            const label = result.ok ? result.label : undefined;
             if (result.error) notes.push(describeActionProblem(result));
-            if (label) {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantMsgId
-                    ? { ...m, appliedActions: [...(m.appliedActions || []), label] }
-                    : m
-                )
-              );
-            }
+            noteDone(assistantMsgId, result);
           } else if (ev.type === "clarification") {
             setPendingClarification(ev.clarification);
             setMessages((prev) =>
@@ -379,7 +388,8 @@ export function EvaFloatingChatCard({
       }
       if (buffer.trim()) await processLine(buffer);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to apply reply.");
+      const problem = err instanceof Error ? err.message : "Failed to apply reply.";
+      changeAnswer(assistantMsgId, (m) => ({ ...m, content: problem }));
     } finally {
       setIsStreaming(false);
       setStatusLabel("");
@@ -435,8 +445,12 @@ export function EvaFloatingChatCard({
               <Sparkles className="h-3 w-3 text-[#2563EB]" />
             </div>
             <div className="mt-1 text-[10px] font-medium text-slate-500 truncate">
-              {pageContext.pageLabel || "CRM Assistant"}
-              {pageContext.activePatientName ? ` · ${pageContext.activePatientName}` : ""}
+              {[
+                pageContext.pageLabel || "CRM Assistant",
+                pageContext.activePatientName || visit?.patientName,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </div>
           </div>
         </div>
@@ -452,17 +466,13 @@ export function EvaFloatingChatCard({
             <Mic className="h-3 w-3" />
             Voice
           </button>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={clearChat}
-              title="Clear chat"
-              aria-label="Clear chat"
-              className="rounded-full p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          )}
+          <EvaConversationButtons
+            iconsOnly
+            isListOpen={isListOpen}
+            onListOpenChange={(open) => setListOpenIn(open ? conversationId : null)}
+            disabled={isStreaming}
+            onStartNew={() => evaConversations.startNew()}
+          />
           <button
             type="button"
             onClick={() => {
@@ -489,7 +499,9 @@ export function EvaFloatingChatCard({
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3.5 bg-gradient-to-b from-slate-50/50 via-white to-sky-50/30">
-        {messages.length === 0 ? (
+        {isListOpen ? (
+          <EvaConversationList onClose={() => setListOpenIn(null)} />
+        ) : messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-9 text-center space-y-3.5">
             <div className="relative">
               <div
@@ -522,7 +534,7 @@ export function EvaFloatingChatCard({
           <EvaMessageList isBusy={isStreaming} />
         )}
 
-        {showTypingDots && (
+        {showTypingDots && !isListOpen && (
           <div className="flex items-center gap-2 pl-7">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-200/80 bg-white px-3 py-1.5 shadow-2xs">
               {[0, 1, 2].map((i) => (
@@ -544,7 +556,7 @@ export function EvaFloatingChatCard({
       </div>
 
       {/* Shared Multi-Turn Interactive Question / Clarification Card */}
-      {pendingClarification && (
+      {pendingClarification && !isListOpen && (
         <div className="border-t border-slate-200/70 bg-white px-2.5 pt-2 shrink-0">
           <EvaQuestionCard
             clarification={pendingClarification}

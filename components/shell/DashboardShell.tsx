@@ -12,6 +12,7 @@ import { RouteProgressBar } from "@/components/shell/RouteProgressBar";
 import { EvaLayer } from "@/components/copilot/EvaLayer";
 import { EvaFloatingLauncher } from "@/components/copilot/EvaFloatingLauncher";
 import { EvaAssistantProvider } from "@/components/copilot/EvaAssistantProvider";
+import { evaConversations } from "@/lib/eva/conversations";
 import { EvaCommandProvider } from "@/components/copilot/EvaCommandProvider";
 import { EvaFormHost } from "@/components/copilot/EvaFormHost";
 import { EvaVoiceDock } from "@/components/copilot/EvaVoiceDock";
@@ -105,6 +106,14 @@ export function DashboardShell({
     evaAccess?.role === "owner" ||
     (evaAccess?.controls?.canUseAiCopilot !== false &&
       evaAccess?.allowedPages?.includes("copilot") !== false);
+
+  const evaPerson = initialAccess ? `${initialAccess.clinicId}:${initialAccess.userId}` : undefined;
+  // The conversation follows the person from page to page, so it is loaded once, here.
+  React.useEffect(() => {
+    if (!canUseAiCopilot) return;
+    void evaConversations.start(evaPerson);
+    return evaConversations.watch();
+  }, [canUseAiCopilot, evaPerson]);
 
   return (
     <EvaAssistantProvider>

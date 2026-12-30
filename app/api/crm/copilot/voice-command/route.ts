@@ -18,6 +18,7 @@ import {
   evaPageContextSchema,
   recentTurnSchema,
   pendingIntentSchema,
+  withConversationPatient,
   type VoiceCommandStreamEvent,
 } from "@/modules/ai/copilot/voice-planner";
 import { runVoiceCommand } from "@/modules/ai/copilot/voice-runner";
@@ -40,7 +41,7 @@ const verbatimSttSchema = z.object({
 const jsonBodySchema = z.object({
   text: z.string().trim().min(1, "Command cannot be empty").max(MAX_VOICE_TRANSCRIPT_CHARS),
   pageContext: evaPageContextSchema.optional().nullable(),
-  recentTurns: z.array(recentTurnSchema).max(4).optional(),
+  recentTurns: z.array(recentTurnSchema).max(8).optional(),
   pendingIntent: pendingIntentSchema.optional().nullable(),
   step: z.number().int().min(0).max(10).optional(),
 });
@@ -104,7 +105,7 @@ export async function POST(request: NextRequest) {
       if (typeof rawPageCtx === "string" && rawPageCtx.trim()) {
         try {
           const checkedCtx = evaPageContextSchema.safeParse(JSON.parse(rawPageCtx));
-          if (checkedCtx.success) pageCtx = checkedCtx.data;
+          if (checkedCtx.success) pageCtx = withConversationPatient(checkedCtx.data);
         } catch {
           // ignore malformed optional pageContext JSON
         }
@@ -112,7 +113,7 @@ export async function POST(request: NextRequest) {
       const rawTurns = formData.get("recentTurns");
       if (typeof rawTurns === "string" && rawTurns.trim()) {
         try {
-          const checkedTurns = z.array(recentTurnSchema).max(4).safeParse(JSON.parse(rawTurns));
+          const checkedTurns = z.array(recentTurnSchema).max(8).safeParse(JSON.parse(rawTurns));
           if (checkedTurns.success) recentTurns = checkedTurns.data;
         } catch {
           // ignore malformed optional recentTurns JSON
@@ -162,7 +163,7 @@ export async function POST(request: NextRequest) {
       }
       commandText = parsed.data.text;
       step = parsed.data.step ?? 0;
-      pageCtx = parsed.data.pageContext ?? null;
+      pageCtx = withConversationPatient(parsed.data.pageContext ?? null);
       recentTurns = parsed.data.recentTurns ?? [];
       pendingIntent = parsed.data.pendingIntent
         ? {
