@@ -12,6 +12,7 @@ import { RouteProgressBar } from "@/components/shell/RouteProgressBar";
 import { EvaLayer } from "@/components/copilot/EvaLayer";
 import { EvaFloatingLauncher } from "@/components/copilot/EvaFloatingLauncher";
 import { EvaAssistantProvider } from "@/components/copilot/EvaAssistantProvider";
+import { EvaCommandProvider } from "@/components/copilot/EvaCommandProvider";
 import { EvaVoiceDock } from "@/components/copilot/EvaVoiceDock";
 import { EvaFloatingChatCard } from "@/components/copilot/EvaFloatingChatCard";
 import { cn } from "@/lib/utils";
@@ -106,6 +107,7 @@ export function DashboardShell({
 
   return (
     <EvaAssistantProvider>
+      <EvaCommandProvider>
     <div className="flex min-h-screen bg-[#EDF1F6] w-full overflow-x-clip min-w-0">
       <React.Suspense fallback={null}>
         <RouteProgressBar />
@@ -170,6 +172,7 @@ export function DashboardShell({
         </EvaLayer>
       )}
     </div>
+      </EvaCommandProvider>
     </EvaAssistantProvider>
   );
 }
