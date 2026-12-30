@@ -7,8 +7,20 @@ import { branches } from "@/db/schema/branches";
 import { appointments } from "@/db/schema/appointments";
 import { doctors } from "@/db/schema/doctors";
 import { invoices } from "@/db/schema/billing";
-import { requireApiAccess, handleAuthError, getEffectiveBranchScope, assertControl } from "@/lib/auth-guard";
-import { BillingDomainService } from "@/services/domain/billing-service";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope, assertControl, roleHasPermission, ForbiddenError } from "@/lib/auth-guard";
+import {
+  BillingDomainService,
+  CannotModifyIssuedInvoiceError,
+  InvalidPaymentError,
+  InvoiceNotFoundError,
+} from "@/services/domain/billing-service";
+import { BillingEntityError } from "@/services/domain/billing-entity-service";
+import {
+  BillReferenceError,
+  CounterBillService,
+  DraftBillChangedError,
+} from "@/services/domain/counter-bill-service";
+import { replaceDraftBillSchema } from "@/lib/validations/billing";
 
 const patchInvoiceSchema = z.object({
   notes: z.string().nullable().optional(),
@@ -237,6 +249,76 @@ export async function PATCH(
       invoice: updated,
     });
   } catch (error) {
+    return handleAuthError(error);
+  }
+}
+
+/**
+ * Saves the New Bill form over an existing draft, and issues it when `issueImmediately` is set.
+ */
+export async function PUT(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { clinicId, user, role } = await requireApiAccess(
+      { billing: ["draft"] },
+      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
+    );
+
+    const { id } = await context.params;
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json({ success: false, error: "Invalid invoice UUID" }, { status: 400 });
+    }
+
+    const parsed = replaceDraftBillSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: parsed.error.issues[0]?.message || "Invalid bill" },
+        { status: 400 }
+      );
+    }
+    const bill = parsed.data;
+
+    if (bill.items.some((item) => item.discount > 0)) {
+      await assertControl(clinicId, user.id, role, "canGiveDiscounts");
+    }
+    if (bill.issueImmediately || bill.payment) {
+      if (!roleHasPermission(role, { billing: ["issue"] })) {
+        throw new ForbiddenError("Access forbidden: you cannot issue bills");
+      }
+      await assertControl(clinicId, user.id, role, "canIssueInvoices");
+    }
+
+    const [existing, scope] = await Promise.all([
+      BillingDomainService.getInvoiceById(clinicId, id),
+      getEffectiveBranchScope(clinicId, user.id, role),
+    ]);
+    if (!existing) throw new InvoiceNotFoundError();
+    if (scope.isRestricted && !scope.allowedBranchIds.includes(existing.branchId)) {
+      throw new ForbiddenError("Forbidden: Invoice belongs to another branch");
+    }
+
+    const draft = await CounterBillService.replaceDraft(clinicId, id, bill);
+    const invoice = await CounterBillService.settle(clinicId, user.id, draft, {
+      issue: bill.issueImmediately,
+      payment: bill.payment,
+    });
+    return NextResponse.json({ success: true, invoice });
+  } catch (error) {
+    if (
+      error instanceof InvoiceNotFoundError ||
+      error instanceof CannotModifyIssuedInvoiceError ||
+      error instanceof DraftBillChangedError ||
+      error instanceof BillReferenceError ||
+      error instanceof BillingEntityError ||
+      error instanceof InvalidPaymentError
+    ) {
+      return NextResponse.json(
+        { success: false, error: error.message, code: error.code },
+        { status: error.status }
+      );
+    }
     return handleAuthError(error);
   }
 }

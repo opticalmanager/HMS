@@ -22,6 +22,7 @@ import {
   Check,
   FilePlus2,
   FileText,
+  PencilLine,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,7 +37,9 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { InvoiceBuilder, type BillPrefill, type InvoiceBillingEntity } from "@/components/billing/InvoiceBuilder";
+import { readDraftBill, type DraftBill } from "@/lib/billing/draft-bill";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { toast } from "sonner";
 import { formatCurrencyINR, formatClinicalDate } from "@/utils/formatting";
 import type { Invoice, PaymentMode } from "@/types/hms";
 
@@ -44,6 +47,7 @@ type BillingInvoiceRow = Invoice & {
   billingEntityId?: string | null;
   billingEntityName?: string | null;
   billingEntityCode?: string | null;
+  isDraft?: boolean;
 };
 
 const ACTIVE_ENTITY_STORAGE_KEY = "hms_active_billing_entity_code_v1";
@@ -65,12 +69,17 @@ function BillingPageContent() {
   const appointmentIdParam = searchParams.get("appointmentId") || "";
   const doctorIdParam = searchParams.get("doctorId") || "";
   const tabParam = searchParams.get("tab") || "";
+  const draftParam = searchParams.get("draft") || "";
 
-  const [activeTab, setActiveTab] = React.useState(
-    tabParam === "history" ? "history" : "create"
-  );
+  const [activeTab, setTab] = React.useState(tabParam === "history" ? "history" : "create");
+  // Once opened, the bill form stays mounted so its entries survive a look at the register.
+  const [billOpened, setBillOpened] = React.useState(tabParam !== "history");
+  const setActiveTab = React.useCallback((tab: string) => {
+    setTab(tab);
+    if (tab === "create") setBillOpened(true);
+  }, []);
   const [search, setSearch] = React.useState("");
-  const [statusFilter, setStatusFilter] = React.useState<"all" | "paid" | "partially_paid" | "pending">("all");
+  const [statusFilter, setStatusFilter] = React.useState<"all" | "paid" | "partially_paid" | "pending" | "draft">("all");
 
   const [prefillPatient, setPrefillPatient] = React.useState<{
     patientId: string;
@@ -85,10 +94,20 @@ function BillingPageContent() {
     initialConsultationFee?: number;
   } | null>(null);
   const [billPrefill, setBillPrefill] = React.useState<BillPrefill | null>(null);
+  const [openDraft, setOpenDraft] = React.useState<DraftBill | null>(null);
+  const [draftLoading, setDraftLoading] = React.useState(Boolean(draftParam));
+  /** The draft the form already shows, so saving one does not reload it. */
+  const shownDraftIdRef = React.useRef<string | null>(null);
+  const patientParamRef = React.useRef("");
+  const [billCount, setBillCount] = React.useState(0);
 
   React.useEffect(() => {
+    const patientWasInAddress = Boolean(patientParamRef.current);
+    patientParamRef.current = patientIdParam;
+    if (draftParam) return;
     if (!patientIdParam) {
-      void Promise.resolve().then(() => setPrefillPatient(null));
+      // Only the address naming a patient is undone here, not one picked by dictation
+      if (patientWasInAddress) void Promise.resolve().then(() => setPrefillPatient(null));
       return;
     }
     let active = true;
@@ -140,7 +159,7 @@ function BillingPageContent() {
     return () => {
       active = false;
     };
-  }, [patientIdParam, appointmentIdParam, doctorIdParam]);
+  }, [patientIdParam, appointmentIdParam, doctorIdParam, draftParam]);
 
   const [invoicesList, setInvoicesList] = React.useState<BillingInvoiceRow[]>([]);
   const [loadingInvoices, setLoadingInvoices] = React.useState(false);
@@ -217,6 +236,67 @@ function BillingPageContent() {
     );
   }, [billingEntities, activeEntityCode]);
 
+  // Continue a saved draft in the same form
+  React.useEffect(() => {
+    if (!draftParam || shownDraftIdRef.current === draftParam) return;
+    let active = true;
+    const loadDraft = async () => {
+      setDraftLoading(true);
+      try {
+        const res = await fetch(`/api/crm/invoices/${encodeURIComponent(draftParam)}`);
+        const data = await res.json().catch(() => ({}));
+        if (!active) return;
+        if (!res.ok || !data?.success) throw new Error(data?.error || "The draft could not be opened.");
+        if (data.invoice.status !== "DRAFT") {
+          router.replace(`/billing/invoices/${data.invoice.id}`);
+          return;
+        }
+        shownDraftIdRef.current = draftParam;
+        const bill = readDraftBill(data.invoice);
+        setOpenDraft(bill);
+        setPrefillPatient({
+          patientId: data.invoice.patientId,
+          patientName: data.patient?.fullName || "",
+          patientPhone: data.patient?.phoneE164 || data.patient?.phone || "",
+          uhid: data.patient?.uhid || "",
+          patientAge: data.patient?.age ?? "",
+          patientGender: data.patient?.gender || "",
+          patientAddress: data.patient?.address || "",
+          appointmentId: data.invoice.appointmentId || undefined,
+          doctorName: data.doctorName || "",
+        });
+        setActiveTab("create");
+      } catch (err) {
+        if (active) toast.error(err instanceof Error ? err.message : "The draft could not be opened.");
+      } finally {
+        if (active) setDraftLoading(false);
+      }
+    };
+    void loadDraft();
+    return () => {
+      active = false;
+    };
+  }, [draftParam, router, setActiveTab]);
+
+  /** Leaves the open draft, which stays saved, and starts an empty bill. */
+  const leaveDraft = React.useCallback(() => {
+    shownDraftIdRef.current = null;
+    setOpenDraft(null);
+    setPrefillPatient(null);
+    setBillCount((n) => n + 1);
+    if (draftParam) router.replace("/billing", { scroll: false });
+  }, [draftParam, router]);
+
+  // The draft keeps its own billing entity until a person picks another one
+  const draftEntityCode = React.useMemo(
+    () => billingEntities.find((e) => e.id === openDraft?.billingEntityId)?.code,
+    [billingEntities, openDraft]
+  );
+  React.useEffect(() => {
+    if (!draftEntityCode) return;
+    void Promise.resolve().then(() => setActiveEntityCode(draftEntityCode));
+  }, [draftEntityCode]);
+
   const handleSelectEntity = React.useCallback(
     (code: string) => {
       setActiveEntityCode(code);
@@ -278,6 +358,7 @@ function BillingPageContent() {
                 ? "partially_paid"
                 : "pending",
             paymentMode: (String(inv.paymentMode || "cash") as PaymentMode),
+            isDraft: inv.status === "DRAFT",
             createdAt: String(inv.createdAt || new Date().toISOString()),
           }))
         );
@@ -386,6 +467,7 @@ function BillingPageContent() {
         const p = lookup.patient;
         billPatientId = p.id;
         if (prefillPatient?.patientId !== p.id) {
+          leaveDraft();
           setPrefillPatient({
             patientId: p.id,
             patientName: p.fullName,
@@ -428,6 +510,12 @@ function BillingPageContent() {
       });
     },
   });
+
+  const openInvoice = (inv: BillingInvoiceRow) => {
+    if (!inv.isDraft) router.push(`/billing/invoices/${inv.id}`);
+    else if (shownDraftIdRef.current === inv.id) setActiveTab("create");
+    else router.push(`/billing?draft=${inv.id}`);
+  };
 
   const openWaModal = (inv: Invoice) => {
     setWaModalInv(inv);
@@ -489,7 +577,9 @@ function BillingPageContent() {
   const filteredInvoices = React.useMemo(() => {
     const q = search.trim().toLowerCase();
     return branchFilteredInvoices.filter((inv) => {
-      if (statusFilter !== "all" && inv.paymentStatus !== statusFilter) return false;
+      if (statusFilter !== "all" && (inv.isDraft ? "draft" : inv.paymentStatus) !== statusFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         inv.invoiceNumber.toLowerCase().includes(q) ||
@@ -678,45 +768,79 @@ function BillingPageContent() {
       </div>
 
       {/* TAB 1: NEW INVOICE */}
-      {activeTab === "create" ? (
-        <InvoiceBuilder
-          patientId={prefillPatient?.patientId}
-          patientName={prefillPatient?.patientName}
-          patientPhone={prefillPatient?.patientPhone}
-          uhid={prefillPatient?.uhid}
-          patientAge={prefillPatient?.patientAge}
-          patientGender={prefillPatient?.patientGender}
-          patientAddress={prefillPatient?.patientAddress}
-          appointmentId={prefillPatient?.appointmentId}
-          doctorName={prefillPatient?.doctorName}
-          initialConsultationFee={prefillPatient?.initialConsultationFee}
-          selectedEntity={activeBillingEntity}
-          prefill={
-            billPrefill?.patientId && billPrefill.patientId !== prefillPatient?.patientId
-              ? null
-              : billPrefill
-          }
-          onInvoiceCreated={() => {
-            void loadDbInvoices();
-          }}
-        />
-      ) : (
+      {billOpened && (
+        <div hidden={activeTab !== "create"} className="space-y-3">
+          {draftParam && !draftLoading && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <span>This bill is a saved draft. The patient owes nothing until it is issued.</span>
+              <button
+                type="button"
+                onClick={leaveDraft}
+                className="font-semibold text-blue-700 hover:underline cursor-pointer"
+              >
+                Start another bill
+              </button>
+            </div>
+          )}
+          {draftLoading ? (
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-16 text-xs text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin" /> Opening the draft...
+            </div>
+          ) : (
+            <InvoiceBuilder
+              key={openDraft?.id ?? `new-${billCount}-${prefillPatient?.patientId ?? ""}`}
+              active={activeTab === "create"}
+              draft={openDraft}
+              onDraftSaved={(saved) => {
+                // Keep the address on this draft, so a refresh opens it again
+                shownDraftIdRef.current = saved.id;
+                router.replace(`/billing?draft=${saved.id}`, { scroll: false });
+                void loadDbInvoices();
+              }}
+              patientId={prefillPatient?.patientId}
+              patientName={prefillPatient?.patientName}
+              patientPhone={prefillPatient?.patientPhone}
+              uhid={prefillPatient?.uhid}
+              patientAge={prefillPatient?.patientAge}
+              patientGender={prefillPatient?.patientGender}
+              patientAddress={prefillPatient?.patientAddress}
+              appointmentId={prefillPatient?.appointmentId}
+              doctorName={prefillPatient?.doctorName}
+              initialConsultationFee={prefillPatient?.initialConsultationFee}
+              selectedEntity={activeBillingEntity}
+              prefill={
+                billPrefill?.patientId && billPrefill.patientId !== prefillPatient?.patientId
+                  ? null
+                  : billPrefill
+              }
+              onInvoiceCreated={() => {
+                void loadDbInvoices();
+              }}
+            />
+          )}
+        </div>
+      )}
+      {activeTab === "history" && (
         /* TAB 2: INVOICE REGISTER */
         <div className="space-y-4">
           {(() => {
-            const totalBilled = branchFilteredInvoices.reduce((s, i) => s + i.grandTotal, 0);
-            const totalPaid = branchFilteredInvoices.reduce((s, i) => s + i.amountPaid, 0);
-            const totalDue = branchFilteredInvoices.reduce((s, i) => s + i.balanceDue, 0);
-            const pendingCount = branchFilteredInvoices.filter((i) => i.balanceDue > 0).length;
+            // Drafts are not billed yet, so they stay out of the money totals
+            const issued = branchFilteredInvoices.filter((i) => !i.isDraft);
+            const draftCount = branchFilteredInvoices.length - issued.length;
+            const totalBilled = issued.reduce((s, i) => s + i.grandTotal, 0);
+            const totalPaid = issued.reduce((s, i) => s + i.amountPaid, 0);
+            const totalDue = issued.reduce((s, i) => s + i.balanceDue, 0);
+            const pendingCount = issued.filter((i) => i.balanceDue > 0).length;
             return (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
                   <p className="text-[11px] font-medium text-slate-500">Invoices</p>
                   <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
-                    {branchFilteredInvoices.length}
+                    {issued.length}
                   </p>
                   <p className="text-[11px] text-slate-400">
                     {pendingCount} with balance due
+                    {draftCount > 0 ? ` · ${draftCount} draft${draftCount === 1 ? "" : "s"}` : ""}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
@@ -782,6 +906,7 @@ function BillingPageContent() {
                       { id: "paid", label: "Paid" },
                       { id: "partially_paid", label: "Partial" },
                       { id: "pending", label: "Unpaid" },
+                      { id: "draft", label: "Drafts" },
                     ] as const
                   ).map((s) => (
                     <button
@@ -852,7 +977,7 @@ function BillingPageContent() {
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                              onClick={() => openInvoice(inv)}
                               className="hover:underline cursor-pointer"
                             >
                               {inv.invoiceNumber}
@@ -903,14 +1028,18 @@ function BillingPageContent() {
                         <TableCell>
                           <Badge
                             variant={
-                              inv.paymentStatus === "paid"
+                              inv.isDraft
+                                ? "outline"
+                                : inv.paymentStatus === "paid"
                                 ? "success"
                                 : inv.paymentStatus === "partially_paid"
                                 ? "warning"
                                 : "outline"
                             }
                           >
-                            {inv.paymentStatus === "partially_paid"
+                            {inv.isDraft
+                              ? "Draft"
+                              : inv.paymentStatus === "partially_paid"
                               ? "Partially Paid"
                               : inv.paymentStatus === "paid"
                               ? "Paid"
@@ -918,42 +1047,55 @@ function BillingPageContent() {
                           </Badge>
                         </TableCell>
                         <TableCell className="text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {inv.paymentStatus !== "paid" && inv.balanceDue > 0 && (
+                          {inv.isDraft ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openInvoice(inv)}
+                              aria-label={`Continue draft ${inv.invoiceNumber}`}
+                              className="h-7 rounded-lg px-2 text-[11px] gap-1 border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 cursor-pointer"
+                            >
+                              <PencilLine className="h-3 w-3" />
+                              Continue
+                            </Button>
+                          ) : (
+                            <div className="flex items-center justify-end gap-1.5">
+                              {inv.paymentStatus !== "paid" && inv.balanceDue > 0 && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => openPaymentModal(inv)}
+                                  aria-label={`Record payment for ${inv.invoiceNumber}`}
+                                  className="h-7 rounded-lg px-2 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                  title="Record Payment"
+                                >
+                                  <Wallet className="h-3 w-3" />
+                                  Pay
+                                </Button>
+                              )}
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => openPaymentModal(inv)}
-                                aria-label={`Record payment for ${inv.invoiceNumber}`}
-                                className="h-7 rounded-lg px-2 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                                title="Record Payment"
+                                onClick={() => router.push(`/billing/invoices/${inv.id}`)}
+                                aria-label={`View and print ${inv.invoiceNumber}`}
+                                className="h-7 rounded-lg px-2 text-[11px] gap-1 border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                title="View & Print Invoice"
                               >
-                                <Wallet className="h-3 w-3" />
-                                Pay
+                                <Eye className="h-3 w-3" />
+                                <Printer className="h-3 w-3" />
                               </Button>
-                            )}
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => router.push(`/billing/invoices/${inv.id}`)}
-                              aria-label={`View and print ${inv.invoiceNumber}`}
-                              className="h-7 rounded-lg px-2 text-[11px] gap-1 border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
-                              title="View & Print Invoice"
-                            >
-                              <Eye className="h-3 w-3" />
-                              <Printer className="h-3 w-3" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => openWaModal(inv)}
-                              aria-label={`Send ${inv.invoiceNumber} via WhatsApp`}
-                              className="h-7 w-7 rounded-lg p-0 border-emerald-200 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
-                              title="Send via WhatsApp"
-                            >
-                              <MessageSquare className="h-3 w-3" />
-                            </Button>
-                          </div>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openWaModal(inv)}
+                                aria-label={`Send ${inv.invoiceNumber} via WhatsApp`}
+                                className="h-7 w-7 rounded-lg p-0 border-emerald-200 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                                title="Send via WhatsApp"
+                              >
+                                <MessageSquare className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))

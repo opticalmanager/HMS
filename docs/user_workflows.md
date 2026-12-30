@@ -77,7 +77,8 @@ flowchart LR
 ## 4. Billing, Invoice Register & Cashier (`/billing`)
 
 1. **New Invoice:** Place of supply (all Indian states searchable/typeable), GST mode (`Include`, `Exclude`, `Exempt`), per-row GST rate & discount, persisted user preferences, and Full / Partial payment collection.
-2. **Invoice Register & Collections Ledger:** Real PostgreSQL invoices with search, status filters (`All`, `Paid`, `Partial`, `Unpaid`), **Update Payment** modal (amount + date picker), **View/Print** (`/billing/invoices/[id]`), and **WhatsApp Share** (Rx / Invoice / Medical summary).
+2. **Invoice Register & Collections Ledger:** Real PostgreSQL invoices with search, status filters (`All`, `Paid`, `Partial`, `Unpaid`, `Drafts`), **Update Payment** modal (amount + date picker), **View/Print** (`/billing/invoices/[id]`), and **WhatsApp Share** (Rx / Invoice / Medical summary).
+   - **Draft bills:** **Save Draft** on the New Invoice form keeps the bill without issuing it. The register lists it under `Drafts`, and **Continue** opens it in the same form (`/billing?draft=<id>`) to change, save again or issue. A draft adds nothing to dues or totals and cannot be paid, printed or sent on WhatsApp. Staff without **Issue Bills** can only save drafts. Entries on the form stay while the register is open.
 
 ---
 

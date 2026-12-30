@@ -649,7 +649,8 @@ export function decryptBroadcastApiKey(cipherString: string): string;
 ### 20. `POST /api/crm/invoices`
 - **Purpose**: Create a DRAFT invoice with deterministic pricing grounded against official clinic `service_tariffs`.
 - **RBAC Requirement**: `{ billing: ["draft"] }`. A request that issues the bill or records a payment also needs `{ billing: ["issue"] }` and `canIssueInvoices` (403 otherwise).
-- **Payload**: `{ patientId, appointmentId?, items: [{ spokenServiceName, quantity?, customAmountIfStated? }] }`
+- **Payload**: `{ patientId, appointmentId?, items: [{ spokenServiceName, quantity?, customAmountIfStated? }] }`. The New Bill form sends priced items instead (see section 52).
+- **Checks**: the patient and the appointment must belong to the clinic (404 otherwise).
 - **Response**: HTTP 201 `{ success: true, invoice: {...} }` with status `"DRAFT"`.
 
 ### 21. `GET /api/crm/invoices`
@@ -918,6 +919,11 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **`GET /api/crm/invoices`**: Lists tenant-scoped invoices with optional `?branchId=`, `?billingEntityId=`, and `?limit=`. Each row returns `billingEntityId`, `billingEntityName`, and `billingEntityCode`.
 - **`GET /api/crm/invoices/:id`**: Returns tenant-scoped invoice (including immutable `billingEntitySnapshotJson`), payment history, patient summary, and branch info (`{ billing: ["read"] }`).
 - **`POST /api/crm/invoices`**: Supports direct billing counter items (`description`, `quantity`, `unitPrice`, `gstRate`, `discount`) with `gstMode` (`"exclude" | "include" | "exempt"`), `placeOfSupply` (Indian GST state code + name), optional `billingEntityId`, and optional `allowGstOverride`. When the selected billing entity has `isGstEnabled === false`, the server enforces `gstMode = "exempt"` and `gstRate = 0` unless `allowGstOverride === true`. Invoice numbers are reserved atomically per entity (`<PREFIX>-<YEAR>-<0001>`, e.g., `VE-2026-0001`, `RV-2026-0001`) inside a DB transaction.
+- **`PUT /api/crm/invoices/:id`**: Saves the New Bill form over an existing DRAFT (`CounterBillService.replaceDraft`). Same payload as the direct counter `POST`, without `branchId` because a draft keeps its branch, plus optional `expectedUpdatedAt`.
+  - **RBAC**: `{ billing: ["draft"] }`, the caller's branch scope, `canGiveDiscounts` for a discount, and `{ billing: ["issue"] }` with `canIssueInvoices` when `issueImmediately` or `payment` is sent.
+  - The bill number stays the same unless the billing entity changes, which reserves a number of the new entity.
+  - **409** `DRAFT_CHANGED` when someone else saved the draft after `expectedUpdatedAt`, `INVOICE_ALREADY_FINALIZED` when it is no longer a draft.
+- **Drafts owe nothing**: DRAFT invoices are left out of patient dues (`GET /api/crm/patients`), dashboard billing totals, EVA's unpaid look-ups, and `send_patient_document`, which returns 404 when only a draft exists.
 
 
 ### 53. `GET /api/crm/patients?directory=true`

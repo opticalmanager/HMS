@@ -263,13 +263,13 @@ export default function DashboardPage() {
 
   const dateInvoices = React.useMemo(() => {
     return dbInvoices.filter(
-      (inv) => inv.status !== "VOID" && getInvoiceLocalDate(inv.createdAt) === selectedDate
+      (inv) => inv.status !== "VOID" && inv.status !== "DRAFT" && getInvoiceLocalDate(inv.createdAt) === selectedDate
     );
   }, [dbInvoices, selectedDate]);
 
   const yesterdayInvoices = React.useMemo(() => {
     return dbInvoices.filter(
-      (inv) => inv.status !== "VOID" && getInvoiceLocalDate(inv.createdAt) === yesterdayStr
+      (inv) => inv.status !== "VOID" && inv.status !== "DRAFT" && getInvoiceLocalDate(inv.createdAt) === yesterdayStr
     );
   }, [dbInvoices, yesterdayStr]);
 

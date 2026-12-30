@@ -1,5 +1,5 @@
 import "server-only";
-import { eq, and, desc, inArray, } from "drizzle-orm";
+import { eq, ne, and, desc, inArray, } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { appointments } from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
@@ -1340,7 +1340,9 @@ export async function executeCopilotTool(
       }
       if (typeof args.paymentStatus === "string" && args.paymentStatus) {
         conditions.push(
-          eq(invoices.paymentStatus, args.paymentStatus as "pending" | "partially_paid" | "paid" | "refunded")
+          eq(invoices.paymentStatus, args.paymentStatus as "pending" | "partially_paid" | "paid" | "refunded"),
+          // Drafts carry "pending" too, but nothing is owed on them yet
+          ne(invoices.status, "DRAFT")
         );
       }
 
@@ -1413,6 +1415,8 @@ export async function executeCopilotTool(
           .where(
             and(
               eq(invoices.organizationId, organizationId),
+              // A draft bill is not owed yet
+              ne(invoices.status, "DRAFT"),
               inArray(invoices.paymentStatus, ["pending", "partially_paid"]),
               ...effectiveBranchFilter(invoices.branchId)
             )
