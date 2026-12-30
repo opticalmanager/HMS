@@ -6,15 +6,14 @@ import {
 
 /**
  * Compact, exact field-path specifications matching `lib/validations/opd-workup.ts`.
- * When on `/opd`, ALL 6 compact schemas are injected (active sheet marked) so
- * cross-sheet commands like "Add Myopia sheet and mark suffering from myopia for
- * 24 years and wearing spectacles for 2 years" succeed in a single shot.
- * Outside `/opd`, 0 workup schemas are injected to keep prompts minimal.
+ * All compact schemas are injected (active sheet marked) so cross-sheet commands like
+ * "Add Myopia sheet and mark suffering from myopia for 24 years and wearing spectacles
+ * for 2 years" succeed in a single shot.
  */
 export const WORKUP_SCHEMA_SPECS: Record<OpdWorkupReason, string> = {
   GENERAL_OPD: `GENERAL_OPD: referredBy, place, chiefComplaint, durationValue (digits e.g. "4"), durationUnit ("days"|"weeks"|"months"), historyChecklist (string[]), historyOthers, clinicalHistoryTags (string[]), investigations ([{checked,name}]), unaided:{odDistance,odPh,odNear,osDistance,osPh,osNear}, aidedPgp:{odSph,odCyl,odAxis,odVa,osSph,osCyl,osAxis,osVa,addPower,addVa,wfdt,coverTest,stereoacuity,pupillaryResponse}, prescription:{odSph,odCyl,odAxis,odBcva,osSph,osCyl,osAxis,osBcva,addPower,addBcva}, remarks, ocularExamination, diagnosisSummary, advice, followUpDate ("YYYY-MM-DD")`,
 
-  REFRACTION: `REFRACTION: vaUnit ("Meter"|"Feet"|"LogMAR"), vaRe/vaLe:{unaidedDist,unaidedNear,aidedGlassesDist,aidedGlassesNear,aidedClDist,aidedClNear,pinhole,nvVal,nvRs,nvCms,nvChart,colorVision,tac,stereopsis,amsler,misc}, ishiharaRe, ishiharaLe, pgpDistanceType ("Distance"|"Near"|"Bifocal"|"Progressive"), pgpEntries:[{id,reSph,reCyl,reAxis,reAdd,leSph,leCyl,leAxis,leAdd,lensType,remarks}], retinoscopyBlocks:[{id,re/le:{vPower,hPower,vAxis,hAxis,method,sph,cyl,axis,notes}}], fsrRe/fsrLe/gpRe/gpLe:{sph,cyl,axis,prism,base,bcva,addVal,addNv,remarks}, intermediateVisionOpen(boolean), ivReAdd, ivLeAdd, ivWorkingDistanceCm, ivNotes, lensMaterial, lensType, lensTint, lensSurfaceCoating, modeOfWear, frameMaterial, specialityLens, specialInstruction, dispensingRemarks, refractionDiagnosis, refractionDiagnosisNotes`,
+  REFRACTION: `REFRACTION: vaUnit ("Meter"|"Feet"|"LogMAR"), vaRe/vaLe:{unaidedDist,unaidedNear,aidedGlassesDist,aidedGlassesNear,aidedClDist,aidedClNear,pinhole,nvVal,nvRs,nvCms,nvChart,colorVision,tac,stereopsis,amsler,misc}, ishiharaRe, ishiharaLe, pgpDistanceType ("Distance"|"Near"|"Bifocal"|"Progressive"), pgpEntries:[{id,reSph,reCyl,reAxis,reAdd,leSph,leCyl,leAxis,leAdd,lensType,remarks}], retinoscopyBlocks:[{id,re/le:{vPower,hPower,vAxis,hAxis,method,sph,cyl,axis,notes}}], fsrRe/fsrLe/gpRe/gpLe:{sph,cyl,axis,prism,base,bcva,addVal,addNv,remarks} (fsr = subjective refraction, use it for a plain spoken "right eye minus 3"; gp = glasses prescription, only when glasses are mentioned), intermediateVisionOpen(boolean), ivReAdd, ivLeAdd, ivWorkingDistanceCm, ivNotes, lensMaterial, lensType, lensTint, lensSurfaceCoating, modeOfWear, frameMaterial, specialityLens, specialInstruction, dispensingRemarks, refractionDiagnosis, refractionDiagnosisNotes`,
 
   CASE_SHEET: `CASE_SHEET: chiefComplaints:[{id,complaint,eye("RE"|"LE"|"BE"),durationValue,durationUnit("Days"|"Weeks"|"Months"|"Years")}], chiefComplaintsNotes, heightCms, weightKgs, bmi, bpSystolic, bpDiastolic, historyPresentIllness, pastIllnesses:[{id,disease,durationValue,durationUnit}], historyPastIllnessNotes, familyHistoryRows:[{id,relation,disease}], familyHistoryNotes, surgeries:[{id,procedure,eye("RE"|"LE"|"BE"),date("YYYY-MM-DD"),remarks}], surgeriesNotes, allergies, currentTreatment, personalHistory, nutritionalAssessment("Malnourished"|"Normal"|"Obese"), differentlyAbled("No"|"Yes"), generalExamination, systemicExamination, psychosocialAssessment`,
 
@@ -31,20 +30,13 @@ export const WORKUP_SCHEMA_SPECS: Record<OpdWorkupReason, string> = {
 
 /**
  * Builds the dynamic OPD workup schema prompt section:
- * - On `/opd` (or when `activeReason` is present): injects ALL 6 compact specs
- *   (marking `[ACTIVE]` on the open sheet) for accurate 1-shot cross-sheet patching.
- * - Outside `/opd`: injects 0 workup schemas (returns empty string).
+ * injects every compact spec, marking `[ACTIVE]` on the open sheet. Forms can be filled by
+ * voice from any page, and without the specs the model guesses field names that do not exist.
  */
 export function buildActiveWorkupPromptSection(
   activeReason?: OpdWorkupReason | null,
-  availableReasons?: OpdWorkupReason[],
-  pathname?: string | null
+  availableReasons?: OpdWorkupReason[]
 ): string {
-  const onOpd = Boolean(pathname?.startsWith("/opd")) || Boolean(activeReason);
-  if (!onOpd) {
-    return "";
-  }
-
   const reasons =
     availableReasons && availableReasons.length > 0 ? availableReasons : [...OPD_WORKUP_REASONS];
 

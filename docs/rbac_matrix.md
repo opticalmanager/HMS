@@ -99,6 +99,7 @@ In addition to role-level RBAC (`lib/auth-permissions.ts`), each staff member ha
      | `canManageStaff` | `POST /api/crm/staff`, `PATCH`/`DELETE /api/crm/staff/:memberId` |
 
    - `canManageStaff` is owner-grantable only.
+   - Eva AI needs both `canUseAiCopilot` and the `copilot` page. The floating icon is hidden without them. Its bill tools (`prefill_opd_billing`, `control_billing_page`) also need the `billing` page, and discounts need `canGiveDiscounts`.
    - `canVoidOrRefundBills`, `canViewFinancials` and `canExportData` have no dedicated endpoint yet (no invoice-void, reports or export routes exist); they remain stored preferences until those routes ship.
 3. **Branch Data Scope (`dataScopeMode` & `allowedBranchIds`):**
    - `ALL_BRANCHES`: Staff can switch across all active clinic centres (`BranchSwitcher.tsx` shows `"All Centres"`).

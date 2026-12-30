@@ -106,3 +106,12 @@ flowchart LR
 1. **Configure (`/settings/therapy-slots`):** Choose Org Default or a specific branch, set start time (`09:40 AM`), closing time (`06:45 PM`), slot duration (`45`–`60` min default, `30`–`120` supported), active days, and parallel stations (`S1..S6+`) with optional custom room labels.
 2. **View & Manage (`/appointments` → `Therapy Slots (S1–S6+)` tab):** Browse the live `Time × Station` grid for the selected branch and date. Click `+` on the table header to expand station capacity (`S7`, `S8`, ...). Same-day multi-slot patients display a repeat indicator badge.
 3. **Book & Track:** Click any empty cell (or **Book Therapy**) to assign a patient (auto-assign first open station or pick `S1..Sn`), supervising doctor, optional Follow-up Date, and Remarks. Click any filled cell to mark Arrived, Complete, or Cancel. Any bookings outside updated slot boundaries appear safely in the overflow tray.
+
+### Eva AI Dictation Workflow (floating icon, `Alt+E`)
+1. **Dictate or type one command** from any page, for example "Priya has arrived, open her, fill General OPD: headache since 4 months, right eye 6/12". Eva opens the right page and patient, then the form, and fills the spoken fields.
+2. **Two patients fit the name:** Eva shows both with MRD number and time, and finishes the command after one is chosen.
+3. **Corrections:** Values already on the form are kept and listed for checking. Saying "change" or "correct" replaces them. "Save this form" saves a draft.
+4. **Prescription:** Spoken medicines are added to the draft. A dosage, frequency or duration that was not spoken is highlighted and must be entered before approval.
+5. **Bill:** Items open in **Billing → New Invoice**. Prices come from the clinic's price list, and anything without a price is flagged.
+6. **Always a person's click:** finalizing a form, approving a prescription and issuing an invoice.
+7. **Access:** the icon appears only for staff who have both **Use AI Copilot** and the **Eva AI** page. Eva can only do what that person's own pages and permissions allow.

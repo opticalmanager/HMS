@@ -22,7 +22,6 @@ import { Button } from "@/components/ui/button";
 // Sub-components & Modals
 import { OpdPatientQueueDrawer } from "@/components/opd/OpdPatientQueueDrawer";
 import { OpdConsultationWorkspace } from "@/components/opd/OpdConsultationWorkspace";
-import { OpdBillingModal, type EvaBillingPrefillSeed } from "@/components/opd/OpdBillingModal";
 import { OpdPrescriptionModal, type EvaRxPrefillSeed } from "@/components/opd/OpdPrescriptionModal";
 import { PatientAllergyModal } from "@/components/opd/PatientAllergyModal";
 import { ComprehensivePatientReportModal } from "@/components/opd/ComprehensivePatientReportModal";
@@ -47,7 +46,7 @@ import type { PrintTemplateType } from "@/db/schema/print-settings";
 import { useClinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
-import { evaStoreActions } from "@/lib/eva/eva-store";
+import { matchQueuePatient } from "@/lib/eva/patient-match";
 import { readSwrCache, fetchWithSwr, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
 import { getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/utils/appointment-time";
 import type { Appointment, Patient, VitalRecord, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
@@ -57,6 +56,7 @@ export default function OpdPage() {
   const { activeBranchId } = useActiveBranch();
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
   const [dbPatients, setDbPatients] = React.useState<Patient[]>([]);
+  const [queueLoaded, setQueueLoaded] = React.useState(false);
 
   const [selectedDate, setSelectedDate] = React.useState<string>(() => getLocalDateStr());
 
@@ -137,6 +137,7 @@ export default function OpdPage() {
       if (active && seq === opdApptsSeqRef.current && rows) {
         setDbAppointments(rows);
       }
+      if (active) setQueueLoaded(true);
     });
 
     void fetchWithSwr<Patient[]>(patKey, async () => {
@@ -287,10 +288,8 @@ export default function OpdPage() {
   }, []);
 
   // Modals state (declared above useEvaPageBridge so openModal telemetry stays live)
-  const [billingModalOpen, setBillingModalOpen] = React.useState(false);
   const [rxModalOpen, setRxModalOpen] = React.useState(false);
   const [evaRxSeed, setEvaRxSeed] = React.useState<EvaRxPrefillSeed | null>(null);
-  const [evaBillingSeed, setEvaBillingSeed] = React.useState<EvaBillingPrefillSeed | null>(null);
   const [rxSeedContext, setRxSeedContext] = React.useState<{
     chiefComplaint?: string;
     diagnosis?: string;
@@ -308,8 +307,6 @@ export default function OpdPage() {
 
   const openModalTelemetry: "rx" | "billing" | "print" | null = rxModalOpen
     ? "rx"
-    : billingModalOpen
-    ? "billing"
     : printUniversalModalOpen || printRxModalOpen
     ? "print"
     : null;
@@ -320,86 +317,78 @@ export default function OpdPage() {
     activeAppointmentId: selectedAppointment?.id ?? null,
     activePatientId: selectedAppointment?.patientId ?? null,
     activePatientName: selectedAppointment?.patientName ?? null,
+    activeDoctorId: selectedAppointment?.doctorId || null,
     activeBranchId: activeBranchId ?? null,
+    queueReady: queueLoaded,
     openModal: openModalTelemetry,
     onSelectPatient: async ({ appointmentId, patientId, query, patientName }) => {
-      let match: Appointment | undefined;
-      if (appointmentId) {
-        match = mergedAppointments.find((a) => a.id === appointmentId);
+      const spoken = (query || patientName || "").trim();
+      const open = (apt: Appointment) => {
+        setDbAppointments((prev) => (prev.some((a) => a.id === apt.id) ? prev : [apt, ...prev]));
+        handleSelectPatientFromQueue(apt);
+        if (apt.appointmentDate) setSelectedDate(apt.appointmentDate);
+        return { ok: true, appointmentId: apt.id, patientName: apt.patientName || spoken };
+      };
+
+      // The day on screen comes first, then the most recent visit.
+      const onSelectedDay = mergedAppointments.filter((a) => a.appointmentDate === selectedDate);
+      const others = mergedAppointments
+        .filter((a) => a.appointmentDate !== selectedDate)
+        .sort((a, b) => (a.appointmentDate < b.appointmentDate ? 1 : -1));
+      const target = { appointmentId, patientId, query: spoken };
+      let match = matchQueuePatient(onSelectedDay, target);
+      if (match.kind === "none") {
+        match = matchQueuePatient(others, target, { tokenEntries: onSelectedDay });
       }
-      if (!match && patientId) {
-        match = mergedAppointments.find((a) => a.patientId === patientId);
-      }
-      const qRaw = (query || patientName || "").trim();
-      const q = qRaw.toLowerCase();
-      if (!match && q) {
-        match =
-          mergedAppointments.find(
-            (a) =>
-              String(a.tokenNumber || "").toLowerCase() === q ||
-              (a.patientPhone || "").replace(/\D/g, "").endsWith(q.replace(/\D/g, "") || "___") ||
-              (a.patientUhid || "").toLowerCase() === q
-          ) ||
-          mergedAppointments.find((a) =>
-            (a.patientName || "").toLowerCase().includes(q)
-          );
-      }
-      if (match) {
-        handleSelectPatientFromQueue(match);
-        if (match.appointmentDate) setSelectedDate(match.appointmentDate);
-        return true;
+      if (match.kind === "match") return open(match.entry);
+      if (match.kind === "ambiguous") {
+        return {
+          ok: false,
+          error: `More than one patient matches "${spoken}". Which one should I open?`,
+          choices: match.entries.slice(0, 5).map((a) => ({
+            label: [a.patientName, a.patientUhid, a.timeSlot].filter(Boolean).join(" · "),
+            appointmentId: a.id,
+          })),
+        };
       }
 
-      // Server-backed fallback when patient/appointment is outside the loaded 200 rows
+      // Not in the loaded visits, so look the patient up on the server.
       try {
         if (appointmentId) {
           const res = await fetch(`/api/crm/appointments/${encodeURIComponent(appointmentId)}`);
           const data = await res.json().catch(() => ({}));
-          if (data?.success && data.appointment) {
-            const mapped = mapDbAppointmentToUi(data.appointment);
-            setDbAppointments((prev) =>
-              prev.some((a) => a.id === mapped.id) ? prev : [mapped, ...prev]
-            );
-            handleSelectPatientFromQueue(mapped);
-            if (mapped.appointmentDate) setSelectedDate(mapped.appointmentDate);
-            return true;
-          }
+          if (data?.success && data.appointment) return open(mapDbAppointmentToUi(data.appointment));
         }
 
         let resolvedPatientId = patientId;
-        if (!resolvedPatientId && qRaw) {
+        if (!resolvedPatientId && spoken && !/^#?\d{1,3}$/.test(spoken)) {
           const patRes = await fetch(
-            `/api/crm/patients?query=${encodeURIComponent(qRaw)}&limit=5&compact=true`
+            `/api/crm/patients?query=${encodeURIComponent(spoken)}&limit=5&compact=true`
           );
           const patData = await patRes.json().catch(() => ({}));
-          if (patData?.success && Array.isArray(patData.patients) && patData.patients.length > 0) {
-            const matches = patData.patients as Patient[];
-            const qDigits = qRaw.replace(/\D/g, "");
-            const exactMatch = matches.find(
-              (p) =>
-                (p.uhid || "").toLowerCase() === q ||
-                (qDigits.length >= 7 && (p.phone || "").replace(/\D/g, "").endsWith(qDigits))
-            );
-            if (!exactMatch && matches.length >= 2) {
-              const top = matches.slice(0, 4);
-              evaStoreActions.setPendingClarification({
-                question: `Found ${matches.length} patients matching "${qRaw}". Which patient should I open?`,
-                missingFields: ["patientId"],
-                quickReplies: top.map((p) => ({
-                  label: p.uhid ? `${p.fullName} (${p.uhid})` : p.fullName,
-                  value: p.uhid ? `Select patient ${p.uhid}` : `Select patient ${p.fullName}`,
-                })),
-                pendingIntentTool: "select_opd_patient",
-                pendingIntentArgsJson: JSON.stringify({ query: qRaw }),
-              });
-              evaStoreActions.setVoiceStatus("needs_input");
-              return false;
-            }
-            const first = exactMatch || matches[0];
-            resolvedPatientId = first.id;
-            setDbPatients((prev) =>
-              prev.some((p) => p.id === first.id) ? prev : [first, ...prev]
-            );
+          const found: Patient[] = Array.isArray(patData?.patients) ? patData.patients : [];
+          const byIdentity = matchQueuePatient(
+            found.map((p) => ({
+              id: p.id,
+              patientId: p.id,
+              patientName: p.fullName,
+              patientUhid: p.uhid,
+              patientPhone: p.phone,
+            })),
+            { query: spoken }
+          );
+          if (byIdentity.kind === "match") {
+            resolvedPatientId = byIdentity.entry.patientId;
+          } else if (found.length > 0) {
+            // Close spellings are offered as choices and never opened directly.
+            return {
+              ok: false,
+              error: `I found these patients for "${spoken}". Which one should I open?`,
+              choices: found.map((p) => ({
+                label: [p.fullName, p.uhid].filter(Boolean).join(" · "),
+                patientId: p.id,
+              })),
+            };
           }
         }
 
@@ -408,33 +397,23 @@ export default function OpdPage() {
             `/api/crm/appointments?patientId=${encodeURIComponent(resolvedPatientId)}&limit=5&sort=recent`
           );
           const apptData = await apptRes.json().catch(() => ({}));
-          if (
-            apptData?.success &&
-            Array.isArray(apptData.appointments) &&
-            apptData.appointments.length > 0
-          ) {
-            const mapped = mapDbAppointmentToUi(apptData.appointments[0]);
-            setDbAppointments((prev) =>
-              prev.some((a) => a.id === mapped.id) ? prev : [mapped, ...prev]
-            );
-            handleSelectPatientFromQueue(mapped);
-            if (mapped.appointmentDate) setSelectedDate(mapped.appointmentDate);
-            return true;
+          if (Array.isArray(apptData?.appointments) && apptData.appointments.length > 0) {
+            return open(mapDbAppointmentToUi(apptData.appointments[0]));
           }
+          return {
+            ok: false,
+            error: `${spoken || "This patient"} is registered but has no appointment. Book one first, then open OPD.`,
+          };
         }
       } catch {
-        // Fall through to false if server lookup fails
+        return { ok: false, error: "Could not search patients. Check the connection and try again." };
       }
-      return false;
+      return { ok: false, error: `I could not find a patient matching "${spoken}".` };
     },
     onOpenModal: (modal) => {
       if (!selectedAppointment) return false;
       if (modal === "rx") {
         setRxModalOpen(true);
-        return true;
-      }
-      if (modal === "billing") {
-        setBillingModalOpen(true);
         return true;
       }
       if (modal === "print") {
@@ -460,17 +439,6 @@ export default function OpdPage() {
         therapies: payload.therapies,
       });
       setRxModalOpen(true);
-      return true;
-    },
-    onPrefillBilling: (payload) => {
-      if (!selectedAppointment) return false;
-      setEvaBillingSeed({
-        nonce: crypto.randomUUID(),
-        items: payload.items,
-        discountPercent: payload.discountPercent,
-        paymentMode: payload.paymentMode,
-      });
-      setBillingModalOpen(true);
       return true;
     },
   });
@@ -995,13 +963,6 @@ export default function OpdPage() {
       {/* Modals */}
       {selectedAppointment && (
         <>
-          <OpdBillingModal
-            open={billingModalOpen}
-            onOpenChange={setBillingModalOpen}
-            appointment={selectedAppointment}
-            aiSeed={evaBillingSeed}
-            onAiSeedConsumed={() => setEvaBillingSeed(null)}
-          />
 
       <OpdPrescriptionModal
         open={rxModalOpen}

@@ -93,8 +93,11 @@ export function DashboardShell({
         : null,
     [liveStaffAccess, initialAccess]
   );
+  // The server needs both the permission and the Eva AI page, so the icon does too.
   const canUseAiCopilot =
-    evaAccess?.role === "owner" || evaAccess?.controls?.canUseAiCopilot !== false;
+    evaAccess?.role === "owner" ||
+    (evaAccess?.controls?.canUseAiCopilot !== false &&
+      evaAccess?.allowedPages?.includes("copilot") !== false);
 
   return (
     <EvaAssistantProvider>

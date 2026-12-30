@@ -31,6 +31,8 @@ export interface LlmCallOptions {
   temperature?: number;
   maxOutputTokens?: number;
   thinkingBudget?: number;
+  /** See `GenerateStructuredRequest.responseSchema`. */
+  responseSchema?: Record<string, unknown>;
   modelOverride?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -276,6 +278,7 @@ export class LlmClient {
             temperature: options.temperature,
             maxOutputTokens: options.maxOutputTokens,
             thinkingBudget: options.thinkingBudget,
+            responseSchema: options.responseSchema,
             timeoutMs: primaryTimeout,
             signal: options.signal,
           },
@@ -293,6 +296,7 @@ export class LlmClient {
               temperature: options.temperature,
               maxOutputTokens: options.maxOutputTokens,
               thinkingBudget: options.thinkingBudget,
+              responseSchema: options.responseSchema,
               timeoutMs: remainingTimeout,
               signal: options.signal,
             },

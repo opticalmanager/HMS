@@ -18,6 +18,7 @@ import { EvaAvatar } from "./EvaAvatar";
 import {
   useEvaBridgeActions,
   type EvaChatActionCard,
+  type EvaActionResult,
 } from "./EvaAssistantProvider";
 import {
   evaStoreActions,
@@ -43,6 +44,13 @@ import { toast } from "sonner";
  * across CRM page navigation, supporting SSE streaming, reversible page actions,
  * and 1-click confirmation cards for DB-saving writes.
  */
+function describeActionProblem(result: EvaActionResult): string {
+  const names = result.choices?.map((c) => c.label).join("; ");
+  return names
+    ? `${result.error} ${names}. Send the request again with the MRD number.`
+    : result.error || "";
+}
+
 export function EvaFloatingChatCard({
   access,
 }: {
@@ -55,7 +63,7 @@ export function EvaFloatingChatCard({
   const pageContext = useEvaPageContext();
   const pendingClarification = useEvaPendingClarification();
   const { setMode, setMessages, setIsStreaming, clearChat, setPendingClarification } = evaStoreActions;
-  const { executePageAction } = useEvaBridgeActions();
+  const { createActionRun } = useEvaBridgeActions();
 
   const [input, setInput] = React.useState("");
   const [statusLabel, setStatusLabel] = React.useState("");
@@ -119,6 +127,8 @@ export function EvaFloatingChatCard({
 
     setIsStreaming(true);
     setStatusLabel("Eva AI is thinking...");
+    const actionRun = createActionRun();
+    const notes: string[] = [];
 
     try {
       const res = await fetch("/api/crm/copilot/chat", {
@@ -161,17 +171,10 @@ export function EvaFloatingChatCard({
               )
             );
           } else if (event.type === "page_action") {
-            const appliedLabel = await executePageAction(event.action);
-            if (appliedLabel?.startsWith("LOCKED:")) {
-              const reason = appliedLabel.slice(7).trim();
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantMsgId
-                    ? { ...m, content: m.content ? `${m.content}\n\n${reason}` : reason }
-                    : m
-                )
-              );
-            } else if (appliedLabel) {
+            const result = await actionRun.run(event.action);
+            const appliedLabel = result.ok ? result.label : undefined;
+            if (result.error) notes.push(describeActionProblem(result));
+            if (appliedLabel) {
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantMsgId
@@ -222,6 +225,17 @@ export function EvaFloatingChatCard({
 
       if (buffer.trim()) {
         await processLine(buffer);
+      }
+
+      // Shown last, so it corrects a reply that claims a step worked when it did not.
+      if (notes.length > 0) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? { ...m, content: [m.content, `Please check: ${notes.join(" ")}`].filter(Boolean).join("\n\n") }
+              : m
+          )
+        );
       }
 
       // Ensure empty assistant bubbles never sit silently on screen
@@ -345,6 +359,8 @@ export function EvaFloatingChatCard({
     ]);
     setIsStreaming(true);
     setStatusLabel("Applying your reply...");
+    const actionRun = createActionRun();
+    const notes: string[] = [];
 
     try {
       const res = await fetch("/api/crm/copilot/voice-command", {
@@ -375,8 +391,10 @@ export function EvaFloatingChatCard({
           if (ev.type === "status") {
             setStatusLabel(ev.label);
           } else if (ev.type === "page_action") {
-            const label = await executePageAction(ev.action);
-            if (label && !label.startsWith("LOCKED:")) {
+            const result = await actionRun.run(ev.action);
+            const label = result.ok ? result.label : undefined;
+            if (result.error) notes.push(describeActionProblem(result));
+            if (label) {
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantMsgId
@@ -396,7 +414,13 @@ export function EvaFloatingChatCard({
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantMsgId
-                  ? { ...m, content: m.content || ev.summary || "Done." }
+                  ? {
+                      ...m,
+                      content:
+                        notes.length > 0
+                          ? `Please check: ${notes.join(" ")}`
+                          : m.content || ev.errors[0] || ev.summary || "Done.",
+                    }
                   : m
               )
             );

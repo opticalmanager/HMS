@@ -26,6 +26,11 @@ import {
 import { OpdReasonSelector } from "@/components/opd/OpdReasonSelector";
 import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
 import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
+import {
+  describeFieldPath,
+  mergeWorkupPatch,
+  normalizeWorkupPatch,
+} from "@/lib/eva/workup-patch";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { toast } from "sonner";
 import { OrthopticsBvForm } from "@/components/opd/workups/OrthopticsBvForm";
@@ -36,21 +41,12 @@ import { SoftContactLensForm } from "@/components/opd/workups/SoftContactLensFor
 import { GeneralOpdForm } from "@/components/opd/workups/GeneralOpdForm";
 import { OpdAiHighlightProvider } from "@/components/opd/workups/OpdAiHighlightContext";
 import { prefillWorkupFromSources } from "@/lib/opd-workup-autofill";
-import { z } from "zod";
 import { RefractionForm } from "@/components/opd/workups/RefractionForm";
 import { CaseSheetForm } from "@/components/opd/workups/CaseSheetForm";
 import {
   OPD_WORKUP_REASONS,
   OPD_WORKUP_META,
   createEmptyWorkupData,
-  orthopticsBvSchema,
-  myopiaCaseSheetSchema,
-  rgpLensSchema,
-  scleralLensSchema,
-  softContactLensSchema,
-  generalOpdSchema,
-  refractionSchema,
-  caseSheetSchema,
   type OpdWorkupReason,
   type AnyOpdWorkupData,
   type OrthopticsBvData,
@@ -94,73 +90,6 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === "object" && val !== null && !Array.isArray(val);
 }
 
-const WORKUP_SCHEMA_BY_REASON: Record<OpdWorkupReason, z.ZodTypeAny> = {
-  ORTHOPTICS_BV: orthopticsBvSchema,
-  MYOPIA_CASE_SHEET: myopiaCaseSheetSchema,
-  RGP_LENS: rgpLensSchema,
-  SCLERAL_LENS: scleralLensSchema,
-  SOFT_CONTACT_LENS: softContactLensSchema,
-  GENERAL_OPD: generalOpdSchema,
-  REFRACTION: refractionSchema,
-  CASE_SHEET: caseSheetSchema,
-};
-
-function unwrapZodObjectSchema(schema: z.ZodTypeAny): z.ZodObject<z.ZodRawShape> | null {
-  let current: z.ZodTypeAny = schema;
-  while (current) {
-    if (current instanceof z.ZodObject) return current;
-    if (
-      current instanceof z.ZodDefault ||
-      current instanceof z.ZodOptional ||
-      current instanceof z.ZodNullable
-    ) {
-      current = current._def.innerType;
-      continue;
-    }
-    break;
-  }
-  return null;
-}
-
-/**
- * Recursively strips unknown/hallucinated keys from incoming AI workup patches
- * using the target OpdWorkupReason Zod schema so invalid keys are never merged
- * into React state or localStorage.
- */
-function filterPatchByZodSchema(
-  schema: z.ZodTypeAny,
-  patch: Record<string, unknown>,
-  pathPrefix: string,
-  strippedKeys: string[]
-): Record<string, unknown> {
-  const objectSchema = unwrapZodObjectSchema(schema);
-  if (!objectSchema) return patch;
-
-  const shape = objectSchema.shape;
-  const filtered: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
-    const fieldSchema = shape[key];
-    const fullPath = pathPrefix ? `${pathPrefix}.${key}` : key;
-    if (!fieldSchema) {
-      strippedKeys.push(fullPath);
-      continue;
-    }
-    if (isPlainRecord(value)) {
-      const nestedObj = unwrapZodObjectSchema(fieldSchema);
-      if (nestedObj) {
-        const nestedFiltered = filterPatchByZodSchema(nestedObj, value, fullPath, strippedKeys);
-        if (Object.keys(nestedFiltered).length > 0) {
-          filtered[key] = nestedFiltered;
-        }
-        continue;
-      }
-    }
-    filtered[key] = value;
-  }
-  return filtered;
-}
-
 function collectFilledFieldKeys(
   obj: unknown,
   prefix = "",
@@ -191,82 +120,6 @@ function collectFilledFieldKeys(
     }
   }
   return out;
-}
-
-interface FieldConflict {
-  path: string;
-  existingValue: string;
-  proposedValue: string;
-}
-
-function partitionPatchConflicts(
-  base: unknown,
-  patch: Record<string, unknown>,
-  pathPrefix = "",
-  conflicts: FieldConflict[] = [],
-  appliedPaths: string[] = []
-): { safePatch: Record<string, unknown>; conflicts: FieldConflict[]; appliedPaths: string[] } {
-  const safePatch: Record<string, unknown> = {};
-  const baseRec = isPlainRecord(base) ? base : {};
-
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
-    const fullPath = pathPrefix ? `${pathPrefix}.${key}` : key;
-    const prevVal = baseRec[key];
-
-    if (isPlainRecord(value) && isPlainRecord(prevVal)) {
-      const nested = partitionPatchConflicts(prevVal, value, fullPath, conflicts, appliedPaths);
-      if (Object.keys(nested.safePatch).length > 0) {
-        safePatch[key] = nested.safePatch;
-      }
-      continue;
-    }
-
-    if (typeof value === "string" && typeof prevVal === "string") {
-      const existingTrim = prevVal.trim();
-      const nextTrim = value.trim();
-      if (existingTrim.length > 0 && nextTrim.length > 0 && existingTrim !== nextTrim) {
-        conflicts.push({
-          path: fullPath,
-          existingValue: existingTrim,
-          proposedValue: nextTrim,
-        });
-        continue;
-      }
-    }
-
-    safePatch[key] = value;
-    appliedPaths.push(fullPath);
-  }
-
-  return { safePatch, conflicts, appliedPaths };
-}
-
-function collectLeafPaths(patch: Record<string, unknown>, prefix = "", out: string[] = []): string[] {
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
-    const fullPath = prefix ? `${prefix}.${key}` : key;
-    if (isPlainRecord(value)) {
-      collectLeafPaths(value, fullPath, out);
-    } else {
-      out.push(fullPath);
-    }
-  }
-  return out;
-}
-
-function deepMergeWorkupPatch<T>(base: T, patch: Record<string, unknown>): T {
-  const result: Record<string, unknown> = isPlainRecord(base) ? { ...base } : {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
-    const prevVal = result[key];
-    if (isPlainRecord(prevVal) && isPlainRecord(value)) {
-      result[key] = deepMergeWorkupPatch(prevVal, value);
-    } else {
-      result[key] = value;
-    }
-  }
-  return result as T;
 }
 
 export function OpdConsultationWorkspace({
@@ -370,6 +223,8 @@ export function OpdConsultationWorkspace({
   }, [addedPages, selectedReason, workupsByReason, dirtyReasons, statusByReason]);
 
   const [isLoading, setIsLoading] = React.useState(false);
+  // Set once this appointment's saved forms are on screen. Eva AI waits for it before filling.
+  const [readyAppointmentId, setReadyAppointmentId] = React.useState<string | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
   const [isFinalizing, setIsFinalizing] = React.useState(false);
   const [completionModalOpen, setCompletionModalOpen] = React.useState(false);
@@ -419,9 +274,11 @@ export function OpdConsultationWorkspace({
       setFeedback(null);
 
       if (!isUuid) {
+        setReadyAppointmentId(appointment.id);
         return;
       }
 
+      setReadyAppointmentId(null);
       setIsLoading(true);
       try {
         const res = await fetch(
@@ -459,6 +316,7 @@ export function OpdConsultationWorkspace({
           setSavedReasons(merged.savedReasons);
           setConsultationIdsByReason(merged.consultationIdsByReason);
           setStatusByReason(merged.statusByReason);
+          setReadyAppointmentId(appointment.id);
         }
       } catch (err) {
         if (!active) return;
@@ -612,6 +470,7 @@ export function OpdConsultationWorkspace({
     activeAppointmentId: appointment.id,
     activePatientId: patient?.id || appointment.patientId,
     activePatientName: patient?.fullName || appointment.patientName || null,
+    workupReadyAppointmentId: readyAppointmentId,
     activeWorkupReason: selectedReason,
     availableWorkupReasons: [...OPD_WORKUP_REASONS],
     activeWorkupStatus: statusByReason[selectedReason] || "DRAFT",
@@ -653,182 +512,119 @@ export function OpdConsultationWorkspace({
       });
       return true;
     },
-    onPatchWorkup: (patch, workupReason) => {
+    onSaveWorkup: async () => {
+      if (statusByReasonRef.current[selectedReasonRef.current] === "FINALIZED") {
+        return { ok: false, error: "This form is finalized, so there is nothing to save." };
+      }
+      const savedId = await handleSave();
+      return savedId
+        ? { ok: true, label: "Saved OPD form as draft" }
+        : { ok: false, error: "The form was not saved. See the message on the form." };
+    },
+    onPatchWorkup: (patch, workupReason, _summary, overwrite) => {
       const targetReason: OpdWorkupReason =
         workupReason && OPD_WORKUP_REASONS.includes(workupReason)
           ? workupReason
           : selectedReasonRef.current;
+      const formLabel = OPD_WORKUP_META[targetReason].shortLabel;
       if (statusByReasonRef.current[targetReason] === "FINALIZED") {
-        const msg = `${OPD_WORKUP_META[targetReason].shortLabel} is finalized and locked. Add a new form tab to record more findings.`;
-        toast.error(msg);
-        return { ok: false, error: msg };
-      }
-      const strippedKeys: string[] = [];
-      const sanitizedPatch = filterPatchByZodSchema(
-        WORKUP_SCHEMA_BY_REASON[targetReason],
-        patch,
-        "",
-        strippedKeys
-      );
-      if (strippedKeys.length > 0) {
-        console.warn(
-          `[Eva OPD] Stripped unknown patch keys for ${targetReason}:`,
-          strippedKeys
-        );
-      }
-      if (Object.keys(sanitizedPatch).length === 0) {
-        const msg = `No valid fields matched for ${OPD_WORKUP_META[targetReason].shortLabel}.`;
-        toast.error(msg);
-        return { ok: false, error: msg };
-      }
-      const prevWorkup = workupsRef.current[targetReason];
-      const prevAddedPages = addedPagesRef.current;
-      const prevSelectedReason = selectedReasonRef.current;
-      const prevDirtyReasons = dirtyReasonsRef.current;
-
-      const applyPatchData = (patchToApply: Record<string, unknown>, highlightPaths: string[]) => {
-        const curAdded = addedPagesRef.current;
-        const nextAddedPages = curAdded.includes(targetReason)
-          ? curAdded
-          : [...curAdded, targetReason];
-        const mergedData = deepMergeWorkupPatch(workupsRef.current[targetReason], patchToApply);
-        if (targetReason === "GENERAL_OPD" && "clinicalHistoryTags" in patchToApply) {
-          const canonicalTags = [
-            "No prior ocular surgery",
-            "Spectacle wearer",
-            "Contact lens wearer",
-            "Family history of glaucoma",
-            "Hypertensive",
-            "Diabetic",
-            "No known drug allergies",
-          ];
-          const rawTags = patchToApply.clinicalHistoryTags;
-          const incoming = Array.isArray(rawTags)
-            ? rawTags.map((t) => String(t).trim()).filter(Boolean)
-            : typeof rawTags === "string" && rawTags.trim()
-            ? rawTags.split(",").map((t) => t.trim()).filter(Boolean)
-            : [];
-          const normalizedIncoming = incoming.map((tag) => {
-            const lower = tag.toLowerCase();
-            return canonicalTags.find((c) => c.toLowerCase() === lower) || tag;
-          });
-          const existing = Array.isArray(
-            (workupsRef.current.GENERAL_OPD as GeneralOpdData).clinicalHistoryTags
-          )
-            ? (workupsRef.current.GENERAL_OPD as GeneralOpdData).clinicalHistoryTags
-            : [];
-          (mergedData as GeneralOpdData).clinicalHistoryTags = Array.from(
-            new Set([...existing, ...normalizedIncoming])
-          );
-        }
-        const nextWorkups = {
-          ...workupsRef.current,
-          [targetReason]: mergedData,
+        return {
+          ok: false,
+          error: `${formLabel} is finalized and locked. Add a new form tab to record more findings.`,
         };
-        const curDirty = dirtyReasonsRef.current;
-        const nextDirtyReasons = curDirty.includes(targetReason)
-          ? curDirty
-          : [...curDirty, targetReason];
+      }
 
+      const { patch: cleanPatch, unplaced } = normalizeWorkupPatch(targetReason, patch);
+      const unplacedNote =
+        unplaced.length > 0
+          ? `Not filled, please enter by hand: ${unplaced
+              .slice(0, 4)
+              .map((u) => `${describeFieldPath(u.path)} "${u.value.slice(0, 60)}"`)
+              .join(", ")}${unplaced.length > 4 ? ` and ${unplaced.length - 4} more` : ""}.`
+          : "";
+      if (Object.keys(cleanPatch).length === 0) {
+        return { ok: false, error: unplacedNote || `No fields matched the ${formLabel} form.` };
+      }
+
+      const before = {
+        workup: workupsRef.current[targetReason],
+        addedPages: addedPagesRef.current,
+        selectedReason: selectedReasonRef.current,
+        dirtyReasons: dirtyReasonsRef.current,
+      };
+
+      const commit = (
+        nextAddedPages: OpdWorkupReason[],
+        nextSelectedReason: OpdWorkupReason,
+        nextWorkup: AnyOpdWorkupData,
+        nextDirtyReasons: OpdWorkupReason[]
+      ) => {
+        const nextWorkups = { ...workupsRef.current, [targetReason]: nextWorkup };
         addedPagesRef.current = nextAddedPages;
-        selectedReasonRef.current = targetReason;
+        selectedReasonRef.current = nextSelectedReason;
         workupsRef.current = nextWorkups;
         dirtyReasonsRef.current = nextDirtyReasons;
-
         setAddedPages(nextAddedPages);
-        setSelectedReason(targetReason);
+        setSelectedReason(nextSelectedReason);
         setWorkupsByReason(nextWorkups);
         setDirtyReasons(nextDirtyReasons);
         setFeedback(null);
-        addHighlights(targetReason, highlightPaths);
-
-        persistSnapshot({
-          nextAddedPages,
-          nextSelectedReason: targetReason,
-          nextWorkups,
-          nextDirtyReasons,
-        });
+        persistSnapshot({ nextAddedPages, nextSelectedReason, nextWorkups, nextDirtyReasons });
       };
 
-      const { safePatch, conflicts, appliedPaths } = partitionPatchConflicts(
-        prevWorkup,
-        sanitizedPatch
-      );
+      const apply = (patchToApply: Record<string, unknown>, force: boolean) => {
+        const merged = mergeWorkupPatch({
+          reason: targetReason,
+          current: workupsRef.current[targetReason],
+          defaults: createEmptyWorkupData(targetReason),
+          patch: patchToApply,
+          overwrite: force,
+        });
+        if (merged.appliedPaths.length > 0) {
+          commit(
+            Array.from(new Set([...addedPagesRef.current, targetReason])),
+            targetReason,
+            merged.next,
+            Array.from(new Set([...dirtyReasonsRef.current, targetReason]))
+          );
+          addHighlights(targetReason, merged.appliedPaths);
+        }
+        return merged;
+      };
 
-      if (Object.keys(safePatch).length > 0) {
-        applyPatchData(safePatch, appliedPaths);
-      }
+      const showUndo = () =>
+        toast.info(`Eva updated ${formLabel}`, {
+          action: {
+            label: "Undo",
+            onClick: () =>
+              commit(before.addedPages, before.selectedReason, before.workup, before.dirtyReasons),
+          },
+        });
 
+      const { appliedPaths, conflicts, conflictPatch } = apply(cleanPatch, overwrite === true);
+      if (appliedPaths.length > 0) showUndo();
+
+      let conflictNote = "";
       if (conflicts.length > 0) {
         const preview = conflicts
-          .slice(0, 2)
-          .map((c) => `${c.path}: "${c.existingValue}" → "${c.proposedValue}"`)
+          .slice(0, 3)
+          .map((c) => `${describeFieldPath(c.path)}: "${c.existingValue}" → "${c.proposedValue}"`)
           .join("; ");
-        toast.warning(
-          `Skipped ${conflicts.length} existing field(s) to protect your notes (${preview})`,
-          {
-            duration: 10000,
-            action: {
-              label: `Overwrite (${conflicts.length})`,
-              onClick: () => {
-                applyPatchData(sanitizedPatch, collectLeafPaths(sanitizedPatch));
-                toast.success(`Eva updated ${OPD_WORKUP_META[targetReason].shortLabel}`, {
-                  action: {
-                    label: "Undo",
-                    onClick: () => {
-                      const restoredWorkups = { ...workupsRef.current, [targetReason]: prevWorkup };
-                      addedPagesRef.current = prevAddedPages;
-                      selectedReasonRef.current = prevSelectedReason;
-                      workupsRef.current = restoredWorkups;
-                      dirtyReasonsRef.current = prevDirtyReasons;
-                      setAddedPages(prevAddedPages);
-                      setSelectedReason(prevSelectedReason);
-                      setWorkupsByReason(restoredWorkups);
-                      setDirtyReasons(prevDirtyReasons);
-                      persistSnapshot({
-                        nextAddedPages: prevAddedPages,
-                        nextSelectedReason: prevSelectedReason,
-                        nextWorkups: restoredWorkups,
-                        nextDirtyReasons: prevDirtyReasons,
-                      });
-                    },
-                  },
-                });
-              },
+        conflictNote = `Kept ${conflicts.length} value(s) already on the form (${preview}). Tap Overwrite to replace them.`;
+        toast.warning(conflictNote, {
+          duration: 15000,
+          action: {
+            label: `Overwrite (${conflicts.length})`,
+            onClick: () => {
+              apply(conflictPatch, true);
+              showUndo();
             },
-          }
-        );
-        return Object.keys(safePatch).length > 0
-          ? true
-          : {
-              ok: false,
-              error: `Skipped ${conflicts.length} field(s) that already have doctor-entered values. Click Overwrite on the warning toast to replace them.`,
-            };
+          },
+        });
       }
 
-      toast.info(`Eva updated ${OPD_WORKUP_META[targetReason].shortLabel}`, {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            const restoredWorkups = { ...workupsRef.current, [targetReason]: prevWorkup };
-            addedPagesRef.current = prevAddedPages;
-            selectedReasonRef.current = prevSelectedReason;
-            workupsRef.current = restoredWorkups;
-            dirtyReasonsRef.current = prevDirtyReasons;
-            setAddedPages(prevAddedPages);
-            setSelectedReason(prevSelectedReason);
-            setWorkupsByReason(restoredWorkups);
-            setDirtyReasons(prevDirtyReasons);
-            persistSnapshot({
-              nextAddedPages: prevAddedPages,
-              nextSelectedReason: prevSelectedReason,
-              nextWorkups: restoredWorkups,
-              nextDirtyReasons: prevDirtyReasons,
-            });
-          },
-        },
-      });
-      return true;
+      const error = [conflictNote, unplacedNote].filter(Boolean).join(" ");
+      return { ok: appliedPaths.length > 0, ...(error ? { error } : {}) };
     },
   });
 
@@ -840,6 +636,12 @@ export function OpdConsultationWorkspace({
       });
       return null;
     }
+
+    // Read the live refs: Eva AI can fill a form and save it before the next render.
+    const addedPages = addedPagesRef.current;
+    const selectedReason = selectedReasonRef.current;
+    const workupsByReason = workupsRef.current;
+    const dirtyReasons = dirtyReasonsRef.current;
 
     const candidateSet = new Set<OpdWorkupReason>();
     for (const reason of dirtyReasons) {

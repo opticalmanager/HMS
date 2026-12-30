@@ -16,7 +16,8 @@ import {
   GripHorizontal,
 } from "lucide-react";
 import { EvaAvatar, type EvaAvatarState } from "./EvaAvatar";
-import { useEvaBridgeActions } from "./EvaAssistantProvider";
+import type { EvaPageAction } from "@/modules/ai/copilot/tool-registry";
+import { useEvaBridgeActions, type EvaPatientChoice } from "./EvaAssistantProvider";
 import {
   evaStoreActions,
   useEvaMode,
@@ -59,7 +60,12 @@ export function EvaVoiceDock({
     setPendingClarification,
     appendVoiceTurn,
   } = evaStoreActions;
-  const { executePageAction } = useEvaBridgeActions();
+  const { createActionRun } = useEvaBridgeActions();
+  // Set while the user is picking between patients who fit the spoken name.
+  const patientChoiceRef = React.useRef<{
+    options: EvaPatientChoice[];
+    held: EvaPageAction[];
+  } | null>(null);
   const isOpen = mode === "dictate";
 
   const setPhase = setVoiceStatus;
@@ -182,6 +188,8 @@ export function EvaVoiceDock({
       }
       const controller = new AbortController();
       abortRef.current = controller;
+      const actionRun = createActionRun();
+      patientChoiceRef.current = null;
 
       setAppliedChips([]);
       setPhase("transcribing");
@@ -197,7 +205,7 @@ export function EvaVoiceDock({
       const cards: Array<{ cardType: string; payload: Record<string, unknown> }> = [];
       let latestTranscript = fallbackTranscript || "";
       let summaryText = "";
-      let sawPageAction = false;
+      let patientChoices: EvaPatientChoice[] | null = null;
       const clarificationRef: { current: EvaPendingClarification | null } = { current: null };
 
       try {
@@ -227,19 +235,28 @@ export function EvaVoiceDock({
             latestTranscript = ev.transcript;
             setTranscript(ev.transcript);
           } else if (ev.type === "page_action") {
-            sawPageAction = true;
-            const label = await executePageAction(ev.action);
-            if (label?.startsWith("LOCKED:")) {
-              actionErrors.push(label.slice(7).trim());
-            } else if (label) {
-              chips.push(label);
+            const result = await actionRun.run(ev.action);
+            if (result.choices?.length) {
+              patientChoices = result.choices;
+              clarificationRef.current = {
+                question: result.error || "Which patient should I open?",
+                missingFields: ["patient"],
+                quickReplies: result.choices.map((c) => ({ label: c.label, value: c.label })),
+                pendingIntentTool: "select_opd_patient",
+                pendingIntentArgsJson: "{}",
+              };
+            } else if (result.error) {
+              actionErrors.push(result.error);
+            }
+            if (result.ok && result.label) {
+              chips.push(result.label);
               setAppliedChips([...chips]);
             }
           } else if (ev.type === "action_card") {
             cards.push(ev.card);
           } else if (ev.type === "clarification") {
-            clarificationRef.current = ev.clarification;
-            setPendingClarification(ev.clarification);
+            // Choosing the patient comes before any other question.
+            if (!patientChoices) clarificationRef.current = ev.clarification;
           } else if (ev.type === "error") {
             actionErrors.push(ev.message);
           } else if (ev.type === "done") {
@@ -253,11 +270,16 @@ export function EvaVoiceDock({
         const processLine = async (rawLine: string) => {
           const trimmed = rawLine.trim();
           if (!trimmed) return;
+          let ev: VoiceCommandStreamEvent;
           try {
-            const ev = JSON.parse(trimmed) as VoiceCommandStreamEvent;
+            ev = JSON.parse(trimmed) as VoiceCommandStreamEvent;
+          } catch {
+            return; // ignore a malformed line
+          }
+          try {
             await handleEvent(ev);
           } catch {
-            // ignore partial/malformed chunk
+            actionErrors.push("One step failed on this page. Please check the form.");
           }
         };
 
@@ -311,8 +333,15 @@ export function EvaVoiceDock({
         }
 
         if (clarificationRef.current) {
+          if (patientChoices) {
+            patientChoiceRef.current = { options: patientChoices, held: actionRun.heldActions() };
+          }
+          // Set after the actions, because opening a patient clears earlier questions.
+          setPendingClarification(clarificationRef.current);
           setAppliedChips(chips);
-          setStatusText(clarificationRef.current.question);
+          setStatusText(
+            [clarificationRef.current.question, ...(patientChoices ? [] : actionErrors)].join(" ")
+          );
           setPhase("needs_input");
           return;
         }
@@ -323,22 +352,16 @@ export function EvaVoiceDock({
           setStatusText(actionErrors[0]);
           setPhase("error");
         } else if (chips.length > 0) {
-          const cleanSummary =
-            summaryText && summaryText !== "Done."
-              ? summaryText
-              : chips.join(" · ");
+          // The model wrote its summary before the actions ran, so it is only shown when
+          // every action worked.
           setStatusText(
             actionErrors.length > 0
-              ? `${cleanSummary} · ${actionErrors.length} step(s) skipped: ${actionErrors[0]}`
-              : cleanSummary
+              ? `${chips.join(" · ")}. Please check: ${actionErrors.join(" ")}`
+              : summaryText && summaryText !== "Done."
+              ? summaryText
+              : chips.join(" · ")
           );
           setPhase("done");
-        } else if (sawPageAction) {
-          setStatusText(
-            actionErrors[0] ||
-              "Open a patient workup on OPD so Eva AI can apply those form updates."
-          );
-          setPhase("error");
         } else if (!latestTranscript) {
           setStatusText("No speech detected. Try again or type a command.");
           setPhase("error");
@@ -367,7 +390,7 @@ export function EvaVoiceDock({
     },
     [
       appendVoiceTurn,
-      executePageAction,
+      createActionRun,
       setLastError,
       setMessages,
       setMode,
@@ -382,6 +405,40 @@ export function EvaVoiceDock({
       if (!cleaned) {
         setPhase("error");
         setStatusText("No speech detected. Try again or type a command.");
+        return;
+      }
+      const pendingChoice = patientChoiceRef.current;
+      const picked = pendingChoice?.options.find((o) => o.label === cleaned);
+      if (pendingChoice && picked) {
+        // The rest of the command is already known, so finish it without asking the AI again.
+        patientChoiceRef.current = null;
+        setPendingClarification(null);
+        setPhase("executing");
+        setStatusText(`Opening ${picked.label}…`);
+        const actionRun = createActionRun();
+        const done: string[] = [];
+        const errors: string[] = [];
+        const actions: EvaPageAction[] = [
+          {
+            type: "OPD_SELECT_PATIENT",
+            appointmentId: picked.appointmentId,
+            patientId: picked.patientId,
+            patientName: picked.label,
+          },
+          ...pendingChoice.held,
+        ];
+        for (const action of actions) {
+          const result = await actionRun.run(action);
+          if (result.ok && result.label) done.push(result.label);
+          if (result.error) errors.push(result.error);
+          setAppliedChips([...done]);
+        }
+        setStatusText(
+          [done.join(" · "), errors.length > 0 ? `Please check: ${errors.join(" ")}` : ""]
+            .filter(Boolean)
+            .join(". ")
+        );
+        setPhase(done.length > 0 ? "done" : "error");
         return;
       }
       const pendingIntent = pendingClarification
@@ -402,7 +459,15 @@ export function EvaVoiceDock({
         cleaned
       );
     },
-    [consumeVoiceCommandStream, pageContext, pendingClarification, recentVoiceTurns, setPhase]
+    [
+      consumeVoiceCommandStream,
+      createActionRun,
+      pageContext,
+      pendingClarification,
+      recentVoiceTurns,
+      setPendingClarification,
+      setPhase,
+    ]
   );
 
   const sendAudioSinglePass = React.useCallback(

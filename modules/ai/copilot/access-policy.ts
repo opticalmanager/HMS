@@ -165,8 +165,9 @@ export function canUseEvaTool(
         : deny("Viewing financial records is disabled in your Staff Access settings.");
 
     case "prefill_opd_billing":
-      if (!hasAnyPage(access, ["opd", "billing"])) {
-        return deny("Billing/OPD module is not enabled for your account.");
+      // Bills are prepared on the Billing page, so that page must be enabled.
+      if (!hasPage(access, "billing")) {
+        return deny("Billing page is not enabled in your Staff Access settings.");
       }
       if (!hasControl(access, "canIssueInvoices")) {
         return deny("Issuing bills is disabled in your Staff Access settings.");
@@ -190,6 +191,12 @@ export function canUseEvaTool(
       ) {
         return deny("Issuing invoices is disabled in your Staff Access settings.");
       }
+      if (
+        Number((args?.prefillInvoice as { discountPercent?: number } | undefined)?.discountPercent) > 0 &&
+        !hasControl(access, "canGiveDiscounts")
+      ) {
+        return deny("Applying invoice discounts is disabled in your Staff Access settings.");
+      }
       return { allowed: true };
 
     // --- OPD Clinical & Prescriptions ---
@@ -200,6 +207,7 @@ export function canUseEvaTool(
 
     case "switch_or_add_opd_workup":
     case "patch_opd_workup":
+    case "save_opd_workup":
       return hasPage(access, "opd")
         ? { allowed: true }
         : deny("OPD Clinical page is not enabled in your Staff Access settings.");
@@ -218,6 +226,9 @@ export function canUseEvaTool(
     case "open_opd_modal": {
       if (!hasPage(access, "opd")) {
         return deny("OPD Clinical page is not enabled in your Staff Access settings.");
+      }
+      if (args?.modal === "billing" && !hasPage(access, "billing")) {
+        return deny("Billing page is not enabled in your Staff Access settings.");
       }
       if (args?.modal === "billing" && !hasControl(access, "canIssueInvoices") && !hasControl(access, "canViewFinancials")) {
         return deny("Billing controls are disabled in your Staff Access settings.");

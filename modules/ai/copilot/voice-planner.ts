@@ -110,6 +110,52 @@ export const voicePlanSchema = z.object({
   clarification: voiceClarificationSchema.nullable().default(null),
 });
 
+/**
+ * Schema sent to the model. Every field is required and `commands` comes first.
+ * `voicePlanSchema` has a default on every field, so a schema derived from it marks them
+ * all optional, and the model then leaves `commands` out and nothing happens on screen.
+ */
+export function buildVoicePlanResponseSchema(toolNames: string[]): Record<string, unknown> {
+  const text = { type: "STRING" };
+  const list = (items: unknown) => ({ type: "ARRAY", items });
+  const object = (properties: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    type: "OBJECT",
+    properties,
+    required: Object.keys(properties),
+    propertyOrdering: Object.keys(properties),
+    ...extra,
+  });
+  const option = object({ label: text, value: text });
+  return object({
+    commands: list(
+      object({
+        tool: toolNames.length > 0 ? { type: "STRING", enum: toolNames } : text,
+        argsJson: text,
+      })
+    ),
+    summary: text,
+    needsFullContextRetry: { type: "BOOLEAN" },
+    clarification: object(
+      {
+        question: text,
+        missingFields: list(text),
+        quickReplies: list(option),
+        questions: list(
+          object({
+            id: text,
+            prompt: text,
+            selectionType: { type: "STRING", enum: ["single", "multiple"] },
+            options: list(option),
+          })
+        ),
+        pendingIntentTool: text,
+        pendingIntentArgsJson: text,
+      },
+      { nullable: true }
+    ),
+  });
+}
+
 export type VoicePlan = {
   transcript: string;
   summary: string;
@@ -169,26 +215,22 @@ export function safeParseToolArgsJson(
   }
 }
 
-const PATCH_WORKUP_RESERVED_KEYS = new Set(["workupReason", "summary", "patch"]);
+const PATCH_WORKUP_RESERVED_KEYS = new Set(["workupReason", "summary", "patch", "overwrite"]);
 
 /**
  * Defensive coercion for `patch_opd_workup` args.
  *
- * Some model responses place the workup field keys at the top level of `argsJson`
- * instead of nesting them under `patch`. Wrapping them keeps the doctor's dictation
- * from being discarded by strict tool-arg validation.
+ * Some model responses place all or some of the workup field keys at the top level of
+ * `argsJson` instead of nesting them under `patch`. Moving them into `patch` keeps the
+ * doctor's dictation from being discarded by strict tool-arg validation.
  */
 export function coercePatchOpdWorkupArgs(
   args: Record<string, unknown>
 ): Record<string, unknown> {
-  const existingPatch = args.patch;
-  const hasUsablePatch =
-    Boolean(existingPatch) &&
-    typeof existingPatch === "object" &&
-    !Array.isArray(existingPatch) &&
-    Object.keys(existingPatch as Record<string, unknown>).length > 0;
-  if (hasUsablePatch) return args;
-
+  const existingPatch =
+    args.patch && typeof args.patch === "object" && !Array.isArray(args.patch)
+      ? (args.patch as Record<string, unknown>)
+      : {};
   const flat: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
     if (PATCH_WORKUP_RESERVED_KEYS.has(key)) continue;
@@ -200,7 +242,8 @@ export function coercePatchOpdWorkupArgs(
   return {
     ...(typeof args.workupReason === "string" ? { workupReason: args.workupReason } : {}),
     ...(typeof args.summary === "string" ? { summary: args.summary } : {}),
-    patch: flat,
+    ...(args.overwrite !== undefined ? { overwrite: args.overwrite } : {}),
+    patch: { ...flat, ...existingPatch },
   };
 }
 
@@ -245,16 +288,15 @@ export function buildVoicePlannerSystemPrompt(params: {
 
   const workupSection = buildActiveWorkupPromptSection(
     pageCtx?.activeWorkupReason ?? null,
-    pageCtx?.availableWorkupReasons,
-    pageCtx?.pathname ?? null
+    pageCtx?.availableWorkupReasons
   );
 
   const queueLine =
     tier === "fast"
       ? "not loaded (set needsFullContextRetry: true if speaker asks to select/switch patient, check queue/slots, or notify staff)"
       : ctx.queue
-          .slice(0, 15)
-          .map((q) => `#${q.tokenNumber} ${q.patientName}`)
+          .slice(0, 30)
+          .map((q) => `#${q.tokenNumber} ${q.patientName} [${q.status}, appointmentId ${q.id}]`)
           .join(", ") || "none";
 
   const staffLine =
@@ -291,7 +333,7 @@ export function buildVoicePlannerSystemPrompt(params: {
 ${
   includeTranscriptionRules
     ? `STEP 1 — VERBATIM TRANSCRIPTION: Put the exact spoken words (English/Roman-Hindi, preserving numbers, signs +/-, optometry terms like SPH/CYL/AXIS/BCVA/NPA/NPC/NRA/PRA/OD/OS/OU/RGP/Scleral/Soft Lens/Myopia/Orthoptics/BV, and patient names) into "transcript". If audio is silent/unintelligible, return transcript: "", commands: [], summary: "No speech detected.".`
-    : `Put the user's exact input command text into "transcript".`
+    : `The user message is the exact transcript of what the speaker said.`
 }
 STEP 2 — CLAUSE-BY-CLAUSE PLANNING: Emit ONLY exact tool commands covering EVERY explicitly stated clause. Each command MUST encode its JSON object arguments inside "argsJson" (stringified valid JSON object).
 
@@ -301,15 +343,17 @@ STRICT RULES:
 3. NEVER NAVIGATE TO CURRENT PAGE: Active Page is '${pageCtx?.pathname || "unknown"}'.
 4. MULTI-TARGET COMMANDS (emit in order):
    - Switch/add workup tab -> "switch_or_add_opd_workup"
-   - Fill active workup form fields -> "patch_opd_workup" with argsJson {"workupReason":"<REASON>","summary":"...","patch":{ ...only the spoken field keys... }}. ALL workup field keys MUST be nested INSIDE "patch" — never place them at the top level of argsJson. Always include an explicit "workupReason".
-   - Medicines / eye drops / tablets / Rx / dosage / therapy -> "prefill_opd_prescription"
-   - Bill / invoice / charges / fee / ₹ / discount / UPI / cash / card -> "prefill_opd_billing"
-   - Switch patient -> "select_opd_patient"
+   - Fill active workup form fields -> "patch_opd_workup" with argsJson {"workupReason":"<REASON>","summary":"...","patch":{ ...only the spoken field keys... }}. ALL workup field keys MUST be nested INSIDE "patch" — never place them at the top level of argsJson. Always include an explicit "workupReason". Add "overwrite": true ONLY when the speaker explicitly corrects or changes an earlier value ("change", "correct", "make it", "sorry, it is").
+   - Save the form / save OPD notes -> "save_opd_workup" (saves a draft only), ONLY when the speaker asks to save. Filling a form is not a request to save it. Emit it after every other form command. Finalizing, approving and issuing are never available by voice: say so in "summary".
+   - Medicines / eye drops / tablets / Rx / dosage / therapy -> "prefill_opd_prescription". Give each medicine only the dosage, frequency and duration spoken for it, and omit the rest. Never copy a dosage from another medicine.
+   - Bill / invoice / charges / fee / ₹ / discount / UPI / cash / card -> "prefill_opd_billing" when Active Page starts with /opd, otherwise "control_billing_page" with "prefillInvoice". Include "patientQuery" whenever a patient is named. Omit "unitPrice" when no price is spoken. Set "addToExisting": true only for "add ... to the bill". Never emit both tools for one bill.
+   - Select, open or switch to a named patient, or "patient X has come/arrived" in OPD -> "select_opd_patient" FIRST, before any form, prescription or billing command for that patient. Use the exact spelling from Queue Patients when one matches. Only change an appointment status when the speaker asks to mark it, and always pass that patient's own appointmentId.
+   - Form, prescription and select commands work from every page (they open OPD automatically), so never add navigate_to_page for them.
    - Open print preview -> "open_opd_modal" with argsJson '{"modal":"print"}'
    - DB-saving actions (book/cancel/reschedule appointment, block slot, register/update patient, create enquiry, notify staff) -> emit matching prepare_* / preview_* tool for 1-click confirmation.
    - Module controls (Appointments tabs/booking, Patients search/register, Billing tabs/filters/prefill, Inventory search/filters/GRN) -> emit control_appointments_page / control_patients_page / control_billing_page / control_inventory_page directly (they auto-navigate cross-page without needing a separate navigate_to_page call).
 5. TIER UPGRADE: If current context tier is 'fast' and fulfilling the speaker's request requires today's patient queue, switching patients, checking slots, or looking up/notifying staff, set "needsFullContextRetry": true and still fill "transcript" verbatim.
-6. PARTIAL EXECUTION + CLARIFY: For simple UI commands (switching/adding a workup tab, opening a modal, navigating, filtering, selecting a clear patient), ALWAYS execute immediately with "clarification": null. Only emit a concise "clarification" object when critical clinical/billing values are genuinely missing (e.g., medicine dosage/frequency/duration, procedure/consultation fee, ambiguous patient, missing follow-up date). Whenever clarifying, populate crisp structured "questions" (each with id, prompt, selectionType "single"|"multiple", and tappable options) plus "quickReplies" instead of prose paragraphs.
+6. PARTIAL EXECUTION + CLARIFY: For simple UI commands (switching/adding a workup tab, opening a modal, navigating, filtering, selecting a patient), ALWAYS execute immediately with "clarification": null. Only emit a concise "clarification" object when critical clinical/billing values are genuinely missing (e.g., medicine dosage/frequency/duration, missing follow-up date). Still emit the commands for everything that was stated. Whenever clarifying, populate crisp structured "questions" (each with id, prompt, selectionType "single"|"multiple", and tappable options) plus "quickReplies" instead of prose paragraphs.
 7. PENDING INTENT MERGE: If PENDING INTENT is present below, merge the user's short reply (e.g., "BD for 5 days, 500 fee") into the pending tool/args and emit the completed command(s) with "clarification": null (unless something critical is still missing).
 8. FINALIZED SHEET AWARENESS: If active OPD workup status is "FINALIZED" and the user asks to edit that locked sheet, DO NOT emit "patch_opd_workup" for it. Instead return "commands": [] and emit a "clarification" explaining the sheet is finalized/locked with quickReplies such as: [{"label":"Open Prescription","value":"Open Prescription modal"},{"label":"Open Billing","value":"Open Billing modal"},{"label":"Add another workup sheet","value":"Add a General OPD form"}].
 9. CLINICAL NORMALIZATION: "right eye"/"OD" -> rightEye/Od; "left eye"/"OS" -> leftEye/Os; "minus 2" -> "-2.00", "plus 1" -> "+1.00"; "four months" -> durationValue: "4", durationUnit: "months".

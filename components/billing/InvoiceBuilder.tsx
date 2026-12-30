@@ -39,6 +39,8 @@ import type { InvoiceItem, Invoice, PaymentMode, Patient, InventoryItem } from "
 import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
 import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
 import { toast } from "sonner";
+import { buildBillLines } from "@/lib/eva/bill-prefill";
+import type { SpokenBillItem } from "@/modules/ai/copilot/tool-registry";
 
 interface BillingPreferences {
   placeOfSupply: string;
@@ -177,7 +179,21 @@ export interface InvoiceBillingEntity {
   isDefault?: boolean;
 }
 
+/** A dictated bill, filled in for a person to check. It never issues the invoice. */
+export interface BillPrefill {
+  nonce: string;
+  patientId?: string;
+  /** The bill is for a different patient than the one on screen, so earlier items are cleared. */
+  startNew: boolean;
+  items: SpokenBillItem[];
+  addToExisting?: boolean;
+  discountPercent?: number;
+  paymentMode?: PaymentMode;
+  onApplied: (warnings: string[]) => void;
+}
+
 interface InvoiceBuilderProps {
+  prefill?: BillPrefill | null;
   patientId?: string;
   patientName?: string;
   patientPhone?: string;
@@ -204,6 +220,7 @@ export function InvoiceBuilder({
   doctorName = "",
   initialConsultationFee,
   selectedEntity = null,
+  prefill = null,
   onInvoiceCreated,
 }: InvoiceBuilderProps) {
   const router = useRouter();
@@ -514,6 +531,7 @@ export function InvoiceBuilder({
       isActive?: boolean;
     }>
   >([]);
+  const [catalogLoaded, setCatalogLoaded] = React.useState(false);
   const [itemSuggestOpen, setItemSuggestOpen] = React.useState(false);
   const [itemHighlightIdx, setItemHighlightIdx] = React.useState(0);
   const [selectedRecommendationMeta, setSelectedRecommendationMeta] = React.useState<string | null>(
@@ -545,6 +563,7 @@ export function InvoiceBuilder({
       if (tariffRes.status === "fulfilled" && tariffRes.value?.success) {
         setTariffCatalog(tariffRes.value.tariffs ?? []);
       }
+      setCatalogLoaded(true);
     });
 
     return () => {
@@ -659,6 +678,54 @@ export function InvoiceBuilder({
 
     return [...serviceRecommendations, ...inventoryRecs];
   }, [serviceRecommendations, inventoryCatalog]);
+
+  // Fill a dictated bill once the clinic's price list is loaded, so prices come from it.
+  const appliedPrefillRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!prefill || !catalogLoaded || appliedPrefillRef.current === prefill.nonce) return;
+    appliedPrefillRef.current = prefill.nonce;
+    const { lines, warnings } = buildBillLines({
+      spoken: prefill.items,
+      catalog: [
+        ...tariffCatalog
+          .filter((t) => t.isActive !== false)
+          .map((t) => ({
+            title: t.name,
+            category: mapCatalogCategoryToInvoiceCategory(t.category),
+            unitPrice: Number(t.price) || 0,
+            gstRate: Number(t.taxRate) || 0,
+          })),
+        ...inventoryCatalog.map((i) => ({
+          title: i.name,
+          category: "medicine" as const,
+          unitPrice: i.sellingPrice,
+          gstRate: i.gstRate,
+        })),
+      ],
+      current: prefill.startNew ? defaultInitialItems : items,
+      untouched: prefill.startNew || editedItems === null,
+      addToExisting: prefill.addToExisting,
+      discountPercent: prefill.discountPercent,
+      idPrefix: `eva-${prefill.nonce}`,
+    });
+    const mode = prefill.paymentMode;
+    const { onApplied } = prefill;
+    queueMicrotask(() => {
+      setItems(lines);
+      if (mode) setPaymentMode(mode);
+      onApplied(warnings);
+    });
+  }, [
+    prefill,
+    catalogLoaded,
+    tariffCatalog,
+    inventoryCatalog,
+    defaultInitialItems,
+    items,
+    editedItems,
+    setItems,
+    setPaymentMode,
+  ]);
 
   const itemSuggestions = React.useMemo<BillingRecommendation[]>(() => {
     const q = newItem.description.trim().toLowerCase();

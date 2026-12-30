@@ -13,6 +13,7 @@ import { recordAiAudit } from "@/modules/ai/telemetry";
 import { env } from "@/lib/env";
 import {
   executeCopilotTool,
+  getAuthorizedToolNames,
   getAuthorizedToolPromptList,
   type EvaPageContext,
 } from "@/modules/ai/copilot/tool-registry";
@@ -28,6 +29,7 @@ import {
   pendingIntentSchema,
   voicePlanSchema,
   safeParseToolArgsJson,
+  buildVoicePlanResponseSchema,
   buildVoicePlannerSystemPrompt,
   coercePatchOpdWorkupArgs,
   resolveClarificationQuestion,
@@ -47,7 +49,8 @@ const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_VOICE_TRANSCRIPT_CHARS = 12000;
 
 const verbatimSttSchema = z.object({
-  transcript: z.string().default(""),
+  // Required on purpose: a default would mark the field optional for the model.
+  transcript: z.string(),
 });
 
 const jsonBodySchema = z.object({
@@ -229,6 +232,7 @@ export async function POST(request: NextRequest) {
 
     const evaAccess = { role, ...staffAccess };
     const authorizedTools = getAuthorizedToolPromptList(evaAccess);
+    const planResponseSchema = buildVoicePlanResponseSchema(getAuthorizedToolNames(evaAccess));
     const allowedBranchIds = branchScope.isRestricted ? branchScope.allowedBranchIds : undefined;
     const initialTier: ContextTier = selectVoiceContextTier(
       pageCtx,
@@ -256,17 +260,6 @@ export async function POST(request: NextRequest) {
             type: "status",
             stage: "understanding",
             label: inputMode === "audio" ? "Understanding voice command…" : "Planning command…",
-          });
-
-          let ctx = await defaultChatOrchestrator.buildContext({
-            organizationId: clinicId,
-            branchId: pageCtx?.activeBranchId ?? null,
-            allowedBranchIds,
-            actorUserId: user.id,
-            patientId: pageCtx?.activePatientId ?? null,
-            appointmentId: pageCtx?.activeAppointmentId ?? null,
-            tier: activeTier,
-            skipPatientLookup: activeTier === "fast" && Boolean(pageCtx?.activePatientName),
           });
 
           let transcript = commandText.trim();
@@ -341,6 +334,19 @@ export async function POST(request: NextRequest) {
             }
           }
 
+          // For audio the words are only known now, so the context tier is chosen here.
+          activeTier = selectVoiceContextTier(pageCtx, transcript) as ContextTier;
+          let ctx = await defaultChatOrchestrator.buildContext({
+            organizationId: clinicId,
+            branchId: pageCtx?.activeBranchId ?? null,
+            allowedBranchIds,
+            actorUserId: user.id,
+            patientId: pageCtx?.activePatientId ?? null,
+            appointmentId: pageCtx?.activeAppointmentId ?? null,
+            tier: activeTier,
+            skipPatientLookup: activeTier === "fast" && Boolean(pageCtx?.activePatientName),
+          });
+
           // Step 2: Structured Planner from clean transcript text
           send({
             type: "status",
@@ -360,32 +366,51 @@ export async function POST(request: NextRequest) {
           });
           const isLongDictation = transcript.length > 350;
           const plannerModel = isLongDictation ? env.AI_MODEL_REASONING : env.AI_MODEL_FAST;
-          const structured = await defaultLlmClient.generateStructured(
-            {
-              organizationId: clinicId,
-              traceId,
-              channel: "WEB_COPILOT",
-              actorRole: role,
-              actorId: user.id,
-              task: "voice_turn",
-              modelOverride: plannerModel,
-              systemPrompt: plannerSystemPrompt,
-              userPrompt: transcript,
-              temperature: 0,
-              maxOutputTokens: 8192,
-              maxInputChars: MAX_VOICE_TRANSCRIPT_CHARS,
-              timeoutMs: isLongDictation ? 30000 : 15000,
-            },
-            voicePlanSchema
-          );
-          let plan: VoicePlan = {
-            ...normalizePlan(structured.data),
-            transcript,
+          const requestPlan = async (
+            systemPrompt: string,
+            model: string,
+            timeoutMs: number
+          ): Promise<VoicePlan> => {
+            const structured = await defaultLlmClient.generateStructured(
+              {
+                organizationId: clinicId,
+                traceId,
+                channel: "WEB_COPILOT",
+                actorRole: role,
+                actorId: user.id,
+                task: "voice_turn",
+                modelOverride: model,
+                systemPrompt,
+                userPrompt: transcript,
+                temperature: 0,
+                maxOutputTokens: 8192,
+                maxInputChars: MAX_VOICE_TRANSCRIPT_CHARS,
+                timeoutMs,
+                responseSchema: planResponseSchema,
+              },
+              voicePlanSchema
+            );
+            return { ...normalizePlan(structured.data), transcript };
           };
+          let plan = await requestPlan(
+            plannerSystemPrompt,
+            plannerModel,
+            isLongDictation ? 30000 : 20000
+          );
+          // An answer with no action, question or explanation is a model failure, not a result.
+          if (
+            plan.commands.length === 0 &&
+            !plan.clarification &&
+            !plan.summary.trim() &&
+            !plan.needsFullContextRetry &&
+            plannerModel !== env.AI_MODEL_REASONING
+          ) {
+            plan = await requestPlan(plannerSystemPrompt, env.AI_MODEL_REASONING, 25000);
+          }
           llmMs += Date.now() - llmStart;
 
-          // Automatic Tier 0 -> Tier 2 upgrade when model needs queue/staff context (no 2nd audio upload!)
-          if (plan.needsFullContextRetry && activeTier === "fast" && transcript) {
+          // Upgrade to the full context when the model needs the queue or staff list (no 2nd audio upload!)
+          if (plan.needsFullContextRetry && activeTier !== "full" && transcript) {
             activeTier = "full";
             send({
               type: "status",
@@ -413,29 +438,8 @@ export async function POST(request: NextRequest) {
               pendingIntent,
             });
             const retryStart = Date.now();
-            const retryStructured = await defaultLlmClient.generateStructured(
-              {
-                organizationId: clinicId,
-                traceId,
-                channel: "WEB_COPILOT",
-                actorRole: role,
-                actorId: user.id,
-                task: "voice_turn",
-                modelOverride: transcript.length > 350 ? env.AI_MODEL_REASONING : env.AI_MODEL_FAST,
-                systemPrompt: upgradedPrompt,
-                userPrompt: transcript,
-                temperature: 0,
-                maxOutputTokens: 8192,
-                maxInputChars: MAX_VOICE_TRANSCRIPT_CHARS,
-                timeoutMs: 20000,
-              },
-              voicePlanSchema
-            );
+            plan = await requestPlan(upgradedPrompt, plannerModel, 20000);
             llmMs += Date.now() - retryStart;
-            plan = {
-              ...normalizePlan(retryStructured.data),
-              transcript,
-            };
           }
 
           send({
@@ -473,6 +477,7 @@ export async function POST(request: NextRequest) {
               staffAccess: evaAccess,
               pageContext: pageCtx,
               ctx,
+              spokenText: transcript,
               patientId: pageCtx?.activePatientId ?? null,
               appointmentId: pageCtx?.activeAppointmentId ?? null,
             });

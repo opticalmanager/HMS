@@ -177,7 +177,7 @@ export function invalidateLinkedDoctorCache(organizationId?: string, actorUserId
 }
 
 const FULL_CONTEXT_HINT_RE =
-  /\b(switch|select|change patient|next patient|queue|appointments?|schedule|slots?|book|reschedule|cancel|block|notify|tag|@|staff|reception|doctor|enquiry|enquiries|waitlist|summary|report|invoices?|pending bills?|navigate|open\s+(?:dashboard|appointments|patients|billing|inventory|reports|whatsapp|staff|settings|audit|notifications))\b/i;
+  /\b(switch|select|patients?|token|arrived|next|queue|appointments?|schedule|slots?|book|reschedule|cancel|block|notify|tag|@|staff|reception|doctor|enquiry|enquiries|waitlist|summary|report|invoices?|pending bills?|navigate|open\s+(?:dashboard|appointments|patients|billing|inventory|reports|whatsapp|staff|settings|audit|notifications))\b/i;
 
 /**
  * Selects the minimum DB context tier for a voice/sticky command:
@@ -652,6 +652,7 @@ When receiving a tool observation, summarize the findings concisely and clearly 
             staffAccess,
             pageContext,
             ctx,
+            spokenText: userMessage,
             patientId,
             appointmentId,
             doctorId,

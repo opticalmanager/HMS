@@ -3,11 +3,73 @@ import { OPD_WORKUP_REASONS } from "@/lib/validations/opd-workup";
 
 const dateYmd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD");
 
+/** Reads a spoken amount such as 500, "500" or "₹1,200". Anything else is left for Zod to reject. */
+function toNumber(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const match = /^(?:₹|rs\.?|inr)?\s*(-?\d+(?:\.\d+)?)\s*(?:%|₹|rs\.?|rupees?|\/-)?$/i.exec(
+    value.replace(/,/g, "").trim()
+  );
+  return match ? Number(match[1]) : value;
+}
+
+/** Reads a spoken duration in days: 7, "7 days", "2 weeks" or "1 month". */
+function toDays(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const match = /^(\d+(?:\.\d+)?)\s*(days?|d|weeks?|wks?|months?)?$/i.exec(value.trim());
+  if (!match) return value;
+  const unit = (match[2] || "d").toLowerCase();
+  const factor = unit.startsWith("w") ? 7 : unit.startsWith("m") ? 30 : 1;
+  return Number(match[1]) * factor;
+}
+
+/** Matches a spoken word to one of the allowed values. Unknown words become undefined. */
+function oneOf<const T extends readonly [string, ...string[]]>(
+  values: T,
+  aliases: Record<string, T[number]> = {}
+) {
+  return z.preprocess((value) => {
+    if (typeof value !== "string") return undefined;
+    const key = value.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    return values.find((v) => v === key || `${v}s` === key || `${v}es` === key) ?? aliases[key];
+  }, z.enum(values).optional());
+}
+
+const billCategory = oneOf(["consultation", "procedure", "diagnostic", "optical", "pharmacy"], {
+  medicine: "pharmacy",
+  medicines: "pharmacy",
+  investigation: "diagnostic",
+  test: "diagnostic",
+  scan: "diagnostic",
+  lab: "diagnostic",
+});
+
+const paymentModeArg = oneOf(["cash", "upi", "card", "insurance", "netbanking"], {
+  gpay: "upi",
+  google_pay: "upi",
+  phonepe: "upi",
+  phone_pe: "upi",
+  paytm: "upi",
+  credit_card: "card",
+  debit_card: "card",
+  net_banking: "netbanking",
+});
+
+const spokenBillItems = z.array(
+  z.object({
+    description: z.string().trim().min(1, "Item description is required").max(200),
+    category: billCategory,
+    quantity: z.preprocess(toNumber, z.number().finite().positive().max(1000).optional()),
+    unitPrice: z.preprocess(toNumber, z.number().finite().min(0).max(1000000).optional()),
+  })
+);
+
+const discountPercentArg = z.preprocess(toNumber, z.number().finite().min(0).max(100).optional());
+
 const medicineDraftItemSchema = z.object({
   brandName: z.string().trim().min(1, "brandName is required").max(160),
   dosage: z.string().trim().max(120).optional(),
   frequency: z.string().trim().max(120).optional(),
-  durationDays: z.number().finite().positive().max(365).optional(),
+  durationDays: z.preprocess(toDays, z.number().finite().positive().max(365).optional()),
   instructions: z.string().trim().max(300).optional(),
 });
 
@@ -263,8 +325,11 @@ export const COPILOT_TOOL_SCHEMAS = {
       patch: z
         .record(z.string(), z.unknown())
         .refine((obj) => Object.keys(obj).length > 0, "Non-empty patch object is required."),
+      overwrite: z.boolean().optional(),
     })
     .strict(),
+
+  save_opd_workup: z.object({}).strict(),
 
   open_opd_modal: z
     .object({
@@ -294,22 +359,11 @@ export const COPILOT_TOOL_SCHEMAS = {
   prefill_opd_billing: z
     .object({
       summary: z.string().trim().max(300).optional(),
-      items: z
-        .array(
-          z.object({
-            description: z.string().trim().min(1, "Item description is required").max(200),
-            category: z
-              .enum(["consultation", "procedure", "diagnostic", "optical", "pharmacy"])
-              .optional(),
-            quantity: z.number().finite().positive().max(1000).optional(),
-            unitPrice: z.number().finite().min(0).max(1000000).optional(),
-          })
-        )
-        .min(1, "At least one billable item is required."),
-      discountPercent: z.number().finite().min(0).max(100).optional(),
-      paymentMode: z
-        .enum(["cash", "upi", "card", "insurance", "netbanking"])
-        .optional(),
+      patientQuery: z.string().trim().max(160).optional(),
+      addToExisting: z.boolean().optional(),
+      items: spokenBillItems.min(1, "At least one billable item is required.").max(20),
+      discountPercent: discountPercentArg,
+      paymentMode: paymentModeArg,
     })
     .strict(),
 
@@ -335,7 +389,11 @@ export const COPILOT_TOOL_SCHEMAS = {
   control_patients_page: z
     .object({
       searchQuery: z.string().trim().max(160).optional(),
-      kpiFilter: z.string().trim().max(60).optional(),
+      kpiFilter: oneOf(["all", "active", "confirmed", "due"], {
+        pending: "due",
+        unpaid: "due",
+        dues: "due",
+      }),
       openRegister: z
         .object({
           fullName: z.string().trim().max(160).optional(),
@@ -355,19 +413,10 @@ export const COPILOT_TOOL_SCHEMAS = {
       prefillInvoice: z
         .object({
           patientQuery: z.string().trim().max(160).optional(),
-          items: z
-            .array(
-              z.object({
-                description: z.string().trim().min(1).max(200),
-                quantity: z.number().finite().positive().max(1000).optional(),
-                unitPrice: z.number().finite().min(0).max(1000000).optional(),
-              })
-            )
-            .max(20)
-            .optional(),
-          paymentMode: z
-            .enum(["cash", "upi", "card", "insurance", "netbanking"])
-            .optional(),
+          items: spokenBillItems.max(20).optional(),
+          addToExisting: z.boolean().optional(),
+          discountPercent: discountPercentArg,
+          paymentMode: paymentModeArg,
         })
         .optional(),
     })
@@ -376,8 +425,20 @@ export const COPILOT_TOOL_SCHEMAS = {
   control_inventory_page: z
     .object({
       searchTerm: z.string().trim().max(160).optional(),
-      categoryFilter: z.string().trim().max(80).optional(),
-      stockFilter: z.string().trim().max(40).optional(),
+      categoryFilter: oneOf(["all", "frame", "sunglass", "lens", "contact_lens", "accessory"], {
+        sunglasses: "sunglass",
+        spectacle_frame: "frame",
+        spectacle_frames: "frame",
+        lenses: "lens",
+        contact_lenses: "contact_lens",
+        contacts: "contact_lens",
+        accessories: "accessory",
+      }),
+      stockFilter: oneOf(["all", "in_stock", "out_of_stock", "low_stock"], {
+        low: "low_stock",
+        out: "out_of_stock",
+        available: "in_stock",
+      }),
       openGrn: z.boolean().optional(),
     })
     .strict(),
@@ -394,6 +455,19 @@ export interface ToolArgsValidationFailure {
   success: false;
   error: string;
   issues: Array<{ path: string; message: string }>;
+}
+
+/** Models write `null` for "not stated". The schemas use optional fields, which reject null. */
+function dropNulls(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(dropNulls);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, v]) => v !== null)
+        .map(([k, v]) => [k, dropNulls(v)])
+    );
+  }
+  return value;
 }
 
 /**
@@ -419,7 +493,7 @@ export function validateCopilotToolArgs(
     };
   }
 
-  let candidate: unknown = rawArgs ?? {};
+  let candidate: unknown = dropNulls(rawArgs ?? {});
   let parsed = schema.safeParse(candidate);
 
   if (!parsed.success) {

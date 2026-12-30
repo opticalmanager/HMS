@@ -5,6 +5,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { toast } from "sonner";
 import type { EvaPageAction, EvaPageContext } from "@/modules/ai/copilot/tool-registry";
 import type { OpdWorkupReason } from "@/lib/validations/opd-workup";
+import { matchQueuePatient } from "@/lib/eva/patient-match";
 import {
   evaStoreActions,
   useEvaMode,
@@ -36,11 +37,52 @@ export {
   evaStoreActions,
 };
 
+export interface EvaPatientChoice {
+  label: string;
+  appointmentId?: string;
+  patientId?: string;
+}
+
+/** Outcome of one screen action. `error` can accompany `ok: true` when only part was done. */
+export interface EvaActionResult {
+  ok: boolean;
+  label?: string;
+  error?: string;
+  /** Several patients fit the spoken name, so the user has to pick one. */
+  choices?: EvaPatientChoice[];
+}
+
+export interface EvaSelectPatientResult {
+  ok: boolean;
+  appointmentId?: string;
+  patientName?: string;
+  error?: string;
+  choices?: EvaPatientChoice[];
+}
+
+type HandlerResult = boolean | void | EvaActionResult;
+
+/**
+ * Executes the actions of one spoken command in order. It remembers which patient the
+ * command is for, so a failed or ambiguous selection stops the later form actions instead
+ * of writing them into another patient's record.
+ */
+export interface EvaActionRun {
+  run: (action: EvaPageAction) => Promise<EvaActionResult>;
+  /** Actions that were held back because the patient has to be picked first. */
+  heldActions: () => EvaPageAction[];
+}
+
 export interface EvaPageBridge {
   pageLabel?: string;
   activeAppointmentId?: string | null;
   activePatientId?: string | null;
   activePatientName?: string | null;
+  activeDoctorId?: string | null;
+  /** True once the OPD queue has loaded, so a name can be matched against it. */
+  queueReady?: boolean;
+  /** Appointment whose saved forms have finished loading into the OPD workspace. */
+  workupReadyAppointmentId?: string | null;
   activeWorkupReason?: OpdWorkupReason | null;
   availableWorkupReasons?: OpdWorkupReason[];
   activeBranchId?: string | null;
@@ -54,89 +96,68 @@ export interface EvaPageBridge {
     patientId?: string;
     query?: string;
     patientName?: string;
-  }) => boolean | Promise<boolean>;
-  onSwitchOrAddWorkup?: (reason: OpdWorkupReason) => boolean | void;
+  }) => Promise<EvaSelectPatientResult>;
+  onSwitchOrAddWorkup?: (reason: OpdWorkupReason) => HandlerResult;
   onPatchWorkup?: (
     patch: Record<string, unknown>,
     workupReason?: OpdWorkupReason,
-    summary?: string
-  ) => boolean | { ok: boolean; error?: string } | void;
-  onOpenModal?: (modal: "rx" | "billing" | "print") => boolean | void;
-  onPrefillRx?: (payload: Extract<EvaPageAction, { type: "OPD_PREFILL_RX" }>) => boolean | void;
-  onPrefillBilling?: (
-    payload: Extract<EvaPageAction, { type: "OPD_PREFILL_BILLING" }>
-  ) => boolean | void;
+    summary?: string,
+    overwrite?: boolean
+  ) => HandlerResult;
+  onSaveWorkup?: () => Promise<EvaActionResult>;
+  onOpenModal?: (modal: "rx" | "print") => HandlerResult;
+  onPrefillRx?: (payload: Extract<EvaPageAction, { type: "OPD_PREFILL_RX" }>) => HandlerResult;
   onAppointmentsControl?: (
     payload: Extract<EvaPageAction, { type: "APPOINTMENTS_CONTROL" }>
-  ) => boolean | Promise<boolean> | void;
+  ) => HandlerResult | Promise<HandlerResult>;
   onPatientsControl?: (
     payload: Extract<EvaPageAction, { type: "PATIENTS_CONTROL" }>
-  ) => boolean | Promise<boolean> | void;
+  ) => HandlerResult | Promise<HandlerResult>;
   onBillingControl?: (
     payload: Extract<EvaPageAction, { type: "BILLING_CONTROL" }>
-  ) => boolean | Promise<boolean> | void;
+  ) => HandlerResult | Promise<HandlerResult>;
   onInventoryControl?: (
     payload: Extract<EvaPageAction, { type: "INVENTORY_CONTROL" }>
-  ) => boolean | Promise<boolean> | void;
+  ) => HandlerResult | Promise<HandlerResult>;
 }
 
 interface EvaBridgeContextValue {
   registerPageBridge: (id: string, bridge: EvaPageBridge) => () => void;
   unregisterPageBridge: (id: string) => void;
-  executePageAction: (action: EvaPageAction) => Promise<string | null>;
+  /** Call once per command, at the moment the command is sent. */
+  createActionRun: () => EvaActionRun;
 }
 
 const EvaBridgeContext = React.createContext<EvaBridgeContextValue | null>(null);
 
 function mergeBridges(map: Map<string, EvaPageBridge>): EvaPageBridge {
-  const merged: EvaPageBridge = {};
-  for (const b of map.values()) {
-    if (b.pageLabel !== undefined) merged.pageLabel = b.pageLabel;
-    if (b.activeAppointmentId !== undefined) merged.activeAppointmentId = b.activeAppointmentId;
-    if (b.activePatientId !== undefined) merged.activePatientId = b.activePatientId;
-    if (b.activePatientName !== undefined) merged.activePatientName = b.activePatientName;
-    if (b.activeWorkupReason !== undefined) merged.activeWorkupReason = b.activeWorkupReason;
-    if (b.availableWorkupReasons !== undefined) merged.availableWorkupReasons = b.availableWorkupReasons;
-    if (b.activeBranchId !== undefined) merged.activeBranchId = b.activeBranchId;
-    if (b.activeWorkupStatus !== undefined) merged.activeWorkupStatus = b.activeWorkupStatus;
-    if (b.dirtyWorkups !== undefined) merged.dirtyWorkups = b.dirtyWorkups;
-    if (b.openModal !== undefined) merged.openModal = b.openModal;
-    if (b.filledFieldKeys !== undefined) merged.filledFieldKeys = b.filledFieldKeys;
-    if (b.moduleState !== undefined) merged.moduleState = b.moduleState;
-    if (b.onSelectPatient) merged.onSelectPatient = b.onSelectPatient;
-    if (b.onSwitchOrAddWorkup) merged.onSwitchOrAddWorkup = b.onSwitchOrAddWorkup;
-    if (b.onPatchWorkup) merged.onPatchWorkup = b.onPatchWorkup;
-    if (b.onOpenModal) merged.onOpenModal = b.onOpenModal;
-    if (b.onPrefillRx) merged.onPrefillRx = b.onPrefillRx;
-    if (b.onPrefillBilling) merged.onPrefillBilling = b.onPrefillBilling;
-    if (b.onAppointmentsControl) merged.onAppointmentsControl = b.onAppointmentsControl;
-    if (b.onPatientsControl) merged.onPatientsControl = b.onPatientsControl;
-    if (b.onBillingControl) merged.onBillingControl = b.onBillingControl;
-    if (b.onInventoryControl) merged.onInventoryControl = b.onInventoryControl;
+  const merged: Record<string, unknown> = {};
+  for (const bridge of map.values()) {
+    for (const [key, value] of Object.entries(bridge)) {
+      if (value !== undefined) merged[key] = value;
+    }
   }
   return merged;
 }
 
-const CROSS_PAGE_QUEUE_TTL_MS = 10_000;
+const PAGE_OPEN_TIMEOUT_MS = 20_000;
+const PATIENT_LOAD_TIMEOUT_MS = 15_000;
 
-interface QueuedCrossPageAction {
-  action: EvaPageAction;
-  enqueuedAt: number;
+/** Resolves true as soon as `check` passes, or false when the time is up. */
+async function waitUntil(check: () => boolean, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => window.setTimeout(resolve, 40));
+  }
+  return true;
 }
 
-function getActionTargetRoute(action: EvaPageAction): string | null {
-  switch (action.type) {
-    case "APPOINTMENTS_CONTROL":
-      return "/appointments";
-    case "PATIENTS_CONTROL":
-      return "/patients";
-    case "BILLING_CONTROL":
-      return "/billing";
-    case "INVENTORY_CONTROL":
-      return "/inventory";
-    default:
-      return null;
+function toActionResult(result: HandlerResult, label: string, failure: string): EvaActionResult {
+  if (result && typeof result === "object") {
+    return result.ok ? { label, ...result } : { ...result, error: result.error || failure };
   }
+  return result === false ? { ok: false, error: failure } : { ok: true, label };
 }
 
 function buildPageContext(pathname: string, mergedBridge: EvaPageBridge): EvaPageContext {
@@ -171,7 +192,6 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
   const routerRef = React.useRef(router);
   const pathnameRef = React.useRef(pathname);
   const bridgesRef = React.useRef<Map<string, EvaPageBridge>>(new Map());
-  const pendingCrossPageActionsRef = React.useRef<Map<string, QueuedCrossPageAction[]>>(new Map());
 
   React.useEffect(() => {
     routerRef.current = router;
@@ -196,232 +216,283 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     [syncPageContext]
   );
 
-  const enqueueCrossPageAction = React.useCallback((route: string, action: EvaPageAction) => {
-    const now = Date.now();
-    const existing = (pendingCrossPageActionsRef.current.get(route) || []).filter(
-      (item) => now - item.enqueuedAt < CROSS_PAGE_QUEUE_TTL_MS
-    );
-    existing.push({ action, enqueuedAt: now });
-    pendingCrossPageActionsRef.current.set(route, existing);
-  }, []);
-
-  const executePageActionRef = React.useRef<(action: EvaPageAction) => Promise<string | null>>(
-    async () => null
-  );
-
-  const flushCrossPageActions = React.useCallback((route: string) => {
-    const queued = pendingCrossPageActionsRef.current.get(route);
-    if (!queued || queued.length === 0) return;
-    pendingCrossPageActionsRef.current.delete(route);
-    const now = Date.now();
-    const valid = queued.filter((item) => now - item.enqueuedAt < CROSS_PAGE_QUEUE_TTL_MS);
-    if (valid.length === 0) return;
-    void (async () => {
-      for (const item of valid) {
-        await executePageActionRef.current(item.action);
-      }
-    })();
-  }, []);
-
   const registerPageBridge = React.useCallback(
     (id: string, bridge: EvaPageBridge) => {
       bridgesRef.current.set(id, bridge);
       syncPageContext();
-      if (bridge.onAppointmentsControl) flushCrossPageActions("/appointments");
-      if (bridge.onPatientsControl) flushCrossPageActions("/patients");
-      if (bridge.onBillingControl) flushCrossPageActions("/billing");
-      if (bridge.onInventoryControl) flushCrossPageActions("/inventory");
       return () => {
         unregisterPageBridge(id);
       };
     },
-    [flushCrossPageActions, syncPageContext, unregisterPageBridge]
+    [syncPageContext, unregisterPageBridge]
   );
 
-  const executePageAction = React.useCallback(
-    async (action: EvaPageAction): Promise<string | null> => {
-      const current = mergeBridges(bridgesRef.current);
+  const createActionRun = React.useCallback((): EvaActionRun => {
+    const bridge = () => mergeBridges(bridgesRef.current);
+    // The patient on screen when the command was sent. Form actions only ever apply to this
+    // patient, or to one that the command itself selects.
+    let targetAppointmentId = bridge().activeAppointmentId ?? null;
+    let stopReason: string | null = null;
+    let rxOpened = false;
+    const held: EvaPageAction[] = [];
 
-      switch (action.type) {
-        case "NAVIGATE": {
-          if (action.href === pathnameRef.current) {
-            return null;
-          }
-          routerRef.current.push(action.href);
-          toast.success(`Eva AI opened ${action.label}`);
-          return `Opened ${action.label}`;
-        }
-        case "OPD_SELECT_PATIENT": {
-          if (current.onSelectPatient) {
-            const ok = await current.onSelectPatient({
-              appointmentId: action.appointmentId,
-              patientId: action.patientId,
-              query: action.query,
-              patientName: action.patientName,
-            });
-            if (ok) {
-              toast.success(`Eva AI selected ${action.patientName || action.query || "patient"}`);
-              return `Selected ${action.patientName || action.query || "patient"}`;
-            }
-          }
-          toast.info("Open OPD Console to select a patient from the queue.");
-          return null;
-        }
-        case "OPD_SWITCH_WORKUP": {
-          if (current.onSwitchOrAddWorkup) {
-            const ok = current.onSwitchOrAddWorkup(action.workupReason);
-            if (ok !== false) {
-              toast.success(`Eva AI opened ${action.label} form`);
-              return `Opened ${action.label} form`;
-            }
-          }
-          toast.info("Open a patient in OPD to add or switch workup forms.");
-          return null;
-        }
-        case "OPD_PATCH_WORKUP": {
-          if (current.onPatchWorkup) {
-            const res = current.onPatchWorkup(action.patch, action.workupReason, action.summary);
-            if (res && typeof res === "object" && res.ok === false) {
-              return res.error ? `LOCKED:${res.error}` : null;
-            }
-            if (res !== false) {
-              toast.success(`Eva AI: ${action.summary}`);
-              return action.summary;
-            }
-            return "LOCKED:This workup form is finalized and locked. Add a new form tab to make edits.";
-          }
-          toast.info("Open an OPD workup form to auto-fill fields.");
-          return null;
-        }
-        case "OPD_OPEN_MODAL": {
-          if (current.onOpenModal) {
-            const ok = current.onOpenModal(action.modal);
-            if (ok !== false) {
-              const label =
-                action.modal === "rx"
-                  ? "Prescription"
-                  : action.modal === "billing"
-                  ? "Billing"
-                  : "Print Preview";
-              toast.success(`Eva AI opened ${label}`);
-              return `Opened ${label}`;
-            }
-          }
-          return null;
-        }
-        case "OPD_PREFILL_RX": {
-          if (current.onPrefillRx) {
-            const ok = current.onPrefillRx(action);
-            if (ok !== false) {
-              toast.success(`Eva AI: ${action.summary}`);
-              return action.summary;
-            }
-          }
-          toast.info("Select a patient on OPD to pre-fill a prescription.");
-          return null;
-        }
-        case "OPD_PREFILL_BILLING": {
-          if (current.onPrefillBilling) {
-            const ok = current.onPrefillBilling(action);
-            if (ok !== false) {
-              toast.success(`Eva AI: ${action.summary}`);
-              return action.summary;
-            }
-          }
-          toast.info("Select a patient on OPD to pre-fill billing.");
-          return null;
-        }
-        case "APPOINTMENTS_CONTROL": {
-          if (current.onAppointmentsControl) {
-            const ok = await current.onAppointmentsControl(action);
-            if (ok !== false) {
-              toast.success("Eva AI updated Appointments");
-              return "Updated Appointments";
-            }
-            return null;
-          }
-          const route = getActionTargetRoute(action);
-          if (route) {
-            enqueueCrossPageAction(route, action);
-            routerRef.current.push(route);
-            toast.success("Eva AI opened Appointments");
-            return "Opened Appointments";
-          }
-          return null;
-        }
-        case "PATIENTS_CONTROL": {
-          if (current.onPatientsControl) {
-            const ok = await current.onPatientsControl(action);
-            if (ok !== false) {
-              toast.success("Eva AI updated Patients");
-              return "Updated Patients";
-            }
-            return null;
-          }
-          const route = getActionTargetRoute(action);
-          if (route) {
-            enqueueCrossPageAction(route, action);
-            routerRef.current.push(route);
-            toast.success("Eva AI opened Patients");
-            return "Opened Patients";
-          }
-          return null;
-        }
-        case "BILLING_CONTROL": {
-          if (current.onBillingControl) {
-            const ok = await current.onBillingControl(action);
-            if (ok !== false) {
-              toast.success("Eva AI updated Billing");
-              return "Updated Billing";
-            }
-            return null;
-          }
-          const route = getActionTargetRoute(action);
-          if (route) {
-            enqueueCrossPageAction(route, action);
-            routerRef.current.push(route);
-            toast.success("Eva AI opened Billing");
-            return "Opened Billing";
-          }
-          return null;
-        }
-        case "INVENTORY_CONTROL": {
-          if (current.onInventoryControl) {
-            const ok = await current.onInventoryControl(action);
-            if (ok !== false) {
-              toast.success("Eva AI updated Inventory");
-              return "Updated Inventory";
-            }
-            return null;
-          }
-          const route = getActionTargetRoute(action);
-          if (route) {
-            enqueueCrossPageAction(route, action);
-            routerRef.current.push(route);
-            toast.success("Eva AI opened Inventory");
-            return "Opened Inventory";
-          }
-          return null;
-        }
-        default:
-          return null;
+    const openPage = async (route: string, isReady: (b: EvaPageBridge) => boolean, href = route) => {
+      if (isReady(bridge())) return true;
+      routerRef.current.push(href);
+      return waitUntil(() => isReady(bridge()), PAGE_OPEN_TIMEOUT_MS);
+    };
+
+    const checkPatient = async (): Promise<string | null> => {
+      if (!targetAppointmentId) {
+        return "Tell me which patient first, for example \"Open Priya and fill the refraction form\".";
       }
-    },
-    [enqueueCrossPageAction]
-  );
+      if (bridge().activeAppointmentId !== targetAppointmentId) {
+        return "The open patient changed while I was working, so I did not fill anything. Please dictate again.";
+      }
+      return null;
+    };
 
-  React.useEffect(() => {
-    executePageActionRef.current = executePageAction;
-  }, [executePageAction]);
+    const checkWorkspace = async (): Promise<string | null> => {
+      const problem = await checkPatient();
+      if (problem) return problem;
+      if (!bridge().onSelectPatient) return "Go back to the OPD page to fill this patient's forms.";
+      const ready = await waitUntil(
+        () => bridge().workupReadyAppointmentId === targetAppointmentId,
+        PATIENT_LOAD_TIMEOUT_MS
+      );
+      if (!ready) return "The patient's saved forms did not finish loading, so I did not fill anything.";
+      return checkPatient();
+    };
+
+    const openBilling = async (
+      action: Extract<EvaPageAction, { type: "BILLING_CONTROL" }>
+    ): Promise<EvaActionResult> => {
+      const { patientId, appointmentId, doctorId } = action.prefillInvoice ?? {};
+      const query = new URLSearchParams({
+        ...(patientId ? { patientId } : {}),
+        ...(appointmentId ? { appointmentId } : {}),
+        ...(doctorId ? { doctorId } : {}),
+      }).toString();
+      const opened = await openPage(
+        "/billing",
+        (b) => Boolean(b.onBillingControl),
+        query ? `/billing?${query}` : "/billing"
+      );
+      if (!opened) return { ok: false, error: "The Billing page did not open. Please try again." };
+      return toActionResult(
+        await bridge().onBillingControl!(action),
+        action.prefillInvoice ? "Filled the bill for review" : "Updated Billing",
+        "Could not update the Billing page."
+      );
+    };
+
+    const runModule = async <T extends EvaPageAction>(
+      action: T,
+      route: string,
+      name: string,
+      getHandler: (
+        b: EvaPageBridge
+      ) => ((payload: T) => HandlerResult | Promise<HandlerResult>) | undefined
+    ): Promise<EvaActionResult> => {
+      const opened = await openPage(route, (b) => Boolean(getHandler(b)));
+      if (!opened) return { ok: false, error: `The ${name} page did not open. Please try again.` };
+      return toActionResult(
+        await getHandler(bridge())!(action),
+        `Updated ${name}`,
+        `Could not update the ${name} page.`
+      );
+    };
+
+    const execute = async (action: EvaPageAction): Promise<EvaActionResult> => {
+      switch (action.type) {
+        case "NAVIGATE":
+          if (action.href !== pathnameRef.current) routerRef.current.push(action.href);
+          return { ok: true, label: `Opened ${action.label}` };
+
+        case "OPD_SELECT_PATIENT": {
+          const opened = await openPage("/opd", (b) => Boolean(b.onSelectPatient));
+          if (!opened) return { ok: false, error: "The OPD page did not open. Please try again." };
+          await waitUntil(() => bridge().queueReady === true, PATIENT_LOAD_TIMEOUT_MS);
+          const selected = await bridge().onSelectPatient!({
+            appointmentId: action.appointmentId,
+            patientId: action.patientId,
+            query: action.query,
+            patientName: action.patientName,
+          });
+          const spokenName = action.query || action.patientName || "that patient";
+          if (!selected.ok || !selected.appointmentId) {
+            return {
+              ok: false,
+              choices: selected.choices,
+              error: selected.error || `I could not find ${spokenName} in OPD.`,
+            };
+          }
+          targetAppointmentId = selected.appointmentId;
+          const shown = await waitUntil(
+            () => bridge().activeAppointmentId === selected.appointmentId,
+            PATIENT_LOAD_TIMEOUT_MS
+          );
+          return shown
+            ? { ok: true, label: `Opened ${selected.patientName || spokenName}` }
+            : { ok: false, error: `${selected.patientName || spokenName} did not open in time.` };
+        }
+
+        case "OPD_SWITCH_WORKUP": {
+          const problem = await checkWorkspace();
+          if (problem) return { ok: false, error: problem };
+          return toActionResult(
+            bridge().onSwitchOrAddWorkup?.(action.workupReason) ?? false,
+            `Opened ${action.label} form`,
+            `Could not open the ${action.label} form.`
+          );
+        }
+
+        case "OPD_PATCH_WORKUP": {
+          const problem = await checkWorkspace();
+          if (problem) return { ok: false, error: problem };
+          return toActionResult(
+            bridge().onPatchWorkup?.(
+              action.patch,
+              action.workupReason,
+              action.summary,
+              action.overwrite
+            ) ?? false,
+            action.summary,
+            "Could not fill the form."
+          );
+        }
+
+        case "OPD_SAVE_WORKUP": {
+          const problem = await checkWorkspace();
+          if (problem) return { ok: false, error: problem };
+          return (
+            (await bridge().onSaveWorkup?.()) ?? { ok: false, error: "Could not save the form." }
+          );
+        }
+
+        case "OPD_OPEN_MODAL": {
+          const problem = await checkPatient();
+          if (problem) return { ok: false, error: problem };
+          if (action.modal === "billing") {
+            const b = bridge();
+            return openBilling({
+              type: "BILLING_CONTROL",
+              activeTab: "create",
+              prefillInvoice: {
+                patientId: b.activePatientId ?? undefined,
+                appointmentId: targetAppointmentId ?? undefined,
+                doctorId: b.activeDoctorId ?? undefined,
+              },
+            });
+          }
+          const name = action.modal === "rx" ? "Prescription" : "Print Preview";
+          return toActionResult(
+            bridge().onOpenModal?.(action.modal) ?? false,
+            `Opened ${name}`,
+            `Could not open ${name}.`
+          );
+        }
+
+        case "OPD_PREFILL_RX": {
+          const problem = await checkPatient();
+          if (problem) return { ok: false, error: problem };
+          const result = toActionResult(
+            bridge().onPrefillRx?.(action) ?? false,
+            action.summary,
+            "Could not fill the prescription."
+          );
+          rxOpened = result.ok;
+          return result;
+        }
+
+        case "OPD_PREFILL_BILLING": {
+          const b = bridge();
+          const active =
+            targetAppointmentId && b.activeAppointmentId === targetAppointmentId && b.activePatientId
+              ? {
+                  id: targetAppointmentId,
+                  patientId: b.activePatientId,
+                  patientName: b.activePatientName,
+                }
+              : null;
+          const isActivePatient =
+            active &&
+            (!action.patientQuery ||
+              matchQueuePatient([active], { query: action.patientQuery }).kind === "match");
+          if (!isActivePatient && !action.patientQuery) {
+            return { ok: false, error: (await checkPatient()) ?? "Tell me who the bill is for." };
+          }
+          const billing: Extract<EvaPageAction, { type: "BILLING_CONTROL" }> = {
+            type: "BILLING_CONTROL",
+            activeTab: "create",
+            prefillInvoice: {
+              ...(isActivePatient
+                ? {
+                    patientId: active.patientId,
+                    appointmentId: active.id,
+                    doctorId: b.activeDoctorId ?? undefined,
+                  }
+                : { patientQuery: action.patientQuery }),
+              items: action.items,
+              addToExisting: action.addToExisting,
+              discountPercent: action.discountPercent,
+              paymentMode: action.paymentMode,
+            },
+          };
+          if (!rxOpened) return openBilling(billing);
+          // Billing is another page. Opening it now would hide the prescription that the
+          // same command just filled, before the doctor has checked it.
+          toast("The bill is ready", {
+            description: "Check and save the prescription first, then open the bill.",
+            duration: Infinity,
+            action: {
+              label: "Open bill",
+              onClick: () => {
+                void openBilling(billing).then((res) => {
+                  if (res.error) toast.warning(res.error, { duration: 10000 });
+                });
+              },
+            },
+          });
+          return { ok: true, label: "Bill ready to open" };
+        }
+
+        case "APPOINTMENTS_CONTROL":
+          return runModule(action, "/appointments", "Appointments", (b) => b.onAppointmentsControl);
+        case "PATIENTS_CONTROL":
+          return runModule(action, "/patients", "Patients", (b) => b.onPatientsControl);
+        case "BILLING_CONTROL":
+          return openBilling(action);
+        case "INVENTORY_CONTROL":
+          return runModule(action, "/inventory", "Inventory", (b) => b.onInventoryControl);
+      }
+    };
+
+    return {
+      heldActions: () => [...held],
+      run: async (action) => {
+        const isPatientAction = action.type.startsWith("OPD_");
+        if (stopReason && isPatientAction && action.type !== "OPD_SELECT_PATIENT") {
+          held.push(action);
+          return { ok: false };
+        }
+        const result = await execute(action);
+        if (action.type === "OPD_SELECT_PATIENT") {
+          stopReason = result.ok ? null : result.error || "Patient not selected";
+        }
+        return result;
+      },
+    };
+  }, []);
 
   // Stable context object: never changes identity across chats, voice states, or page transitions.
   const bridgeApi = React.useMemo<EvaBridgeContextValue>(
     () => ({
       registerPageBridge,
       unregisterPageBridge,
-      executePageAction,
+      createActionRun,
     }),
-    [registerPageBridge, unregisterPageBridge, executePageAction]
+    [registerPageBridge, unregisterPageBridge, createActionRun]
   );
 
   return (
@@ -430,7 +501,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
 }
 
 /**
- * Stable bridge-only hook for components that need `executePageAction` or
+ * Stable bridge-only hook for components that need `createActionRun` or
  * `registerPageBridge` without subscribing to chat/voice state changes.
  */
 export function useEvaBridgeActions(): EvaBridgeContextValue {
@@ -470,7 +541,7 @@ export function useEvaAssistant() {
       pageContext,
       registerPageBridge: bridge.registerPageBridge,
       unregisterPageBridge: bridge.unregisterPageBridge,
-      executePageAction: bridge.executePageAction,
+      createActionRun: bridge.createActionRun,
       clearChat: evaStoreActions.clearChat,
     }),
     [mode, messages, isStreaming, voiceStatus, lastError, pageContext, bridge]
@@ -497,6 +568,9 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
   const activeWorkupReason = bridge?.activeWorkupReason;
   const activeBranchId = bridge?.activeBranchId;
   const activeWorkupStatus = bridge?.activeWorkupStatus;
+  const activeDoctorId = bridge?.activeDoctorId;
+  const queueReady = bridge?.queueReady;
+  const workupReadyAppointmentId = bridge?.workupReadyAppointmentId;
   const openModal = bridge?.openModal;
   const dirtyWorkupsKey = bridge?.dirtyWorkups?.join(",") ?? "";
   const availableWorkupReasonsKey = bridge?.availableWorkupReasons?.join(",") ?? "";
@@ -507,7 +581,7 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
   const hasPatchWorkup = Boolean(bridge?.onPatchWorkup);
   const hasOpenModal = Boolean(bridge?.onOpenModal);
   const hasPrefillRx = Boolean(bridge?.onPrefillRx);
-  const hasPrefillBilling = Boolean(bridge?.onPrefillBilling);
+  const hasSaveWorkup = Boolean(bridge?.onSaveWorkup);
   const hasAppointmentsControl = Boolean(bridge?.onAppointmentsControl);
   const hasPatientsControl = Boolean(bridge?.onPatientsControl);
   const hasBillingControl = Boolean(bridge?.onBillingControl);
@@ -523,6 +597,9 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
       ...(activeWorkupReason !== undefined ? { activeWorkupReason } : {}),
       ...(activeBranchId !== undefined ? { activeBranchId } : {}),
       ...(activeWorkupStatus !== undefined ? { activeWorkupStatus } : {}),
+      ...(activeDoctorId !== undefined ? { activeDoctorId } : {}),
+      ...(queueReady !== undefined ? { queueReady } : {}),
+      ...(workupReadyAppointmentId !== undefined ? { workupReadyAppointmentId } : {}),
       ...(openModal !== undefined ? { openModal } : {}),
       ...(latestRef.current?.availableWorkupReasons !== undefined
         ? { availableWorkupReasons: latestRef.current.availableWorkupReasons }
@@ -537,7 +614,10 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
         ? { moduleState: latestRef.current.moduleState }
         : {}),
       ...(hasSelectPatient
-        ? { onSelectPatient: (...args) => latestRef.current?.onSelectPatient?.(...args) ?? false }
+        ? {
+            onSelectPatient: async (...args) =>
+              (await latestRef.current?.onSelectPatient?.(...args)) ?? { ok: false },
+          }
         : {}),
       ...(hasSwitchOrAddWorkup
         ? {
@@ -554,8 +634,11 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
       ...(hasPrefillRx
         ? { onPrefillRx: (...args) => latestRef.current?.onPrefillRx?.(...args) ?? false }
         : {}),
-      ...(hasPrefillBilling
-        ? { onPrefillBilling: (...args) => latestRef.current?.onPrefillBilling?.(...args) ?? false }
+      ...(hasSaveWorkup
+        ? {
+            onSaveWorkup: async () =>
+              (await latestRef.current?.onSaveWorkup?.()) ?? { ok: false },
+          }
         : {}),
       ...(hasAppointmentsControl
         ? {
@@ -593,6 +676,9 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
     activeWorkupReason,
     activeBranchId,
     activeWorkupStatus,
+    activeDoctorId,
+    queueReady,
+    workupReadyAppointmentId,
     openModal,
     dirtyWorkupsKey,
     availableWorkupReasonsKey,
@@ -603,7 +689,7 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
     hasPatchWorkup,
     hasOpenModal,
     hasPrefillRx,
-    hasPrefillBilling,
+    hasSaveWorkup,
     hasAppointmentsControl,
     hasPatientsControl,
     hasBillingControl,

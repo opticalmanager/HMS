@@ -89,6 +89,12 @@ export interface GenerateStructuredRequest {
   temperature?: number;
   maxOutputTokens?: number;
   thinkingBudget?: number;
+  /**
+   * Schema sent to the model instead of the one derived from Zod. Use it when the Zod
+   * schema has defaults: defaulted fields are sent as optional, and the model may then
+   * leave them out. The response is still validated against the Zod schema.
+   */
+  responseSchema?: Record<string, unknown>;
   timeoutMs?: number;
   signal?: AbortSignal;
 }

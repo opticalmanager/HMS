@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -101,6 +102,8 @@ interface OpdPrescriptionModalProps {
   onOpenPrintRx?: (items: PrescriptionItem[], diagnosis: string) => void;
 }
 
+const MISSING_RX_FIELD = "border-amber-400 bg-amber-50";
+
 const FREQ_PRESETS = ["1-0-1", "1-1-1", "0-0-1", "1-0-0", "OD", "BD", "TDS", "HS", "SOS"];
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -157,6 +160,9 @@ export function OpdPrescriptionModal({
     : "";
 
   const isHydratingRef = React.useRef(false);
+  // The draft that is loaded in the form. Loading replaces every field, so a dictated
+  // prescription may only be added after it.
+  const [hydratedKey, setHydratedKey] = React.useState<string | null>(null);
   const appliedSeedNonceRef = React.useRef<string | null>(null);
   const aiSeedRef = React.useRef<EvaRxPrefillSeed | null>(aiSeed);
   const onAiSeedConsumedRef = React.useRef(onAiSeedConsumed);
@@ -199,6 +205,7 @@ export function OpdPrescriptionModal({
         setTherapies([]);
       }
       isHydratingRef.current = false;
+      setHydratedKey(scopeKey);
 
       const patId = patient?.id || appointment.patientId;
       if (!patId || !UUID_RE.test(patId)) {
@@ -227,13 +234,14 @@ export function OpdPrescriptionModal({
 
     return () => {
       active = false;
+      setHydratedKey(null);
     };
   }, [open, appointment, patient, scopeKey, initialChiefComplaint, initialDiagnosis]);
 
   // Apply Eva AI pre-fill seed deterministically using nonce (no setTimeout race)
   const aiSeedNonce = aiSeed?.nonce ?? null;
   React.useEffect(() => {
-    if (!open || !aiSeedNonce) return;
+    if (!open || !aiSeedNonce || !scopeKey || hydratedKey !== scopeKey) return;
     if (appliedSeedNonceRef.current === aiSeedNonce) return;
     const seed = aiSeedRef.current;
     if (!seed || seed.nonce !== aiSeedNonce) return;
@@ -259,7 +267,8 @@ export function OpdPrescriptionModal({
             spokenName: m.brandName,
             dosage: m.dosage || "",
             frequency: m.frequency || "",
-            durationDays: m.durationDays || 5,
+            // 0 means the doctor did not say it. It is shown as missing and must be entered.
+            durationDays: m.durationDays || 0,
             instructions: m.instructions || "",
           }));
         return [...prev, ...additions];
@@ -282,7 +291,7 @@ export function OpdPrescriptionModal({
       });
     }
     onAiSeedConsumedRef.current?.();
-  }, [open, aiSeedNonce]);
+  }, [open, aiSeedNonce, scopeKey, hydratedKey]);
 
   // Persist unsaved Rx draft automatically per selected patient/appointment
   React.useEffect(() => {
@@ -379,8 +388,22 @@ export function OpdPrescriptionModal({
       quantity: item.durationDays,
     }));
 
+  const updateLineItem = (id: string, change: Partial<CachedRxDraftItem>) => {
+    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...change } : item)));
+  };
+
   const handleSavePrescription = async (approveImmediately = false) => {
     if (!appointment) return;
+    const incomplete = items.filter((i) => !i.dosage.trim() || !i.frequency.trim() || !i.durationDays);
+    if (approveImmediately && incomplete.length > 0) {
+      setFeedback({
+        type: "error",
+        message: `Enter the dosage, frequency and days for ${incomplete
+          .map((i) => i.spokenName)
+          .join(", ")} before approving.`,
+      });
+      return;
+    }
     if (items.length === 0) {
       setFeedback({ type: "error", message: "Add at least one medicine before saving." });
       return;
@@ -828,12 +851,49 @@ export function OpdPrescriptionModal({
                   {items.map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50/50">
                       <td className="py-2 px-3 font-semibold text-slate-900">{item.spokenName}</td>
-                      <td className="py-2 px-2 text-slate-600">{item.dosage}</td>
-                      <td className="py-2 px-2 font-mono text-indigo-700 font-semibold">
-                        {item.frequency}
+                      <td className="py-1.5 px-1">
+                        <Input
+                          value={item.dosage}
+                          onChange={(e) => updateLineItem(item.id, { dosage: e.target.value })}
+                          placeholder="Not stated"
+                          aria-label={`Dosage for ${item.spokenName}`}
+                          className={cn("h-7 text-xs", !item.dosage.trim() && MISSING_RX_FIELD)}
+                        />
                       </td>
-                      <td className="py-2 px-2 text-slate-700">{item.durationDays}d</td>
-                      <td className="py-2 px-3 text-slate-500">{item.instructions}</td>
+                      <td className="py-1.5 px-1">
+                        <Input
+                          value={item.frequency}
+                          onChange={(e) => updateLineItem(item.id, { frequency: e.target.value })}
+                          placeholder="Not stated"
+                          aria-label={`Frequency for ${item.spokenName}`}
+                          className={cn("h-7 text-xs", !item.frequency.trim() && MISSING_RX_FIELD)}
+                        />
+                      </td>
+                      <td className="py-1.5 px-1 w-20">
+                        <Input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={item.durationDays || ""}
+                          onChange={(e) =>
+                            updateLineItem(item.id, {
+                              durationDays: Math.max(0, parseInt(e.target.value, 10) || 0),
+                            })
+                          }
+                          placeholder="Days"
+                          aria-label={`Days for ${item.spokenName}`}
+                          className={cn("h-7 text-xs", !item.durationDays && MISSING_RX_FIELD)}
+                        />
+                      </td>
+                      <td className="py-1.5 px-1">
+                        <Input
+                          value={item.instructions}
+                          onChange={(e) => updateLineItem(item.id, { instructions: e.target.value })}
+                          placeholder="Instructions"
+                          aria-label={`Instructions for ${item.spokenName}`}
+                          className="h-7 text-xs"
+                        />
+                      </td>
                       <td className="py-2 px-2 text-center">
                         <button
                           type="button"

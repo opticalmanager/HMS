@@ -14,12 +14,27 @@ import { ScheduleService } from "@/services/domain/schedule-service";
 import { fuzzyMatchMedicines, fuzzyMatchTariffs } from "@/lib/fuzzy-search";
 import { clinicRoles, type ClinicRole, type ClinicPermissionStatement } from "@/lib/auth-permissions";
 import { OPD_WORKUP_REASONS, type OpdWorkupReason } from "@/lib/validations/opd-workup";
+import {
+  isIdentifiedInSpeech,
+  matchQueuePatient,
+  spokenPartOfName,
+} from "@/lib/eva/patient-match";
 import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
 import {
   canUseEvaTool,
   isBranchScopedAccess,
   type EvaAccessSnapshot,
 } from "@/modules/ai/copilot/access-policy";
+
+export interface SpokenBillItem {
+  description: string;
+  category?: "consultation" | "procedure" | "diagnostic" | "optical" | "pharmacy";
+  quantity?: number;
+  /** Left out when the speaker gave no price. The Billing page then looks up the tariff. */
+  unitPrice?: number;
+}
+
+export type SpokenPaymentMode = "cash" | "upi" | "card" | "insurance" | "netbanking";
 
 export type EvaPageAction =
   | {
@@ -45,6 +60,11 @@ export type EvaPageAction =
       workupReason?: OpdWorkupReason;
       patch: Record<string, unknown>;
       summary: string;
+      /** Set when the speaker explicitly corrected a value that is already filled. */
+      overwrite?: boolean;
+    }
+  | {
+      type: "OPD_SAVE_WORKUP";
     }
   | {
       type: "OPD_OPEN_MODAL";
@@ -77,14 +97,11 @@ export type EvaPageAction =
   | {
       type: "OPD_PREFILL_BILLING";
       summary: string;
-      items: Array<{
-        description: string;
-        category?: "consultation" | "procedure" | "diagnostic" | "optical" | "pharmacy";
-        quantity?: number;
-        unitPrice?: number;
-      }>;
+      patientQuery?: string;
+      addToExisting?: boolean;
+      items: SpokenBillItem[];
       discountPercent?: number;
-      paymentMode?: "cash" | "upi" | "card" | "insurance" | "netbanking";
+      paymentMode?: SpokenPaymentMode;
     }
   | {
       type: "APPOINTMENTS_CONTROL";
@@ -117,12 +134,14 @@ export type EvaPageAction =
       search?: string;
       prefillInvoice?: {
         patientQuery?: string;
-        items?: Array<{
-          description: string;
-          quantity?: number;
-          unitPrice?: number;
-        }>;
-        paymentMode?: string;
+        /** Set by the app, never by the model, when the patient is already open. */
+        patientId?: string;
+        appointmentId?: string;
+        doctorId?: string;
+        items?: SpokenBillItem[];
+        addToExisting?: boolean;
+        discountPercent?: number;
+        paymentMode?: SpokenPaymentMode;
       };
     }
   | {
@@ -294,6 +313,8 @@ export interface ToolExecutionContext {
   staffAccess?: EvaAccessSnapshot | null;
   pageContext?: EvaPageContext | null;
   ctx: CopilotContextData;
+  /** What the user said or typed. Used to check the patient the model picked. */
+  spokenText?: string;
   patientId?: string | null;
   appointmentId?: string | null;
   doctorId?: string | null;
@@ -479,7 +500,14 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     name: "patch_opd_workup",
     description:
       "Fill or update ONLY explicitly stated fields inside the active (or specified) OPD medical workup form on /opd. Use nested JSON objects matching the form schema. Never invent clinical values.",
-    argsHint: '{"workupReason"?: string, "summary": string, "patch": object}',
+    argsHint: '{"workupReason"?: string, "summary": string, "patch": object, "overwrite"?: boolean}',
+    isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
+  },
+  {
+    name: "save_opd_workup",
+    description:
+      "Save the open OPD workup forms as a DRAFT, the same as the Save button. Never finalizes the consultation.",
+    argsHint: "{}",
     isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
   },
   {
@@ -500,9 +528,9 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   {
     name: "prefill_opd_billing",
     description:
-      "Open the Billing modal on /opd and pre-fill ONLY explicitly spoken billable items, prices, quantities, discount %, or payment mode. Never invent prices or items.",
+      "From /opd, open the Billing page for the selected patient and pre-fill ONLY explicitly spoken billable items, prices, quantities, discount %, or payment mode. Never invent prices or items: leave out unitPrice when it was not spoken.",
     argsHint:
-      '{"summary": string, "items": [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}',
+      '{"summary": string, "patientQuery"?: string, "addToExisting"?: boolean, "items": [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}',
     isAllowed: (role) =>
       hasRolePermission(role, "billing", "draft") || hasRolePermission(role, "billing", "issue"),
   },
@@ -519,7 +547,7 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description:
       "Control the Patients directory (filter/search or open Quick Patient Registration modal pre-filled). Auto-navigates to /patients if called from another page.",
     argsHint:
-      '{"searchQuery"?: string, "kpiFilter"?: string, "openRegister"?: {"fullName"?: string, "phone"?: string, "age"?: string, "gender"?: "male"|"female"|"other"}}',
+      '{"searchQuery"?: string, "kpiFilter"?: "all"|"active"|"confirmed"|"due", "openRegister"?: {"fullName"?: string, "phone"?: string, "age"?: string, "gender"?: "male"|"female"|"other"}}',
     isAllowed: (role) => hasRolePermission(role, "patient", "read"),
   },
   {
@@ -527,7 +555,7 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description:
       "Control the Billing module (switch Create/History tab, filter invoice status/search, or prefill a new invoice). Auto-navigates to /billing if called from another page.",
     argsHint:
-      '{"activeTab"?: "create"|"history", "statusFilter"?: "all"|"paid"|"partially_paid"|"pending", "search"?: string, "prefillInvoice"?: {"patientQuery"?: string, "items"?: [{"description": string, "quantity"?: number, "unitPrice"?: number}], "paymentMode"?: string}}',
+      '{"activeTab"?: "create"|"history", "statusFilter"?: "all"|"paid"|"partially_paid"|"pending", "search"?: string, "prefillInvoice"?: {"patientQuery"?: string, "addToExisting"?: boolean, "items"?: [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}}',
     isAllowed: (role) => hasRolePermission(role, "billing", "read"),
   },
   {
@@ -535,10 +563,15 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description:
       "Control the Optical Stock / Inventory module (search, category/stock filter, or open GRN stock-in modal). Auto-navigates to /inventory if called from another page.",
     argsHint:
-      '{"searchTerm"?: string, "categoryFilter"?: string, "stockFilter"?: string, "openGrn"?: boolean}',
+      '{"searchTerm"?: string, "categoryFilter"?: "all"|"frame"|"sunglass"|"lens"|"contact_lens"|"accessory", "stockFilter"?: "all"|"in_stock"|"out_of_stock"|"low_stock", "openGrn"?: boolean}',
     isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
   },
 ];
+
+/** Tool names this user may run, used to restrict what the planner can answer with. */
+export function getAuthorizedToolNames(access: EvaAccessSnapshot): string[] {
+  return COPILOT_TOOL_SPECS.filter((t) => canUseEvaTool(t.name, access).allowed).map((t) => t.name);
+}
 
 export function getAuthorizedToolPromptList(
   roleOrAccess: ClinicRole | EvaAccessSnapshot
@@ -552,6 +585,15 @@ export function getAuthorizedToolPromptList(
     (t, idx) => `${idx + 1}. ${t.name}: ${t.description} Args: ${t.argsHint}`
   );
 }
+
+/** The model sometimes adds a payment mode that nobody mentioned, so the words are checked. */
+const PAYMENT_MODE_WORDS: Record<SpokenPaymentMode, RegExp> = {
+  cash: /\bcash\b|nakad|नकद|कैश/i,
+  upi: /upi|u\.p\.i|g\s?pay|google\s?pay|phone\s?pe|paytm|bhim|यूपीआई|पेटीएम/i,
+  card: /card|कार्ड/i,
+  insurance: /insurance|insured|tpa|mediclaim|cashless|बीमा/i,
+  netbanking: /net\s?-?banking|bank transfer|neft|imps|rtgs/i,
+};
 
 /**
  * Executes an authorized Copilot CRM tool with strict RBAC, multi-tenant (`organizationId`),
@@ -573,6 +615,19 @@ export async function executeCopilotTool(
     doctorId,
     patientId,
   } = options;
+
+  // The model may complete a first name to one of several patients. Search only for the
+  // part that was spoken, so the screen can find every patient it fits.
+  const asSpoken = (query?: string) => {
+    const trimmed = query?.trim();
+    if (!trimmed) return undefined;
+    return (options.spokenText && spokenPartOfName(trimmed, options.spokenText)) || trimmed;
+  };
+
+  const ifSpoken = (mode?: SpokenPaymentMode) =>
+    mode && (!options.spokenText || PAYMENT_MODE_WORDS[mode].test(options.spokenText))
+      ? mode
+      : undefined;
 
   const spec = COPILOT_TOOL_SPECS.find((t) => t.name === name);
   if (!spec) {
@@ -1740,18 +1795,31 @@ export async function executeCopilotTool(
       const reqApptId = typeof args.appointmentId === "string" ? args.appointmentId : undefined;
       const reqPatId = typeof args.patientId === "string" ? args.patientId : undefined;
 
-      // First try matching from today's queue for instant accuracy
-      const queueMatch = ctx.queue.find((item) => {
-        if (reqApptId && item.id === reqApptId) return true;
-        if (reqPatId && item.patientId === reqPatId) return true;
-        if (!q) return false;
-        const ql = q.toLowerCase();
-        return (
-          (item.patientName || "").toLowerCase().includes(ql) ||
-          (item.patientUhid || "").toLowerCase().includes(ql) ||
-          String(item.tokenNumber) === q.replace(/^#/, "")
-        );
+      // Match today's queue first. When several patients match, no id is sent, so the
+      // screen asks which one was meant instead of opening the first.
+      const matched = matchQueuePatient(ctx.queue, {
+        appointmentId: reqApptId,
+        patientId: reqPatId,
+        query: q,
       });
+      let queueMatch = matched.kind === "match" ? matched.entry : undefined;
+      let query = q;
+      if (queueMatch && options.spokenText && !isIdentifiedInSpeech(queueMatch, options.spokenText)) {
+        const spokenName = spokenPartOfName(queueMatch.patientName || "", options.spokenText);
+        if (spokenName && matchQueuePatient(ctx.queue, { query: spokenName }).kind === "ambiguous") {
+          queueMatch = undefined;
+          query = spokenName;
+        }
+      }
+      if (!queueMatch && query !== q) {
+        return {
+          result: {
+            selected: false,
+            error: `More than one patient matches "${query}". The screen is asking which one.`,
+          },
+          streamEvent: { type: "page_action", action: { type: "OPD_SELECT_PATIENT", query } },
+        };
+      }
 
       return {
         result: {
@@ -1764,8 +1832,8 @@ export async function executeCopilotTool(
           type: "page_action",
           action: {
             type: "OPD_SELECT_PATIENT",
-            appointmentId: queueMatch?.id || reqApptId,
-            patientId: queueMatch?.patientId || reqPatId,
+            appointmentId: queueMatch?.id,
+            patientId: queueMatch?.patientId ?? (q ? undefined : reqPatId),
             query: q || undefined,
             patientName: queueMatch?.patientName || q || undefined,
           },
@@ -1824,8 +1892,19 @@ export async function executeCopilotTool(
             workupReason,
             patch,
             summary,
+            overwrite: args.overwrite === true,
           },
         },
+      };
+    }
+
+    case "save_opd_workup": {
+      if (!hasRolePermission(actorRole, "prescription", "draft")) {
+        return { result: { error: "Forbidden: Your role cannot save OPD workup forms." } };
+      }
+      return {
+        result: { requested: true, status: "DRAFT" },
+        streamEvent: { type: "page_action", action: { type: "OPD_SAVE_WORKUP" } },
       };
     }
 
@@ -1958,7 +2037,7 @@ export async function executeCopilotTool(
             unitPrice:
               typeof rec.unitPrice === "number" && Number.isFinite(rec.unitPrice) && rec.unitPrice >= 0
                 ? rec.unitPrice
-                : 0,
+                : undefined,
           };
         })
         .filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -1978,6 +2057,9 @@ export async function executeCopilotTool(
           action: {
             type: "OPD_PREFILL_BILLING",
             summary,
+            patientQuery:
+              typeof args.patientQuery === "string" ? asSpoken(args.patientQuery) : undefined,
+            addToExisting: args.addToExisting === true,
             items,
             discountPercent:
               typeof args.discountPercent === "number" &&
@@ -1987,7 +2069,7 @@ export async function executeCopilotTool(
                 ? args.discountPercent
                 : undefined,
             paymentMode: validModes.has(rawMode)
-              ? (rawMode as "cash" | "upi" | "card" | "insurance" | "netbanking")
+              ? ifSpoken(rawMode as SpokenPaymentMode)
               : undefined,
           },
         },
@@ -2018,7 +2100,10 @@ export async function executeCopilotTool(
             therapySubView: args.therapySubView as "grid" | "plans" | undefined,
             selectedDate: typeof args.selectedDate === "string" ? args.selectedDate : undefined,
             doctorId: typeof args.doctorId === "string" ? args.doctorId : undefined,
-            openBooking,
+            openBooking: openBooking && {
+              ...openBooking,
+              patientQuery: asSpoken(openBooking.patientQuery),
+            },
           },
         },
       };
@@ -2063,8 +2148,10 @@ export async function executeCopilotTool(
       const prefillInvoice = args.prefillInvoice as
         | {
             patientQuery?: string;
-            items?: Array<{ description: string; quantity?: number; unitPrice?: number }>;
-            paymentMode?: string;
+            items?: SpokenBillItem[];
+            addToExisting?: boolean;
+            discountPercent?: number;
+            paymentMode?: SpokenPaymentMode;
           }
         | undefined;
       if (
@@ -2088,7 +2175,11 @@ export async function executeCopilotTool(
               | "pending"
               | undefined,
             search: typeof args.search === "string" ? args.search : undefined,
-            prefillInvoice,
+            prefillInvoice: prefillInvoice && {
+              ...prefillInvoice,
+              patientQuery: asSpoken(prefillInvoice.patientQuery),
+              paymentMode: ifSpoken(prefillInvoice.paymentMode),
+            },
           },
         },
       };
