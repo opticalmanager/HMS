@@ -32,6 +32,7 @@ import {
 } from "@/utils/appointment-time";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { useStaffAccess } from "@/hooks/useStaffAccess";
+import { useKeepFresh } from "@/hooks/useKeepFresh";
 import { readSwrCache, fetchWithSwr, invalidateSwrCache } from "@/lib/client-swr";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
 import {
@@ -233,14 +234,12 @@ export default function DashboardPage() {
 
   React.useEffect(() => {
     void Promise.resolve().then(() => loadDashboardData(false));
-    const handleApptsUpdated = () => {
-      void loadDashboardData(true);
-    };
-    window.addEventListener("hms-appointments-updated", handleApptsUpdated);
-    return () => {
-      window.removeEventListener("hms-appointments-updated", handleApptsUpdated);
-    };
   }, [loadDashboardData]);
+
+  useKeepFresh(() => loadDashboardData(true), {
+    everyMs: 60_000,
+    events: ["hms-appointments-updated"],
+  });
 
   const yesterdayStr = React.useMemo(() => addDays(selectedDate, -1), [selectedDate]);
   const isTodaySelected = selectedDate === getLocalDateStr();

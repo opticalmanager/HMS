@@ -114,6 +114,7 @@ export async function POST(request: NextRequest) {
       appointmentId: parsed.data.appointmentId,
       rawTranscript: parsed.data.rawTranscript,
       extraction: parsed.data.extraction,
+      namesChecked: true,
     });
 
     return NextResponse.json(

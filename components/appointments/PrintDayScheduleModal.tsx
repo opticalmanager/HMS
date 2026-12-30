@@ -10,12 +10,12 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useClinicalStore } from "@/services/clinical-store";
-import { readSwrCache } from "@/lib/client-swr";
+import { useClinicLetterhead } from "@/hooks/useClinicLetterhead";
 import type { Appointment } from "@/types/hms";
 import { Printer, Calendar } from "lucide-react";
 
 interface PrintDayScheduleModalProps {
+  activeBranchId?: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   selectedDate: string;
@@ -29,8 +29,9 @@ export function PrintDayScheduleModal({
   selectedDate,
   selectedDoctorId = "all",
   appointments,
+  activeBranchId = null,
 }: PrintDayScheduleModalProps) {
-  const store = useClinicalStore();
+  const letterhead = useClinicLetterhead({ id: activeBranchId });
   const dayAppointments = React.useMemo(() => {
     const sourceList = appointments ?? [];
     return sourceList
@@ -46,13 +47,7 @@ export function PrintDayScheduleModal({
     window.print();
   };
 
-  const branding = readSwrCache<{ clinicName?: string; clinicLogoUrl?: string }>(
-    "clinic:branding",
-    60 * 60 * 1000
-  );
-  const clinicName = store.settings.hospitalName || branding?.clinicName || "";
-  const clinicAddress = store.settings.address || "";
-  const clinicPhone = store.settings.phone || "";
+  const { name: clinicName, address: clinicAddress, phone: clinicPhone } = letterhead;
   const clinicContactLine = [
     clinicAddress,
     clinicPhone ? `Tel: ${clinicPhone}` : "",

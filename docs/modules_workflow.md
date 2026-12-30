@@ -126,32 +126,19 @@ The hospital monolith coordinates patient care through a seamless multi-departme
 5. 80mm ESC/POS thermal receipt or A4 itemized invoice is printed with strict chrome isolation.
 6. Cashier shift drawer reconciliation balances opening float, collections, safe drops, and closing cash counts.
 
-### Step 7: 16 Healthray Clinical & Financial Management Categories & Sub-Reports
-Hospital administrators, accountants, and clinical heads access 16 operational report categories with dedicated sub-tabs in `/reports`:
-1. **Bill / Receipt Report**: Bills, Bill Item Wise, Bill Receipt, Group Wise, Item Wise Tax, Doctor Share, Discount, Procedure, Operator Wise, Emergency Bills
-2. **Collection Reports**: Total Collection (with formula summary: Current Period + Past Bill Collections = Net Collection), Operator Wise, Department Wise, Refund Report, Daily Cashier Shift Summary, Hospital Status
-3. **Revenue Sharing**: Treating Doctor Share (40/60 split), Department Payout Split
-4. **Referral Reports**: Doctor & Agent Referrals, Diagnostic Referrals
-5. **Patient Report**: Ledger Report, Patient Directory & Visit History, Patient Due / Deposit
-6. **Rx Report**: Drug Dispense & Prescription Frequency, Near-Expiry Stock Valuation
-7. **Consultation Report**: OPD Daily Footfall, Speciality-wise Census, Wait Times
-8. **Hospital Expenses**: Operational & Petty Cash Register, Vendor Purchase Register
-9. **Custom Report**: Custom MIS Queries, Department Summary
-10. **OPD Tracking**: Patient Turnaround & Queue Timers, Hourly Footfall Tracker
-11. **Patient Deposit & Refund**: Advance Deposits, Reversals & Refunds
-12. **Statutory GST Reports**: GSTR-1 Outward Supplies, GSTR-3B Tax Summary
-13. **TAT Reports**: Turnaround Time (Registration to Consultation), Diagnostic Lab TAT
-14. **Download History**: Export Audit Log, User Access Log
-15. **Revenue Leakage Reports**: Concessions, Waivers & Discounts Audit, Cancelled Invoices Register
-16. **Consent & Authorization**: Clinical Consent Forms, Patient Portal & Auth Logs
+### Step 7: Reports (`/reports`) & Audit Log (`/audit-logs`)
+Both pages read the clinic's own records. Nothing on them is sample data.
 
-#### UI/UX Architecture & Ergonomics:
-- **Left Collapsible Category Drawer (`w-56` / 224px)**: Real-time search filtering, active category badge counts, and `<` / `>` toggle button for maximizing tabular workspace.
-- **Horizontal Sub-Tabs Ribbon**: Instant tab-switching across sub-reports with zero latency.
-- **Multi-Field Filter Ribbon**: Duration selector (Today, Yesterday, Last 7/30 Days, This Month, Custom), Start/End date and time inputs, Doctor & Department selectors, Payment Mode filter, UHID/Patient search, OPD/IPD encounter radio buttons, and Due/Cancelled/Settled checkboxes.
-- **Top KPI Statistical Summary Cards**: Formatted in Indian Lakh/Crore (`₹`), mint green badge card (`#e8f5e9`) for Total Paid, soft coral card (`#ffebee`) for Total Due, and math formula cards for Collections.
-- **Enterprise High-Density Data Table**: Sticky headers and sticky left columns (`No.`, `UHID`, `Patient Name`, `Bill #`), status badges, and bottom Grand Total sums row.
-- **Reports Export Engine**: One-click Excel/CSV export (`exportToCsv` with UTF-8 BOM) and official A4 Print Preview with hospital headers.
+- **Billing**: Bills, Bill items, Sales by item, Billing by doctor, Discounts given, Unpaid bills
+- **Collection**: Collection by day, Payments received, Collected by
+- **GST**: GST by rate, GST by bill
+- **Appointments**: Appointments, Visits by doctor, Waiting times, Busy hours
+- **Patients**: New patients, Referrals
+- **Medicines**: Medicines prescribed, Stock to check
+
+Reports can be filtered by period, doctor, payment mode and search where it applies, follow the branch chosen at the top of the page, and can be printed or downloaded for Excel. To add one, describe it in `lib/reports-catalog.ts` and build it in `services/domain/report-service.ts`. A report is only offered when the app records what it needs, so there is none for cancelled bills or refunds yet.
+
+The audit log lists who changed what and when: bills issued, payments, approvals, staff access, documents, breaks, removed drafts and allergies.
 
 ---
 
@@ -282,7 +269,7 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
    - **Doctor AI Copilot (`/dashboard/copilot`)**: Upgraded `RxPrintModal` supports 1-click switching between OPD Treatment (Rx) and OPD Case Paper with direct layout settings link and unconstrained print styles.
    - **OPD Clinical Console (`/opd`)**: Actions dropdown provides 1-click generation of OPD Treatment, OPD Case Paper, Consent Form, and Lab Requisition.
    - **IPD Wards (`/ipd`)**: Inpatient records toolbar allows 1-click generation of Discharge Summaries, Initial Nursing Assessments, and Medication Charts.
-   - **Billing & POS (`/billing`)**: `ThermalReceiptModal` provides 1-click toggle between 80mm Thermal Receipt and A4 Tax Bill with dynamic totals calculation from line items.
+   - **Billing & POS (`/billing`)**: `UniversalPrintModal` switches between the 80mm thermal receipt and the A4 tax bill of the saved invoice.
    - **Print Isolation**: Strictly isolates document content via `print:hidden` on all workstation headers, sidebars, tabs, and zoom controls, while preserving custom margin padding and enforcing 1:1 print scaling with `print:transform-none`.
 
 

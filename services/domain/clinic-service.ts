@@ -73,7 +73,10 @@ export class ClinicService {
         workingHoursJson: defaultHours,
         invoicePrefix: "INV",
       })
+      .onConflictDoNothing({ target: clinicProfiles.organizationId })
       .returning();
+    // Another request of the same page created it a moment ago.
+    if (!created) return this.getClinicProfile(organizationId);
 
     return {
       id: created.id,

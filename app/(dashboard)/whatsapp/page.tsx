@@ -6,9 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { TemplatePreviewModal } from "@/components/whatsapp/TemplatePreviewModal";
+import { TemplatePreviewModal, type WhatsAppLogItem } from "@/components/whatsapp/TemplatePreviewModal";
 import { PatientBetaAccessCard } from "@/components/whatsapp/PatientBetaAccessCard";
-import type { WhatsAppLogItem } from "@/services/clinical-store";
 import {
   MessageSquare,
   Send,

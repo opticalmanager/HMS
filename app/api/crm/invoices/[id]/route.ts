@@ -300,7 +300,7 @@ export async function PUT(
     }
 
     const draft = await CounterBillService.replaceDraft(clinicId, id, bill);
-    const invoice = await CounterBillService.settle(clinicId, user.id, draft, {
+    const invoice = await CounterBillService.settle(clinicId, { id: user.id, email: user.email, role }, draft, {
       issue: bill.issueImmediately,
       payment: bill.payment,
     });

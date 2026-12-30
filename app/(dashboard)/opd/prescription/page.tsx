@@ -27,8 +27,15 @@ import { Badge } from "@/components/ui/badge";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import { cn } from "@/lib/utils";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
-import { mergeDictatedList, stated } from "@/lib/eva/rx-draft";
+import { applyRxSeed, stated } from "@/lib/eva/rx-draft";
 import { readSwrCache } from "@/lib/client-swr";
+import { DraftStatus } from "@/components/opd/DraftStatus";
+import { useRxDraft } from "@/hooks/useRxDraft";
+import { useOpdDraftSaving } from "@/hooks/useOpdDraftSaving";
+import { useStaffAccess } from "@/hooks/useStaffAccess";
+import { emptyRxDraft, type RxDraftContent } from "@/lib/validations/rx-draft";
+import { buildWorkupScopeKey } from "@/utils/opd-workup-cache";
+import { getLocalDateStr } from "@/utils/appointment-time";
 
 interface RxLineItem {
   id: string;
@@ -85,8 +92,42 @@ interface SavedPrescription {
     instructions?: string;
   }>;
   followUpDate: string | null;
+  followUpInstructions?: string | null;
+  advice?: string | null;
+  symptomsJson?: string[] | null;
+  therapiesJson?: Array<{
+    therapyName: string;
+    frequency?: string;
+    duration?: string;
+    instructions?: string;
+  }> | null;
   createdAt: string;
   approvedAt: string | null;
+}
+
+type OtherRxParts = Pick<
+  RxDraftContent,
+  "symptoms" | "therapies" | "clinicalAdvice" | "followUpInstructions"
+>;
+const NO_OTHER_PARTS: OtherRxParts = {
+  symptoms: [],
+  therapies: [],
+  clinicalAdvice: "",
+  followUpInstructions: "",
+};
+
+const DAY_MS = 86_400_000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The follow-up is shown as a date and stored in days, as on the OPD prescription pop-up. */
+const daysUntil = (day: string) =>
+  Math.round((Date.parse(day) - Date.parse(getLocalDateStr())) / DAY_MS);
+function dateInDays(days: string): string {
+  const count = parseInt(days, 10);
+  if (!(count > 0)) return "";
+  const date = new Date();
+  date.setDate(date.getDate() + count);
+  return getLocalDateStr(date);
 }
 
 const FREQUENCY_PRESETS = [
@@ -101,6 +142,52 @@ const FREQUENCY_PRESETS = [
   "HS",
   "SOS",
 ];
+
+/** Symptoms, therapies and advice that came from the OPD pop-up. They are saved with it. */
+function OtherParts({
+  parts,
+  onChange,
+  locked,
+}: {
+  parts: OtherRxParts;
+  onChange: (parts: OtherRxParts) => void;
+  locked: boolean;
+}) {
+  const lines = [
+    { key: "symptoms", label: "Symptoms", text: parts.symptoms.join(", ") },
+    {
+      key: "therapies",
+      label: "Therapies",
+      text: parts.therapies
+        .map((t) => [t.therapyName, t.frequency, t.duration, t.instructions].filter(Boolean).join(", "))
+        .join("; "),
+    },
+    { key: "clinicalAdvice", label: "Advice", text: parts.clinicalAdvice },
+    { key: "followUpInstructions", label: "Follow-up instructions", text: parts.followUpInstructions },
+  ] as const;
+  const filled = lines.filter((line) => line.text.trim());
+  if (filled.length === 0) return null;
+  return (
+    <dl className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs space-y-1">
+      {filled.map(({ key, label, text }) => (
+        <div key={key} className="flex items-start gap-2">
+          <dt className="font-semibold text-slate-600 shrink-0">{label}:</dt>
+          <dd className="flex-1 text-slate-800">{text}</dd>
+          {!locked && (
+            <button
+              type="button"
+              aria-label={`Remove ${label.toLowerCase()}`}
+              onClick={() => onChange({ ...parts, [key]: NO_OTHER_PARTS[key] })}
+              className="p-1 -m-1 text-slate-400 hover:text-rose-600"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 function OpdPrescriptionContent() {
   const searchParams = useSearchParams();
@@ -126,6 +213,8 @@ function OpdPrescriptionContent() {
   const [followUpDate, setFollowUpDate] = useState("");
   const [items, setItems] = useState<RxLineItem[]>([]);
   // Dictated medicines with a missing dosage, frequency or duration, shown with entry boxes.
+  // Written in the OPD pop-up or by Eva. This page shows and saves them, but does not edit them.
+  const [otherParts, setOtherParts] = useState<OtherRxParts>(NO_OTHER_PARTS);
   const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(new Set());
 
   // Medicine master search
@@ -138,10 +227,10 @@ function OpdPrescriptionContent() {
   const [draftGeneric, setDraftGeneric] = useState("");
   const [draftMasterId, setDraftMasterId] = useState<string | null>(null);
   const [draftStrength, setDraftStrength] = useState("");
-  const [draftDosage, setDraftDosage] = useState("1 tab / 1 drop");
+  const [draftDosage, setDraftDosage] = useState("");
   const [draftFrequency, setDraftFrequency] = useState("1-0-1");
   const [draftDuration, setDraftDuration] = useState(5);
-  const [draftInstructions, setDraftInstructions] = useState("After meals");
+  const [draftInstructions, setDraftInstructions] = useState("");
 
   const [printOpen, setPrintOpen] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -155,6 +244,52 @@ function OpdPrescriptionContent() {
       setFeedback((prev) => (prev?.text === text ? null : prev));
     }, 5000);
   };
+
+  const { access } = useStaffAccess();
+  const clinicId = access?.clinicId ?? null;
+  useOpdDraftSaving(clinicId);
+  const followUpDays = followUpDate && daysUntil(followUpDate) > 0 ? String(daysUntil(followUpDate)) : "";
+  const content: RxDraftContent = {
+    chiefComplaint,
+    diagnosis,
+    followUpDays,
+    ...otherParts,
+    items: items.map((item) => ({
+      id: item.id,
+      spokenName: item.brandName,
+      ...(item.genericName ? { genericName: item.genericName } : {}),
+      ...(item.strength ? { strength: item.strength } : {}),
+      ...(item.medicineMasterId ? { medicineMasterId: item.medicineMasterId } : {}),
+      dosage: item.dosage,
+      frequency: item.frequency,
+      durationDays: item.durationDays,
+      instructions: item.instructions,
+    })),
+    ...(activeStatus === "DRAFT" && activeRxId ? { prescriptionId: activeRxId } : {}),
+  };
+  const {
+    readyKey,
+    status: draftStatus,
+    finish: finishDraft,
+  } = useRxDraft({
+    scopeKey: clinicId && UUID_RE.test(appointmentId) ? buildWorkupScopeKey(clinicId, appointmentId) : null,
+    active: activeStatus !== "APPROVED",
+    content,
+    start: emptyRxDraft({ chiefComplaint: initialComplaint, diagnosis: initialDiagnosis }),
+    apply: ({ symptoms, therapies, clinicalAdvice, followUpInstructions, ...draft }) => {
+      setChiefComplaint(draft.chiefComplaint);
+      setDiagnosis(draft.diagnosis);
+      setFollowUpDate(dateInDays(draft.followUpDays));
+      setOtherParts({ symptoms, therapies, clinicalAdvice, followUpInstructions });
+      setItems(draft.items.map(({ spokenName, ...item }) => ({ ...item, brandName: spokenName })));
+      setActiveRxId(draft.prescriptionId ?? null);
+      setActiveStatus(draft.prescriptionId ? "DRAFT" : "NEW");
+    },
+    onSavedElsewhere: () => {
+      notify("success", "This prescription was saved on another computer. It is in the list.");
+      void loadContext();
+    },
+  });
 
   const loadContext = useCallback(async () => {
     setLoading(true);
@@ -250,16 +385,17 @@ function OpdPrescriptionContent() {
       notify("error", "Enter a medicine name before adding.");
       return;
     }
+    const id = `rx-item-${crypto.randomUUID()}`;
     setItems((prev) => [
       ...prev,
       {
-        id: `rx-item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id,
         medicineMasterId: draftMasterId,
         brandName: draftBrand.trim(),
         genericName: draftGeneric.trim() || null,
         strength: draftStrength.trim() || null,
-        dosage: draftDosage.trim() || "1 unit",
-        frequency: draftFrequency.trim() || "1-0-1",
+        dosage: draftDosage.trim(),
+        frequency: draftFrequency,
         durationDays: Math.max(1, Number(draftDuration) || 5),
         instructions: draftInstructions.trim(),
       },
@@ -268,6 +404,10 @@ function OpdPrescriptionContent() {
     setDraftGeneric("");
     setDraftMasterId(null);
     setDraftStrength("");
+    // The next medicine must not take these over without anyone noticing.
+    setDraftDosage("");
+    setDraftInstructions("");
+    if (!draftDosage.trim()) setEditingIds((prev) => new Set([...prev, id]));
   };
 
   const handleSaveDraft = async (): Promise<string | null> => {
@@ -281,6 +421,14 @@ function OpdPrescriptionContent() {
     }
 
     setSaving(true);
+    const therapies = otherParts.therapies.map(
+      ({ therapyName, frequency, duration, instructions }) => ({
+        therapyName,
+        frequency,
+        duration,
+        instructions,
+      })
+    );
     try {
       if (activeRxId && activeStatus === "DRAFT") {
         const res = await fetch(`/api/crm/prescriptions/${activeRxId}`, {
@@ -290,6 +438,10 @@ function OpdPrescriptionContent() {
             chiefComplaint: chiefComplaint.trim() || null,
             diagnosis: diagnosis.trim() || null,
             followUpDate: followUpDate || null,
+            symptoms: otherParts.symptoms,
+            therapies,
+            advice: otherParts.clinicalAdvice.trim() || null,
+            followUpInstructions: otherParts.followUpInstructions.trim() || null,
             items: items.map((i) => ({
               spokenName: i.brandName,
               brandName: i.brandName,
@@ -307,7 +459,8 @@ function OpdPrescriptionContent() {
         if (!res.ok || !data.success) {
           throw new Error(data.error || "Failed to update prescription draft");
         }
-        notify("success", "Prescription draft updated in database.");
+        finishDraft(content);
+        notify("success", "Prescription draft saved.");
         await loadContext();
         return activeRxId;
       }
@@ -320,20 +473,24 @@ function OpdPrescriptionContent() {
           patientId,
           appointmentId: appointmentId || null,
           extraction: {
-            chiefComplaint: chiefComplaint.trim() || "OPD Consultation",
-            diagnosis: diagnosis.trim() || "Clinical evaluation",
-            prescribedItems: items.map((i) => ({
+            transcript: "Prescription written on the prescription page",
+            chiefComplaint: chiefComplaint.trim() || null,
+            symptoms: otherParts.symptoms,
+            diagnosis: diagnosis.trim() || null,
+            medicines: items.map((i) => ({
               spokenName: i.brandName,
-              brandName: i.brandName,
-              genericName: i.genericName || undefined,
               dosage: i.dosage,
               frequency: i.frequency,
               durationDays: i.durationDays,
-              instructions: i.instructions || undefined,
+              instructions: i.instructions,
+              confidence: 1,
             })),
+            therapies: therapies.map((t) => ({ ...t, confidence: 1 })),
             billableItems: [],
-            clinicalAdvice: [],
-            followUpDays: null,
+            followUpDays: followUpDays ? Number(followUpDays) : null,
+            followUpInstructions: otherParts.followUpInstructions.trim() || null,
+            clinicalAdvice: otherParts.clinicalAdvice.trim() || null,
+            missingInfoWarnings: [],
           },
         }),
       });
@@ -344,7 +501,8 @@ function OpdPrescriptionContent() {
       const createdId = data.prescription?.id as string;
       setActiveRxId(createdId);
       setActiveStatus("DRAFT");
-      notify("success", "Prescription draft saved to database.");
+      finishDraft({ ...content, prescriptionId: createdId });
+      notify("success", "Prescription draft saved.");
       await loadContext();
       return createdId;
     } catch (err) {
@@ -400,6 +558,18 @@ function OpdPrescriptionContent() {
     setChiefComplaint(rx.chiefComplaint || "");
     setDiagnosis(rx.diagnosis || "");
     setFollowUpDate(rx.followUpDate ? rx.followUpDate.slice(0, 10) : "");
+    setOtherParts({
+      symptoms: rx.symptomsJson ?? [],
+      therapies: (rx.therapiesJson ?? []).map((therapy, idx) => ({
+        id: `hist-${rx.id}-therapy-${idx}`,
+        therapyName: therapy.therapyName,
+        frequency: therapy.frequency ?? "",
+        duration: therapy.duration ?? "",
+        instructions: therapy.instructions ?? "",
+      })),
+      clinicalAdvice: rx.advice ?? "",
+      followUpInstructions: rx.followUpInstructions ?? "",
+    });
     setItems(
       (rx.itemsJson || []).map((item, idx) => ({
         id: `hist-${rx.id}-${idx}`,
@@ -407,7 +577,8 @@ function OpdPrescriptionContent() {
         genericName: item.genericName || null,
         dosage: item.dosage,
         frequency: item.frequency,
-        durationDays: item.durationDays || 5,
+        // 0 shows it as missing, so that it is entered and not guessed.
+        durationDays: item.durationDays || 0,
         instructions: item.instructions || "",
       }))
     );
@@ -441,46 +612,50 @@ function OpdPrescriptionContent() {
       }
       if (payload.chiefComplaint) setChiefComplaint(payload.chiefComplaint);
       if (payload.diagnosis) setDiagnosis(payload.diagnosis);
-      const merged = mergeDictatedList({
-        existing: items,
-        spoken: payload.medicines,
-        remove: payload.removeMedicines,
-        nameOf: (item) => item.brandName,
-        spokenNameOf: (m) => m.brandName,
-        update: (item, { dosage, frequency, durationDays, instructions }) => ({
-          ...item,
-          ...stated({ dosage, frequency, durationDays, instructions }),
-        }),
-        create: (m): RxLineItem => ({
-          id: `eva-${crypto.randomUUID()}`,
-          brandName: m.brandName,
-          dosage: m.dosage || "",
-          frequency: m.frequency || "",
-          // 0 means the doctor did not say it. It is shown as missing and must be entered.
-          durationDays: m.durationDays || 0,
-          instructions: m.instructions || "",
-        }),
+      const { symptoms, medicines, therapies } = applyRxSeed(payload, {
+        symptoms: otherParts.symptoms,
+        items: content.items,
+        therapies: otherParts.therapies,
       });
-      setItems(merged.items);
-      const incomplete = merged.added.filter((i) => !i.dosage || !i.frequency || !i.durationDays);
+      setItems(medicines.items.map(({ spokenName, ...item }) => ({ ...item, brandName: spokenName })));
+      setOtherParts((prev) => ({
+        ...prev,
+        symptoms,
+        therapies: therapies.items,
+        ...stated({
+          clinicalAdvice: payload.clinicalAdvice,
+          followUpInstructions: payload.followUpInstructions,
+        }),
+      }));
+      if (payload.followUpDays) setFollowUpDate(dateInDays(payload.followUpDays));
+      const incomplete = medicines.added.filter((i) => !i.dosage || !i.frequency || !i.durationDays);
       if (incomplete.length > 0) {
         setEditingIds((prev) => new Set([...prev, ...incomplete.map((i) => i.id)]));
       }
-      const notHere = [
-        payload.clinicalAdvice && "advice",
-        payload.followUpDays && "follow-up",
-        payload.therapies?.length && "therapies",
-        payload.symptoms?.length && "symptoms",
-      ].filter(Boolean);
+      const notFound = [...medicines.notFound, ...therapies.notFound];
       const problems = [
-        notHere.length > 0 && `Not filled on this page: ${notHere.join(", ")}.`,
-        merged.notFound.length > 0 &&
-          `Not on this prescription, so nothing was removed: ${merged.notFound.join(", ")}.`,
+        payload.remarks && "There is no field for remarks on this page.",
+        notFound.length > 0 &&
+          `Not on this prescription, so nothing was removed: ${notFound.join(", ")}.`,
       ].filter(Boolean);
       return problems.length > 0 ? { ok: true, error: problems.join(" ") } : { ok: true };
     },
     getRxValues: () => ({
-      ...stated({ chiefComplaint, diagnosis }),
+      ...stated({
+        chiefComplaint,
+        diagnosis,
+        followUpDays,
+        clinicalAdvice: otherParts.clinicalAdvice,
+        followUpInstructions: otherParts.followUpInstructions,
+      }),
+      ...(otherParts.symptoms.length ? { symptoms: otherParts.symptoms } : {}),
+      ...(otherParts.therapies.length
+        ? {
+            therapies: otherParts.therapies.map(({ therapyName, frequency, duration, instructions }) =>
+              stated({ therapyName, frequency, duration, instructions })
+            ),
+          }
+        : {}),
       medicines: items.map(({ brandName, dosage, frequency, durationDays, instructions }) =>
         stated({ brandName, dosage, frequency, durationDays, instructions })
       ),
@@ -547,6 +722,7 @@ function OpdPrescriptionContent() {
                 ? "Saved Draft"
                 : "New Prescription"}
             </Badge>
+            <DraftStatus status={draftStatus} />
           </div>
         </div>
 
@@ -852,6 +1028,8 @@ function OpdPrescriptionContent() {
               </div>
             </div>
 
+            <OtherParts parts={otherParts} onChange={setOtherParts} locked={isLocked} />
+
             {items.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-400">
                 No medicines added yet. Search the drug master or enter a medicine above.
@@ -882,7 +1060,7 @@ function OpdPrescriptionContent() {
                       </div>
                       <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 pl-7">
                         <span className="font-semibold text-slate-800">
-                          {item.dosage}
+                          {item.dosage || "Dosage not stated"}
                         </span>
                         <span>•</span>
                         <span className="font-mono font-semibold text-blue-700">
@@ -965,6 +1143,7 @@ function OpdPrescriptionContent() {
                   setActiveRxId(null);
                   setActiveStatus("NEW");
                   setItems([]);
+                  setOtherParts(NO_OTHER_PARTS);
                 }}
                 className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
               >
@@ -1061,14 +1240,22 @@ function OpdPrescriptionContent() {
           doctorName: selectedDoctor?.fullName || "",
           doctorSpecialty: selectedDoctor?.specialty || "",
           date: new Date().toLocaleDateString("en-IN"),
-          complaints: chiefComplaint ? [chiefComplaint] : [],
+          complaints: [chiefComplaint, ...otherParts.symptoms].filter(Boolean),
           diagnosis: diagnosis || undefined,
-          followUp: followUpDate || undefined,
+          followUp:
+            [
+              followUpDate && new Date(`${followUpDate}T00:00:00`).toLocaleDateString("en-IN"),
+              otherParts.followUpInstructions,
+            ]
+              .filter(Boolean)
+              .join(". ") || undefined,
+          advice: otherParts.clinicalAdvice.trim() ? [otherParts.clinicalAdvice.trim()] : [],
+          therapies: otherParts.therapies,
           medicines: items.map((m) => ({
             name: m.brandName,
             dosage: m.dosage,
             frequency: m.frequency,
-            duration: `${m.durationDays} days`,
+            duration: m.durationDays ? `${m.durationDays} days` : "",
             instructions: m.instructions,
           })),
         }}

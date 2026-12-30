@@ -121,7 +121,7 @@ export async function POST(request: NextRequest) {
         ...parsed.data,
         items: parsed.data.items as CounterBillItem[],
       });
-      const invoice = await CounterBillService.settle(clinicId, user.id, draft, {
+      const invoice = await CounterBillService.settle(clinicId, { id: user.id, email: user.email, role }, draft, {
         issue: parsed.data.issueImmediately,
         payment: parsed.data.payment,
       });

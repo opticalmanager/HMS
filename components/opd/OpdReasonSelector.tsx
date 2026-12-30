@@ -109,8 +109,7 @@ export function OpdReasonSelector({
             const canClose =
               Boolean(onRemovePage) &&
               addedPages.length > 1 &&
-              !isTabFinalized &&
-              !isTabSaved;
+              !isTabFinalized;
 
             return (
               <div
@@ -134,7 +133,7 @@ export function OpdReasonSelector({
                   isTabFinalized
                     ? " (Finalized)"
                     : isTabDirty
-                    ? " (Unsaved changes preserved)"
+                    ? " (Not saved yet)"
                     : isTabSaved
                     ? " (Saved)"
                     : ""

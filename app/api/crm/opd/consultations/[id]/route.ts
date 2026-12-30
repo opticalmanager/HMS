@@ -4,7 +4,12 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { opdConsultations } from "@/db/schema/clinical";
 import { assertInBranchLimit, handleAuthError, requireOpdAccess } from "@/lib/auth-guard";
-import { FINALIZED_MESSAGE } from "@/services/domain/opd-service";
+import {
+  FINALIZED_MESSAGE,
+  OpdDomainService,
+  OpdLockedError,
+  OpdNotFoundError,
+} from "@/services/domain/opd-service";
 
 const patchConsultationSchema = z.object({
   chiefComplaints: z.array(z.string().trim().min(1)).optional(),
@@ -147,6 +152,39 @@ export async function PATCH(
       consultation: updated,
     });
   } catch (error) {
+    return handleAuthError(error);
+  }
+}
+
+/** Removes a draft form that was added by mistake. A finalized form always stays. */
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { clinicId, branchLimit, scope, user, role } = await requireOpdAccess("draft", {
+      headers: request.headers,
+      redirectIfUnauthorized: false,
+      pathname: request.nextUrl.pathname,
+    });
+    const { id } = await context.params;
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json({ success: false, error: "Invalid consultation UUID" }, { status: 400 });
+    }
+    await OpdDomainService.removeDraft(
+      clinicId,
+      id,
+      { id: user.id, email: user.email, role },
+      branchLimit ?? (scope.isRestricted ? scope.allowedBranchIds : null)
+    );
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    if (error instanceof OpdNotFoundError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 404 });
+    }
+    if (error instanceof OpdLockedError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 409 });
+    }
     return handleAuthError(error);
   }
 }

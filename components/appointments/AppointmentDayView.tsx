@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import type { Appointment, DoctorBlock } from "@/types/hms";
+import type { Appointment } from "@/types/hms";
+import { findBreak, type DoctorBreak } from "@/lib/doctor-breaks";
 import { Plus, Coffee } from "lucide-react";
 import {
   DAY_VIEW_SLOT_BUCKETS,
@@ -16,7 +17,7 @@ import { getAppointmentStatusMeta } from "@/utils/appointment-status";
 interface AppointmentDayViewProps {
   selectedDate: string;
   appointments: Appointment[];
-  doctorBlocks: DoctorBlock[];
+  breaks: DoctorBreak[];
   doctors?: Array<{ id: string; name: string; dept: string }>;
   selectedDoctorId?: string;
   onSlotClick: (doctorId: string, doctorName: string, timeSlot: string) => void;
@@ -28,7 +29,7 @@ const HOURS = DAY_VIEW_SLOT_BUCKETS;
 export function AppointmentDayView({
   selectedDate,
   appointments,
-  doctorBlocks,
+  breaks,
   doctors,
   selectedDoctorId = "all",
   onSlotClick,
@@ -135,23 +136,11 @@ export function AppointmentDayView({
                     })
                 );
 
-                // Check if slot is blocked (e.g. Lunch break or OT)
-                const block = doctorBlocks.find((b) => {
-                  const matchesDoc =
-                    b.doctorId === "all" ||
-                    b.doctorId === doc.id ||
-                    b.doctorName?.toLowerCase() === doc.name.toLowerCase();
-                  if (!matchesDoc || selectedDate < b.startDate || selectedDate > b.endDate) {
-                    return false;
-                  }
-                  if (!b.startTime) return true;
-                  const bStart = parseSlotMinutes(b.startTime);
-                  const bEnd = parseSlotMinutes(b.endTime || b.startTime);
-                  if (slotMins !== null && bStart !== null && bEnd !== null) {
-                    return slotMins >= bStart && slotMins <= bEnd;
-                  }
-                  return slotTime >= b.startTime && slotTime <= (b.endTime || "");
-                });
+                // Appointments booked before the break was added stay visible.
+                const block =
+                  apts.length === 0 && slotMins !== null
+                    ? findBreak(breaks, doc.id, selectedDate, slotMins, 30)
+                    : undefined;
 
                 if (block) {
                   return (
@@ -161,8 +150,8 @@ export function AppointmentDayView({
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <Coffee className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                        <span className="font-semibold capitalize text-[11px] truncate">
-                          {block.reason.replace("_", " ")} Block
+                        <span className="font-semibold text-[11px] truncate" title={block.reason}>
+                          {block.reason}
                         </span>
                       </div>
                       <span className="shrink-0 rounded-full border border-amber-300 bg-white px-1.5 py-0.5 text-[9px] font-semibold text-amber-700">

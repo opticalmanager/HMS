@@ -140,7 +140,7 @@ describe("Saving, changing and issuing a draft bill", () => {
       DraftBillChangedError
     );
 
-    const paid = await CounterBillService.settle(org, userId, updated, {
+    const paid = await CounterBillService.settle(org, { id: userId, email: "biller@test.local", role: "receptionist" }, updated, {
       issue: true,
       payment: { amount: 200, paymentMode: "upi" },
     });

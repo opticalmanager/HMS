@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { clearOldClinicData } from "@/lib/legacy-browser-data";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
@@ -37,6 +38,9 @@ export function DashboardShell({
   const [commandOpen, setCommandOpen] = React.useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+
+  // Earlier versions kept clinic records in the browser. They live on the server now.
+  React.useEffect(() => clearOldClinicData(), []);
 
   // Global Keyboard Shortcut: Ctrl+B or Cmd+B to smartly toggle navigation sidebar
   React.useEffect(() => {

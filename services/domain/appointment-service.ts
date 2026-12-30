@@ -5698,6 +5698,11 @@ export class AppointmentDomainService {
       );
     }
 
+    // The first time the patient is called in. The waiting-time report counts up to here.
+    if (input.status === "in_consultation" && !existing.calledAt) {
+      updateValues.calledAt = now;
+    }
+
     if (input.status === "completed" && existing.status !== "completed") {
       updateValues.completedAt = now;
       updateValues.thankYouSentAt = now;

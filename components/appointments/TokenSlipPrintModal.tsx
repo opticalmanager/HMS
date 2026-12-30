@@ -11,8 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Printer, CheckCircle2, ReceiptText, FileText } from "lucide-react";
 import type { Appointment } from "@/types/hms";
-import { useClinicalStore } from "@/services/clinical-store";
-import { readSwrCache } from "@/lib/client-swr";
+import { useClinicLetterhead } from "@/hooks/useClinicLetterhead";
 import { PrintPortal } from "@/components/print/PrintPortal";
 import { formatCurrencyINR } from "@/utils/formatting";
 import { formatSessionLabel } from "@/utils/appointment-time";
@@ -37,27 +36,6 @@ const PRINT_PAGE_CSS: Record<TokenPageFormat, string> = {
   a4: "@media print { @page { size: A4 portrait; margin: 10mm; } }",
 };
 
-interface ClinicMetaBranch {
-  id: string;
-  name: string;
-  branchCode: string;
-  addressLine1: string;
-  addressLine2: string | null;
-  city: string;
-  pincode: string;
-  phone: string;
-}
-
-interface ClinicMetaResponse {
-  organization?: {
-    name?: string | null;
-    logoUrl?: string | null;
-    primaryContactPhone?: string | null;
-    primaryContactEmail?: string | null;
-  } | null;
-  branches?: ClinicMetaBranch[];
-}
-
 interface TokenSlipPrintModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -69,7 +47,6 @@ export function TokenSlipPrintModal({
   onOpenChange,
   appointment,
 }: TokenSlipPrintModalProps) {
-  const store = useClinicalStore();
   const [pageFormat, setPageFormat] = React.useState<TokenPageFormat>(() => {
     if (typeof window === "undefined") return "thermal";
     try {
@@ -82,25 +59,10 @@ export function TokenSlipPrintModal({
     }
     return "thermal";
   });
-  const [clinicMeta, setClinicMeta] = React.useState<ClinicMetaResponse | null>(null);
-
-  React.useEffect(() => {
-    if (!open) return;
-    let active = true;
-    fetch("/api/crm/settings/clinic")
-      .then((res) => res.json())
-      .then((json) => {
-        if (!active || !json?.success) return;
-        setClinicMeta({
-          organization: json.organization ?? null,
-          branches: Array.isArray(json.branches) ? json.branches : [],
-        });
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [open]);
+  const letterhead = useClinicLetterhead({
+    id: appointment?.branchId,
+    code: appointment?.branchCode,
+  });
 
   const handleFormatChange = (format: TokenPageFormat) => {
     setPageFormat(format);
@@ -117,47 +79,16 @@ export function TokenSlipPrintModal({
     window.print();
   };
 
-  const branding = readSwrCache<{ clinicName?: string; clinicLogoUrl?: string }>(
-    "clinic:branding",
-    60 * 60 * 1000
-  );
-  const matchedBranch =
-    clinicMeta?.branches?.find(
-      (b) =>
-        (appointment.branchId && b.id === appointment.branchId) ||
-        (appointment.branchCode && b.branchCode === appointment.branchCode)
-    ) ?? clinicMeta?.branches?.[0];
+  const {
+    name: clinicName,
+    phone: clinicPhone,
+    email: clinicEmail,
+    address: clinicAddress,
+    logoUrl: clinicLogoUrl,
+  } = letterhead;
 
-  const clinicName =
-    clinicMeta?.organization?.name ||
-    branding?.clinicName ||
-    store.settings.hospitalName ||
-    "Visual Eyez India";
-  const clinicPhone =
-    matchedBranch?.phone ||
-    clinicMeta?.organization?.primaryContactPhone ||
-    store.settings.phone ||
-    "";
-  const clinicEmail =
-    clinicMeta?.organization?.primaryContactEmail || store.settings.email || "";
-  const clinicAddress = matchedBranch
-    ? [
-        matchedBranch.addressLine1,
-        matchedBranch.addressLine2,
-        matchedBranch.city,
-        matchedBranch.pincode,
-      ]
-        .filter(Boolean)
-        .join(", ")
-    : store.settings.address || "";
-  const clinicLogoUrl =
-    clinicMeta?.organization?.logoUrl ||
-    branding?.clinicLogoUrl ||
-    store.settings.letterheadConfig?.headerLogoUrl ||
-    "";
-
-  const branchDisplayName = appointment.branchName || matchedBranch?.name || "";
-  const branchDisplayCode = appointment.branchCode || matchedBranch?.branchCode || "";
+  const branchDisplayName = appointment.branchName || "";
+  const branchDisplayCode = appointment.branchCode || "";
   const visitTypeLabel =
     appointment.appointmentTypeName || appointment.department || "OPD Consultation";
   const generatedTimestamp = new Date().toLocaleString("en-IN");

@@ -17,7 +17,6 @@ import {
   computeRangeDurationMinutes,
   nextSlotRange,
 } from "@/utils/appointment-slot-range";
-import { clinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { AppointmentService } from "@/services/appointment.service";
 import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
@@ -1576,7 +1575,6 @@ export function AppointmentBookingModal({
         record.sessionNumber = realAppointment.sessionNumber ?? undefined;
         record.totalSessions = realAppointment.totalSessions ?? undefined;
 
-        clinicalStore.addAppointment(record);
         if (!firstRecord) firstRecord = record;
       }
 

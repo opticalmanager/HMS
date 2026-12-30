@@ -8,6 +8,7 @@ import { appointments } from "@/db/schema/appointments";
 import { computeLineItemGst } from "@/lib/indian-states";
 import { buildBillNotes } from "@/lib/billing/draft-bill";
 import type { BillHeader, BillPayment, CounterBillItem } from "@/lib/validations/billing";
+import { AuditService, type AuditActor } from "@/services/domain/audit-service";
 import {
   BillingDomainService,
   CannotModifyIssuedInvoiceError,
@@ -246,7 +247,7 @@ export class CounterBillService {
   /** Issues the bill and records the payment, when the person asked for either. */
   static async settle(
     organizationId: string,
-    userId: string,
+    actor: AuditActor,
     invoice: InvoiceEntity,
     options: { issue: boolean; payment?: BillPayment | null }
   ): Promise<InvoiceEntity> {
@@ -257,12 +258,22 @@ export class CounterBillService {
         invoiceId: current.id,
         preloadedInvoice: current,
       });
+      await AuditService.record({
+        organizationId,
+        branchId: current.branchId,
+        actor,
+        action: "INVOICE_ISSUED",
+        module: "billing",
+        entityType: "invoice",
+        entityId: current.id,
+        newData: { total: current.grandTotal },
+      });
     }
     if (options.payment && options.payment.amount > 0) {
       const result = await BillingDomainService.recordPayment({
         organizationId,
         invoiceId: current.id,
-        collectedByUserId: userId,
+        collectedByUserId: actor.id,
         amount: options.payment.amount,
         paymentMode: options.payment.paymentMode,
         transactionReference: options.payment.transactionReference ?? null,
@@ -270,6 +281,21 @@ export class CounterBillService {
         preloadedInvoice: current,
       });
       current = result.invoice;
+      await AuditService.record({
+        organizationId,
+        branchId: current.branchId,
+        actor,
+        action: "PAYMENT_RECORDED",
+        module: "billing",
+        entityType: "invoice",
+        entityId: current.id,
+        newData: {
+          receiptNumber: result.payment.receiptNumber,
+          amount: result.payment.amount,
+          paymentMode: result.payment.paymentMode,
+          balanceDue: current.balanceDue,
+        },
+      });
     }
     return current;
   }

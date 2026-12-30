@@ -96,12 +96,15 @@ In addition to role-level RBAC (`lib/auth-permissions.ts`), each staff member ha
      | `canManageInventory` | `POST`/`PATCH /api/crm/catalog/medicines`, `POST /api/crm/inventory`, `POST /api/crm/inventory/adjust` |
      | `canUseAiCopilot` | every `/api/crm/copilot/*` route |
      | `canSendWhatsapp` | `POST /api/crm/whatsapp/outbox` |
+     | `canViewFinancials` | `GET /api/crm/reports` for the billing, collection and GST reports |
      | `canManageStaff` | `POST /api/crm/staff`, `PATCH`/`DELETE /api/crm/staff/:memberId` |
 
    - `canManageStaff` is owner-grantable only.
    - **OPD page tick (`requireOpdAccess()` in `lib/auth-guard.ts`):** opening and saving OPD forms and draft prescriptions (`GET`/`POST /api/crm/opd/consultations`, `PATCH /api/crm/opd/consultations/:id`, `GET`/`POST /api/crm/prescriptions`, `GET`/`PATCH /api/crm/prescriptions/:id`, `/api/crm/opd/allergies`) is allowed for every staff member whose `allowedPages` include `opd`, whatever their designation. A branch-restricted person let in by the tick only reaches records of their own branches. Finalizing and approving still need `prescription:approve` and `canApprovePrescriptions`, and a person who cannot approve gets `409` when changing a finalized form.
    - **EVA AI** needs both `canUseAiCopilot` and the `copilot` page. The floating icon is hidden without them. What EVA may do is decided by that person's own pages and toggles (`modules/ai/copilot/access-policy.ts`), never by designation: bill tools need the `billing` page, OPD tools the `opd` page, discounts `canGiveDiscounts`. `fill_screen_fields` is refused on a page the person does not have, and always on Staff Access. Questions follow the same rule: appointments need the `appointments`, `opd` or `dashboard` page, a patient's record the `patients`, `opd`, `appointments` or `billing` page. Staff limited to some branches only get records and names of those branches, and an empty branch list shows nothing. The name hints for live dictation follow the same limits.
-   - `canVoidOrRefundBills`, `canViewFinancials` and `canExportData` have no dedicated endpoint yet (no invoice-void, reports or export routes exist); they remain stored preferences until those routes ship.
+   - **Documents and prescription drafts** (`/api/crm/opd/documents`, `/api/crm/opd/rx-drafts`) follow the same OPD page tick. Only the uploader or a person who may approve can remove a document.
+   - **Reports** need the `reports` page, and money reports also `canViewFinancials`. **Audit Logs** need the `audit-logs` page. Both are limited to the person's branches.
+   - `canVoidOrRefundBills` and `canExportData` have no dedicated endpoint yet (no invoice-void or export routes exist); they remain stored preferences until those routes ship.
 3. **Branch Data Scope (`dataScopeMode` & `allowedBranchIds`):**
    - `ALL_BRANCHES`: Staff can switch across all active clinic centres (`BranchSwitcher.tsx` shows `"All Centres"`).
    - `ASSIGNED_BRANCHES`: Server guards (`getEffectiveBranchScope` / `getStaffAccessContext` in `lib/auth-guard.ts`) restrict Appointments, Patients, Invoices, Doctors, and Branches to `allowedBranchIds`, and `BranchSwitcher.tsx` hides `"All Centres"`. `assertBranchInScope()` rejects single-record operations targeting a branch outside the scope, and rejects a missing branch (fail-closed).

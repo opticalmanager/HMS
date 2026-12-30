@@ -11,7 +11,8 @@ import {
 } from "@/db/schema/billing";
 import { branches } from "@/db/schema/branches";
 import { patients } from "@/db/schema/patients";
-import { profiles } from "@/db/schema/profiles";
+import { profiles, type NewProfile } from "@/db/schema/profiles";
+import { member, user } from "@/db/schema/auth";
 import { env } from "@/lib/env";
 import { getOrSetCache } from "@/lib/server-cache";
 import { fuzzyMatchTariffs } from "@/lib/fuzzy-search";
@@ -84,6 +85,36 @@ export interface CreateDraftInvoiceInput {
 }
 
 /**
+ * The `profiles` row that bills and payments of this staff member point to. It is made from the
+ * signed-in account the first time, so that every bill is credited to the person who made it.
+ */
+async function ensureBillerProfile(
+  organizationId: string,
+  userId: string,
+  branchId: string
+): Promise<string | null> {
+  const [account] = await db
+    .select({ name: user.name, email: user.email, role: member.role })
+    .from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
+    .limit(1);
+  if (!account) return null;
+  const role: NewProfile["role"] =
+    account.role === "doctor"
+      ? "doctor"
+      : account.role === "owner" || account.role === "admin"
+        ? "hospital_admin"
+        : "receptionist";
+  // The id is shared with the account. Someone who works in two clinics already has a row.
+  await db
+    .insert(profiles)
+    .values({ id: userId, organizationId, branchId, email: account.email, fullName: account.name, role })
+    .onConflictDoNothing();
+  return userId;
+}
+
+/**
  * Ensures non-null foreign keys branch_id and biller_id are resolved for invoices.
  */
 export async function ensureBillingPrerequisites(
@@ -150,6 +181,11 @@ export async function ensureBillingPrerequisites(
         branch = newBranch;
       }
       branchId = branch.id;
+    }
+
+    if (!billerProfile && billerUserId) {
+      const id = await ensureBillerProfile(organizationId, billerUserId, branchId);
+      if (id) billerProfile = { id };
     }
 
     if (!billerProfile) {
