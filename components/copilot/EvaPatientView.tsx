@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { MessageSquare, Trash2, Users, X } from "lucide-react";
+import { MessageSquare, Users, X } from "lucide-react";
 import { BillPanel, type BillPanelHandle } from "@/components/billing/BillPanel";
 import { OpdConsultationWorkspace } from "@/components/opd/OpdConsultationWorkspace";
 import { OpdPatientActions, type OpdPatientActionsHandle } from "@/components/opd/OpdPatientActions";
@@ -10,9 +10,10 @@ import { PrescriptionForm } from "@/components/opd/PrescriptionForm";
 import { useOpdDraftSaving } from "@/hooks/useOpdDraftSaving";
 import { useOpdPatientRecords } from "@/hooks/useOpdPatientRecords";
 import { usePatientAllergies } from "@/hooks/usePatientAllergies";
-import { evaStoreActions, useEvaMessages, useEvaPageContext } from "@/lib/eva/eva-store";
+import { evaStoreActions, useEvaConversation, useEvaPageContext } from "@/lib/eva/eva-store";
 import { waitUntil } from "@/lib/eva/wait-until";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
+import type { UnsavedBill } from "@/lib/validations/eva-conversation";
 import type { AnyOpdWorkupData, OpdWorkupReason } from "@/lib/validations/opd-workup";
 import type { Appointment, Patient } from "@/types/hms";
 import type { StaffAccessSnapshot } from "@/hooks/useStaffAccess";
@@ -20,10 +21,8 @@ import { cn } from "@/lib/utils";
 import { useEvaPageBridge, type EvaActionResult } from "./EvaAssistantProvider";
 import { useEvaCommand } from "./EvaCommandProvider";
 import { EvaComposer } from "./EvaComposer";
+import { EvaConversationButtons, EvaConversationList } from "./EvaConversationList";
 import { EvaMessageList } from "./EvaMessageList";
-
-/** Bills of patients seen before stay open in the background, so nothing typed is lost. */
-const OPEN_BILLS = 5;
 
 interface EvaPatientViewProps {
   visit: Appointment;
@@ -50,7 +49,11 @@ export function EvaPatientView({
   onVisitChanged,
 }: EvaPatientViewProps) {
   const command = useEvaCommand();
-  const messages = useEvaMessages();
+  const conversation = useEvaConversation();
+  const { messages } = conversation;
+  /** Null for a moment while another patient's conversation opens. */
+  const conversationId =
+    conversation.visit?.appointmentId === visit.id ? conversation.id : null;
   const pageContext = useEvaPageContext();
   const records = useOpdPatientRecords(canOpd ? visit.patientId : null);
   const allergyRecord = usePatientAllergies(canOpd ? visit.patientId : null);
@@ -60,6 +63,10 @@ export function EvaPatientView({
   const endRef = React.useRef<HTMLDivElement>(null);
   const [printOpen, setPrintOpen] = React.useState(false);
   const [panelOpen, setPanelOpen] = React.useState(true);
+  /** On screens without room for the conversation beside the forms, it opens over them. */
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [listOpenIn, setListOpenIn] = React.useState<string | null>(null);
+  const isListOpen = listOpenIn === conversation.id;
   const [activeReason, setActiveReason] = React.useState<OpdWorkupReason>("GENERAL_OPD");
   const [workups, setWorkups] = React.useState<{
     appointmentId: string;
@@ -72,42 +79,35 @@ export function EvaPatientView({
     []
   );
 
-  // Tabs belong to one visit, so another patient starts with the form again.
-  const [tab, setTab] = React.useState<{ visitId: string; open: OpdExtraTab | null }>({
-    visitId: visit.id,
-    open: canOpd ? null : "bill",
-  });
-  const openTab = tab.visitId === visit.id ? tab.open : canOpd ? null : "bill";
+  // The open tab belongs to the conversation, so it is there again after a look elsewhere.
+  const savedTab: OpdExtraTab | null = conversationId ? conversation.tab : null;
+  const openTab: OpdExtraTab | null = !canOpd
+    ? "bill"
+    : savedTab === "bill" && !canBill
+      ? null
+      : savedTab;
   const showTab = React.useCallback(
-    (open: OpdExtraTab | null) => setTab({ visitId: visit.id, open }),
-    [visit.id]
+    (tab: OpdExtraTab | null) => {
+      if (conversationId) evaStoreActions.updateConversation(conversationId, { tab });
+    },
+    [conversationId]
   );
-  const [rx, setRx] = React.useState<{
-    visitId: string;
-    chiefComplaint?: string;
-    diagnosis?: string;
-  } | null>(null);
-  const [bills, setBills] = React.useState<Array<{ visit: Appointment; patient: Patient | null }>>(
-    []
+  /** Tabs that were opened stay mounted, so that switching between them is instant. */
+  const [mounted, setMounted] = React.useState({ rx: false, bill: false });
+  if (openTab && !mounted[openTab]) setMounted({ ...mounted, [openTab]: true });
+  const [rxStart, setRxStart] = React.useState<{ chiefComplaint?: string; diagnosis?: string }>({});
+  const billRef = React.useRef<BillPanelHandle>(null);
+  const openBill = React.useCallback(() => showTab("bill"), [showTab]);
+  const keepBill = React.useCallback(
+    (bill: UnsavedBill | null) => {
+      if (conversationId) evaStoreActions.updateConversation(conversationId, { bill });
+    },
+    [conversationId]
   );
-  const billRefs = React.useRef(new Map<string, BillPanelHandle>());
-
-  const openBill = React.useCallback(() => {
-    showTab("bill");
-    setBills((prev) =>
-      prev.some((b) => b.visit.id === visit.id)
-        ? prev
-        : [...prev, { visit, patient }].slice(-OPEN_BILLS)
-    );
-  }, [showTab, visit, patient]);
-  const needsBill = openTab === "bill" && !bills.some((b) => b.visit.id === visit.id);
-  React.useEffect(() => {
-    if (needsBill) void Promise.resolve().then(openBill);
-  }, [needsBill, openBill]);
 
   React.useEffect(() => {
     endRef.current?.scrollIntoView({ block: "nearest" });
-  }, [messages, panelOpen]);
+  }, [messages, panelOpen, drawerOpen, isListOpen]);
 
   useEvaPageBridge("eva-patient", {
     pageLabel: "Eva AI",
@@ -136,36 +136,31 @@ export function EvaPatientView({
             openBill();
             const bill = payload.prefillInvoice;
             if (!bill?.items?.length) return { ok: true, label: "Opened the bill" };
-            const ready = await waitUntil(() => billRefs.current.has(visit.id), 15_000);
+            const ready = await waitUntil(() => billRef.current !== null, 15_000);
             if (!ready) return { ok: false, error: "The bill did not open. Please try again." };
-            return billRefs.current.get(visit.id)!.fill(bill);
+            return billRef.current!.fill(bill);
           },
         }
       : {}),
   });
 
-  const billPanels = bills.map((bill) => {
-    const isOpen = openTab === "bill" && bill.visit.id === visit.id;
-    return (
-      <div
-        key={bill.visit.id}
-        hidden={!isOpen}
-        data-eva-screen={isOpen || undefined}
-        className="min-h-0 flex-1 overflow-y-auto"
-      >
-        <BillPanel
-          ref={(handle) => {
-            if (handle) billRefs.current.set(bill.visit.id, handle);
-            else billRefs.current.delete(bill.visit.id);
-          }}
-          appointment={bill.visit}
-          patient={bill.patient}
-          active={isOpen}
-          onChanged={records.reload}
-        />
-      </div>
-    );
-  });
+  const billPanel = mounted.bill && (
+    <div
+      hidden={openTab !== "bill"}
+      data-eva-screen={openTab === "bill" || undefined}
+      className="min-h-0 flex-1 overflow-y-auto"
+    >
+      <BillPanel
+        ref={billRef}
+        appointment={visit}
+        patient={patient}
+        active={openTab === "bill"}
+        onChanged={records.reload}
+        unsaved={conversationId ? conversation.bill : null}
+        onEdited={conversationId ? keepBill : undefined}
+      />
+    </div>
+  );
 
   const suggestions = getEvaStarterPrompts({
     pathname: pageContext.pathname,
@@ -217,15 +212,17 @@ export function EvaPatientView({
         )}
         <button
           type="button"
-          onClick={() => setPanelOpen((open) => !open)}
-          aria-pressed={panelOpen}
-          title={panelOpen ? "Hide the conversation" : "Show the conversation"}
-          aria-label={panelOpen ? "Hide the conversation" : "Show the conversation"}
+          onClick={() =>
+            window.matchMedia("(min-width: 1280px)").matches
+              ? setPanelOpen((open) => !open)
+              : setDrawerOpen((open) => !open)
+          }
+          title="Show or hide the conversation"
+          aria-label="Show or hide the conversation"
           className={cn(
-            "hidden h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors cursor-pointer xl:flex",
-            panelOpen
-              ? "border-blue-200 bg-blue-50 text-blue-700"
-              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 cursor-pointer pointer-coarse:h-11 pointer-coarse:w-11",
+            drawerOpen && "max-xl:border-blue-200 max-xl:bg-blue-50 max-xl:text-blue-700",
+            panelOpen && "xl:border-blue-200 xl:bg-blue-50 xl:text-blue-700"
           )}
         >
           <MessageSquare className="h-3.5 w-3.5" />
@@ -241,7 +238,7 @@ export function EvaPatientView({
         </button>
       </header>
 
-      <div className="flex min-h-0 flex-1 gap-2">
+      <div className="relative flex min-h-0 flex-1 gap-2">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {canOpd ? (
             <OpdConsultationWorkspace
@@ -249,9 +246,7 @@ export function EvaPatientView({
               patient={patient}
               onOpenBillingModal={canBill ? openBill : undefined}
               onOpenPrescriptionModal={(context) => {
-                setRx((prev) =>
-                  prev?.visitId === visit.id ? prev : { visitId: visit.id, ...context }
-                );
+                if (!mounted.rx) setRxStart(context ?? {});
                 showTab("rx");
               }}
               onOpenPrintModal={(reason) => actionsRef.current?.print("opd_case_paper", reason)}
@@ -265,53 +260,65 @@ export function EvaPatientView({
               openTab={openTab}
               onShowForm={() => showTab(null)}
             >
-              {rx?.visitId === visit.id && (
+              {mounted.rx && (
                 <div hidden={openTab !== "rx"} className="min-h-0 flex-1 overflow-y-auto">
                   <PrescriptionForm
-                    key={visit.id}
                     embedded
                     patientId={visit.patientId}
                     appointmentId={visit.id}
                     doctorId={visit.doctorId}
-                    chiefComplaint={rx.chiefComplaint}
-                    diagnosis={rx.diagnosis}
+                    chiefComplaint={rxStart.chiefComplaint}
+                    diagnosis={rxStart.diagnosis}
                   />
                 </div>
               )}
-              {billPanels}
+              {billPanel}
             </OpdConsultationWorkspace>
           ) : (
-            billPanels
+            billPanel
           )}
         </div>
 
-        {panelOpen && (
+        {(panelOpen || drawerOpen) && (
           <aside
             aria-label="Conversation with Eva"
-            className="hidden w-72 shrink-0 flex-col overflow-hidden rounded-xl border border-slate-300/85 bg-white shadow-xs print:hidden xl:flex 2xl:w-80"
+            className={cn(
+              "shrink-0 flex-col overflow-hidden rounded-xl border border-slate-300/85 bg-white print:hidden",
+              "max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:w-[min(22rem,100%)] max-xl:shadow-xl",
+              "xl:w-72 xl:shadow-xs 2xl:w-80",
+              drawerOpen ? "max-xl:flex" : "max-xl:hidden",
+              panelOpen ? "xl:flex" : "xl:hidden"
+            )}
           >
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-slate-200 px-3 text-xs font-bold text-slate-900">
+            <div className="flex min-h-9 shrink-0 items-center justify-between border-b border-slate-200 pl-3 pr-1 text-xs font-bold text-slate-900">
               Conversation
-              {messages.length > 0 && (
-                <button
-                  type="button"
-                  onClick={evaStoreActions.clearChat}
-                  title="Clear conversation"
-                  aria-label="Clear conversation"
-                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
+              <EvaConversationButtons
+                iconsOnly
+                isListOpen={isListOpen}
+                onListOpenChange={(open) => setListOpenIn(open ? conversation.id : null)}
+                disabled={command.isBusy || command.isListening}
+                onStartNew={onClose}
+              />
             </div>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-              {messages.length === 0 && (
+              {isListOpen && (
+                <EvaConversationList
+                  onClose={() => setListOpenIn(null)}
+                  onBeforeOpen={command.reset}
+                />
+              )}
+              {!isListOpen && messages.length === 0 && (
                 <p className="text-xs leading-relaxed text-slate-500">
                   Dictate everything in one go. Eva puts each detail in the right form and opens
                   it for you. Say more at any time to add or change something.
                 </p>
               )}
-              <EvaMessageList isBusy={command.isBusy} />
+              {!isListOpen && (
+                <EvaMessageList
+                  isBusy={command.isBusy}
+                  onFormShown={() => setDrawerOpen(false)}
+                />
+              )}
               <div ref={endRef} />
             </div>
             {suggestions.length > 0 && !command.isBusy && !command.isListening && (

@@ -43,6 +43,8 @@ import { toast } from "sonner";
 import { buildBillLines } from "@/lib/eva/bill-prefill";
 import type { SpokenBillItem } from "@/modules/ai/copilot/tool-registry";
 import type { DraftBill } from "@/lib/billing/draft-bill";
+import { announceFormsChanged } from "@/lib/eva/forms-changed";
+import type { UnsavedBill } from "@/lib/validations/eva-conversation";
 import { useStaffAccess } from "@/hooks/useStaffAccess";
 
 interface BillingPreferences {
@@ -216,6 +218,10 @@ interface InvoiceBuilderProps {
   embedded?: boolean;
   /** False while the form is mounted but hidden, so its keyboard shortcuts stay off. */
   active?: boolean;
+  /** Entries from before that no bill has yet. They are put back once, into an unchanged form. */
+  unsaved?: UnsavedBill | null;
+  /** Gets the entries that no bill has yet, or null when everything on screen is saved. */
+  onEdited?: (bill: UnsavedBill | null) => void;
 }
 
 export function InvoiceBuilder({
@@ -236,6 +242,8 @@ export function InvoiceBuilder({
   onDraftSaved,
   embedded = false,
   active = true,
+  unsaved = null,
+  onEdited,
 }: InvoiceBuilderProps) {
   const router = useRouter();
   const { activeBranchId } = useActiveBranch();
@@ -907,6 +915,73 @@ export function InvoiceBuilder({
   } | null>(draft);
   const isBusy = isSubmitting || isSavingDraft;
 
+  // What a person or Eva entered is kept with the conversation until a bill has it.
+  const entries = React.useMemo<Omit<UnsavedBill, "draft">>(
+    () => ({
+      items:
+        editedItems?.map(
+          (
+            { id, description, category, quantity, unitPrice, gstRate, discount, amount },
+            index
+          ) => ({
+            id: id ?? `line-${index}`,
+            description,
+            category,
+            quantity,
+            unitPrice,
+            gstRate,
+            discount,
+            amount,
+          })
+        ) ?? null,
+      settings: prefOverrides,
+      invoiceDate,
+      partialPaid: partialPaidInput,
+      transactionRef,
+    }),
+    [editedItems, prefOverrides, invoiceDate, partialPaidInput, transactionRef]
+  );
+  const entriesKey = JSON.stringify(entries);
+  const [savedKey, setSavedKey] = React.useState(entriesKey);
+  const [isLinked, setIsLinked] = React.useState(false);
+  const isOfThisDraft =
+    unsaved === null ||
+    (unsaved.draft?.id === savedDraft?.id && unsaved.draft?.updatedAt === savedDraft?.updatedAt);
+  if (onEdited && !isLinked) {
+    setIsLinked(true);
+    if (unsaved && isOfThisDraft && entriesKey === savedKey) {
+      setEditedItems(unsaved.items);
+      setPrefOverrides(unsaved.settings);
+      setInvoiceDate(unsaved.invoiceDate);
+      setPartialPaidInput(unsaved.partialPaid);
+      setTransactionRef(unsaved.transactionRef);
+    }
+  }
+  const [wasDropped] = React.useState(!isOfThisDraft);
+  React.useEffect(() => {
+    if (wasDropped) {
+      toast.info(
+        "This bill was saved on another screen after your last entries here, so the saved bill is shown."
+      );
+    }
+  }, [wasDropped]);
+
+  const isAllSaved =
+    entriesKey === savedKey || createdInvoice !== null || currentPatientId !== patientId;
+  const savedDraftId = savedDraft?.id;
+  const savedDraftAt = savedDraft?.updatedAt;
+  React.useEffect(() => {
+    if (!onEdited || !isLinked) return;
+    onEdited(
+      isAllSaved
+        ? null
+        : {
+            ...(JSON.parse(entriesKey) as Omit<UnsavedBill, "draft">),
+            draft: savedDraftId && savedDraftAt ? { id: savedDraftId, updatedAt: savedDraftAt } : null,
+          }
+    );
+  }, [onEdited, isLinked, isAllSaved, entriesKey, savedDraftId, savedDraftAt]);
+
   const previewBillNo = createdInvoice?.invoiceNumber
     ? createdInvoice.invoiceNumber
     : savedDraft && (!selectedEntity || savedDraft.billingEntityId === selectedEntity.id)
@@ -1066,6 +1141,8 @@ export function InvoiceBuilder({
         billingEntityId: data.invoice.billingEntityId ?? null,
       };
       setSavedDraft(saved);
+      setSavedKey(entriesKey);
+      announceFormsChanged();
       setSuccessToast(`Draft ${saved.invoiceNumber} saved. It is not issued yet.`);
       onDraftSaved?.(saved);
     } catch (err) {
@@ -1142,6 +1219,8 @@ export function InvoiceBuilder({
       };
 
       setCreatedInvoice(localInvoice);
+      onEdited?.(null);
+      announceFormsChanged();
       setSuccessToast(`Invoice ${localInvoice.invoiceNumber} generated successfully!`);
       onInvoiceCreated?.(localInvoice);
 

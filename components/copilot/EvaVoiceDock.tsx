@@ -7,6 +7,7 @@ import {
   Square,
   X,
   ArrowUp,
+  SquarePen,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -21,14 +22,18 @@ import { EvaWaveform } from "./EvaWaveform";
 import { useEvaCommand } from "./EvaCommandProvider";
 import {
   evaStoreActions,
+  withSavedForms,
+  useEvaConversation,
   useEvaMode,
   useEvaOpenForm,
   useEvaPageContext,
   useEvaVoiceStatus,
   useEvaPendingClarification,
 } from "@/lib/eva/eva-store";
+import { evaConversations } from "@/lib/eva/conversations";
 import { isEvaPagePath } from "@/lib/eva/eva-page-path";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
+import { EvaFormCards } from "./EvaFormCard";
 import { EvaQuestionCard } from "./EvaQuestionCard";
 import { useIsDialogOpen } from "./EvaLayer";
 import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
@@ -46,9 +51,12 @@ export function EvaVoiceDock({
 } = {}) {
   const mode = useEvaMode();
   const pageContext = useEvaPageContext();
+  const { visit, messages } = useEvaConversation();
+  /** The patient on the page, or else the one the conversation is about. */
+  const patientName = pageContext.activePatientName || visit?.patientName;
   const phase = useEvaVoiceStatus();
   const pendingClarification = useEvaPendingClarification();
-  const { setMode, setMessages, setVoiceStatus: setPhase, setPendingClarification } =
+  const { setMode, setVoiceStatus: setPhase, setPendingClarification } =
     evaStoreActions;
   const command = useEvaCommand();
   const {
@@ -56,6 +64,7 @@ export function EvaVoiceDock({
     statusText,
     setStatusText,
     appliedChips,
+    appliedForms,
     isListening,
     isBusy,
     seconds,
@@ -224,21 +233,6 @@ export function EvaVoiceDock({
 
   const handleContinueInChat = () => {
     stopHardware();
-    const summaryLine = pendingClarification?.question || statusText || "";
-    const trimmedTranscript = transcript.trim();
-    if (trimmedTranscript || summaryLine) {
-      setMessages((prev) => {
-        const last = prev[prev.length - 1];
-        const next = [...prev];
-        if (trimmedTranscript && last?.content !== trimmedTranscript) {
-          next.push({ id: `u-vo-${Date.now()}`, role: "user", content: trimmedTranscript });
-        }
-        if (summaryLine && (next[next.length - 1]?.role !== "assistant" || next[next.length - 1]?.content !== summaryLine)) {
-          next.push({ id: `a-vo-${Date.now() + 1}`, role: "assistant", content: summaryLine });
-        }
-        return next;
-      });
-    }
     setMode("chat");
   };
 
@@ -443,11 +437,11 @@ export function EvaVoiceDock({
                   Eva AI
                   <Sparkles className="h-3 w-3 text-[#2563EB]" />
                 </span>
-                {!isDialogOpen && (pageContext.pageLabel || pageContext.activePatientName) && (
+                {!isDialogOpen && (pageContext.pageLabel || patientName) && (
                   <span className="inline-flex items-center rounded-full border border-sky-200/80 bg-sky-50/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700 truncate max-w-[230px]">
-                    {isOpdPage && pageContext.activePatientName
-                      ? `${pageContext.activePatientName}${
-                          pageContext.activeWorkupReason
+                    {patientName
+                      ? `${patientName}${
+                          isOpdPage && pageContext.activeWorkupReason
                             ? ` · ${pageContext.activeWorkupReason.replace(/_/g, " ")}`
                             : ""
                         }`
@@ -567,6 +561,23 @@ export function EvaVoiceDock({
                 </button>
               )}
 
+              {(messages.length > 0 || visit) && !isDialogOpen && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    command.reset();
+                    evaConversations.startNew();
+                    setStatusText("New conversation. Tap mic to speak or type a command below.");
+                  }}
+                  disabled={isBusy || isListening}
+                  title="New conversation. This one stays in your list."
+                  aria-label="New conversation"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] disabled:opacity-50 cursor-pointer"
+                >
+                  <SquarePen className="h-4 w-4" />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={toggleMinimized}
@@ -605,7 +616,7 @@ export function EvaVoiceDock({
           )}
 
           {/* Compact User Transcript Strip + Completed Checklist */}
-          {(transcript || appliedChips.length > 0) && (
+          {(transcript || appliedChips.length > 0 || appliedForms.length > 0) && (
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 text-xs space-y-1.5 animate-in fade-in duration-200">
               {transcript && (
                 <div className="space-y-0.5">
@@ -650,6 +661,7 @@ export function EvaVoiceDock({
                   ))}
                 </ul>
               )}
+              <EvaFormCards forms={withSavedForms(appliedForms)} className="max-h-44 overflow-y-auto" />
             </div>
           )}
 

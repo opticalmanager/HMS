@@ -12,7 +12,8 @@ import {
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { useEvaQueue } from "@/hooks/useEvaQueue";
 import { useStaffAccess } from "@/hooks/useStaffAccess";
-import { evaStoreActions } from "@/lib/eva/eva-store";
+import { evaConversations } from "@/lib/eva/conversations";
+import { useEvaConversation, useEvaConversationReady } from "@/lib/eva/eva-store";
 import { EVA_PAGE_PATH } from "@/lib/eva/eva-page-path";
 import { findVisit } from "@/lib/eva/find-visit";
 import type { StaffOperationalControls } from "@/db/schema/staff";
@@ -25,11 +26,15 @@ import {
   type EvaSelectPatientResult,
 } from "./EvaAssistantProvider";
 import { useEvaCommand } from "./EvaCommandProvider";
+import { EvaConversationButtons, EvaConversationList } from "./EvaConversationList";
 import { EvaPatientView } from "./EvaPatientView";
 import { EvaQueueRail } from "./EvaQueueRail";
 import { EvaStartScreen } from "./EvaStartScreen";
 
 const NOT_IN_QUEUE = new Set(["completed", "cancelled", "no_show"]);
+
+/** The visit that this page wrote in the address itself, so it is not a link from elsewhere. */
+let ownAddressVisitId: string | null = null;
 
 type BookingStep =
   | { kind: "register"; seed: EvaPatientRegisterSeed | null }
@@ -60,6 +65,11 @@ export function EvaWorkspace() {
   const canBill = hasPage("billing");
   const canBook = can("canManageAppointments");
   const canRegister = can("canCreatePatients") && canBook;
+
+  const conversation = useEvaConversation();
+  const isConversationReady = useEvaConversationReady();
+  const [listOpenIn, setListOpenIn] = React.useState<string | null>(null);
+  const isListOpen = listOpenIn === conversation.id;
 
   const [visit, setVisit] = React.useState<Appointment | null>(null);
   const [patient, setPatient] = React.useState<Patient | null>(null);
@@ -93,13 +103,18 @@ export function EvaWorkspace() {
         if (seq !== openSeqRef.current) {
           return { ok: false, error: "Another patient was opened in the meantime." };
         }
-        if (visitIdRef.current && visitIdRef.current !== next.id) {
-          // What was said about another patient must not stand next to this one.
-          evaStoreActions.setMessages((messages) =>
-            messages.filter((m) => m.actionCards?.some((card) => card.status === "pending"))
-          );
+        const patientName = person?.fullName || next.patientName || "";
+        // What was said about another patient must not stand next to this one.
+        await evaConversations.openForVisit({
+          patientId: next.patientId,
+          patientName,
+          appointmentId: next.id,
+        });
+        if (seq !== openSeqRef.current) {
+          return { ok: false, error: "Another patient was opened in the meantime." };
         }
         visitIdRef.current = next.id;
+        ownAddressVisitId = next.id;
         setVisit(next);
         setPatient(person);
         setRailOpen(false);
@@ -115,7 +130,7 @@ export function EvaWorkspace() {
         return {
           ok: true,
           appointmentId: next.id,
-          patientName: person?.fullName || next.patientName,
+          patientName,
         };
       } catch {
         return { ok: false, error: "This visit could not be opened. Check the connection." };
@@ -126,15 +141,21 @@ export function EvaWorkspace() {
     []
   );
 
-  const closeVisit = () => {
+  const clearVisit = React.useCallback(() => {
     openSeqRef.current++;
     visitIdRef.current = null;
-    command.reset();
-    evaStoreActions.clearChat();
+    ownAddressVisitId = null;
     setVisit(null);
     setPatient(null);
+    setOpening(false);
     setRailOpen(window.matchMedia("(min-width: 1024px)").matches);
     window.history.replaceState(null, "", EVA_PAGE_PATH);
+  }, []);
+  /** The conversation that was open, with its patient and forms, stays in the list. */
+  const startNew = () => {
+    command.reset();
+    evaConversations.startNew();
+    clearVisit();
   };
 
   /** Opens the clinic's own booking form and resolves once the visit is booked. */
@@ -250,21 +271,48 @@ export function EvaWorkspace() {
   });
 
   // A link from another page, or the way back to it, names the visit.
-  const linkedRef = React.useRef(false);
+  const [isLinkRead, setIsLinkRead] = React.useState(false);
   const linkedVisit = params.get("appointmentId") || "";
   const linkedPatient = params.get("patientId") || "";
   React.useEffect(() => {
-    if (linkedRef.current || (!linkedVisit && !linkedPatient)) return;
-    if (!linkedVisit && !queue.loaded) return;
-    linkedRef.current = true;
-    const id = linkedVisit || queue.queue.find((q) => q.patientId === linkedPatient)?.id;
-    if (!id) return;
-    void Promise.resolve()
-      .then(() => openVisit(id))
-      .then((res) => {
-        if (res.error) toast.error(res.error);
-      });
-  }, [linkedVisit, linkedPatient, queue.loaded, queue.queue, openVisit]);
+    if (isLinkRead || !isConversationReady) return;
+    const isLink =
+      Boolean(linkedVisit || linkedPatient) && (!linkedVisit || linkedVisit !== ownAddressVisitId);
+    if (isLink && !linkedVisit && !queue.loaded) return;
+    const id = isLink
+      ? linkedVisit || queue.queue.find((q) => q.patientId === linkedPatient)?.id
+      : undefined;
+    void Promise.resolve().then(async () => {
+      setIsLinkRead(true);
+      if (!id) return;
+      const res = await openVisit(id);
+      if (res.error) toast.error(res.error);
+    });
+  }, [
+    isLinkRead,
+    isConversationReady,
+    linkedVisit,
+    linkedPatient,
+    queue.loaded,
+    queue.queue,
+    openVisit,
+  ]);
+
+  // The page shows the patient of the open conversation, also when it was opened elsewhere.
+  const talkedAboutId = conversation.visit?.appointmentId ?? null;
+  const failedIdRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!isConversationReady || !isLinkRead || opening) return;
+    if (talkedAboutId === visitIdRef.current || talkedAboutId === failedIdRef.current) return;
+    void Promise.resolve().then(async () => {
+      if (!talkedAboutId) return clearVisit();
+      const res = await openVisit(talkedAboutId);
+      if (res.ok) return;
+      failedIdRef.current = talkedAboutId;
+      if (visitIdRef.current) clearVisit();
+      if (res.error) toast.error(res.error);
+    });
+  }, [talkedAboutId, isConversationReady, isLinkRead, opening, openVisit, clearVisit]);
 
   // Alt+E dictates here like it does on every other page, and Escape drops the dictation.
   React.useEffect(() => {
@@ -332,6 +380,7 @@ export function EvaWorkspace() {
 
       {visit ? (
         <EvaPatientView
+          key={visit.id}
           visit={visit}
           patient={patient}
           access={access}
@@ -339,7 +388,7 @@ export function EvaWorkspace() {
           canBill={canBill}
           onToggleQueue={() => setRailOpen((open) => !open)}
           queueCount={waiting.length}
-          onClose={closeVisit}
+          onClose={startNew}
           onVisitChanged={() => void queue.reload()}
         />
       ) : (
@@ -363,6 +412,14 @@ export function EvaWorkspace() {
                 Opening the patient...
               </span>
             )}
+            <span className="ml-auto">
+              <EvaConversationButtons
+                isListOpen={isListOpen}
+                onListOpenChange={(open) => setListOpenIn(open ? conversation.id : null)}
+                disabled={command.isBusy || command.isListening}
+                onStartNew={startNew}
+              />
+            </span>
           </div>
           {queue.error && (
             <div
@@ -380,7 +437,18 @@ export function EvaWorkspace() {
               </button>
             </div>
           )}
-          <EvaStartScreen doctorName={queue.ownDoctor?.fullName} access={access} />
+          {isListOpen ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+              <div className="mx-auto w-full max-w-2xl">
+                <EvaConversationList
+                  onClose={() => setListOpenIn(null)}
+                  onBeforeOpen={command.reset}
+                />
+              </div>
+            </div>
+          ) : (
+            <EvaStartScreen doctorName={queue.ownDoctor?.fullName} access={access} />
+          )}
         </div>
       )}
 

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { announceFormsChanged } from "@/lib/eva/forms-changed";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
@@ -521,6 +522,7 @@ export function PrescriptionForm({
       setActiveStatus("DRAFT");
       finishDraft({ ...content, prescriptionId: savedId });
       notify("success", "Prescription draft saved.");
+      announceFormsChanged();
       void notifyStaff(
         staffNote.staff,
         `Prescription saved for ${patient?.fullName || "Patient"}`
@@ -558,6 +560,7 @@ export function PrescriptionForm({
       }
       setActiveStatus("APPROVED");
       notify("success", "Prescription approved, signed, and locked in patient EMR.");
+      announceFormsChanged();
       await loadContext();
     } catch (err) {
       notify("error", err instanceof Error ? err.message : "Failed to approve prescription");

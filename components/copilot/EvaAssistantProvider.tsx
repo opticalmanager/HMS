@@ -12,6 +12,8 @@ import type {
 import type { OpdWorkupReason } from "@/lib/validations/opd-workup";
 import { matchQueuePatient } from "@/lib/eva/patient-match";
 import { EVA_PAGE_PATH, isEvaPagePath } from "@/lib/eva/eva-page-path";
+import { evaConversations } from "@/lib/eva/conversations";
+import { billRef, popupRef, rxRef, workupRef } from "@/lib/eva/form-refs";
 import { waitUntil } from "@/lib/eva/wait-until";
 import { fillScreen, readScreen, type EvaScreenSnapshot } from "@/lib/eva/screen-fields";
 import {
@@ -26,6 +28,8 @@ import {
   type EvaVoiceStatus,
   type EvaChatActionCard,
   type EvaChatMessage,
+  type EvaFormRef,
+  getEvaState,
 } from "@/lib/eva/eva-store";
 
 export type {
@@ -62,6 +66,8 @@ export interface EvaActionResult {
   error?: string;
   /** Several patients fit the spoken name, so the user has to pick one. */
   choices?: EvaPatientChoice[];
+  /** The built-in form that was filled. The conversation shows it as a card. */
+  form?: EvaFormRef;
 }
 
 export interface EvaSelectPatientResult {
@@ -163,10 +169,17 @@ interface EvaBridgeContextValue {
   unregisterPageBridge: (id: string) => void;
   /** Page context plus what the open form, prescription or pop-up holds right now. */
   captureRequestContext: () => EvaPageContext;
+  /**
+   * Goes on in the conversation of the patient on the screen, then reads the context. Call it
+   * when a person sends a request.
+   */
+  prepareRequest: () => Promise<EvaPageContext>;
   /** Call once per command, after `captureRequestContext`, when the command is sent. */
   createActionRun: (previous?: EvaActionRun) => EvaActionRun;
   /** Resolves when the page or pop-up that just opened has stopped changing. */
   waitForScreen: () => Promise<void>;
+  /** Brings a form from a card in the conversation back on the screen. */
+  showForm: (form: EvaFormRef) => Promise<EvaActionResult>;
 }
 
 const EvaBridgeContext = React.createContext<EvaBridgeContextValue | null>(null);
@@ -292,11 +305,26 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     screenRef.current = isOpdForm ? null : snapshot;
     return {
       ...buildPageContext(pathnameRef.current, merged),
+      conversationPatient: getEvaState().conversation.visit,
       activeWorkupSummary: merged.getFormValues?.() ?? null,
       rxSummary: merged.getRxValues?.() ?? null,
       screen: screenRef.current?.screen.fields.length ? screenRef.current.screen : null,
     };
   }, []);
+
+  const prepareRequest = React.useCallback(async () => {
+    const { activePatientId, activePatientName, activeAppointmentId } = mergeBridges(
+      bridgesRef.current
+    );
+    if (activePatientId) {
+      await evaConversations.openForVisit({
+        patientId: activePatientId,
+        patientName: activePatientName || "",
+        appointmentId: activeAppointmentId ?? null,
+      });
+    }
+    return captureRequestContext();
+  }, [captureRequestContext]);
 
   const waitForScreen = React.useCallback(async () => {
     const look = () => {
@@ -477,7 +505,20 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     const openBilling = async (
       action: Extract<EvaPageAction, { type: "BILLING_CONTROL" }>
     ): Promise<EvaActionResult> => {
-      const bill = action.prefillInvoice;
+      const talkedAbout = getEvaState().conversation.visit;
+      const isForNobody =
+        action.prefillInvoice &&
+        !action.prefillInvoice.patientId &&
+        !action.prefillInvoice.patientQuery &&
+        !bridge().activePatientId;
+      const bill =
+        isForNobody && talkedAbout
+          ? {
+              ...action.prefillInvoice,
+              patientId: talkedAbout.patientId,
+              appointmentId: talkedAbout.appointmentId ?? undefined,
+            }
+          : action.prefillInvoice;
       // On EVA's page the bill of the open patient is a tab. The register and other
       // patients' bills are on the Billing page.
       const billPatient = bridge().onSelectPatient ? activePatientFor(bill?.patientQuery) : null;
@@ -485,7 +526,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
         Boolean(bill && billPatient) &&
         action.activeTab !== "history" &&
         (!bill?.patientId || bill.patientId === billPatient?.patientId);
-      const { patientId, appointmentId, doctorId } = action.prefillInvoice ?? {};
+      const { patientId, appointmentId, doctorId } = bill ?? {};
       const query = new URLSearchParams({
         ...(patientId ? { patientId } : {}),
         ...(appointmentId ? { appointmentId } : {}),
@@ -493,17 +534,24 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
       }).toString();
       const opened = await openPage(
         "/billing",
-        (b) => Boolean(b.onBillingControl) && (fitsTab || !b.onSelectPatient),
+        (b) =>
+          Boolean(b.onBillingControl) &&
+          (fitsTab || (!b.onSelectPatient && (!patientId || b.activePatientId === patientId))),
         query ? `/billing?${query}` : "/billing"
       );
       if (!opened) return { ok: false, error: "The Billing page did not open. Please try again." };
-      return toActionResult(
+      const result = toActionResult(
         await bridge().onBillingControl!(
-          fitsTab ? { ...action, prefillInvoice: { ...bill, patientQuery: undefined } } : action
+          fitsTab
+            ? { ...action, prefillInvoice: { ...bill, patientQuery: undefined } }
+            : { ...action, prefillInvoice: bill }
         ),
-        action.prefillInvoice ? "Filled the bill for review" : "Updated Billing",
+        bill ? "Filled the bill for review" : "Updated Billing",
         "Could not update the Billing page."
       );
+      return result.ok && bill?.items?.length
+        ? { ...result, form: billRef(bill.items) }
+        : result;
     };
 
     const runModule = async <T extends EvaPageAction>(
@@ -548,14 +596,19 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           }
 
         case "OPEN_FORM": {
-          if (!evaStoreActions.openForm(action.form)) {
+          const formId = crypto.randomUUID();
+          if (!evaStoreActions.openForm(action.form, formId)) {
             return {
               ok: false,
               error: `The ${action.label} is already open. Say which box to change.`,
             };
           }
           await waitUntil(isDialogOpen, FORM_OPEN_TIMEOUT_MS);
-          return { ok: true, label: `Opened the ${action.label}` };
+          return {
+            ok: true,
+            label: `Opened the ${action.label}`,
+            form: popupRef(formId, action.form, action.label),
+          };
         }
 
         case "OPD_SELECT_PATIENT": {
@@ -604,7 +657,8 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
         case "OPD_PATCH_WORKUP": {
           const problem = await checkWorkspace();
           if (problem) return { ok: false, error: problem };
-          return toActionResult(
+          const reason = action.workupReason ?? bridge().activeWorkupReason;
+          const patched = toActionResult(
             bridge().onPatchWorkup?.(
               action.patch,
               action.workupReason,
@@ -615,6 +669,9 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
             action.summary,
             "Could not fill the form."
           );
+          return patched.ok && reason
+            ? { ...patched, form: workupRef(reason, action.summary) }
+            : patched;
         }
 
         case "OPD_SAVE_WORKUP": {
@@ -673,7 +730,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
             "Could not fill the prescription."
           );
           rxOpened = result.ok;
-          return result;
+          return result.ok ? { ...result, form: rxRef(action) } : result;
         }
 
         case "OPD_PREFILL_BILLING": {
@@ -682,7 +739,8 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
             b.activeAppointmentId === targetAppointmentId
               ? activePatientFor(action.patientQuery)
               : null;
-          if (!active && !action.patientQuery) {
+          // Without a name the bill is for the patient of the conversation, see `openBilling`.
+          if (!active && !action.patientQuery && !getEvaState().conversation.visit) {
             return { ok: false, error: (await checkPatient()) ?? "Tell me who the bill is for." };
           }
           const billing: Extract<EvaPageAction, { type: "BILLING_CONTROL" }> = {
@@ -732,6 +790,33 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
       }
     };
 
+    /** The conversation goes on with the patient that this step was for. */
+    const followPatient = async () => {
+      const b = bridge();
+      if (!b.activePatientId) return;
+      await evaConversations.openForVisit({
+        patientId: b.activePatientId,
+        patientName: b.activePatientName || "",
+        appointmentId: b.activeAppointmentId ?? null,
+      });
+    };
+
+    /**
+     * Opens the patient's forms for a step that needs them, when the person is on another page
+     * and named nobody: the patient on the screen, or else the one the conversation is about.
+     */
+    const openTalkedAbout = async (): Promise<EvaActionResult | null> => {
+      const b = bridge();
+      const { visit } = getEvaState().conversation;
+      const appointmentId =
+        targetAppointmentId ??
+        (visit && (!b.activePatientId || b.activePatientId === visit.patientId)
+          ? visit.appointmentId
+          : null);
+      if (!appointmentId) return null;
+      return execute({ type: "OPD_SELECT_PATIENT", appointmentId });
+    };
+
     return {
       heldActions: () => [...held],
       state: () => ({ targetAppointmentId, rxOpened, leftOpd, home }),
@@ -742,12 +827,29 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           held.push(action);
           return { ok: false };
         }
+        const here = bridge();
+        const staysOnPrescription =
+          isOnPrescription(here) &&
+          here.activeAppointmentId === targetAppointmentId &&
+          (action.type === "OPD_PREFILL_RX" ||
+            (action.type === "OPD_OPEN_MODAL" && ["rx", "print", "billing"].includes(action.modal)));
+        const isSelect = action.type === "OPD_SELECT_PATIENT";
+        const hasNoForms =
+          !targetAppointmentId || (!here.onSelectPatient && !leftOpd && !staysOnPrescription);
+        if (needsOpd && !isSelect && hasNoForms) {
+          const opened = await openTalkedAbout();
+          if (opened && !opened.ok) return opened;
+          if (opened) await followPatient();
+        }
         const needsPatient =
           isPatientAction &&
           !targetAppointmentId &&
           action.type !== "OPD_SELECT_PATIENT" &&
           action.type !== "SCREEN_FILL" &&
-          !(action.type === "OPD_PREFILL_BILLING" && action.patientQuery);
+          !(
+            action.type === "OPD_PREFILL_BILLING" &&
+            (action.patientQuery || getEvaState().conversation.visit)
+          );
         const choices = needsPatient ? bridge().getPatientChoices?.() : undefined;
         if (choices) {
           stopReason = "Patient not selected";
@@ -757,20 +859,59 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
             ...whichPatient(choices),
           };
         }
-        const here = bridge();
-        const staysOnPrescription =
-          isOnPrescription(here) &&
-          here.activeAppointmentId === targetAppointmentId &&
-          (action.type === "OPD_PREFILL_RX" ||
-            (action.type === "OPD_OPEN_MODAL" && ["rx", "print", "billing"].includes(action.modal)));
         if (needsOpd && !staysOnPrescription) await returnToPatient();
         const result = await execute(action);
         if (action.type === "OPD_SELECT_PATIENT") {
           stopReason = result.ok ? null : result.error || "Patient not selected";
         }
+        if (result.ok && (isPatientAction || result.form?.kind === "bill")) {
+          await followPatient();
+          // Eva's page opens later with the form that was filled last, on whichever page.
+          const { conversation } = getEvaState();
+          const kind = result.form?.kind;
+          if (kind && kind !== "popup" && conversation.visit) {
+            evaStoreActions.updateConversation(conversation.id, {
+              tab: kind === "workup" ? null : kind,
+            });
+          }
+        }
         return result;
       },
     };
+  }, []);
+
+  const showForm = React.useCallback(async (form: EvaFormRef): Promise<EvaActionResult> => {
+    if (form.kind === "popup") {
+      if (form.saved || !form.request) return { ok: false, error: "This form was saved." };
+      evaStoreActions.openForm(form.request, form.key.replace(/^popup:/, ""));
+      return { ok: true };
+    }
+    const bridge = () => mergeBridges(bridgesRef.current);
+    const { conversation } = getEvaState();
+    const { visit } = conversation;
+    if (!visit) return { ok: false, error: "The patient of this form is not known." };
+    if (!visit.appointmentId) {
+      // Without a visit there are no OPD forms, only the bill of this patient.
+      routerRef.current.push(`/billing?patientId=${visit.patientId}`);
+      return { ok: true };
+    }
+    evaStoreActions.updateConversation(conversation.id, {
+      tab: form.kind === "workup" ? null : form.kind,
+    });
+    if (!isEvaPagePath(pathnameRef.current)) {
+      evaStoreActions.setMode("closed");
+      routerRef.current.push(EVA_PAGE_PATH);
+    }
+    if (form.kind !== "workup" || !form.workupReason) return { ok: true };
+    const isOpen = await waitUntil(
+      () =>
+        isEvaPagePath(pathnameRef.current) &&
+        bridge().workupReadyAppointmentId === visit.appointmentId,
+      PAGE_OPEN_TIMEOUT_MS
+    );
+    return isOpen && bridge().onSwitchOrAddWorkup?.(form.workupReason) !== false
+      ? { ok: true }
+      : { ok: false, error: "The form did not open. Please try again." };
   }, []);
 
   // Stable context object: never changes identity across chats, voice states, or page transitions.
@@ -779,15 +920,19 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
       registerPageBridge,
       unregisterPageBridge,
       captureRequestContext,
+      prepareRequest,
       createActionRun,
       waitForScreen,
+      showForm,
     }),
     [
       registerPageBridge,
       unregisterPageBridge,
       captureRequestContext,
+      prepareRequest,
       createActionRun,
       waitForScreen,
+      showForm,
     ]
   );
 
@@ -838,7 +983,6 @@ export function useEvaAssistant() {
       registerPageBridge: bridge.registerPageBridge,
       unregisterPageBridge: bridge.unregisterPageBridge,
       createActionRun: bridge.createActionRun,
-      clearChat: evaStoreActions.clearChat,
     }),
     [mode, messages, isStreaming, voiceStatus, lastError, pageContext, bridge]
   );

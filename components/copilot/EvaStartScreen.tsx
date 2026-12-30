@@ -1,13 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { Calendar, Clock, Trash2, UserCheck, Users } from "lucide-react";
+import { Calendar, Clock, UserCheck, Users } from "lucide-react";
 import { EvaAvatar } from "./EvaAvatar";
 import { useEvaCommand } from "./EvaCommandProvider";
 import { EvaComposer } from "./EvaComposer";
 import { EvaMessageList } from "./EvaMessageList";
 import type { StaffAccessSnapshot } from "@/hooks/useStaffAccess";
-import { evaStoreActions, useEvaMessages } from "@/lib/eva/eva-store";
+import { useEvaMessages } from "@/lib/eva/eva-store";
 import { cn } from "@/lib/utils";
 
 const PLACEHOLDER =
@@ -84,17 +84,6 @@ export function EvaStartScreen({ doctorName, access }: EvaStartScreenProps) {
         <div className="shrink-0 border-t border-slate-200 p-3 sm:px-4">
           <div className="mx-auto w-full max-w-3xl">
             <EvaComposer placeholder={PLACEHOLDER} outcome="errors" />
-            <button
-              type="button"
-              onClick={() => {
-                evaStoreActions.clearChat();
-                command.reset();
-              }}
-              className="mx-auto mt-2 flex h-7 items-center gap-1.5 text-[11px] font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
-            >
-              <Trash2 className="h-3 w-3" />
-              Clear conversation
-            </button>
           </div>
         </div>
       </div>

@@ -4,6 +4,7 @@ import * as React from "react";
 import { CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { EvaAvatar } from "./EvaAvatar";
+import { EvaFormCards } from "./EvaFormCard";
 import {
   evaStoreActions,
   useEvaMessages,
@@ -14,7 +15,13 @@ import { cn } from "@/lib/utils";
 import { mapActionCardToConfirmPayload } from "@/modules/ai/copilot/confirm-contract";
 
 /** The conversation with EVA, with the actions that wait for the person's confirmation. */
-export function EvaMessageList({ isBusy }: { isBusy: boolean }) {
+export function EvaMessageList({
+  isBusy,
+  onFormShown,
+}: {
+  isBusy: boolean;
+  onFormShown?: () => void;
+}) {
   const messages = useEvaMessages();
   const pageContext = useEvaPageContext();
   const { setMessages } = evaStoreActions;
@@ -144,6 +151,8 @@ export function EvaMessageList({ isBusy }: { isBusy: boolean }) {
                     ))}
                   </div>
                 )}
+
+                {msg.forms && <EvaFormCards forms={msg.forms} onShown={onFormShown} />}
 
                 {msg.actionCards?.map((card) => (
                   <div

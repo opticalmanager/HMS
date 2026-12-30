@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireApiAccess, handleAuthError, getEffectiveBranchScope, getStaffAccessContext } from "@/lib/auth-guard";
-import { evaPageContextSchema } from "@/modules/ai/copilot/voice-planner";
+import { evaPageContextSchema, withConversationPatient } from "@/modules/ai/copilot/voice-planner";
 import { describeEvaError } from "@/lib/eva/errors";
 import { validateAiInput } from "@/modules/ai/guardrails";
 import { defaultChatOrchestrator, type CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator";
@@ -68,6 +68,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const pageContext = withConversationPatient(parsed.data.pageContext ?? null);
     const eventStream = defaultChatOrchestrator.streamChat({
       organizationId: clinicId,
       branchId: parsed.data.branchId ?? null,
@@ -76,10 +77,10 @@ export async function POST(request: NextRequest) {
       actorRole: role,
       allowedPages: staffAccess.allowedPages,
             staffAccess: { role, ...staffAccess },
-      pageContext: parsed.data.pageContext ?? null,
+      pageContext,
       userMessage: parsed.data.message,
-      patientId: parsed.data.patientId,
-      appointmentId: parsed.data.appointmentId,
+      patientId: parsed.data.patientId ?? pageContext?.activePatientId,
+      appointmentId: parsed.data.appointmentId ?? pageContext?.activeAppointmentId,
       doctorId: parsed.data.doctorId,
       history: parsed.data.history,
     });

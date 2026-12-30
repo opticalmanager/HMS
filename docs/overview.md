@@ -66,7 +66,7 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
 ## 5. EVA's page (`/dashboard/copilot`)
 
 1. **Start screen, then the built-in forms as tabs**: EVA's logo and chat box in the middle and the queue on the left. Once a patient is opened by hand or by dictation, the OPD forms, the prescription and the bill are tabs on one page. They are the same forms as on the OPD, Prescription and Billing pages.
-2. **One voice engine** for the page and the floating icon, with live words. EVA fills forms and a person saves, approves and issues. A dictation without a named patient is held until the person says who it is for. See `docs/modules_workflow.md`.
+2. **One voice engine** for the page and the floating icon, with live words. EVA fills forms and a person saves, approves and issues. A dictation without a named patient is held until the person says who it is for. Each patient has their own conversation, kept on the server with its chat, forms and unsaved bill, and the icon and the page share it. See `docs/modules_workflow.md`.
 3. **Deterministic Salt-Level Allergy Safety Cross-Check**:
    - Cross-checks prescribed medications against patient allergy history across 3 levels: spoken drug name, catalog brand name, and pharmacological active ingredient (`generic_name`).
    - Standardized synonym matching groups (e.g., `penicillin` ↔ `amoxicillin`, `sulfa` ↔ `sulfamethoxazole`, `nsaid` ↔ `aspirin`/`ibuprofen`/`diclofenac`).

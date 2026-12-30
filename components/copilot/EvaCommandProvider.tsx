@@ -4,31 +4,37 @@ import * as React from "react";
 import { usePathname } from "next/navigation";
 import {
   useEvaBridgeActions,
+  type EvaActionResult,
   type EvaActionRun,
   type EvaPatientChoice,
 } from "./EvaAssistantProvider";
 import type { EvaPageAction } from "@/modules/ai/copilot/tool-registry";
 import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import {
+  evaMessage,
   evaStoreActions,
   getEvaState,
+  type EvaFormRef,
   useEvaMode,
   useEvaPageContext,
   useEvaPendingClarification,
-  useEvaRecentVoiceTurns,
   useEvaVoiceStatus,
+  type EvaChatMessage,
   type EvaPendingClarification,
 } from "@/lib/eva/eva-store";
 import { isEvaPagePath } from "@/lib/eva/eva-page-path";
+import { addForm } from "@/lib/eva/form-refs";
+import { recentTurns } from "@/lib/eva/recent-turns";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { useEvaLiveSpeech } from "@/hooks/useEvaLiveSpeech";
 
 interface StepSoFar {
   run: EvaActionRun;
   chips: string[];
+  forms: EvaFormRef[];
+  /** Labels of steps that a form card shows already. */
+  onCards: string[];
   step: number;
-  /** The command was given on EVA's own page, which keeps a conversation. */
-  inConversation: boolean;
 }
 
 interface NextStep {
@@ -46,6 +52,8 @@ export interface EvaCommand {
   setStatusText: (text: string) => void;
   /** What the running or last command has done so far. */
   appliedChips: string[];
+  /** The built-in forms that it filled. */
+  appliedForms: EvaFormRef[];
   isListening: boolean;
   isBusy: boolean;
   isRecording: boolean;
@@ -64,6 +72,19 @@ export interface EvaCommand {
   /** Forgets the last command, so the next one starts clean. */
   reset: () => void;
 }
+
+/** In the conversation the cards and labels say what was done, so the text does not repeat it. */
+const withoutCards = (chips: string[], errors: string[], forms: EvaFormRef[]) =>
+  [
+    chips.length > 0
+      ? forms.length > 0 && errors.length === 0
+        ? "Done. Please check what I filled."
+        : "Done."
+      : "",
+    errors.length > 0 ? `Please check: ${errors.join(" ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
 const EvaCommandContext = React.createContext<EvaCommand | null>(null);
 
@@ -91,16 +112,14 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
   const pageContext = useEvaPageContext();
   const phase = useEvaVoiceStatus();
   const pendingClarification = useEvaPendingClarification();
-  const recentVoiceTurns = useEvaRecentVoiceTurns();
   const {
     setMode,
     setMessages,
     setVoiceStatus: setPhase,
     setLastError,
     setPendingClarification,
-    appendVoiceTurn,
   } = evaStoreActions;
-  const { createActionRun, captureRequestContext, waitForScreen } = useEvaBridgeActions();
+  const { createActionRun, captureRequestContext, prepareRequest, waitForScreen } = useEvaBridgeActions();
   /** Counted up when a dictation is dropped, so that its late text is ignored. */
   const dictationRef = React.useRef(0);
   // Set while the user is picking between patients who fit the spoken name.
@@ -114,6 +133,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
   const liveSpeech = useEvaLiveSpeech(setTranscript);
   const [statusText, setStatusText] = React.useState("");
   const [appliedChips, setAppliedChips] = React.useState<string[]>([]);
+  const [appliedForms, setAppliedForms] = React.useState<EvaFormRef[]>([]);
   const [autoSendOnPause, setAutoSendOnPause] = React.useState(false);
 
   React.useEffect(() => {
@@ -158,17 +178,29 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
         !previous && getEvaState().pendingClarification?.pendingIntentTool === "select_opd_patient"
           ? patientChoiceRef.current
           : null;
-      const inConversation = previous?.inConversation ?? onEvaPageRef.current;
       patientChoiceRef.current = null;
 
-      setAppliedChips(previous?.chips ?? []);
+      const chips: string[] = [...(previous?.chips ?? [])];
+      const onCards: string[] = [...(previous?.onCards ?? [])];
+      let forms: EvaFormRef[] = previous?.forms ?? [];
+      /** Notes a step that worked, as a card for a form and as a line for anything else. */
+      const noteDone = ({ label, form }: EvaActionResult) => {
+        if (label) chips.push(label);
+        if (form) {
+          forms = addForm(forms, form);
+          if (label) onCards.push(label);
+        }
+        setAppliedChips(chips.filter((chip) => !onCards.includes(chip)));
+        setAppliedForms(forms);
+      };
+      setAppliedChips(chips.filter((chip) => !onCards.includes(chip)));
+      setAppliedForms(forms);
       setPhase("transcribing");
       setStatusText(previous ? "Continuing here…" : "Understanding…");
       if (fallbackTranscript) {
         setTranscript(fallbackTranscript);
       }
 
-      const chips: string[] = [...(previous?.chips ?? [])];
       let continueWith = "";
       const actionErrors: string[] = [];
       const cards: Array<{ cardType: string; payload: Record<string, unknown> }> = [];
@@ -176,6 +208,26 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
       let summaryText = "";
       let patientChoices: EvaPatientChoice[] | null = null;
       const clarificationRef: { current: EvaPendingClarification | null } = { current: null };
+      /** The conversation that the last step belongs to. */
+      let conversationId = getEvaState().conversation.id;
+
+      /** Adds this command and its outcome to the conversation. */
+      const showInConversation = (reply: string, more: Partial<EvaChatMessage> = {}) => {
+        const { conversation } = getEvaState();
+        // The person went to another conversation in the meantime.
+        if (conversation.id !== conversationId) return;
+        evaStoreActions.updateConversation(conversationId, {
+          messages: [
+            ...conversation.messages,
+            evaMessage("user", latestTranscript || "Voice command"),
+            evaMessage("assistant", reply, {
+              appliedActions: chips.filter((chip) => !onCards.includes(chip)),
+              forms,
+              ...more,
+            }),
+          ],
+        });
+      };
 
       try {
         const res = await fetch("/api/crm/copilot/voice-command", {
@@ -205,6 +257,8 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
             setTranscript(ev.transcript);
           } else if (ev.type === "page_action") {
             const result = await actionRun.run(ev.action);
+            if (controller.signal.aborted) return;
+            conversationId = getEvaState().conversation.id;
             if (result.choices) {
               patientChoices = result.choices;
               clarificationRef.current = {
@@ -217,16 +271,12 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
             } else if (result.error) {
               actionErrors.push(result.error);
             }
-            if (result.ok && result.label) {
-              chips.push(result.label);
-              setAppliedChips([...chips]);
-            }
+            if (result.ok) noteDone(result);
             if (result.ok && ev.action.type === "OPD_SELECT_PATIENT" && waiting) {
               for (const held of waiting.held.splice(0)) {
                 const heldResult = await actionRun.run(held);
-                if (heldResult.ok && heldResult.label) chips.push(heldResult.label);
+                if (heldResult.ok) noteDone(heldResult);
                 if (heldResult.error) actionErrors.push(heldResult.error);
-                setAppliedChips([...chips]);
               }
             }
           } else if (ev.type === "action_card") {
@@ -294,42 +344,13 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
                 step,
               }),
               transcript: latestTranscript,
-              soFar: { run: actionRun, chips, step, inConversation },
+              soFar: { run: actionRun, chips, forms, onCards, step },
             };
           }
         }
 
-        if (latestTranscript) {
-          appendVoiceTurn({ role: "user", text: latestTranscript });
-        }
-        const assistantNote =
-          clarificationRef.current?.question || summaryText || "";
-        if (assistantNote) {
-          appendVoiceTurn({ role: "assistant", text: assistantNote });
-        }
-
-        /** Adds this command and its outcome to the conversation. */
-        const showInConversation = (reply: string) =>
-          setMessages((prev) => [
-            ...prev,
-            { id: `u-${Date.now()}`, role: "user", content: latestTranscript || "Voice command" },
-            {
-              id: `a-${Date.now()}`,
-              role: "assistant",
-              content: reply,
-              appliedActions: [...chips],
-              actionCards: cards.map((c, i) => ({
-                id: `card-${Date.now()}-${i}`,
-                cardType: c.cardType,
-                payload: c.payload,
-                status: "pending" as const,
-              })),
-            },
-          ]);
-
         if (cards.length > 0) {
           setPendingClarification(null);
-          setAppliedChips(chips);
           setStatusText(summaryText || "Please confirm this action:");
           // Must settle the phase before handing off to chat — otherwise the dock
           // reopens stuck in "transcribing" and the auto-start mic never fires again.
@@ -340,7 +361,15 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
               actionErrors.length > 0 ? `Please check: ${actionErrors.join(" ")}` : "",
             ]
               .filter(Boolean)
-              .join(" ")
+              .join(" "),
+            {
+              actionCards: cards.map(({ cardType, payload }) => ({
+                id: crypto.randomUUID(),
+                cardType,
+                payload,
+                status: "pending" as const,
+              })),
+            }
           );
           if (!onEvaPageRef.current) setMode("chat");
           return;
@@ -355,19 +384,19 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
           }
           // Set after the actions, because opening a patient clears earlier questions.
           setPendingClarification(clarificationRef.current);
-          setAppliedChips(chips);
           const question = [
             clarificationRef.current.question,
             ...(patientChoices ? [] : actionErrors),
           ].join(" ");
           setStatusText(question);
           setPhase("needs_input");
-          if (inConversation) showInConversation(question);
+          showInConversation(question, {
+            asksPatient: clarificationRef.current.pendingIntentTool === "select_opd_patient",
+          });
           return;
         }
 
         setPendingClarification(null);
-        setAppliedChips(chips);
         const [outcome, reply]: ["done" | "error", string] =
           actionErrors.length > 0 && chips.length === 0
             ? ["error", actionErrors[0]]
@@ -389,12 +418,21 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
                   : ["error", "No form changes were matched. Please try phrasing it clearly."];
         setStatusText(reply);
         setPhase(outcome);
-        if (inConversation && latestTranscript) showInConversation(reply);
+        if (latestTranscript) {
+          showInConversation(
+            outcome === "done" && reply.startsWith(chips.join(" · "))
+              ? withoutCards(chips, actionErrors, forms)
+              : reply
+          );
+        }
       } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") {
+        if (controller.signal.aborted) {
+          // What was done before the person stopped it still stands in the forms.
+          if (chips.length > 0) showInConversation("Stopped before everything was done.");
           return;
         }
         const msg = err instanceof Error ? err.message : "Command failed.";
+        if (latestTranscript) showInConversation(msg);
         setLastError(msg);
         setPhase("error");
         setStatusText(msg);
@@ -405,12 +443,10 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
       }
     },
     [
-      appendVoiceTurn,
       captureRequestContext,
       createActionRun,
       waitForScreen,
       setLastError,
-      setMessages,
       setMode,
       setPendingClarification,
       setPhase,
@@ -450,6 +486,10 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
         setStatusText(`Opening ${picked.label}…`);
         const actionRun = createActionRun();
         const done: string[] = [];
+        const lines: string[] = [];
+        let forms: EvaFormRef[] = [];
+        setAppliedChips([]);
+        setAppliedForms([]);
         const errors: string[] = [];
         const actions: EvaPageAction[] = [
           {
@@ -468,9 +508,14 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
             errors.push(result.error || "The patient was not opened, so nothing was filled.");
             break;
           }
-          if (result.ok && result.label) done.push(result.label);
+          if (result.ok && result.label) {
+            done.push(result.label);
+            if (!result.form) lines.push(result.label);
+          }
+          if (result.form) forms = addForm(forms, result.form);
           if (result.error) errors.push(result.error);
-          setAppliedChips([...done]);
+          setAppliedChips([...lines]);
+          setAppliedForms(forms);
         }
         const reply = [
           done.join(" · "),
@@ -480,13 +525,14 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
           .join(". ");
         setStatusText(reply);
         setPhase(done.length > 0 ? "done" : "error");
-        if (onEvaPageRef.current) {
-          setMessages((prev) => [
-            ...prev,
-            { id: `u-${Date.now()}`, role: "user", content: cleaned },
-            { id: `a-${Date.now()}`, role: "assistant", content: reply, appliedActions: done },
-          ]);
-        }
+        setMessages((prev) => [
+          ...prev,
+          evaMessage("user", cleaned),
+          evaMessage("assistant", done.length > 0 ? withoutCards(done, errors, forms) : reply, {
+            appliedActions: lines,
+            forms,
+          }),
+        ]);
         return;
       }
       const pendingIntent = pendingClarification
@@ -496,11 +542,16 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
             question: pendingClarification.question,
           }
         : undefined;
+      setPhase("transcribing");
+      setStatusText("Understanding…");
+      const dictation = dictationRef.current;
+      const pageContext = await prepareRequest();
+      if (dictation !== dictationRef.current) return;
       await consumeVoiceCommandStream(
         JSON.stringify({
           text: cleaned,
-          pageContext: captureRequestContext(),
-          recentTurns: recentVoiceTurns,
+          pageContext,
+          recentTurns: recentTurns(getEvaState().conversation.messages),
           ...(pendingIntent ? { pendingIntent } : {}),
         }),
         { "Content-Type": "application/json" },
@@ -510,9 +561,9 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
     [
       consumeVoiceCommandStream,
       createActionRun,
-      captureRequestContext,
+      prepareRequest,
       pendingClarification,
-      recentVoiceTurns,
+      setMessages,
       setPendingClarification,
       setPhase,
     ]
@@ -520,12 +571,14 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
 
   const sendAudioSinglePass = React.useCallback(
     async (blob: Blob) => {
+      const dictation = dictationRef.current;
+      const pageContext = await prepareRequest();
+      if (dictation !== dictationRef.current) return;
       const fd = new FormData();
       fd.append("audio", blob, "eva-voice.webm");
-      fd.append("pageContext", JSON.stringify(captureRequestContext()));
-      if (recentVoiceTurns.length > 0) {
-        fd.append("recentTurns", JSON.stringify(recentVoiceTurns));
-      }
+      fd.append("pageContext", JSON.stringify(pageContext));
+      const turns = recentTurns(getEvaState().conversation.messages);
+      if (turns.length > 0) fd.append("recentTurns", JSON.stringify(turns));
       if (pendingClarification) {
         fd.append(
           "pendingIntent",
@@ -538,7 +591,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
       }
       await consumeVoiceCommandStream(fd, {});
     },
-    [consumeVoiceCommandStream, captureRequestContext, pendingClarification, recentVoiceTurns]
+    [consumeVoiceCommandStream, prepareRequest, pendingClarification]
   );
 
   const recorder = useEvaAudioRecorder({
@@ -608,6 +661,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
   const startListening = React.useCallback(async () => {
     setTranscript("");
     setAppliedChips([]);
+    setAppliedForms([]);
     setLastError(null);
     setStatusText("Opening microphone...");
     liveSpeech.start(branchId);
@@ -638,6 +692,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
     setPhase("idle");
     setTranscript("");
     setAppliedChips([]);
+    setAppliedForms([]);
   }, [stopHardware, setPhase]);
 
   const command = React.useMemo<EvaCommand>(
@@ -646,6 +701,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
       statusText,
       setStatusText,
       appliedChips,
+      appliedForms,
       isListening: phase === "listening",
       isBusy: phase === "transcribing" || phase === "executing",
       isRecording,
@@ -664,6 +720,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
       transcript,
       statusText,
       appliedChips,
+      appliedForms,
       phase,
       isRecording,
       seconds,

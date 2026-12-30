@@ -23,6 +23,8 @@ type FormOf<K extends EvaFormRequest["form"]> = Extract<EvaFormRequest, { form: 
 interface FormProps<K extends EvaFormRequest["form"]> {
   request: FormOf<K>;
   onClose: () => void;
+  /** After the person saved the form. */
+  onSaved: (record?: { patientId?: string; appointmentId?: string }) => void;
 }
 
 async function getJson<T>(url: string): Promise<T> {
@@ -67,19 +69,19 @@ const loadPatient = (id: string) =>
     (data) => data.patient
   );
 
-function RegisterPatient({ request, onClose }: FormProps<"register_patient">) {
+function RegisterPatient({ request, onClose, onSaved }: FormProps<"register_patient">) {
   const [seed] = React.useState(() => ({ ...request, nonce: crypto.randomUUID() }));
   return (
     <QuickPatientRegistrationModal
       open
       onOpenChange={(open) => !open && onClose()}
       aiSeed={seed}
-      onPatientCreated={announceChange}
+      onPatientCreated={(patient) => onSaved({ patientId: patient.id })}
     />
   );
 }
 
-function EditPatient({ request, onClose }: FormProps<"edit_patient">) {
+function EditPatient({ request, onClose, onSaved }: FormProps<"edit_patient">) {
   const patient = useFormData(request.form, () => loadPatient(request.patientId), onClose);
   return (
     <PatientEditDialog
@@ -88,13 +90,13 @@ function EditPatient({ request, onClose }: FormProps<"edit_patient">) {
       onClose={onClose}
       onSaved={() => {
         toast.success("Patient details saved.");
-        announceChange();
+        onSaved({ patientId: request.patientId });
       }}
     />
   );
 }
 
-function BookAppointment({ request, onClose }: FormProps<"book_appointment">) {
+function BookAppointment({ request, onClose, onSaved }: FormProps<"book_appointment">) {
   const patient = useFormData(
     request.form,
     () => loadPatient(request.patientId).then(mapPatientRowToUi),
@@ -110,12 +112,12 @@ function BookAppointment({ request, onClose }: FormProps<"book_appointment">) {
       initialDoctorId={request.doctorId}
       initialTimeSlot={request.timeSlot}
       initialChiefComplaints={request.chiefComplaints}
-      onBookSuccess={announceChange}
+      onBookSuccess={(booked) => onSaved({ appointmentId: booked.id })}
     />
   );
 }
 
-function EditAppointment({ request, onClose }: FormProps<"edit_appointment">) {
+function EditAppointment({ request, onClose, onSaved }: FormProps<"edit_appointment">) {
   const appointment = useFormData<Appointment>(
     request.form,
     () =>
@@ -130,12 +132,12 @@ function EditAppointment({ request, onClose }: FormProps<"edit_appointment">) {
       appointment={appointment}
       prefill={{ appointmentDate: request.date, timeSlot: request.timeSlot }}
       onOpenChange={(open) => !open && onClose()}
-      onSaved={announceChange}
+      onSaved={() => onSaved({ appointmentId: request.appointmentId })}
     />
   );
 }
 
-function BlockTime({ request, onClose }: FormProps<"block_time">) {
+function BlockTime({ request, onClose, onSaved }: FormProps<"block_time">) {
   const { activeBranchId } = useActiveBranch();
   const day = request.startDate || getLocalDateStr();
   const loadBreaks = async () => {
@@ -178,14 +180,14 @@ function BlockTime({ request, onClose }: FormProps<"block_time">) {
       branchId={activeBranchId || null}
       seed={request}
       onChanged={async () => {
-        announceChange();
+        onSaved();
         setChangedBreaks(await loadBreaks().catch(() => null));
       }}
     />
   );
 }
 
-function NewEnquiry({ request, onClose }: FormProps<"new_enquiry">) {
+function NewEnquiry({ request, onClose, onSaved }: FormProps<"new_enquiry">) {
   const { activeBranchId } = useActiveBranch();
   const branches = useFormData(
     request.form,
@@ -208,7 +210,7 @@ function NewEnquiry({ request, onClose }: FormProps<"new_enquiry">) {
           defaultBranchId={activeBranchId}
           seed={request}
           onCreated={() => {
-            announceChange();
+            onSaved();
             onClose();
           }}
         />
@@ -225,19 +227,25 @@ export function EvaFormHost() {
   const open = useEvaOpenForm();
   if (!open) return null;
   const { id, request } = open;
-  const onClose = () => evaStoreActions.closeForm(id);
+  const props = {
+    onClose: () => evaStoreActions.closeForm(id),
+    onSaved: (record: { patientId?: string; appointmentId?: string } = {}) => {
+      evaStoreActions.markFormSaved(`popup:${id}`, record);
+      announceChange();
+    },
+  };
   switch (request.form) {
     case "register_patient":
-      return <RegisterPatient key={id} request={request} onClose={onClose} />;
+      return <RegisterPatient key={id} request={request} {...props} />;
     case "edit_patient":
-      return <EditPatient key={id} request={request} onClose={onClose} />;
+      return <EditPatient key={id} request={request} {...props} />;
     case "book_appointment":
-      return <BookAppointment key={id} request={request} onClose={onClose} />;
+      return <BookAppointment key={id} request={request} {...props} />;
     case "edit_appointment":
-      return <EditAppointment key={id} request={request} onClose={onClose} />;
+      return <EditAppointment key={id} request={request} {...props} />;
     case "block_time":
-      return <BlockTime key={id} request={request} onClose={onClose} />;
+      return <BlockTime key={id} request={request} {...props} />;
     case "new_enquiry":
-      return <NewEnquiry key={id} request={request} onClose={onClose} />;
+      return <NewEnquiry key={id} request={request} {...props} />;
   }
 }

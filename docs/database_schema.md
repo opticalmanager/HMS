@@ -378,6 +378,11 @@ Reason-driven outpatient consultation and specialty workup records:
 
 - **Saving from two computers**: a save may carry `expectedUpdatedAt`, the `updated_at` its edits started from. It is checked under an advisory lock per appointment and form, so an older version never replaces a newer one.
 
+### 12c. `eva_conversations` (`db/schema/eva-conversations.ts`, Migration `0016_eva_conversations.sql`)
+- One conversation of one person with EVA: `id` (UUID, made in the browser), `organizationId`, `userId`, `patientId?` (CASCADE), `appointmentId?` (SET NULL), `title` (the first request), `contentJson` (`evaConversationContentSchema`: `messages`, the open `tab`, and `bill` with what is not saved in a bill yet), `messageCount`, `hasUnsavedBill`, `createdAt`, `updatedAt`.
+- The forms, prescriptions and bills themselves are not copied here. A message holds only a reference to them (`forms`), and their state is read from their own tables each time.
+- Index on (`organization_id`, `user_id`, `updated_at`). RLS is on without policies, like the other clinic tables, so only the server reads it. Until the migration is applied the API answers `503 NOT_SET_UP` and conversations last until the browser tab is refreshed.
+
 ### 12b. `patient_documents`, `patient_document_files` & `opd_rx_drafts` (`db/schema/patient-documents.ts`, Migration `0015_patient_documents_and_drafts.sql`)
 - **`patient_documents`**: `id`, `organizationId`, `branchId` (the visit's, else the patient's), `patientId`, `appointmentId?`, `title`, `category` (`lab` | `radiology` | `prescription` | `clinical_photo` | `other`), `notes?`, `mimeType` (read from the content), `sizeBytes`, `sha256` (the same file is kept once per patient), `uploadedByUserId`, `uploadedByName`, `createdAt`, `removedAt?`, `removedByUserId?`. Removing hides a document, the file is kept.
 - **`patient_document_files`**: `documentId` (PK), `organizationId`, `content` (BYTEA, at most 9 MB). A separate table, so that lists never load the files.

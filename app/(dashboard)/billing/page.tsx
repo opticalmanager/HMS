@@ -36,6 +36,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { useBillConversation } from "@/hooks/useBillConversation";
 import { InvoiceBuilder } from "@/components/billing/InvoiceBuilder";
 import { readDraftBill, type DraftBill } from "@/lib/billing/draft-bill";
 import { useBillPrefill } from "@/hooks/useBillPrefill";
@@ -93,8 +94,9 @@ function BillingPageContent() {
     doctorName?: string;
     initialConsultationFee?: number;
   } | null>(null);
-  const { prefill: billPrefill, fill: fillBill } = useBillPrefill();
   const [openDraft, setOpenDraft] = React.useState<DraftBill | null>(null);
+  const billConversation = useBillConversation(prefillPatient?.appointmentId, openDraft?.id);
+  const { prefill: billPrefill, fill: fillBill } = useBillPrefill();
   const [draftLoading, setDraftLoading] = React.useState(Boolean(draftParam));
   /** The draft the form already shows, so saving one does not reload it. */
   const shownDraftIdRef = React.useRef<string | null>(null);
@@ -392,6 +394,14 @@ function BillingPageContent() {
   useEvaPageBridge("billing-page", {
     pageLabel: "Billing & Invoicing",
     activeBranchId: activeBranchId ?? null,
+    // The patient whose bill is in the form, so that Eva's conversation follows them.
+    ...(prefillPatient
+      ? {
+          activePatientId: prefillPatient.patientId,
+          activePatientName: prefillPatient.patientName,
+          activeAppointmentId: prefillPatient.appointmentId ?? null,
+        }
+      : {}),
     moduleState: {
       activeTab,
       statusFilter,
@@ -731,6 +741,7 @@ function BillingPageContent() {
               patientGender={prefillPatient?.patientGender}
               patientAddress={prefillPatient?.patientAddress}
               appointmentId={prefillPatient?.appointmentId}
+              {...billConversation}
               doctorName={prefillPatient?.doctorName}
               initialConsultationFee={prefillPatient?.initialConsultationFee}
               selectedEntity={activeBillingEntity}

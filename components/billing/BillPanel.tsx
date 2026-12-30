@@ -7,6 +7,7 @@ import type { EvaActionResult } from "@/components/copilot/EvaAssistantProvider"
 import { useBillPrefill, type SpokenBill } from "@/hooks/useBillPrefill";
 import { useBillingEntities } from "@/hooks/useBillingEntities";
 import { readDraftBill, type DraftBill } from "@/lib/billing/draft-bill";
+import type { UnsavedBill } from "@/lib/validations/eva-conversation";
 import { formatCurrencyINR } from "@/utils/formatting";
 import type { Appointment, Patient } from "@/types/hms";
 
@@ -22,6 +23,10 @@ interface BillPanelProps {
   active: boolean;
   /** After a draft was saved or the bill was issued. */
   onChanged?: () => void;
+  /** What was typed or dictated before and not saved. Read once, when the bill opens. */
+  unsaved?: UnsavedBill | null;
+  /** Gets what is not saved yet, or null when everything is. */
+  onEdited?: (bill: UnsavedBill | null) => void;
   ref?: React.Ref<BillPanelHandle>;
 }
 
@@ -77,7 +82,15 @@ async function loadVisitBill(appointment: Appointment): Promise<VisitBill> {
 }
 
 /** The clinic's bill form for one visit, shown as a tab next to the patient's other forms. */
-export function BillPanel({ appointment, patient, active, onChanged, ref }: BillPanelProps) {
+export function BillPanel({
+  appointment,
+  patient,
+  active,
+  onChanged,
+  unsaved,
+  onEdited,
+  ref,
+}: BillPanelProps) {
   const [visit, setVisit] = React.useState<VisitBill | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
   const [attempt, setAttempt] = React.useState(0);
@@ -186,6 +199,8 @@ export function BillPanel({ appointment, patient, active, onChanged, ref }: Bill
         draft={visit.draft}
         onDraftSaved={onChanged}
         onInvoiceCreated={onChanged}
+        unsaved={unsaved}
+        onEdited={onEdited}
         patientId={appointment.patientId}
         patientName={patient?.fullName || appointment.patientName || ""}
         patientPhone={patient?.phone || appointment.patientPhone || ""}
