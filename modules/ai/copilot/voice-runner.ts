@@ -1,6 +1,7 @@
 import "server-only";
 import { env } from "@/lib/env";
 import type { ClinicRole } from "@/lib/auth-permissions";
+import { isPatientMentioned } from "@/lib/eva/patient-match";
 import { OPD_WORKUP_REASONS, type OpdWorkupReason } from "@/lib/validations/opd-workup";
 import { defaultLlmClient } from "@/modules/ai/llm-client";
 import { canUseEvaTool, type EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
@@ -175,6 +176,12 @@ export async function runVoiceCommand(
         pickedValue: picked?.value,
         // A tapped choice carries its own number, so the reply counts as spoken too.
         spokenText: picked ? `${transcript} ${input.text}` : transcript,
+        isPatientMentioned: (patient) =>
+          isPatientMentioned(
+            patient,
+            [transcript, picked && input.text, input.pendingIntent?.argsJson].filter(Boolean).join("\n"),
+            input.recentTurns.map((turn) => turn.text).join("\n")
+          ),
         patientId: pageCtx?.activePatientId ?? null,
         appointmentId: pageCtx?.activeAppointmentId ?? null,
       }

@@ -10,6 +10,8 @@ import type {
 } from "@/modules/ai/copilot/tool-registry";
 import type { OpdWorkupReason } from "@/lib/validations/opd-workup";
 import { matchQueuePatient } from "@/lib/eva/patient-match";
+import { EVA_PAGE_PATH, isEvaPagePath } from "@/lib/eva/eva-page-path";
+import { waitUntil } from "@/lib/eva/wait-until";
 import { fillScreen, readScreen, type EvaScreenSnapshot } from "@/lib/eva/screen-fields";
 import {
   evaStoreActions,
@@ -44,8 +46,12 @@ export {
 
 export interface EvaPatientChoice {
   label: string;
+  /** The patient's name, where the label says more than that. */
+  name?: string;
   appointmentId?: string;
   patientId?: string;
+  /** The patient has no visit today, so one is booked in the clinic's own form first. */
+  newVisit?: "walk_in" | "register";
 }
 
 /** Outcome of one screen action. `error` can accompany `ok: true` when only part was done. */
@@ -71,8 +77,9 @@ interface EvaActionRunState {
   targetAppointmentId: string | null;
   /** The prescription was filled and still has to be checked and saved by the person. */
   rxOpened: boolean;
-  /** The run itself went from OPD to another page, so it may also go back. */
+  /** The run itself went from the patient's forms to another page, so it may also go back. */
   leftOpd: boolean;
+  home: string;
 }
 
 /**
@@ -113,7 +120,10 @@ export interface EvaPageBridge {
     patientId?: string;
     query?: string;
     patientName?: string;
+    newVisit?: EvaPatientChoice["newVisit"];
   }) => Promise<EvaSelectPatientResult>;
+  /** Who a dictation without a name can be for. It is kept until one of them is picked. */
+  getPatientChoices?: () => EvaPatientChoice[];
   onSwitchOrAddWorkup?: (reason: OpdWorkupReason) => HandlerResult;
   onPatchWorkup?: (
     patch: Record<string, unknown>,
@@ -128,6 +138,10 @@ export interface EvaPageBridge {
   getRxValues?: () => Record<string, unknown>;
   onSaveWorkup?: () => Promise<EvaActionResult>;
   onOpenModal?: (modal: Exclude<EvaOpdModal, "billing">) => HandlerResult;
+  /** Shows another page's form as a tab here. False when that page has to be opened itself. */
+  onShowPage?: (href: string) => boolean;
+  /** Opens the clinic's prescription form for the open patient, like the Prescription button. */
+  onOpenPrescription?: () => void;
   onPrefillRx?: (payload: Extract<EvaPageAction, { type: "OPD_PREFILL_RX" }>) => HandlerResult;
   onAppointmentsControl?: (
     payload: Extract<EvaPageAction, { type: "APPOINTMENTS_CONTROL" }>
@@ -172,17 +186,20 @@ const NOT_ON_OPD_PAGE = new Set<EvaPageAction["type"]>([
   "OPD_PREFILL_BILLING",
 ]);
 
+/** Stays until it is used, away from the save and approve buttons at the top of the forms. */
+const WAITING_TOAST = { duration: Infinity, position: "bottom-left", closeButton: true } as const;
+
 const PAGE_OPEN_TIMEOUT_MS = 20_000;
 const PATIENT_LOAD_TIMEOUT_MS = 15_000;
 
-/** Resolves true as soon as `check` passes, or false when the time is up. */
-async function waitUntil(check: () => boolean, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) return false;
-    await new Promise((resolve) => window.setTimeout(resolve, 40));
-  }
-  return true;
+function whichPatient(choices: EvaPatientChoice[]): { choices: EvaPatientChoice[]; error: string } {
+  return {
+    choices,
+    error:
+      choices.length > 0
+        ? "Which patient is this for? Pick one or say the name."
+        : "Which patient is this for? Say the name or the MRD number.",
+  };
 }
 
 function toActionResult(result: HandlerResult, label: string, failure: string): EvaActionResult {
@@ -194,7 +211,8 @@ function toActionResult(result: HandlerResult, label: string, failure: string): 
 
 function buildPageContext(pathname: string, mergedBridge: EvaPageBridge): EvaPageContext {
   return {
-    pathname,
+    // EVA's page holds the OPD forms as tabs, so commands are planned for it as for OPD.
+    pathname: isEvaPagePath(pathname) && mergedBridge.onSelectPatient ? "/opd" : pathname,
     pageLabel: mergedBridge.pageLabel,
     activeAppointmentId: mergedBridge.activeAppointmentId ?? null,
     activePatientId: mergedBridge.activePatientId ?? null,
@@ -265,7 +283,10 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     const merged = mergeBridges(bridgesRef.current);
     const snapshot = readScreen();
     // The OPD forms have their own commands, so their boxes are not listed a second time.
-    const isOpdForm = Boolean(merged.getFormValues) && !snapshot?.screen.isPopup;
+    const isOpdForm =
+      Boolean(merged.getFormValues) &&
+      !snapshot?.screen.isPopup &&
+      merged.openModal !== "billing";
     screenRef.current = isOpdForm ? null : snapshot;
     return {
       ...buildPageContext(pathnameRef.current, merged),
@@ -302,14 +323,22 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     // The patient on screen when the command was sent. Form actions only ever apply to this
     // patient, or to one that the command itself selects.
     let targetAppointmentId = before?.targetAppointmentId ?? bridge().activeAppointmentId ?? null;
-    let leftOpd = before?.leftOpd ?? false;
+    const isOnPrescription = (b: EvaPageBridge) =>
+      Boolean(b.getRxValues && b.activeAppointmentId && !b.onSelectPatient);
+    // The prescription is written on a page of its own, and the forms of the same visit are
+    // one step back from it.
+    let leftOpd = before?.leftOpd ?? isOnPrescription(bridge());
+    /** Where this request opens its patients: EVA's own page or the OPD page. */
+    const home = before?.home ?? (isEvaPagePath(pathnameRef.current) ? EVA_PAGE_PATH : "/opd");
     let stopReason: string | null = null;
     let rxOpened = before?.rxOpened ?? false;
     const held: EvaPageAction[] = [];
 
     const goTo = (href: string) => {
-      const inOpd = (path: string) => path.split("?")[0] === "/opd";
-      if (inOpd(pathnameRef.current) && !inOpd(href)) leftOpd = true;
+      const isHome = (path: string) => path.split("?")[0] === home;
+      if (isHome(pathnameRef.current) && !isHome(href)) leftOpd = true;
+      // The command goes on in the sticky window, because EVA's page is left behind.
+      if (isEvaPagePath(pathnameRef.current)) evaStoreActions.setMode("dictate");
       routerRef.current.push(href);
     };
 
@@ -330,7 +359,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     ): EvaActionResult => {
       toast(title, {
         description: "Check and save the prescription first, then continue.",
-        duration: Infinity,
+        ...WAITING_TOAST,
         action: {
           label: button,
           onClick: () => {
@@ -343,12 +372,55 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
       return { ok: true, error: `${title}. Check and save the prescription first, then tap ${button}.` };
     };
 
+    /** The filled prescription is kept as a draft, so the run may go on and it is found again. */
+    const remindOfPrescription = () => {
+      const b = bridge();
+      if (!rxOpened || !isOnPrescription(b)) return;
+      rxOpened = false;
+      const query = new URLSearchParams({
+        ...(b.activePatientId ? { patientId: b.activePatientId } : {}),
+        ...(b.activeAppointmentId ? { appointmentId: b.activeAppointmentId } : {}),
+        ...(b.activeDoctorId ? { doctorId: b.activeDoctorId } : {}),
+      });
+      toast(`The prescription${b.activePatientName ? ` for ${b.activePatientName}` : ""} is waiting`, {
+        description: "It is filled in but not saved or approved yet.",
+        ...WAITING_TOAST,
+        action: {
+          label: "Open prescription",
+          onClick: () => routerRef.current.push(`/opd/prescription?${query}`),
+        },
+      });
+    };
+
+    /** Opens the prescription form of the open patient and waits until it can be filled. */
+    const openPrescription = async (): Promise<EvaActionResult> => {
+      // Where the prescription is a tab, it is brought to the front even if it is ready.
+      if (!bridge().onPrefillRx || bridge().onOpenPrescription) {
+        if (!isOnPrescription(bridge())) {
+          const problem = await checkWorkspace();
+          if (problem) return { ok: false, error: problem };
+          if (!bridge().onOpenPrescription) {
+            return { ok: false, error: "The prescription form is not available on this page." };
+          }
+          if (pathnameRef.current === "/opd") leftOpd = true;
+          bridge().onOpenPrescription!();
+        }
+        const ready = await waitUntil(() => Boolean(bridge().onPrefillRx), PAGE_OPEN_TIMEOUT_MS);
+        if (!ready) {
+          return { ok: false, error: "The prescription form did not open. Please try again." };
+        }
+      }
+      const problem = await checkPatient();
+      return problem ? { ok: false, error: problem } : { ok: true };
+    };
+
     /** Back to the patient of this request, when a step of it went to another page. */
     const returnToPatient = async () => {
       const here = bridge();
       if (!targetAppointmentId || !leftOpd) return;
       if (here.onSelectPatient && here.activeAppointmentId === targetAppointmentId) return;
-      if (!(await openPage("/opd", (b) => Boolean(b.onSelectPatient)))) return;
+      remindOfPrescription();
+      if (!(await openPage(home, (b) => Boolean(b.onSelectPatient)))) return;
       await waitUntil(() => bridge().queueReady === true, PATIENT_LOAD_TIMEOUT_MS);
       if (bridge().activeAppointmentId !== targetAppointmentId) {
         await bridge().onSelectPatient!({ appointmentId: targetAppointmentId });
@@ -373,7 +445,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     const checkWorkspace = async (): Promise<string | null> => {
       const problem = await checkPatient();
       if (problem) return problem;
-      if (!bridge().onSelectPatient) return "Go back to the OPD page to fill this patient's forms.";
+      if (!bridge().onSelectPatient) return "Go back to the patient's forms to fill them.";
       const ready = await waitUntil(
         () =>
           bridge().workupReadyAppointmentId === targetAppointmentId ||
@@ -386,9 +458,31 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
       return checkPatient();
     };
 
+    /** The open patient, when the spoken name is theirs or no name was said. */
+    const activePatientFor = (patientQuery?: string) => {
+      const b = bridge();
+      if (!b.activePatientId || !b.activeAppointmentId) return null;
+      const active = {
+        id: b.activeAppointmentId,
+        patientId: b.activePatientId,
+        patientName: b.activePatientName,
+      };
+      return !patientQuery || matchQueuePatient([active], { query: patientQuery }).kind === "match"
+        ? active
+        : null;
+    };
+
     const openBilling = async (
       action: Extract<EvaPageAction, { type: "BILLING_CONTROL" }>
     ): Promise<EvaActionResult> => {
+      const bill = action.prefillInvoice;
+      // On EVA's page the bill of the open patient is a tab. The register and other
+      // patients' bills are on the Billing page.
+      const billPatient = bridge().onSelectPatient ? activePatientFor(bill?.patientQuery) : null;
+      const fitsTab =
+        Boolean(bill && billPatient) &&
+        action.activeTab !== "history" &&
+        (!bill?.patientId || bill.patientId === billPatient?.patientId);
       const { patientId, appointmentId, doctorId } = action.prefillInvoice ?? {};
       const query = new URLSearchParams({
         ...(patientId ? { patientId } : {}),
@@ -397,12 +491,14 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
       }).toString();
       const opened = await openPage(
         "/billing",
-        (b) => Boolean(b.onBillingControl),
+        (b) => Boolean(b.onBillingControl) && (fitsTab || !b.onSelectPatient),
         query ? `/billing?${query}` : "/billing"
       );
       if (!opened) return { ok: false, error: "The Billing page did not open. Please try again." };
       return toActionResult(
-        await bridge().onBillingControl!(action),
+        await bridge().onBillingControl!(
+          fitsTab ? { ...action, prefillInvoice: { ...bill, patientQuery: undefined } } : action
+        ),
         action.prefillInvoice ? "Filled the bill for review" : "Updated Billing",
         "Could not update the Billing page."
       );
@@ -436,6 +532,9 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           {
             const target = action.href.split("?")[0];
             const open = async (): Promise<EvaActionResult> => {
+              if (bridge().onShowPage?.(action.href)) {
+                return { ok: true, label: `Opened ${action.label}` };
+              }
               if (pathnameRef.current !== target) goTo(action.href);
               return (await waitUntil(() => pathnameRef.current === target, PAGE_OPEN_TIMEOUT_MS))
                 ? { ok: true, label: `Opened ${action.label}` }
@@ -447,14 +546,19 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           }
 
         case "OPD_SELECT_PATIENT": {
-          const opened = await openPage("/opd", (b) => Boolean(b.onSelectPatient));
-          if (!opened) return { ok: false, error: "The OPD page did not open. Please try again." };
+          remindOfPrescription();
+          const opened = await openPage(home, (b) => Boolean(b.onSelectPatient));
+          if (!opened) return { ok: false, error: "The patient list did not open. Please try again." };
           await waitUntil(() => bridge().queueReady === true, PATIENT_LOAD_TIMEOUT_MS);
+          if (!action.appointmentId && !action.patientId && !action.query && !action.patientName) {
+            return { ok: false, ...whichPatient(bridge().getPatientChoices?.() ?? []) };
+          }
           const selected = await bridge().onSelectPatient!({
             appointmentId: action.appointmentId,
             patientId: action.patientId,
             query: action.query,
             patientName: action.patientName,
+            newVisit: action.newVisit,
           });
           const spokenName = action.query || action.patientName || "that patient";
           if (!selected.ok || !selected.appointmentId) {
@@ -523,8 +627,16 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
               },
             });
           }
+          if (action.modal === "rx") {
+            const opened = await openPrescription();
+            if (!opened.ok) return opened;
+            return toActionResult(
+              bridge().onOpenModal?.("rx") ?? true,
+              "Opened Prescription",
+              "Could not open Prescription."
+            );
+          }
           const name = {
-            rx: "Prescription",
             print: "Print Preview",
             allergy: "Allergies",
             report: "Patient Report",
@@ -540,8 +652,10 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
         case "OPD_PREFILL_RX": {
           const problem = await checkPatient();
           if (problem) return { ok: false, error: problem };
+          const opened = await openPrescription();
+          if (!opened.ok) return opened;
           const result = toActionResult(
-            bridge().onPrefillRx?.(action) ?? false,
+            bridge().onPrefillRx!(action),
             action.summary,
             "Could not fill the prescription."
           );
@@ -552,25 +666,17 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
         case "OPD_PREFILL_BILLING": {
           const b = bridge();
           const active =
-            targetAppointmentId && b.activeAppointmentId === targetAppointmentId && b.activePatientId
-              ? {
-                  id: targetAppointmentId,
-                  patientId: b.activePatientId,
-                  patientName: b.activePatientName,
-                }
+            b.activeAppointmentId === targetAppointmentId
+              ? activePatientFor(action.patientQuery)
               : null;
-          const isActivePatient =
-            active &&
-            (!action.patientQuery ||
-              matchQueuePatient([active], { query: action.patientQuery }).kind === "match");
-          if (!isActivePatient && !action.patientQuery) {
+          if (!active && !action.patientQuery) {
             return { ok: false, error: (await checkPatient()) ?? "Tell me who the bill is for." };
           }
           const billing: Extract<EvaPageAction, { type: "BILLING_CONTROL" }> = {
             type: "BILLING_CONTROL",
             activeTab: "create",
             prefillInvoice: {
-              ...(isActivePatient
+              ...(active
                 ? {
                     patientId: active.patientId,
                     appointmentId: active.id,
@@ -583,7 +689,9 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
               paymentMode: action.paymentMode,
             },
           };
-          if (!rxOpened) return openBilling(billing);
+          // As tabs, the prescription and the bill are open side by side.
+          const isTab = Boolean(active && b.onSelectPatient && b.onBillingControl);
+          if (!rxOpened || isTab) return openBilling(billing);
           return afterPrescription("Bill ready to open", "Open bill", () => openBilling(billing));
         }
 
@@ -613,7 +721,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
 
     return {
       heldActions: () => [...held],
-      state: () => ({ targetAppointmentId, rxOpened, leftOpd }),
+      state: () => ({ targetAppointmentId, rxOpened, leftOpd, home }),
       run: async (action) => {
         const isPatientAction = action.type.startsWith("OPD_") || action.type === "SCREEN_FILL";
         const needsOpd = isPatientAction && !NOT_ON_OPD_PAGE.has(action.type);
@@ -621,7 +729,28 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           held.push(action);
           return { ok: false };
         }
-        if (needsOpd) await returnToPatient();
+        const needsPatient =
+          isPatientAction &&
+          !targetAppointmentId &&
+          action.type !== "OPD_SELECT_PATIENT" &&
+          action.type !== "SCREEN_FILL" &&
+          !(action.type === "OPD_PREFILL_BILLING" && action.patientQuery);
+        const choices = needsPatient ? bridge().getPatientChoices?.() : undefined;
+        if (choices) {
+          stopReason = "Patient not selected";
+          held.push(action);
+          return {
+            ok: false,
+            ...whichPatient(choices),
+          };
+        }
+        const here = bridge();
+        const staysOnPrescription =
+          isOnPrescription(here) &&
+          here.activeAppointmentId === targetAppointmentId &&
+          (action.type === "OPD_PREFILL_RX" ||
+            (action.type === "OPD_OPEN_MODAL" && ["rx", "print", "billing"].includes(action.modal)));
+        if (needsOpd && !staysOnPrescription) await returnToPatient();
         const result = await execute(action);
         if (action.type === "OPD_SELECT_PATIENT") {
           stopReason = result.ok ? null : result.error || "Patient not selected";
@@ -738,6 +867,9 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
   const hasRxValues = Boolean(bridge?.getRxValues);
   const hasOpenModal = Boolean(bridge?.onOpenModal);
   const hasPrefillRx = Boolean(bridge?.onPrefillRx);
+  const hasOpenPrescription = Boolean(bridge?.onOpenPrescription);
+  const hasShowPage = Boolean(bridge?.onShowPage);
+  const hasPatientChoices = Boolean(bridge?.getPatientChoices);
   const hasSaveWorkup = Boolean(bridge?.onSaveWorkup);
   const hasAppointmentsControl = Boolean(bridge?.onAppointmentsControl);
   const hasPatientsControl = Boolean(bridge?.onPatientsControl);
@@ -792,6 +924,15 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
         : {}),
       ...(hasOpenModal
         ? { onOpenModal: (...args) => latestRef.current?.onOpenModal?.(...args) ?? false }
+        : {}),
+      ...(hasPatientChoices
+        ? { getPatientChoices: () => latestRef.current?.getPatientChoices?.() ?? [] }
+        : {}),
+      ...(hasShowPage
+        ? { onShowPage: (...args) => latestRef.current?.onShowPage?.(...args) ?? false }
+        : {}),
+      ...(hasOpenPrescription
+        ? { onOpenPrescription: () => latestRef.current?.onOpenPrescription?.() }
         : {}),
       ...(hasPrefillRx
         ? { onPrefillRx: (...args) => latestRef.current?.onPrefillRx?.(...args) ?? false }
@@ -854,6 +995,9 @@ export function useEvaPageBridge(id: string, bridge: EvaPageBridge | null) {
     hasRxValues,
     hasOpenModal,
     hasPrefillRx,
+    hasOpenPrescription,
+    hasShowPage,
+    hasPatientChoices,
     hasSaveWorkup,
     hasAppointmentsControl,
     hasPatientsControl,

@@ -21,6 +21,7 @@ import {
   isIdentifiedInSpeech,
   matchQueuePatient,
   spokenPartOfName,
+  type QueuePatientEntry,
 } from "@/lib/eva/patient-match";
 import { asksForChange, dropUnspokenNone } from "@/lib/eva/spoken";
 import type { EvaScreen, EvaScreenFill } from "@/lib/eva/screen-fields";
@@ -58,6 +59,8 @@ export type EvaPageAction =
       patientId?: string;
       query?: string;
       patientName?: string;
+      /** Set by the screen after the person chose to book a visit first. Never by the model. */
+      newVisit?: "walk_in" | "register";
     }
   | {
       type: "OPD_SWITCH_WORKUP";
@@ -351,6 +354,8 @@ export interface CopilotContextData {
     patientUhid: string | null;
     doctorId: string;
     doctorName: string | null;
+    /** The form that opens with this visit, from its appointment type. */
+    opdForm?: OpdWorkupReason;
   }>;
   selectedPatient: {
     id: string;
@@ -386,6 +391,8 @@ export interface ToolExecutionContext {
   ctx: CopilotContextData;
   /** What the user said or typed. Used to check the patient the model picked. */
   spokenText?: string;
+  /** False when the model chose a patient whom the speaker did not mention. */
+  isPatientMentioned?: (patient: Omit<QueuePatientEntry, "id" | "patientId">) => boolean;
   /** The option a person tapped after EVA asked which record was meant. */
   pickedValue?: string;
   patientId?: string | null;
@@ -616,7 +623,7 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   {
     name: "prefill_opd_prescription",
     description:
-      "Open the Prescription modal on /opd and pre-fill ONLY explicitly spoken medicines, therapies, diagnosis, chief complaint, symptoms, advice, follow-up days, or instructions. Never invent dosages or drug names.",
+      "Open the prescription form of the open patient and pre-fill ONLY explicitly spoken medicines, therapies, diagnosis, chief complaint, symptoms, advice, follow-up days, or instructions. Never invent dosages or drug names.",
     argsHint:
       '{"summary": string, "chiefComplaint"?: string, "diagnosis"?: string, "symptoms"?: string[], "clinicalAdvice"?: string, "followUpDays"?: string, "followUpInstructions"?: string, "remarks"?: string, "medicines"?: [{"brandName": string, "dosage"?: string, "frequency"?: string, "durationDays"?: number, "instructions"?: string}], "therapies"?: [{"therapyName": string, "frequency"?: string, "duration"?: string, "instructions"?: string}], "removeMedicines"?: string[], "removeTherapies"?: string[], "removeSymptoms"?: string[]}',
     isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
@@ -791,6 +798,14 @@ export async function executeCopilotTool(
     // A number or a tapped choice already says exactly who is meant.
     if (/\d/.test(trimmed)) return trimmed;
     return (options.spokenText && spokenPartOfName(trimmed, options.spokenText)) || trimmed;
+  };
+
+  /** Like `asSpoken`, for a patient whose record is changed. A guessed name is dropped. */
+  const mentionedPatient = (query?: string) => {
+    const spoken = asSpoken(query);
+    return spoken && !/\d/.test(spoken) && options.isPatientMentioned?.({ patientName: spoken }) === false
+      ? undefined
+      : spoken;
   };
 
   const ifSpoken = (mode?: SpokenPaymentMode) =>
@@ -2082,6 +2097,21 @@ export async function executeCopilotTool(
       });
       let queueMatch = matched.kind === "match" ? matched.entry : undefined;
       let query = q;
+      const isOpen = Boolean(
+        openPatient && (queueMatch?.patientId === openPatient.id || q === openPatient.name)
+      );
+      const isNumber = !queueMatch && /\d/.test(q);
+      if (
+        !isOpen &&
+        !isNumber &&
+        options.isPatientMentioned?.(queueMatch ?? { patientName: q }) === false
+      ) {
+        // Without a name the screen asks which patient is meant, and keeps the rest for them.
+        return {
+          result: { selected: false, message: "No patient was named. The screen is asking which one." },
+          streamEvent: { type: "page_action", action: { type: "OPD_SELECT_PATIENT" } },
+        };
+      }
       if (queueMatch && options.spokenText && !isIdentifiedInSpeech(queueMatch, options.spokenText)) {
         const spokenName = spokenPartOfName(queueMatch.patientName || "", options.spokenText);
         if (spokenName && matchQueuePatient(ctx.queue, { query: spokenName }).kind === "ambiguous") {
@@ -2365,7 +2395,7 @@ export async function executeCopilotTool(
             type: "OPD_PREFILL_BILLING",
             summary,
             patientQuery:
-              typeof args.patientQuery === "string" ? asSpoken(args.patientQuery) : undefined,
+              typeof args.patientQuery === "string" ? mentionedPatient(args.patientQuery) : undefined,
             addToExisting: args.addToExisting === true,
             items,
             discountPercent:
@@ -2409,7 +2439,7 @@ export async function executeCopilotTool(
             doctorId: typeof args.doctorId === "string" ? args.doctorId : undefined,
             openBooking: openBooking && {
               ...openBooking,
-              patientQuery: asSpoken(openBooking.patientQuery),
+              patientQuery: mentionedPatient(openBooking.patientQuery),
             },
           },
         },
@@ -2484,7 +2514,7 @@ export async function executeCopilotTool(
             search: typeof args.search === "string" ? args.search : undefined,
             prefillInvoice: prefillInvoice && {
               ...prefillInvoice,
-              patientQuery: asSpoken(prefillInvoice.patientQuery),
+              patientQuery: mentionedPatient(prefillInvoice.patientQuery),
               paymentMode: ifSpoken(prefillInvoice.paymentMode),
             },
           },

@@ -608,7 +608,12 @@ export function buildVoicePlannerSystemPrompt(params: {
       ? "not loaded (use the look-up tools for questions; set needsFullContextRetry: true to select or switch the OPD patient)"
       : ctx.queue
           .slice(0, 30)
-          .map((q) => `#${q.tokenNumber} ${q.patientName} [${q.status}, appointmentId ${q.id}]`)
+          .map(
+            (q) =>
+              `#${q.tokenNumber} ${q.patientName} [${q.status}, ${
+                q.opdForm ? `form ${q.opdForm}, ` : ""
+              }appointmentId ${q.id}]`
+          )
           .join(", ") || "none";
 
   const staffLine =
@@ -677,6 +682,7 @@ STRICT RULES:
 13. LOOK UP, NEVER GUESS: when the answer or a value depends on records that are not shown below (an appointment, open times, a bill, a past visit, stock, a patient's details), emit the look-up tools from AUTHORIZED TOOLS together with the commands you already know. They work from every page, also for another page's records, so never navigate only to answer a question. Pass names as spoken in patientQuery or doctorName. "This patient" or "he" is the Active Patient, and "that appointment" or "this appointment" is appointmentOnScreen in the results: answer about it first, then name any later one. The results come back to you, and then you return the final plan. If no authorized look-up tool covers it, say in "summary" that it is not enabled in their Staff Access settings.
 14. ANSWER: once LOOK-UP RESULTS are shown, "summary" answers the question from them alone. Start with the answer, then the day exactly as given in "day", time, doctor and status that matter. Say it plainly when nothing was found or when a similar name was found instead. At most four short sentences, no record ids. "commands" then holds only the actions the speaker asked for, never one they did not ask for.
 15. SEVERAL STEPS: do everything of a long request in one plan, in the spoken order, also for several forms, several patients and other pages. For each patient emit "select_opd_patient" and then that patient's commands. When Active Patient is "none" and the speaker says "he", "her" or "this patient", it is the patient of RECENT TURNS: select that one by name first. The only exception is a step that types into a page or pop-up that is not open yet and that has no tool of its own: open it with a command and put that remaining part of the request into "continueWith", in full words with the patient's name and all values. It is sent to you again when that screen is open. Otherwise "continueWith" is "".
+16. FORM CHOICE: decide the form of each finding in this order. (a) The form the speaker names. (b) The Active OPD Form, when it has a field for the finding. (c) The "form" shown for that patient in Queue Patients, when it has a field for it. (d) The only other form that has a field for it. One dictation can fill several forms, and each finding goes into one of them. When two forms fit equally and none of these decides it, do everything else and ask once in "clarification" which form to use, with the form names as quickReplies.
 
 ${workupSection}
 

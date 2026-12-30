@@ -63,17 +63,10 @@ The architecture strictly enforces multi-tenancy (`1 Organization = 1 Clinic`) v
 
 ---
 
-## 5. Dedicated Doctor AI Copilot Workspace (Step 4 Completed)
+## 5. EVA's page (`/dashboard/copilot`)
 
-1. **Dedicated Clinical Cockpit (`/dashboard/copilot`)**:
-   - Adaptive split layout (`isDockedWorkspace: true` in AppShell layout):
-     - **Collapsible Left Context Rail**: Searchable live OPD queue with status chips, clinician selector with automatic logged-in doctor profile linking, and selected patient clinical snapshot. Automatically collapses (`isRailOpen = false`) when dictation starts to maximize workspace width, and can be reopened with 1 click.
-     - **Left Consultation & Dictation Pane**: High-density voice recorder with animated Web Audio API waveform canvas, live transcript/chat stream, and docked bottom composer.
-     - **Right Clinical Drafts & Sign-Off Pane**: Appears cleanly beside the stream when drafts exist, housing `PatientDraftDetailsCard` (for walk-in/unbound dictations), `DraftPrescriptionCard`, `DraftInvoiceCard`, critical allergy alerts (`ClinicalSafetyBanner`), and a non-overlapping right-aligned footer (`StickyActionBar`).
-2. **Native Voice & Multimodal Extraction Pipeline (Bound & Walk-In Modes)**:
-   - Multimodal Gemini audio transcription and structured extraction (`generateStructuredFromAudio`) or text dictation (`generateStructured`).
-   - Structured JSON schema enforcing symptoms, diagnoses (ICD-10 codes), medicines, investigations, advice, billing services, and optional spoken patient demographics (`patientDetails` — extracted only if mentioned, otherwise left blank).
-   - Works seamlessly with or without a pre-selected patient: unbound dictations ground drugs/tariffs immediately and present required patient fields (`Full Name *`, `Mobile Number *`, `Gender *`) in `PatientDraftDetailsCard` with live returning-patient lookup and atomic binding via `/api/crm/copilot/bind-drafts`.
+1. **Start screen, then the built-in forms as tabs**: EVA's logo and chat box in the middle and the queue on the left. Once a patient is opened by hand or by dictation, the OPD forms, the prescription and the bill are tabs on one page. They are the same forms as on the OPD, Prescription and Billing pages.
+2. **One voice engine** for the page and the floating icon, with live words. EVA fills forms and a person saves, approves and issues. A dictation without a named patient is held until the person says who it is for. See `docs/modules_workflow.md`.
 3. **Deterministic Salt-Level Allergy Safety Cross-Check**:
    - Cross-checks prescribed medications against patient allergy history across 3 levels: spoken drug name, catalog brand name, and pharmacological active ingredient (`generic_name`).
    - Standardized synonym matching groups (e.g., `penicillin` ↔ `amoxicillin`, `sulfa` ↔ `sulfamethoxazole`, `nsaid` ↔ `aspirin`/`ibuprofen`/`diclofenac`).

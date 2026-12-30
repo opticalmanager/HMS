@@ -1,21 +1,21 @@
 import { Suspense } from "react";
-import { CopilotWorkspace } from "@/components/copilot/CopilotWorkspace";
+import { EvaWorkspace } from "@/components/copilot/EvaWorkspace";
 
 export const metadata = {
-  title: "Doctor AI Copilot | Clinix HMS",
-  description: "Native voice dictation, HITL draft prescriptions & billing, streaming clinical chat",
+  title: "Eva AI | Clinix HMS",
+  description: "Dictate a visit and check it in the clinic's own forms",
 };
 
 export default function CopilotPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex h-full items-center justify-center p-8 text-slate-500 text-xs">
-          Loading Doctor AI Copilot Workspace...
+        <div className="flex h-full items-center justify-center p-8 text-xs text-slate-500">
+          Opening Eva AI...
         </div>
       }
     >
-      <CopilotWorkspace />
+      <EvaWorkspace />
     </Suspense>
   );
 }

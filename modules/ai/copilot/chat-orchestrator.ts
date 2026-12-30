@@ -2,12 +2,15 @@ import "server-only";
 import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { appointments } from "@/db/schema/appointments";
+import { appointmentTypes } from "@/db/schema/appointment-types";
 import { patients } from "@/db/schema/patients";
 import { doctors } from "@/db/schema/doctors";
 import { clinicProfiles } from "@/db/schema/clinic-profiles";
 import { member, user } from "@/db/schema/auth";
 import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
 import { describeEvaError } from "@/lib/eva/errors";
+import { isPatientMentioned } from "@/lib/eva/patient-match";
+import { inferWorkupReasonFromAppointmentType } from "@/lib/validations/opd-workup";
 import { defaultLlmClient, LlmClient } from "../llm-client";
 import { DOCTOR_COPILOT_CHAT_PROMPT_V1 } from "../prompts";
 import type { ClinicRole } from "@/lib/auth-permissions";
@@ -303,7 +306,7 @@ export class ChatOrchestrator {
         queueConditions.push(eq(appointments.doctorId, doctorId));
       }
 
-      queueRows = await db
+      const rows = await db
         .select({
           id: appointments.id,
           tokenNumber: appointments.tokenNumber,
@@ -315,13 +318,27 @@ export class ChatOrchestrator {
           patientUhid: patients.uhid,
           doctorId: appointments.doctorId,
           doctorName: doctors.fullName,
+          department: appointments.department,
+          typeCode: appointmentTypes.code,
+          typeName: appointmentTypes.name,
         })
         .from(appointments)
         .leftJoin(patients, eq(appointments.patientId, patients.id))
         .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+        .leftJoin(
+          appointmentTypes,
+          and(
+            eq(appointments.appointmentTypeId, appointmentTypes.id),
+            eq(appointmentTypes.organizationId, organizationId)
+          )
+        )
         .where(and(...queueConditions))
         .orderBy(appointments.tokenNumber)
         .limit(30);
+      queueRows = rows.map(({ department, typeCode, typeName, ...visit }) => ({
+        ...visit,
+        opdForm: inferWorkupReasonFromAppointmentType(typeCode, typeName || department),
+      }));
     }
 
     // Selected Patient (single-row lookup unless skipped)
@@ -678,6 +695,12 @@ When receiving a tool observation, summarize the findings concisely and clearly 
             pageContext,
             ctx,
             spokenText: userMessage,
+            isPatientMentioned: (patient) =>
+              isPatientMentioned(
+                patient,
+                userMessage,
+                (history ?? []).map((turn) => turn.content).join("\n")
+              ),
             patientId,
             appointmentId,
             doctorId,

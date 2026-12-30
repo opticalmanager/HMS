@@ -112,3 +112,77 @@ export function isIdentifiedInSpeech(entry: QueuePatientEntry, spokenText: strin
   const token = /\btoken\s*(?:no\.?|number)?\s*#?\s*(\d{1,3})\b/.exec(text)?.[1];
   return token !== undefined && token === String(entry.tokenNumber ?? "").replace(/^#/, "");
 }
+
+const DEVANAGARI_SOUNDS: Record<string, string> = {
+  क: "k", ख: "k", ग: "g", घ: "g", च: "c", छ: "c", ज: "j", झ: "j", ट: "t", ठ: "t", ड: "d", ढ: "d",
+  ण: "n", त: "t", थ: "t", द: "d", ध: "d", न: "n", प: "p", फ: "f", ब: "b", भ: "b", म: "m", य: "y",
+  र: "r", ल: "l", व: "v", श: "s", ष: "s", स: "s", ह: "h",
+};
+
+/** The consonants of a word, so that a name written in Hindi letters can be compared. */
+function soundsOf(word: string): string {
+  if (/[\u0900-\u097F]/.test(word)) {
+    const sounds = [...word.normalize("NFC").replace(/ं|ँ/g, "न")]
+      .map((letter) => DEVANAGARI_SOUNDS[letter] ?? "")
+      .join("");
+    return (/^[\u0904-\u0914]/.test(word) ? "a" : "") + sounds;
+  }
+  const sounds = word
+    .replace(/ph/g, "f")
+    .replace(/([bcdgjkst])h/g, "$1")
+    .replace(/w/g, "v")
+    .replace(/z/g, "j")
+    .replace(/q/g, "k")
+    .replace(/(.)\1+/g, "$1");
+  return (/^[aeiou]/.test(sounds) ? "a" : "") + sounds.replace(/[aeiou]/g, "");
+}
+
+/** At most one letter added, dropped or changed. */
+function isCloseSpelling(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4 || a[0] !== b[0] || Math.abs(a.length - b.length) > 1) {
+    return false;
+  }
+  let i = 0;
+  while (i < Math.min(a.length, b.length) && a[i] === b[i]) i++;
+  return (
+    a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i)
+  );
+}
+
+function isNameSpoken(name: string, text: string): boolean {
+  const spoken = text.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? [];
+  return words(name).some((part) =>
+    spoken.some((word) => {
+      if (!/[\u0900-\u097F]/.test(word)) return isCloseSpelling(part, word);
+      const sounds = soundsOf(part);
+      return sounds.length > 1 && sounds === soundsOf(word);
+    })
+  );
+}
+
+const PLACE_IN_QUEUE =
+  /\b(?:next|first|second|third|fourth|fifth|last|previous|agl[aei]|pehl[aei]|d(?:oo|u)sr[aei]|teesr[aei]|aakhri|pichhl[aei])\s+(?:(?:\w+\s+)?(?:patient|person|mareez|mariz)|one)\b|\b(?:patient|number|no\.)\s*#?\s*\d{1,3}\b|#\s*\d{1,3}\b|\d{1,2}(?::\d{2})?\s*(?:am|pm|baje)?\s*(?:o'?clock|wal[aei])?\s*patient\b|(?:अगल|पहल|दूसर|तीसर|आखिर|पिछल)\S*\s+(?:मरीज|मरीज़|पेशेंट)/iu;
+const REFERS_BACK =
+  /\b(?:he|she|him|his|her|hers|they|them|their|this patient|that patient|same patient|us(?:ka|ki|ke|ko|e)|un(?:ka|ki|ke|ko|he)|is(?:ka|ki|ke|ko|e)|in(?:ka|ki|ke|ko|he))\b|उस|उन|इस|इन/iu;
+
+/**
+ * True when the speaker really said who is meant: by name, number, place in the queue, or a
+ * word such as "her" for somebody named just before.
+ *
+ * The language model sees today's queue and can choose a patient although none was named.
+ * The findings would then go into the record of the wrong person.
+ */
+export function isPatientMentioned(
+  entry: Omit<QueuePatientEntry, "id" | "patientId">,
+  spokenText: string,
+  earlierTurns = ""
+): boolean {
+  const name = entry.patientName || "";
+  return (
+    isIdentifiedInSpeech({ id: "", patientId: "", ...entry }, spokenText) ||
+    PLACE_IN_QUEUE.test(spokenText) ||
+    isNameSpoken(name, spokenText) ||
+    (REFERS_BACK.test(spokenText) && isNameSpoken(name, earlierTurns))
+  );
+}

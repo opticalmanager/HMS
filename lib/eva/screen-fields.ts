@@ -120,7 +120,9 @@ function currentRoot(): { root: HTMLElement; isPopup: boolean } | null {
     document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"]')
   );
   if (popups.length > 0) return { root: popups[popups.length - 1], isPopup: true };
-  const main = document.querySelector("main");
+  // A page with several forms marks the one that commands are for.
+  const main =
+    document.querySelector<HTMLElement>("[data-eva-screen]") ?? document.querySelector("main");
   return main ? { root: main, isPopup: false } : null;
 }
 
