@@ -104,6 +104,7 @@ export interface Appointment {
   patientName?: string;
   patientPhone?: string;
   patientUhid?: string;
+  patientAge?: number | null;
   patientAgeGroup?: string;
   patientIsFrequentRescheduler?: boolean;
   patientRescheduleCount90d?: number;

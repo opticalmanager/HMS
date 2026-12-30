@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { useEvaLiveSpeech } from "@/hooks/useEvaLiveSpeech";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { cn } from "@/lib/utils";
 
@@ -31,6 +32,8 @@ export interface DictationWorkspaceRef {
 export interface DictationWorkspaceProps {
   onDictateAudio: (audioBlob: Blob) => Promise<void>;
   onDictateText: (text: string) => Promise<void | boolean>;
+  /** Patients of this branch help to spell spoken names. */
+  branchId?: string | null;
   isProcessing: boolean;
   statusMessage?: string;
   hasPatient?: boolean;
@@ -52,6 +55,7 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
     {
       onDictateAudio,
       onDictateText,
+      branchId = null,
       isProcessing,
       statusMessage,
       hasPatient = true,
@@ -77,7 +81,12 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
     // 3-minute hard ceiling (180s)
     const MAX_RECORDING_SECS = 180;
 
+    const [spokenText, setSpokenText] = React.useState("");
+    const liveSpeech = useEvaLiveSpeech(setSpokenText);
+
     const recorder = useEvaAudioRecorder({
+      onSound: liveSpeech.onSound,
+      onTooShort: liveSpeech.cancel,
       timesliceMs: 500,
       minBlobBytes: 1,
       maxSeconds: MAX_RECORDING_SECS,
@@ -90,9 +99,11 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
           animationFrameRef.current = null;
         }
         setAudioVolume(0);
-        await onDictateAudio(fullBlob);
+        const text = await liveSpeech.finish();
+        await (text ? onDictateText(text) : onDictateAudio(fullBlob));
       },
       onError: (_msg, errName) => {
+        liveSpeech.cancel();
         if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
           setShowPermissionHelp(true);
         }
@@ -263,25 +274,28 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
     frameCountRef.current = 0;
     setAudioVolume(0);
     setShowPermissionHelp(false);
+    setSpokenText("");
+    liveSpeech.start(branchId);
     await recorder.startRecording();
-  }, [recorder.startRecording]);
+  }, [recorder.startRecording, liveSpeech, branchId]);
 
   const stopRecording = React.useCallback(() => {
     if (animationFrameRef.current) {
       cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
     }
-    recorder.stopRecording();
-  }, [recorder.stopRecording]);
+    void liveSpeech.endSound().then(recorder.stopRecording);
+  }, [recorder.stopRecording, liveSpeech]);
 
   const discardRecording = React.useCallback(() => {
     if (animationFrameRef.current) {
       cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
     }
+    liveSpeech.cancel();
     recorder.discardRecording();
     setAudioVolume(0);
-  }, [recorder.discardRecording]);
+  }, [recorder.discardRecording, liveSpeech]);
 
   const handleMicButtonClick = () => {
     if (isRecording) {
@@ -421,6 +435,15 @@ export const DictationWorkspace = React.forwardRef<DictationWorkspaceRef, Dictat
                 className="w-full h-12 block rounded-lg"
               />
             </div>
+
+            {spokenText && (
+              <p
+                aria-live="polite"
+                className="flex max-h-28 flex-col-reverse overflow-y-auto px-1 text-xs leading-relaxed text-slate-700"
+              >
+                <span>{spokenText}</span>
+              </p>
+            )}
 
             <div className="flex items-center justify-between gap-2">
               <Button

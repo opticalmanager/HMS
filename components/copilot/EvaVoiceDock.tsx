@@ -17,7 +17,11 @@ import {
 } from "lucide-react";
 import { EvaAvatar, type EvaAvatarState } from "./EvaAvatar";
 import type { EvaPageAction } from "@/modules/ai/copilot/tool-registry";
-import { useEvaBridgeActions, type EvaPatientChoice } from "./EvaAssistantProvider";
+import {
+  useEvaBridgeActions,
+  type EvaActionRun,
+  type EvaPatientChoice,
+} from "./EvaAssistantProvider";
 import {
   evaStoreActions,
   useEvaMode,
@@ -27,6 +31,7 @@ import {
   useEvaRecentVoiceTurns,
   type EvaPendingClarification,
 } from "@/lib/eva/eva-store";
+import { useEvaLiveSpeech } from "@/hooks/useEvaLiveSpeech";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
 import { EvaQuestionCard } from "./EvaQuestionCard";
@@ -36,6 +41,18 @@ import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner
 import { cn } from "@/lib/utils";
 
 const BAR_COUNT = 24;
+interface StepSoFar {
+  run: EvaActionRun;
+  chips: string[];
+  step: number;
+}
+
+interface NextStep {
+  body: string;
+  transcript: string;
+  soFar: StepSoFar;
+}
+
 const AUTO_SEND_STORAGE_KEY = "eva_voice_auto_send_v1";
 
 /**
@@ -61,7 +78,10 @@ export function EvaVoiceDock({
     setPendingClarification,
     appendVoiceTurn,
   } = evaStoreActions;
-  const { createActionRun, captureRequestContext } = useEvaBridgeActions();
+  const { createActionRun, captureRequestContext, waitForScreen } = useEvaBridgeActions();
+  /** Counted up when a dictation is dropped, so that its late text is ignored. */
+  const dictationRef = React.useRef(0);
+  const transcriptRef = React.useRef<HTMLParagraphElement | null>(null);
   // Set while the user is picking between patients who fit the spoken name.
   const patientChoiceRef = React.useRef<{
     options: EvaPatientChoice[];
@@ -71,6 +91,7 @@ export function EvaVoiceDock({
 
   const setPhase = setVoiceStatus;
   const [transcript, setTranscript] = React.useState("");
+  const liveSpeech = useEvaLiveSpeech(setTranscript);
   const [statusText, setStatusText] = React.useState("");
   const [appliedChips, setAppliedChips] = React.useState<string[]>([]);
   const [typedCmd, setTypedCmd] = React.useState("");
@@ -179,30 +200,31 @@ export function EvaVoiceDock({
     }
   }, []);
 
-  const consumeVoiceCommandStream = React.useCallback(
+  /** Runs one request. Returns the rest when it goes on in a screen that was just opened. */
+  const runStep = React.useCallback(
     async (
       body: FormData | string,
       headers: Record<string, string>,
-      fallbackTranscript?: string
-    ) => {
+      fallbackTranscript?: string,
+      previous?: StepSoFar
+    ): Promise<NextStep | void> => {
       if (abortRef.current) {
         abortRef.current.abort();
       }
       const controller = new AbortController();
       abortRef.current = controller;
-      const actionRun = createActionRun();
+      const actionRun = createActionRun(previous?.run);
       patientChoiceRef.current = null;
 
-      setAppliedChips([]);
+      setAppliedChips(previous?.chips ?? []);
       setPhase("transcribing");
-      setStatusText(
-        body instanceof FormData ? "Understanding voice command…" : "Planning command…"
-      );
+      setStatusText(previous ? "Continuing here…" : "Understanding…");
       if (fallbackTranscript) {
         setTranscript(fallbackTranscript);
       }
 
-      const chips: string[] = [];
+      const chips: string[] = [...(previous?.chips ?? [])];
+      let continueWith = "";
       const actionErrors: string[] = [];
       const cards: Array<{ cardType: string; payload: Record<string, unknown> }> = [];
       let latestTranscript = fallbackTranscript || "";
@@ -263,6 +285,7 @@ export function EvaVoiceDock({
             actionErrors.push(ev.message);
           } else if (ev.type === "done") {
             summaryText = ev.summary || "";
+            continueWith = ev.continueWith || "";
             if (Array.isArray(ev.errors) && ev.errors.length > 0) {
               actionErrors.push(...ev.errors);
             }
@@ -299,6 +322,30 @@ export function EvaVoiceDock({
           await processLine(buffer);
         }
 
+        if (continueWith) {
+          if (cards.length > 0 || clarificationRef.current || actionErrors.length > 0) {
+            actionErrors.push(`Not done yet: ${continueWith}`);
+          } else {
+            setStatusText("Continuing on the next screen…");
+            await waitForScreen();
+            if (controller.signal.aborted) return;
+            const step = (previous?.step ?? 0) + 1;
+            return {
+              body: JSON.stringify({
+                text: continueWith,
+                pageContext: captureRequestContext(),
+                recentTurns: [
+                  { role: "user", text: latestTranscript.slice(0, 600) || "Voice command" },
+                  { role: "assistant", text: `Already done: ${chips.join(", ")}`.slice(0, 600) },
+                ],
+                step,
+              }),
+              transcript: latestTranscript,
+              soFar: { run: actionRun, chips, step },
+            };
+          }
+        }
+
         if (latestTranscript) {
           appendVoiceTurn({ role: "user", text: latestTranscript });
         }
@@ -321,7 +368,12 @@ export function EvaVoiceDock({
             {
               id: `a-${Date.now()}`,
               role: "assistant",
-              content: summaryText || "Please confirm this action:",
+              content: [
+                summaryText || "Please confirm this action:",
+                actionErrors.length > 0 ? `Please check: ${actionErrors.join(" ")}` : "",
+              ]
+                .filter(Boolean)
+                .join(" "),
               actionCards: cards.map((c, i) => ({
                 id: `card-${Date.now()}-${i}`,
                 cardType: c.cardType,
@@ -392,13 +444,30 @@ export function EvaVoiceDock({
     },
     [
       appendVoiceTurn,
+      captureRequestContext,
       createActionRun,
+      waitForScreen,
       setLastError,
       setMessages,
       setMode,
       setPendingClarification,
       setPhase,
     ]
+  );
+
+  const consumeVoiceCommandStream = React.useCallback(
+    async (body: string | FormData, headers: Record<string, string>, fallbackTranscript?: string) => {
+      let next = await runStep(body, headers, fallbackTranscript);
+      while (next) {
+        next = await runStep(
+          next.body,
+          { "Content-Type": "application/json" },
+          next.transcript,
+          next.soFar
+        );
+      }
+    },
+    [runStep]
   );
 
   const runCommandText = React.useCallback(
@@ -503,17 +572,26 @@ export function EvaVoiceDock({
     autoStopOnSilence: autoSendOnPause,
     silenceMs: 2500,
     minSpeechMs: 600,
-    onAudioCaptured: (blob) => {
+    onSound: liveSpeech.onSound,
+    onAudioCaptured: async (blob) => {
       stopWaveformLoop();
-      void sendAudioSinglePass(blob);
+      const dictation = dictationRef.current;
+      setPhase("transcribing");
+      setStatusText("Understanding…");
+      const text = await liveSpeech.finish();
+      if (dictation !== dictationRef.current) return;
+      // Without a complete live text the recording is sent, so no words are lost.
+      await (text ? runCommandText(text) : sendAudioSinglePass(blob));
     },
     onTooShort: () => {
       stopWaveformLoop();
+      liveSpeech.cancel();
       setPhase("idle");
       setStatusText("Tap mic to speak or type a command below.");
     },
     onError: (msg) => {
       stopWaveformLoop();
+      liveSpeech.cancel();
       setLastError(msg);
       setPhase("error");
       setStatusText(
@@ -529,18 +607,21 @@ export function EvaVoiceDock({
     seconds,
     analyserRef,
     isRecordingRef,
-    cleanup: cleanupRecorder,
+    discardRecording,
     startRecording: startRecorder,
   } = recorder;
 
   const stopHardware = React.useCallback(() => {
     stopWaveformLoop();
+    dictationRef.current++;
+    liveSpeech.cancel();
     if (abortRef.current) {
       abortRef.current.abort();
       abortRef.current = null;
     }
-    cleanupRecorder();
-  }, [stopWaveformLoop, cleanupRecorder]);
+    // Closing the dock drops the recording. Only "Stop & Run" sends it.
+    discardRecording();
+  }, [stopWaveformLoop, discardRecording, liveSpeech]);
 
   React.useEffect(() => {
     if (!isOpen) {
@@ -617,6 +698,7 @@ export function EvaVoiceDock({
     return () => stopWaveformLoop();
   }, [isRecording, isOpen, analyserRef, isRecordingRef, stopWaveformLoop]);
 
+  const branchId = pageContext.activeBranchId ?? null;
   const startListening = React.useCallback(async () => {
     setTranscript("");
     setAppliedChips([]);
@@ -627,12 +709,19 @@ export function EvaVoiceDock({
       if (el) el.style.transform = "scaleY(0.16)";
     }
     setStatusText("Opening microphone...");
+    liveSpeech.start(branchId);
     const ok = await startRecorder();
     if (ok) {
       setPhase("listening");
       setStatusText("Listening... speak naturally (Hindi, English or shorthand)");
     }
-  }, [startRecorder, setLastError, setPhase]);
+  }, [startRecorder, setLastError, setPhase, branchId, liveSpeech]);
+
+  // The newest words stay in view while they arrive.
+  React.useEffect(() => {
+    const el = transcriptRef.current;
+    if (el && phase === "listening") el.scrollTop = el.scrollHeight;
+  }, [transcript, phase]);
 
   // Auto-start listening exactly once per dock open. Without the guard, a
   // too-short recording resets phase to "idle" and immediately re-opens the mic
@@ -665,8 +754,9 @@ export function EvaVoiceDock({
     ? "success"
     : "idle";
 
-  const handleStopAndRun = () => {
+  const handleStopAndRun = async () => {
     stopWaveformLoop();
+    await liveSpeech.endSound();
     recorder.stopRecording();
   };
 
@@ -798,7 +888,7 @@ export function EvaVoiceDock({
             {isListening ? (
               <button
                 type="button"
-                onClick={handleStopAndRun}
+                onClick={() => void handleStopAndRun()}
                 title="Stop & Run"
                 aria-label="Stop & Run"
                 className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
@@ -994,7 +1084,9 @@ export function EvaVoiceDock({
                   {phase === "error" && (
                     <AlertCircle className="h-3.5 w-3.5 text-rose-500 shrink-0" />
                   )}
-                  <span className="min-w-0 line-clamp-3">{statusText}</span>
+                  <span className="min-w-0 max-h-32 overflow-y-auto whitespace-pre-line [overflow-wrap:anywhere]">
+                    {statusText}
+                  </span>
                   {phase === "error" && transcript.trim() && (
                     <button
                       type="button"
@@ -1016,7 +1108,7 @@ export function EvaVoiceDock({
               {isListening ? (
                 <button
                   type="button"
-                  onClick={handleStopAndRun}
+                  onClick={() => void handleStopAndRun()}
                   className="inline-flex h-10 items-center gap-1.5 rounded-full bg-gradient-to-r from-rose-600 to-rose-500 px-3.5 text-xs font-semibold text-white shadow-[0_6px_20px_-4px_rgba(225,29,72,0.55)] transition-all hover:scale-[1.02] hover:from-rose-700 hover:to-rose-600 active:scale-[0.98] cursor-pointer"
                 >
                   <Square className="h-3 w-3 fill-current" />
@@ -1094,15 +1186,23 @@ export function EvaVoiceDock({
               {transcript && (
                 <div className="space-y-0.5">
                   <p
+                    ref={transcriptRef}
+                    aria-live={isListening ? "polite" : undefined}
                     className={cn(
                       "text-slate-700 leading-snug",
-                      !showFullTranscript && "line-clamp-2"
+                      isListening
+                        ? "max-h-24 overflow-y-auto"
+                        : showFullTranscript
+                        ? "max-h-40 overflow-y-auto"
+                        : "line-clamp-2"
                     )}
                   >
-                    <span className="font-semibold text-slate-500 mr-1">You said:</span>
+                    <span className="font-semibold text-slate-500 mr-1">
+                      {isListening ? "Hearing:" : "You said:"}
+                    </span>
                     {transcript}
                   </p>
-                  {transcript.length > 120 && (
+                  {!isListening && transcript.length > 120 && (
                     <button
                       type="button"
                       onClick={() => setShowFullTranscript((v) => !v)}

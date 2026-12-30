@@ -96,6 +96,8 @@ export function canUseEvaTool(
         : deny("Managing appointments is disabled in your Staff Access settings.");
 
     case "prepare_appointment_status_update":
+    case "prepare_reschedule_appointment":
+    case "CONFIRM_RESCHEDULE_APPOINTMENT":
     case "CONFIRM_APPOINTMENT_STATUS":
     case "preview_block_doctor_slot":
     case "CONFIRM_BLOCK_SLOT":
@@ -130,6 +132,11 @@ export function canUseEvaTool(
       return hasAnyPage(access, ["patients", "opd", "appointments", "billing"])
         ? { allowed: true }
         : deny("Patient records access is not enabled for your account.");
+
+    case "open_patient_profile":
+      return hasPage(access, "patients")
+        ? { allowed: true }
+        : deny("Patients page is not enabled in your Staff Access settings.");
 
     case "prepare_register_patient":
     case "CONFIRM_REGISTER_PATIENT":

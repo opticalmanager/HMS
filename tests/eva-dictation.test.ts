@@ -20,9 +20,11 @@ const generalDefaults = generalOpdSchema.parse({}) as Record<string, unknown>;
 test("Eva plan schema: every field is required, so the model cannot omit commands", () => {
   const schema = buildVoicePlanResponseSchema(["select_opd_patient"]);
   assert.deepEqual(schema.required, [
+    // Known before the first command arrives, because commands run while they arrive.
+    "needsFullContextRetry",
     "commands",
     "summary",
-    "needsFullContextRetry",
+    "continueWith",
     "clarification",
   ]);
   assert.match(JSON.stringify(schema), /"enum":\["select_opd_patient"\]/);
@@ -262,7 +264,8 @@ test("Eva workup: paths to clear survive argument repair", () => {
 });
 
 test("Eva reply: a change is never claimed when no command was planned", () => {
-  const plan = { transcript: "", commands: [], needsFullContextRetry: false, clarification: null };
+  const plan = { transcript: "", commands: [], needsFullContextRetry: false,
+    continueWith: "", clarification: null };
   assert.match(
     summarizeOutcome({ ...plan, summary: "Removed Refresh Tears." }, "remove refresh tears"),
     /^Nothing was changed/

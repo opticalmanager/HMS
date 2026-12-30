@@ -108,11 +108,17 @@ flowchart LR
 3. **Book & Track:** Click any empty cell (or **Book Therapy**) to assign a patient (auto-assign first open station or pick `S1..Sn`), supervising doctor, optional Follow-up Date, and Remarks. Click any filled cell to mark Arrived, Complete, or Cancel. Any bookings outside updated slot boundaries appear safely in the overflow tray.
 
 ### EVA AI Dictation Workflow (floating icon, `Alt+E`)
-1. **Dictate or type one command** from any page, for example "Priya has arrived, open her, fill General OPD: headache since 4 months, right eye 6/12". Eva opens the right page and patient, then the form, and fills the spoken fields. All 8 OPD forms are covered, including fields recorded without a box, which appear under **Also Recorded**.
+1. **Dictate or type one command** from any page, for example "Priya has arrived, open her, fill General OPD: headache since 4 months, right eye 6/12". Eva opens the right page and patient, then the form, and fills the spoken fields. The words appear while the person speaks, and the steps start about a second after **Stop & Run**. All 8 OPD forms are covered, including fields recorded without a box, which appear under **Also Recorded**.
 2. **Two patients fit the name:** Eva shows both with MRD number and time, and finishes the command after one is chosen.
 3. **Corrections:** Values already on the form are kept and listed for checking. Saying "change" or "correct" replaces them, and "clear" or "remove" empties them. "Save this form" saves a draft.
 4. **Prescription:** Spoken medicines are added to the draft. "Change the drops to 10 days" and "remove the tablet" edit it. A dosage, frequency or duration that was not spoken is highlighted and must be entered before approval.
 5. **Bill:** Items open in **Billing → New Invoice**. Prices come from the clinic's price list, and anything without a price is flagged.
-6. **Other pages and pop-ups:** EVA stays usable while a pop-up is open and fills its boxes, for example patient registration, booking and allergies. The person checks them and presses Save.
-7. **Always a person's click:** finalizing a form, approving a prescription, issuing an invoice, and saving a pop-up.
-8. **Access:** the icon appears only for staff who have both **Use AI Copilot** and the **Eva AI** page. EVA follows that person's own Staff Access, not their designation. Anyone with the OPD page can fill and save OPD drafts. Issuing a bill needs the Billing page and **Issue Bills & Collect Payments**.
+6. **Right fields:** Each value goes into the field it belongs to. Notes only hold what has no field of its own. "Myopia for 24 years" is worked out as age at onset from the patient's age, and the sum is shown.
+7. **Questions:** "Is Priya's appointment booked?", "any free slot tomorrow evening?" or "what medicines did he get last time?" are answered on any page from the records the person may see.
+8. **Several steps in one go:** One dictation can fill several forms, for several patients, and move between pages. After a prescription was filled, the next page waits behind a button until the prescription is checked.
+9. **Other pages and pop-ups:** EVA stays usable while a pop-up is open and fills its boxes, for example patient registration, booking and allergies. The person checks them and presses Save.
+10. **Always a person's click:** finalizing a form, approving a prescription, issuing an invoice, booking, moving or cancelling an appointment, and saving a pop-up.
+11. **Access:** the icon appears only for staff who have both **Use AI Copilot** and the **Eva AI** page. EVA follows that person's own Staff Access, not their designation. Anyone with the OPD page can fill and save OPD drafts. Issuing a bill needs the Billing page and **Issue Bills & Collect Payments**.
+
+### OPD Allergy Records
+The allergy pop-up on the OPD page saves to the patient's record. The same list shows on the patient page, in reports and on printouts, and a prescription with a conflicting medicine shows a warning, also for medicines of the same group.

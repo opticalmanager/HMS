@@ -23,6 +23,8 @@ import { Button } from "@/components/ui/button";
 import { OpdPatientQueueDrawer } from "@/components/opd/OpdPatientQueueDrawer";
 import { OpdConsultationWorkspace } from "@/components/opd/OpdConsultationWorkspace";
 import { OpdPrescriptionModal, type EvaRxPrefillSeed } from "@/components/opd/OpdPrescriptionModal";
+import { usePatientAllergies } from "@/hooks/usePatientAllergies";
+import { findAllergyConflicts, isRealAllergy, parseAllergy } from "@/lib/allergies";
 import { PatientAllergyModal } from "@/components/opd/PatientAllergyModal";
 import { ComprehensivePatientReportModal } from "@/components/opd/ComprehensivePatientReportModal";
 import { UploadAttachmentModal } from "@/components/opd/UploadAttachmentModal";
@@ -316,6 +318,8 @@ export default function OpdPage() {
     : null;
 
   // Register live OPD page context & reversible UI actions for Eva AI
+  const allergyRecord = usePatientAllergies(selectedAppointment?.patientId);
+
   useEvaPageBridge("opd-page", {
     pageLabel: "OPD Console",
     activeAppointmentId: selectedAppointment?.id ?? null,
@@ -494,7 +498,17 @@ export default function OpdPage() {
         removeSymptoms: payload.removeSymptoms,
       });
       setRxModalOpen(true);
-      return true;
+      const conflicts = (payload.medicines ?? []).flatMap((m) =>
+        findAllergyConflicts(allergyRecord.allergies, [m.brandName]).map(
+          (allergen) => `${m.brandName} may conflict with the patient's ${allergen} allergy.`
+        )
+      );
+      return {
+        ok: true,
+        ...(conflicts.length > 0 || allergyRecord.loadError
+          ? { error: [...conflicts, allergyRecord.loadError].filter(Boolean).join(" ") }
+          : {}),
+      };
     },
   });
 
@@ -570,11 +584,8 @@ export default function OpdPage() {
   }, [selectedAppointment, dbPatients]);
 
   const patientAllergies = React.useMemo(() => {
-    if (!selectedAppointment) return [];
-    return store.patientAllergies.filter(
-      (a) => a.patientId === selectedAppointment.patientId
-    );
-  }, [store.patientAllergies, selectedAppointment]);
+    return (allergyRecord.allergies ?? []).filter(isRealAllergy);
+  }, [allergyRecord.allergies]);
 
   const fallbackVitals: VitalRecord = {
     patientId: selectedAppointment?.patientId || "",
@@ -1024,6 +1035,8 @@ export default function OpdPage() {
         onOpenChange={setRxModalOpen}
         appointment={selectedAppointment}
         patient={currentPatient}
+        allergies={allergyRecord.allergies}
+        allergyProblem={allergyRecord.loadError}
         initialChiefComplaint={rxSeedContext.chiefComplaint}
         initialDiagnosis={rxSeedContext.diagnosis}
         aiSeed={evaRxSeed}
@@ -1052,6 +1065,7 @@ export default function OpdPage() {
         onOpenChange={setAllergyModalOpen}
         patientId={selectedAppointment.patientId}
         patientName={selectedAppointment.patientName || "Patient"}
+        record={allergyRecord}
       />
 
       <ComprehensivePatientReportModal
@@ -1390,8 +1404,7 @@ export default function OpdPage() {
 
           const allergyList = Array.from(
             new Set([
-              ...(currentPatient?.allergies || []),
-              ...patientAllergies.map((a) => a.allergen).filter(Boolean),
+              ...patientAllergies,
               ...allFormAllergies,
             ])
           );

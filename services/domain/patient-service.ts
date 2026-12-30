@@ -1,5 +1,5 @@
 import "server-only";
-import { eq, and, or, desc, gte, isNull, ne, sql } from "drizzle-orm";
+import { eq, and, or, desc, gte, isNull, ne, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients, type PatientEntity } from "@/db/schema/patients";
 import { appointments, appointmentReschedules } from "@/db/schema/appointments";
@@ -620,6 +620,67 @@ export class PatientDomainService {
    * Transactionally merges a duplicate patient record into a primary patient record,
    * preserving all clinical, billing, waitlist & enquiry history and auditing the merge.
    */
+  /**
+   * Reads or changes the allergy list. The row is locked, so two people who add an allergy at
+   * the same time both keep theirs.
+   *
+   * @param branchLimit - Set for people who may only reach patients of these branches.
+   */
+  static async updateAllergies(
+    organizationId: string,
+    patientId: string,
+    change: (current: string[]) => string[],
+    branchLimit: string[] | null,
+    actor: { userId: string; role: ClinicRole; userEmail?: string }
+  ): Promise<string[]> {
+    return db.transaction(async (tx) => {
+      const [patient] = await tx
+        .select({ branchId: patients.branchId, allergies: patients.allergies })
+        .from(patients)
+        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, patientId)))
+        .for("update");
+      if (!patient) throw new PatientDomainError("Patient not found", 404, "NOT_FOUND");
+      if (branchLimit && !(patient.branchId && branchLimit.includes(patient.branchId))) {
+        const [visit] = await tx
+          .select({ id: appointments.id })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, organizationId),
+              eq(appointments.patientId, patientId),
+              inArray(appointments.branchId, branchLimit)
+            )
+          )
+          .limit(1);
+        if (!visit) {
+          throw new PatientDomainError("This patient belongs to another branch", 403, "FORBIDDEN");
+        }
+      }
+      const current = patient.allergies ?? [];
+      const next = change(current);
+      if (next !== current) {
+        await tx
+          .update(patients)
+          .set({ allergies: next, updatedAt: new Date() })
+          .where(and(eq(patients.organizationId, organizationId), eq(patients.id, patientId)));
+        await tx.insert(auditLogs).values({
+          organizationId,
+          branchId: patient.branchId,
+          actorUserId: actor.userId,
+          userEmail: actor.userEmail || "staff@clinic.local",
+          userRole: actor.role,
+          action: "PATIENT_ALLERGIES_CHANGED",
+          module: "opd",
+          entityType: "patient",
+          entityId: patientId,
+          oldData: { allergies: current },
+          newData: { allergies: next },
+        });
+      }
+      return next;
+    });
+  }
+
   static async mergePatients(
     clinicId: string,
     input: {

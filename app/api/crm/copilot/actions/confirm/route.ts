@@ -8,6 +8,7 @@ import { member } from "@/db/schema/auth";
 import { staffProfiles } from "@/db/schema/staff";
 import { staffNotifications } from "@/db/schema/notifications";
 import { publishStaffNotification } from "@/lib/realtime/notification-bus";
+import { addAllergies } from "@/lib/allergies";
 import { normalizePhoneE164 } from "@/lib/phone";
 import {
   requireApiAccess,
@@ -18,7 +19,12 @@ import {
   assertBranchInScope,
 } from "@/lib/auth-guard";
 import { ScheduleService } from "@/services/domain/schedule-service";
-import { AppointmentDomainService } from "@/services/domain/appointment-service";
+import {
+  AppointmentDomainService,
+  SchedulingRuleError,
+  SlotBlockedError,
+  SlotConflictError,
+} from "@/services/domain/appointment-service";
 import { PatientDomainService } from "@/services/domain/patient-service";
 import { EnquiryService } from "@/services/domain/enquiry-service";
 import { canUseEvaTool } from "@/modules/ai/copilot/access-policy";
@@ -176,8 +182,25 @@ export async function POST(request: NextRequest) {
       }
       if (u.city !== undefined) updateFields.city = u.city;
       if (u.address !== undefined) updateFields.address = u.address;
-      if (u.allergies !== undefined) updateFields.allergies = u.allergies;
-      if (u.chronicConditions !== undefined) updateFields.chronicConditions = u.chronicConditions;
+      if (u.allergies !== undefined || u.chronicConditions !== undefined) {
+        // The card can be older than the record, so its lists are added and never replace.
+        const [current] = await db
+          .select({
+            allergies: patients.allergies,
+            chronicConditions: patients.chronicConditions,
+          })
+          .from(patients)
+          .where(and(eq(patients.organizationId, clinicId), eq(patients.id, parsed.data.patientId)))
+          .limit(1);
+        if (u.allergies) {
+          updateFields.allergies = addAllergies(current?.allergies ?? [], u.allergies);
+        }
+        if (u.chronicConditions) {
+          updateFields.chronicConditions = Array.from(
+            new Set([...(current?.chronicConditions ?? []), ...u.chronicConditions])
+          );
+        }
+      }
 
       const [updated] = await db
         .update(patients)
@@ -196,7 +219,10 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    if (parsed.data.action === "CONFIRM_APPOINTMENT_STATUS") {
+    if (
+      parsed.data.action === "CONFIRM_APPOINTMENT_STATUS" ||
+      parsed.data.action === "CONFIRM_RESCHEDULE_APPOINTMENT"
+    ) {
       if (branchScope.isRestricted) {
         const [apptScope] = await db
           .select({ branchId: appointments.branchId })
@@ -214,30 +240,45 @@ export async function POST(request: NextRequest) {
         assertBranchInScope(branchScope, apptScope.branchId);
       }
 
-      const now = new Date();
-      const [updated] = await db
-        .update(appointments)
-        .set({
-          status: parsed.data.nextStatus,
-          ...(parsed.data.nextStatus === "cancelled" && parsed.data.reason
-            ? { cancellationReason: parsed.data.reason }
-            : {}),
-          ...(parsed.data.nextStatus === "arrived" ? { checkedInAt: now } : {}),
-          ...(parsed.data.nextStatus === "completed" ? { completedAt: now } : {}),
-          updatedAt: now,
-        })
-        .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, parsed.data.appointmentId)))
-        .returning();
-
-      if (!updated) {
-        return NextResponse.json({ success: false, error: "Appointment not found" }, { status: 404 });
+      // The same service as the Appointments page, so its rules, messages and waitlist
+      // steps also apply here.
+      const change = parsed.data;
+      try {
+        const updated = await AppointmentDomainService.updateAppointment(
+          clinicId,
+          change.appointmentId,
+          change.action === "CONFIRM_RESCHEDULE_APPOINTMENT"
+            ? {
+                appointmentDate: change.appointmentDate,
+                timeSlot: change.timeSlot,
+              }
+            : {
+                status: change.nextStatus,
+                ...(change.nextStatus === "cancelled" && change.reason
+                  ? { cancellationReason: change.reason }
+                  : {}),
+              },
+          { userId: user.id, role, userEmail: user.email }
+        );
+        if (!updated) {
+          return NextResponse.json({ success: false, error: "Appointment not found" }, { status: 404 });
+        }
+        return NextResponse.json({ success: true, action: change.action, appointment: updated });
+      } catch (err) {
+        if (err instanceof SlotConflictError || err instanceof SlotBlockedError) {
+          return NextResponse.json(
+            { success: false, error: err.message, code: err.code, suggestedSlots: err.suggestedSlots },
+            { status: 409 }
+          );
+        }
+        if (err instanceof SchedulingRuleError) {
+          return NextResponse.json(
+            { success: false, error: err.message, code: err.code },
+            { status: err.status }
+          );
+        }
+        throw err;
       }
-
-      return NextResponse.json({
-        success: true,
-        action: "CONFIRM_APPOINTMENT_STATUS",
-        appointment: updated,
-      });
     }
 
     if (parsed.data.action === "CONFIRM_CREATE_ENQUIRY") {

@@ -276,7 +276,7 @@ Universal patient master file with longitudinal clinical identifiers, age-band c
 - `source` (TEXT, default: `'web'`, e.g. `'whatsapp_agent'` for patients created via doctor WhatsApp bookings)
 - `isFrequentRescheduler` (BOOLEAN, default: false; `rescheduleCount90d` INTEGER, `frequentRescheduleFlaggedAt` TIMESTAMPTZ)
 - `mergedIntoPatientId` (UUID, nullable self-tombstone after duplicate merge)
-- `allergies` (JSONB), `chronicConditions` (JSONB)
+- `allergies` (JSONB string list; entries from the OPD allergy pop-up keep their details in the text, for example `"Penicillin (drug, severe: facial swelling)"`, read with `lib/allergies.ts`), `chronicConditions` (JSONB)
 
 ### 8b. `agent_audit_log` (`db/schema/audit.ts`)
 Rate-limiting & immutable write audit log for doctor-facing `/api/agent/*` operations and `/api/internal/doctor-agent-tokens` (`agent_token_sync`).

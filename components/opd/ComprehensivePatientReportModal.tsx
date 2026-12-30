@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FileText, Printer, ShieldAlert, Heart, Stethoscope, Pill, CheckCircle2 } from "lucide-react";
-import type { Patient, Appointment, VitalRecord, DiagnosisEntry, PrescriptionItem, PatientAllergy } from "@/types/hms";
+import type { Patient, Appointment, VitalRecord, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
 
 interface ComprehensivePatientReportModalProps {
   open: boolean;
@@ -22,7 +22,7 @@ interface ComprehensivePatientReportModalProps {
   vitals: VitalRecord;
   diagnoses: DiagnosisEntry[];
   prescriptions: PrescriptionItem[];
-  allergies: PatientAllergy[];
+  allergies: string[];
 }
 
 export function ComprehensivePatientReportModal({
@@ -130,7 +130,7 @@ export function ComprehensivePatientReportModal({
                   Adverse Reaction / Allergy Warning:
                 </span>
                 <span className="ml-1.5 text-xs font-medium">
-                  {allergies.map((a) => `${a.allergen} (${a.severity.toUpperCase()})`).join(", ")}
+                  {allergies.join(", ")}
                 </span>
               </div>
             </div>

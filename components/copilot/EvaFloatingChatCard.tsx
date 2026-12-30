@@ -28,6 +28,7 @@ import {
   useEvaPageContext,
   useEvaPendingClarification,
 } from "@/lib/eva/eva-store";
+import { useEvaLiveSpeech } from "@/hooks/useEvaLiveSpeech";
 import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
 import { EvaQuestionCard } from "./EvaQuestionCard";
@@ -70,12 +71,23 @@ export function EvaFloatingChatCard({
   const [isTranscribingMic, setIsTranscribingMic] = React.useState(false);
   const bottomRef = React.useRef<HTMLDivElement>(null);
 
+  /** What was typed before the microphone was tapped. The spoken words go after it. */
+  const typedRef = React.useRef("");
+  const showSpoken = React.useCallback((text: string) => {
+    setInput([typedRef.current, text].filter(Boolean).join(" "));
+  }, []);
+  const liveSpeech = useEvaLiveSpeech(showSpoken);
+
   const inlineRecorder = useEvaAudioRecorder({
+    onSound: liveSpeech.onSound,
+    onTooShort: liveSpeech.cancel,
     timesliceMs: 250,
     minBlobBytes: 400,
     onAudioCaptured: async (blob) => {
       setIsTranscribingMic(true);
       try {
+        const spoken = await liveSpeech.finish();
+        if (spoken) return showSpoken(spoken);
         const fd = new FormData();
         fd.append("audio", blob, "eva-chat-mic.webm");
         const res = await fetch("/api/crm/copilot/transcribe", {
@@ -84,8 +96,7 @@ export function EvaFloatingChatCard({
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data?.success && data.transcript) {
-          const text = String(data.transcript).trim();
-          setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+          showSpoken(String(data.transcript).trim());
         } else {
           toast.error(data?.error || "Could not transcribe audio.");
         }
@@ -96,6 +107,7 @@ export function EvaFloatingChatCard({
       }
     },
     onError: (msg) => {
+      liveSpeech.cancel();
       toast.error(msg);
     },
   });
@@ -108,7 +120,7 @@ export function EvaFloatingChatCard({
 
   const sendMessage = async (textOverride?: string) => {
     const text = (textOverride ?? input).trim();
-    if (!text || isStreaming) return;
+    if (!text || isStreaming || inlineRecorder.isRecording || isTranscribingMic) return;
     setInput("");
 
     const userMsgId = `u-${Date.now()}`;
@@ -741,8 +753,10 @@ export function EvaFloatingChatCard({
             disabled={isTranscribingMic || isStreaming}
             onClick={() => {
               if (inlineRecorder.isRecording) {
-                inlineRecorder.stopRecording();
+                void liveSpeech.endSound().then(inlineRecorder.stopRecording);
               } else {
+                typedRef.current = input.trim();
+                liveSpeech.start(pageContext.activeBranchId ?? null);
                 void inlineRecorder.startRecording();
               }
             }}
@@ -777,7 +791,7 @@ export function EvaFloatingChatCard({
           />
           <button
             type="submit"
-            disabled={!input.trim() || isStreaming}
+            disabled={!input.trim() || isStreaming || inlineRecorder.isRecording || isTranscribingMic}
             aria-label="Send message"
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#2563EB] to-indigo-600 text-white shadow-xs transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 cursor-pointer"
           >

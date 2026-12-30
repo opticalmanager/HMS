@@ -24,6 +24,8 @@ export interface UseEvaAudioRecorderOptions {
   watchPermissions?: boolean;
   /** Called when recording finishes with a non-empty blob exceeding minBlobBytes. */
   onAudioCaptured?: (blob: Blob, mimeType: string) => void | Promise<void>;
+  /** Called with the live microphone sound, for example to write it down while recording. */
+  onSound?: (context: AudioContext, source: MediaStreamAudioSourceNode) => void;
   /** Called when recording stops with a blob too small (below minBlobBytes). */
   onTooShort?: () => void;
   /** Called when an error occurs starting recording or capturing microphone. */
@@ -338,6 +340,7 @@ export function useEvaAudioRecorder(
         analyser.smoothingTimeConstant = smoothingTimeConstant;
         source.connect(analyser);
         analyserRef.current = analyser;
+        callbacksRef.current.onSound?.(audioCtx, source);
       }
 
       const mimeType = getPreferredMimeType();

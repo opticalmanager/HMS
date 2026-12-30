@@ -40,6 +40,33 @@ export interface UnplacedField {
   value: string;
 }
 
+/**
+ * People say how long they have had myopia, and the form asks for the age it began. The age
+ * is worked out here, from the patient's recorded age, and the sum is shown to the person.
+ */
+export function workOutOnsetAge(
+  patch: Rec,
+  patientAge: number | null | undefined
+): { patch: Rec; note: string } {
+  const { myopiaSinceYears: spoken, ...rest } = patch;
+  const years = Number(String(spoken ?? "").match(/\d+(?:\.\d+)?/)?.[0] ?? Number.NaN);
+  if (!Number.isFinite(years) || rest.ageOfApparentOnsetYears) return { patch: rest, note: "" };
+  const age = patientAge ? patientAge - years : -1;
+  if (age >= 0) {
+    return {
+      patch: { ...rest, ageOfApparentOnsetYears: String(age) },
+      note: `Age at onset ${age} (${patientAge} years old now, myopia for ${years})`,
+    };
+  }
+  const sentence = `Myopia for ${years} years.`;
+  return {
+    patch: { ...rest, notes: [rest.notes, sentence].filter(Boolean).join(" ") },
+    note: patientAge
+      ? `Myopia for ${years} years does not fit the patient's age of ${patientAge}, so it is in the notes`
+      : "The patient's age is not recorded, so the age at onset is still empty",
+  };
+}
+
 export interface FieldConflict {
   path: string;
   existingValue: string;
@@ -228,6 +255,10 @@ export function normalizeWorkupPatch(
       return items.length > 0 ? items : undefined;
     }
     if (inner instanceof z.ZodString) {
+      // A single value wrapped in an object, such as {"distanceVisionOd": "6/9"}.
+      if (isRec(value) && Object.keys(value).length === 1) {
+        return coerce(schema, Object.values(value)[0], path);
+      }
       let text: string;
       if (typeof value === "string") text = value;
       else if (typeof value === "number") text = String(value);

@@ -99,6 +99,17 @@ export interface ParsedToolCall {
   args: Record<string, unknown>;
 }
 
+const MAX_TOOLS_PER_REPLY = 8;
+
+/** Every tool block of one reply, in order, so one message can fill several forms. */
+export function parseToolCalls(text: string): ParsedToolCall[] {
+  const blocks = text?.match(/```(?:json)?\s*\{[\s\S]*?\}\s*```/g) ?? [];
+  const calls = blocks.map(parseToolCall).filter((c): c is ParsedToolCall => c !== null);
+  if (calls.length > 0) return calls.slice(0, MAX_TOOLS_PER_REPLY);
+  const single = parseToolCall(text);
+  return single ? [single] : [];
+}
+
 export function parseToolCall(text: string): ParsedToolCall | null {
   if (!text) return null;
 
@@ -282,7 +293,7 @@ export class ChatOrchestrator {
         eq(appointments.organizationId, organizationId),
         eq(appointments.appointmentDate, todayDateStr),
       ];
-      if (allowedBranchIds && allowedBranchIds.length > 0) {
+      if (allowedBranchIds) {
         queueConditions.push(inArray(appointments.branchId, allowedBranchIds));
       }
       if (branchId && (!allowedBranchIds || allowedBranchIds.includes(branchId))) {
@@ -601,9 +612,11 @@ TOOL INVOCATION PROTOCOL:
 - To change, copy or remove something already on the open form or prescription, work from ON-SCREEN VALUES: send a list row with its shown "id" plus only the changed fields, use "clear" in patch_opd_workup to empty a field or remove a row, "removeMedicines" in prefill_opd_prescription, and "overwrite": true when a filled field changes.
 - Use fill_screen_fields for the inputs listed under SCREEN FIELDS when no specific tool fits. Saving, sending and deleting there are done by the user.
 - Use prepare_* / preview_* tools for all CRM writes (booking, updating appointment status, blocking slots, registering/updating patients, logging enquiries, notifying staff). These show an interactive confirmation card — never claim the write is already executed before user confirmation.
+- When a result contains "needsChoice", ask its question, list its options, and wait. Never pick one yourself.
+- To ask about a named patient or doctor, pass the spoken name in patientQuery or doctorName. Never make up an id.
 - If the user asks for an action not in your AUTHORIZED CRM TOOLS list, politely tell them it is not enabled in their Staff Access settings and that the clinic owner can enable it. Never refuse because of a job title.
 
-If invoking a tool, output ONLY a single JSON block on a new line:
+If invoking tools, output ONLY JSON blocks, one block per tool, in the order they should run. Put every action of the request that does not depend on a look-up result in the same reply:
 \`\`\`json
 {"tool": "TOOL_NAME", "args": { ... }}
 \`\`\`
@@ -647,9 +660,11 @@ When receiving a tool observation, summarize the findings concisely and clearly 
         });
 
         const rawText = response.text || "";
-        const toolCall = parseToolCall(rawText);
+        const toolCalls = parseToolCalls(rawText);
 
-        if (toolCall) {
+        if (toolCalls.length > 0) {
+          currentPrompt += `\nAssistant: ${rawText}`;
+          for (const toolCall of toolCalls) {
           yield { type: "status", status: `Running ${toolCall.tool.replace(/_/g, " ")}...` };
 
           const { result, streamEvent } = await executeCopilotTool(toolCall.tool, toolCall.args, {
@@ -672,7 +687,9 @@ When receiving a tool observation, summarize the findings concisely and clearly 
             yield streamEvent;
           }
 
-          currentPrompt += `\nAssistant: ${rawText}\nObservation [${toolCall.tool}]: ${JSON.stringify(result)}\nAssistant:`;
+          currentPrompt += `\nObservation [${toolCall.tool}]: ${JSON.stringify(result).slice(0, 12000)}`;
+          }
+          currentPrompt += "\nAssistant:";
           continue;
         }
 

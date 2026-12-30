@@ -1442,6 +1442,34 @@ export function CopilotWorkspace() {
     }
   };
 
+  /** Shows the note in the conversation and turns it into drafts. */
+  const runTextDictation = async (text: string): Promise<boolean> => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: crypto.randomUUID(),
+        role: "user",
+        content: text,
+      },
+    ]);
+    const summaryCard = await handleDictateText(text);
+    if (!summaryCard) return false;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: `Analyzed clinical notes and grounded formulary against your clinic catalog. Updated the Draft Prescription and OPD Invoice${
+          selectedPatient
+            ? ` for ${selectedPatient.fullName}.`
+            : ". Review the required patient details (*) in the right panel before saving or approving."
+        }`,
+        dictationSummary: summaryCard,
+      },
+    ]);
+    return true;
+  };
+
   // Handle Composer submission (Smart Auto Routing: Dictation vs Chat)
   const handleComposerSubmit = async () => {
     const text = composerText.trim();
@@ -1454,30 +1482,7 @@ export function CopilotWorkspace() {
       (composerMode === "auto" && detectClinicalDictationIntent(text));
 
     if (isClinicalDictation) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: crypto.randomUUID(),
-          role: "user",
-          content: text,
-        },
-      ]);
-      const summaryCard = await handleDictateText(text);
-      if (summaryCard) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            content: `Analyzed clinical notes and grounded formulary against your clinic catalog. Updated the Draft Prescription and OPD Invoice${
-              selectedPatient
-                ? ` for ${selectedPatient.fullName}.`
-                : ". Review the required patient details (*) in the right panel before saving or approving."
-            }`,
-            dictationSummary: summaryCard,
-          },
-        ]);
-      }
+      await runTextDictation(text);
     } else {
       await handleSendMessage(text);
     }
@@ -2475,6 +2480,45 @@ export function CopilotWorkspace() {
                                     </div>
                                   )}
 
+                                  {msg.actionCard.cardType === "RESCHEDULE_APPOINTMENT" && (
+                                    <div className="space-y-2">
+                                      <div className="flex items-center gap-1.5 font-semibold text-amber-800 uppercase tracking-wider text-[10px]">
+                                        <Calendar className="h-3.5 w-3.5 text-amber-600" />
+                                        <span>Move Appointment</span>
+                                      </div>
+                                      <p className="text-slate-700 leading-relaxed">
+                                        {msg.actionCard.payload.summary}
+                                      </p>
+                                      {msg.actionCard.payload.isConfirmed ? (
+                                        <div className="flex items-center gap-1.5 text-emerald-700 font-semibold pt-1">
+                                          <CheckCircle2 className="h-4 w-4" />
+                                          <span>Appointment Moved</span>
+                                        </div>
+                                      ) : (
+                                        <div className="pt-1 flex justify-end">
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            onClick={() =>
+                                              handleConfirmAction(
+                                                msg.id,
+                                                "RESCHEDULE_APPOINTMENT",
+                                                msg.actionCard!.payload
+                                              )
+                                            }
+                                            disabled={confirmingAction === msg.id}
+                                            className="h-8 text-xs rounded-lg bg-[#2563EB] text-white hover:bg-blue-700 active:scale-[0.98] transition-all cursor-pointer"
+                                          >
+                                            {confirmingAction === msg.id && (
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
+                                            )}
+                                            Confirm New Time
+                                          </Button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
                                   {msg.actionCard.cardType === "CREATE_ENQUIRY" && (
                                     <div className="space-y-2">
                                       <div className="flex items-center gap-1.5 font-semibold text-[#2563EB] uppercase tracking-wider text-[10px]">
@@ -2564,7 +2608,13 @@ export function CopilotWorkspace() {
                 <DictationWorkspace
                   ref={dictationRef}
                   onDictateAudio={handleDictateAudio}
-                  onDictateText={async (t) => Boolean(await handleDictateText(t))}
+                  branchId={activeBranchId ?? null}
+                  onDictateText={async (t) => {
+                    const done = await runTextDictation(t);
+                    // The spoken words stay available for another try.
+                    if (!done) setComposerText(t);
+                    return done;
+                  }}
                   isProcessing={isDictating}
                   statusMessage={dictationStatus}
                   hasPatient={!!selectedPatient}
