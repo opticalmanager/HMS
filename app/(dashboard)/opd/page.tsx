@@ -5,15 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Info,
-  AlertTriangle,
-  FileText,
-  MoreVertical,
-  Upload,
-  Printer,
-  Sparkles,
   Calendar,
   UserCheck,
-  User,
   Users,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -23,38 +16,23 @@ import { Button } from "@/components/ui/button";
 import { OpdPatientQueueDrawer } from "@/components/opd/OpdPatientQueueDrawer";
 import { OpdConsultationWorkspace } from "@/components/opd/OpdConsultationWorkspace";
 import { usePatientAllergies } from "@/hooks/usePatientAllergies";
-import { isRealAllergy, parseAllergy } from "@/lib/allergies";
-import { PatientAllergyModal } from "@/components/opd/PatientAllergyModal";
-import { ComprehensivePatientReportModal } from "@/components/opd/ComprehensivePatientReportModal";
-import { UploadAttachmentModal } from "@/components/opd/UploadAttachmentModal";
-import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
-import type { PrintableWorkupForm } from "@/components/print/PrintoutEngine";
-import { ConsentStatusChip } from "@/components/forms/ConsentStatusChip";
-import { type PatientWorkupRecord } from "@/components/patients/PatientDocumentModal";
 import {
-  OPD_WORKUP_META,
-  OPD_WORKUP_REASONS,
-  type AnyOpdWorkupData,
-  type CaseSheetData,
-  type GeneralOpdData,
-  type OpdWorkupReason,
-  type RefractionData,
-} from "@/lib/validations/opd-workup";
-import { buildClinicalFindingsForWorkup } from "@/lib/opd-workup-format";
-import type { PrintTemplateType } from "@/db/schema/print-settings";
-
+  OpdPatientActions,
+  type OpdPatientActionsHandle,
+} from "@/components/opd/OpdPatientActions";
+import type { AnyOpdWorkupData, OpdWorkupReason } from "@/lib/validations/opd-workup";
+import { useOpdPatientRecords } from "@/hooks/useOpdPatientRecords";
 import { useOpdDraftSaving } from "@/hooks/useOpdDraftSaving";
 import { useStaffAccess } from "@/hooks/useStaffAccess";
 import { useKeepFresh } from "@/hooks/useKeepFresh";
-import { useClinicLetterhead } from "@/hooks/useClinicLetterhead";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
-import { matchQueuePatient } from "@/lib/eva/patient-match";
+import { findVisit } from "@/lib/eva/find-visit";
 import { stated } from "@/lib/eva/rx-draft";
 import { buildWorkupScopeKey, readCachedRxDraft } from "@/utils/opd-workup-cache";
 import { readSwrCache, fetchWithSwr, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
-import { getLocalDateStr, mapDbAppointmentToUi, mergeAppointments } from "@/utils/appointment-time";
-import type { Appointment, Patient, VitalRecord, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
+import { getLocalDateStr, mapDbAppointmentToUi } from "@/utils/appointment-time";
+import type { Appointment, Patient } from "@/types/hms";
 
 export default function OpdPage() {
   const { activeBranchId } = useActiveBranch();
@@ -264,10 +242,6 @@ export default function OpdPage() {
   }, [manualSelectedAppointment, mergedAppointments, defaultAppointment]);
   const { access } = useStaffAccess();
   useOpdDraftSaving(access?.clinicId);
-  const letterhead = useClinicLetterhead({
-    id: selectedAppointment?.branchId,
-    code: selectedAppointment?.branchCode,
-  });
 
   const [drawerCollapsed, setDrawerCollapsed] = React.useState(false);
 
@@ -285,22 +259,9 @@ export default function OpdPage() {
     setDrawerCollapsed(true);
   }, []);
 
-  // Modals state (declared above useEvaPageBridge so openModal telemetry stays live)
-  const [patientRxItems, setPatientRxItems] = React.useState<PrescriptionItem[]>([]);
-  const [patientRxCount, setPatientRxCount] = React.useState(0);
-  const [patientDiagnoses, setPatientDiagnoses] = React.useState<DiagnosisEntry[]>([]);
-  const [dbInvoices, setDbInvoices] = React.useState<Array<Record<string, unknown>>>([]);
-  const [dbConsultations, setDbConsultations] = React.useState<PatientWorkupRecord[]>([]);
-  const [allergyModalOpen, setAllergyModalOpen] = React.useState(false);
-  // Eva opens the allergy pop-up on its form, so that the dictated details can go in.
-  const [allergyDictations, setAllergyDictations] = React.useState(0);
-  const [reportModalOpen, setReportModalOpen] = React.useState(false);
-  const [uploadModalOpen, setUploadModalOpen] = React.useState(false);
-  const [printUniversalModalOpen, setPrintUniversalModalOpen] = React.useState(false);
-
-  const openModalTelemetry: "rx" | "billing" | "print" | null = printUniversalModalOpen
-    ? "print"
-    : null;
+  const records = useOpdPatientRecords(selectedAppointment?.patientId);
+  const patientActionsRef = React.useRef<OpdPatientActionsHandle>(null);
+  const [printOpen, setPrintOpen] = React.useState(false);
 
   // Register live OPD page context & reversible UI actions for Eva AI
   const allergyRecord = usePatientAllergies(selectedAppointment?.patientId);
@@ -313,7 +274,7 @@ export default function OpdPage() {
     activeDoctorId: selectedAppointment?.doctorId || null,
     activeBranchId: activeBranchId ?? null,
     queueReady: queueLoaded,
-    openModal: openModalTelemetry,
+    openModal: printOpen ? "print" : null,
     onSelectPatient: async ({ appointmentId, patientId, query, patientName }) => {
       const spoken = (query || patientName || "").trim();
       const open = (apt: Appointment) => {
@@ -324,99 +285,31 @@ export default function OpdPage() {
       };
 
       // The day on screen comes first, then the most recent visit.
-      const onSelectedDay = mergedAppointments.filter((a) => a.appointmentDate === selectedDate);
-      const others = mergedAppointments
-        .filter((a) => a.appointmentDate !== selectedDate)
-        .sort((a, b) => (a.appointmentDate < b.appointmentDate ? 1 : -1));
-      const target = { appointmentId, patientId, query: spoken };
-      let match = matchQueuePatient(onSelectedDay, target);
-      if (match.kind === "none") {
-        match = matchQueuePatient(others, target, { tokenEntries: onSelectedDay });
-      }
-      if (match.kind === "match") return open(match.entry);
-      if (match.kind === "ambiguous") {
+      const found = await findVisit(
+        { appointmentId, patientId, query: spoken },
+        [
+          mergedAppointments.filter((a) => a.appointmentDate === selectedDate),
+          mergedAppointments
+            .filter((a) => a.appointmentDate !== selectedDate)
+            .sort((a, b) => (a.appointmentDate < b.appointmentDate ? 1 : -1)),
+        ]
+      );
+      if ("visit" in found) return open(found.visit);
+      if ("patient" in found) {
         return {
           ok: false,
-          error: `More than one patient matches "${spoken}". Which one should I open?`,
-          choices: match.entries.slice(0, 5).map((a) => ({
-            label: [a.patientName, a.patientUhid, a.timeSlot].filter(Boolean).join(" · "),
-            appointmentId: a.id,
-          })),
+          error: `${found.patient.fullName || spoken || "This patient"} is registered but has no appointment. Book one first, then open OPD.`,
         };
       }
-
-      // Not in the loaded visits, so look the patient up on the server.
-      try {
-        if (appointmentId) {
-          const res = await fetch(`/api/crm/appointments/${encodeURIComponent(appointmentId)}`);
-          const data = await res.json().catch(() => ({}));
-          if (data?.success && data.appointment) return open(mapDbAppointmentToUi(data.appointment));
-        }
-
-        let resolvedPatientId = patientId;
-        if (!resolvedPatientId && spoken && !/^#?\d{1,3}$/.test(spoken)) {
-          const patRes = await fetch(
-            `/api/crm/patients?query=${encodeURIComponent(spoken)}&limit=5&compact=true`
-          );
-          const patData = await patRes.json().catch(() => ({}));
-          const found: Patient[] = Array.isArray(patData?.patients) ? patData.patients : [];
-          const byIdentity = matchQueuePatient(
-            found.map((p) => ({
-              id: p.id,
-              patientId: p.id,
-              patientName: p.fullName,
-              patientUhid: p.uhid,
-              patientPhone: p.phone,
-            })),
-            { query: spoken }
-          );
-          if (byIdentity.kind === "match") {
-            resolvedPatientId = byIdentity.entry.patientId;
-          } else if (found.length > 0) {
-            // Close spellings are offered as choices and never opened directly.
-            return {
-              ok: false,
-              error: `I found these patients for "${spoken}". Which one should I open?`,
-              choices: found.map((p) => ({
-                label: [p.fullName, p.uhid].filter(Boolean).join(" · "),
-                patientId: p.id,
-              })),
-            };
-          }
-        }
-
-        if (resolvedPatientId) {
-          const apptRes = await fetch(
-            `/api/crm/appointments?patientId=${encodeURIComponent(resolvedPatientId)}&limit=5&sort=recent`
-          );
-          const apptData = await apptRes.json().catch(() => ({}));
-          if (Array.isArray(apptData?.appointments) && apptData.appointments.length > 0) {
-            return open(mapDbAppointmentToUi(apptData.appointments[0]));
-          }
-          return {
-            ok: false,
-            error: `${spoken || "This patient"} is registered but has no appointment. Book one first, then open OPD.`,
-          };
-        }
-      } catch {
-        return { ok: false, error: "Could not search patients. Check the connection and try again." };
-      }
-      return { ok: false, error: `I could not find a patient matching "${spoken}".` };
+      return { ok: false, ...found };
     },
     onOpenModal: (modal) => {
       if (!selectedAppointment) return false;
-      if (modal === "print") {
-        setPrintOpdTemplate("opd_treatment");
-        setPrintWorkupReason(activeWorkupReason);
-        setPrintUniversalModalOpen(true);
-        return true;
-      }
-      if (modal === "allergy") {
-        setAllergyDictations((n) => n + 1);
-        setAllergyModalOpen(true);
-      }
-      if (modal === "report") setReportModalOpen(true);
-      if (modal === "upload") setUploadModalOpen(true);
+      const actions = patientActionsRef.current;
+      if (modal === "print") actions?.print("opd_treatment");
+      if (modal === "allergy") actions?.addAllergy();
+      if (modal === "report") actions?.openReport();
+      if (modal === "upload") actions?.openUpload();
       return true;
     },
     getRxValues: () => {
@@ -464,10 +357,6 @@ export default function OpdPage() {
   });
 
   const router = useRouter();
-  const [printOpdTemplate, setPrintOpdTemplate] =
-    React.useState<PrintTemplateType>("opd_treatment");
-  const [printWorkupReason, setPrintWorkupReason] =
-    React.useState<OpdWorkupReason | null>(null);
   const [activeWorkupReason, setActiveWorkupReason] =
     React.useState<OpdWorkupReason>("GENERAL_OPD");
   const [liveWorkupsSnapshot, setLiveWorkupsSnapshot] = React.useState<{
@@ -484,7 +373,6 @@ export default function OpdPage() {
     },
     [setLiveWorkupsSnapshot]
   );
-  const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [infoPopoverOpen, setInfoPopoverOpen] = React.useState(false);
 
   const currentPatient = React.useMemo<Patient | null>(() => {
@@ -533,113 +421,6 @@ export default function OpdPage() {
       active = false;
     };
   }, [selectedAppointment, dbPatients]);
-
-  const patientAllergies = React.useMemo(() => {
-    return (allergyRecord.allergies ?? []).filter(isRealAllergy);
-  }, [allergyRecord.allergies]);
-
-  // Load live DB prescription count/items & bill count for active selected patient (with SWR + clean switch)
-  React.useEffect(() => {
-    const patId = selectedAppointment?.patientId;
-    if (
-      !patId ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patId)
-    ) {
-      void Promise.resolve().then(() => {
-        setPrintWorkupReason(null);
-        setActiveWorkupReason("GENERAL_OPD");
-        setPatientRxCount(0);
-        setPatientRxItems([]);
-        setPatientDiagnoses([]);
-        setDbInvoices([]);
-        setDbConsultations([]);
-      });
-      return;
-    }
-
-    let active = true;
-    const rxCacheKey = `opd:rx:${patId}`;
-    const invCacheKey = `opd:inv:${patId}`;
-
-    const applyRxList = (list: Array<Record<string, unknown>>) => {
-      setPatientRxCount(list.length);
-      const latest = list[0];
-      if (latest && Array.isArray(latest.itemsJson)) {
-        setPatientRxItems(
-          latest.itemsJson.map((i: Record<string, unknown>, idx: number) => ({
-            id: `db-rx-${idx}`,
-            medicineName: String(i.brandName || "Medicine"),
-            dosage: String(i.dosage || ""),
-            frequency: String(i.frequency || ""),
-            durationDays: Number(i.durationDays) || 0,
-            instructions: String(i.instructions || ""),
-          }))
-        );
-        setPatientDiagnoses(
-          latest.diagnosis
-            ? [{ icdCode: "OPD", description: String(latest.diagnosis), type: "provisional" }]
-            : []
-        );
-      } else {
-        setPatientRxItems([]);
-        setPatientDiagnoses([]);
-      }
-    };
-
-    void Promise.resolve().then(() => {
-      if (!active) return;
-      setPrintWorkupReason(null);
-      setActiveWorkupReason("GENERAL_OPD");
-      const cachedRx = readSwrCache<Array<Record<string, unknown>>>(rxCacheKey);
-      if (cachedRx) {
-        applyRxList(cachedRx);
-      } else {
-        setPatientRxCount(0);
-        setPatientRxItems([]);
-        setPatientDiagnoses([]);
-      }
-      const cachedInv = readSwrCache<Array<Record<string, unknown>>>(invCacheKey);
-      setDbInvoices(cachedInv ?? []);
-    });
-
-    fetch(`/api/crm/prescriptions?patientId=${encodeURIComponent(patId)}&limit=10`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active) return;
-        if (data.success && Array.isArray(data.prescriptions)) {
-          writeSwrCache(rxCacheKey, data.prescriptions);
-          applyRxList(data.prescriptions);
-        }
-      })
-      .catch(() => {});
-
-    fetch(`/api/crm/invoices?patientId=${encodeURIComponent(patId)}&limit=10`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active) return;
-        if (data.success && Array.isArray(data.invoices)) {
-          writeSwrCache(invCacheKey, data.invoices);
-          setDbInvoices(data.invoices);
-        }
-      })
-      .catch(() => {});
-
-    fetch(`/api/crm/opd/consultations?patientId=${encodeURIComponent(patId)}&limit=5`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active) return;
-        if (data.success && Array.isArray(data.consultations)) {
-          setDbConsultations(data.consultations);
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
-  }, [selectedAppointment?.patientId]);
-
-  const patientBillCount = dbInvoices.length;
 
   const cleanName = (selectedAppointment?.patientName || "Patient")
     .replace(/^(MR\.|MS\.|MRS\.|MASTER)\s+/i, "")
@@ -760,127 +541,21 @@ export default function OpdPage() {
 
         {/* Right: Focused Clinical Actions (compact icon buttons) */}
         {selectedAppointment ? (
-          <div className="flex items-center gap-1 shrink-0">
-          <ConsentStatusChip
-            patientId={selectedAppointment.patientId}
-            patientName={selectedAppointment.patientName || "Patient"}
-            patientPhone={selectedAppointment.patientPhone}
-            appointmentId={selectedAppointment.id}
-            branchId={selectedAppointment.branchId}
-            appointmentTypeCode={
-              selectedAppointment.appointmentTypeName || selectedAppointment.department
+          <OpdPatientActions
+            ref={patientActionsRef}
+            appointment={selectedAppointment}
+            patient={currentPatient}
+            records={records}
+            allergyRecord={allergyRecord}
+            activeWorkupReason={activeWorkupReason}
+            workups={
+              liveWorkupsSnapshot?.appointmentId === selectedAppointment.id
+                ? liveWorkupsSnapshot.workups
+                : null
             }
+            onPrintOpenChange={setPrintOpen}
+            showEvaLink
           />
-          <button
-            type="button"
-            onClick={() => setAllergyModalOpen(true)}
-            className={`relative h-7 w-7 rounded-md border transition-colors cursor-pointer flex items-center justify-center ${
-              patientAllergies.length > 0
-                ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-            }`}
-            title={`Allergy${patientAllergies.length > 0 ? ` (${patientAllergies.length})` : ""}`}
-            aria-label={`Allergy${patientAllergies.length > 0 ? ` (${patientAllergies.length})` : ""}`}
-          >
-            <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
-            {patientAllergies.length > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-3.5 h-3.5 px-0.5 rounded-full bg-amber-500 text-white text-[9px] font-bold font-mono flex items-center justify-center leading-none">
-                {patientAllergies.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setReportModalOpen(true)}
-            className="h-7 w-7 rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-center"
-            title="Case Report"
-            aria-label="Case Report"
-          >
-            <FileText className="h-3.5 w-3.5 text-slate-500" />
-          </button>
-
-          <Link
-            href={`/patients/${selectedAppointment.patientId}`}
-            className="h-7 w-7 rounded-md border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors cursor-pointer flex items-center justify-center"
-            title="Patient Profile"
-            aria-label="Patient Profile"
-          >
-            <User className="h-3.5 w-3.5 text-blue-600" />
-          </Link>
-
-          <Link
-            href={`/dashboard/copilot?patientId=${selectedAppointment.patientId}&appointmentId=${selectedAppointment.id}&doctorId=${selectedAppointment.doctorId}`}
-            className="h-7 w-7 rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-colors cursor-pointer flex items-center justify-center"
-            title="AI Copilot"
-            aria-label="AI Copilot"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
-          </Link>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setMoreMenuOpen((v) => !v)}
-              className="h-7 w-7 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-center"
-              title="More clinical & print options"
-              aria-label="More clinical and print options"
-            >
-              <MoreVertical className="h-3.5 w-3.5" />
-            </button>
-
-            {moreMenuOpen && (
-              <div
-                className="absolute right-0 mt-1 w-52 bg-white rounded-lg shadow-xl border border-slate-200 py-1 z-50 text-slate-800 text-xs"
-                onClick={() => setMoreMenuOpen(false)}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPrintWorkupReason(activeWorkupReason);
-                    setPrintOpdTemplate("opd_treatment");
-                    setPrintUniversalModalOpen(true);
-                  }}
-                  className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                >
-                  <Printer className="h-3.5 w-3.5 text-blue-600" />
-                  <span>Print Treatment Rx</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPrintWorkupReason(activeWorkupReason);
-                    setPrintOpdTemplate("opd_case_paper");
-                    setPrintUniversalModalOpen(true);
-                  }}
-                  className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                >
-                  <Printer className="h-3.5 w-3.5 text-slate-600" />
-                  <span>Print OPD Case Paper</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPrintOpdTemplate("opd_consent_form");
-                    setPrintUniversalModalOpen(true);
-                  }}
-                  className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                >
-                  <Printer className="h-3.5 w-3.5 text-slate-600" />
-                  <span>Print Consent Form</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUploadModalOpen(true)}
-                  className="w-full text-left px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                >
-                  <Upload className="h-3.5 w-3.5 text-blue-600" />
-                  <span>Upload Document / Scan</span>
-                </button>
-              </div>
-            )}
-          </div>
-          </div>
         ) : (
           <Button variant="tonal" size="xs" asChild>
             <Link href="/appointments">
@@ -928,25 +603,16 @@ export default function OpdPage() {
               });
               router.push(`/opd/prescription?${qs.toString()}`);
             }}
-            onOpenPrintModal={(reason) => {
-              setPrintWorkupReason(reason ?? null);
-              setPrintOpdTemplate("opd_case_paper");
-              setPrintUniversalModalOpen(true);
-            }}
-            onOpenPrintRx={(reason) => {
-              setPrintWorkupReason(reason ?? null);
-              setPrintOpdTemplate("opd_treatment");
-              setPrintUniversalModalOpen(true);
-            }}
-            onOpenPrintBill={() => {
-              setPrintOpdTemplate("opd_billing");
-              setPrintUniversalModalOpen(true);
-            }}
+            onOpenPrintModal={(reason) =>
+              patientActionsRef.current?.print("opd_case_paper", reason)
+            }
+            onOpenPrintRx={(reason) => patientActionsRef.current?.print("opd_treatment", reason)}
+            onOpenPrintBill={() => patientActionsRef.current?.print("opd_billing")}
             onActiveReasonChange={handleActiveWorkupReasonChange}
             onWorkupsSnapshotChange={handleWorkupsSnapshotChange}
             onAppointmentUpdated={() => void loadOpdAppointments()}
-            rxCount={patientRxCount}
-            billCount={patientBillCount}
+            rxCount={records.rxCount}
+            billCount={records.invoices.length}
           />
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center rounded-xl border border-slate-300/80 bg-white p-8 text-center gap-2">
@@ -969,426 +635,6 @@ export default function OpdPage() {
           </div>
         )}
       </div>
-
-      {/* Modals */}
-      {selectedAppointment && (
-        <>
-
-      <PatientAllergyModal
-        key={allergyDictations}
-        startAdding={allergyDictations > 0}
-        open={allergyModalOpen}
-        onOpenChange={setAllergyModalOpen}
-        patientId={selectedAppointment.patientId}
-        patientName={selectedAppointment.patientName || "Patient"}
-        record={allergyRecord}
-      />
-
-      <ComprehensivePatientReportModal
-        open={reportModalOpen}
-        onOpenChange={setReportModalOpen}
-        patient={currentPatient}
-        appointment={selectedAppointment}
-        diagnoses={patientDiagnoses}
-        prescriptions={patientRxItems}
-        allergies={patientAllergies}
-        letterhead={letterhead}
-      />
-
-      <UploadAttachmentModal
-        open={uploadModalOpen}
-        onOpenChange={setUploadModalOpen}
-        appointmentId={selectedAppointment.id}
-        patientId={selectedAppointment.patientId}
-        patientName={selectedAppointment.patientName || "Patient"}
-      />
-
-      <UniversalPrintModal
-        open={printUniversalModalOpen}
-        onOpenChange={setPrintUniversalModalOpen}
-        templateType={printOpdTemplate}
-        title={`OPD Document - ${selectedAppointment.patientName}`}
-        data={(() => {
-          const latestDbInv = dbInvoices[0] as
-            | {
-                invoiceNumber?: string;
-                itemsJson?: Array<Record<string, unknown>>;
-                amountPaid?: string | number;
-                balanceDue?: string | number;
-                paymentStatus?: string;
-                status?: string;
-              }
-            | undefined;
-          const dbBillingItems = Array.isArray(latestDbInv?.itemsJson)
-            ? latestDbInv.itemsJson.map((item, idx) => {
-                const qty = Number(item.quantity ?? item.qty ?? 1);
-                const rate = Number(item.unitPrice ?? item.rate ?? 0);
-                const discount = Number(item.discount ?? 0);
-                const tax = Number(item.tax ?? 0);
-                return {
-                  srNo: idx + 1,
-                  description: String(item.description || item.tariffName || item.name || "Service"),
-                  hsn: "",
-                  qty,
-                  rate,
-                  discount,
-                  tax,
-                  amount: Number(item.totalPrice ?? item.amount ?? qty * rate - discount + tax),
-                };
-              })
-            : undefined;
-
-          const apptConsults = dbConsultations.filter(
-            (c) => c.appointmentId === selectedAppointment.id
-          );
-          const targetReason: OpdWorkupReason | undefined =
-            printWorkupReason || activeWorkupReason;
-          const activeConsult =
-            (targetReason
-              ? apptConsults.find((c) => c.workupReason === targetReason)
-              : undefined) ||
-            apptConsults[0] ||
-            dbConsultations[0];
-
-          const hasLiveSnapshot =
-            liveWorkupsSnapshot?.appointmentId === selectedAppointment.id;
-
-          const ORDERED_PRINT_REASONS: OpdWorkupReason[] = [
-            "GENERAL_OPD",
-            "CASE_SHEET",
-            "REFRACTION",
-            ...OPD_WORKUP_REASONS.filter(
-              (r) => r !== "GENERAL_OPD" && r !== "CASE_SHEET" && r !== "REFRACTION"
-            ),
-          ];
-
-          const workupForms: PrintableWorkupForm[] = [];
-          const allFormAllergies: string[] = [];
-          let liveHistorySheet: CaseSheetData | undefined;
-          let liveGeneralOpd: GeneralOpdData | undefined;
-
-          for (const reason of ORDERED_PRINT_REASONS) {
-            const consultForReason = apptConsults.find(
-              (c) => c.workupReason === reason
-            );
-            const liveJson = hasLiveSnapshot
-              ? (liveWorkupsSnapshot?.workups[reason] as unknown as Record<string, unknown>)
-              : undefined;
-            const rawJson = (liveJson ||
-              consultForReason?.workupDataJson ||
-              {}) as Record<string, unknown>;
-
-            if (reason === "CASE_SHEET") {
-              liveHistorySheet = rawJson as unknown as CaseSheetData;
-            } else if (reason === "GENERAL_OPD") {
-              liveGeneralOpd = rawJson as unknown as GeneralOpdData;
-            }
-
-            const { isFilled, findings } = buildClinicalFindingsForWorkup(rawJson);
-
-            const formTherapies = Array.isArray(rawJson.therapies)
-              ? (rawJson.therapies as Array<{
-                  therapyName?: string;
-                  frequency?: string;
-                  duration?: string;
-                  instructions?: string;
-                }>)
-                  .filter((t) => Boolean(t?.therapyName?.trim()))
-                  .map((t) => ({
-                    therapyName: String(t.therapyName),
-                    frequency: t.frequency || undefined,
-                    duration: t.duration || undefined,
-                    instructions: t.instructions || undefined,
-                  }))
-              : [];
-
-            const formComplaints: string[] = [];
-            if (reason === "GENERAL_OPD") {
-              const g = rawJson as unknown as GeneralOpdData;
-              if (g?.chiefComplaint?.trim()) {
-                formComplaints.push(
-                  [
-                    g.chiefComplaint.trim(),
-                    g.durationValue?.trim()
-                      ? `(${g.durationValue.trim()} ${g.durationUnit || "days"})`
-                      : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")
-                );
-              }
-            } else if (reason === "CASE_SHEET") {
-              const cs = rawJson as unknown as CaseSheetData;
-              if (cs?.allergies?.trim() && !/no known/i.test(cs.allergies)) {
-                allFormAllergies.push(cs.allergies.trim());
-              }
-              for (const c of cs?.chiefComplaints || []) {
-                if (c.complaint?.trim()) {
-                  formComplaints.push(
-                    [
-                      c.complaint.trim(),
-                      c.eye ? `(${c.eye})` : "",
-                      c.durationValue ? `${c.durationValue} ${c.durationUnit || "Days"}` : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")
-                  );
-                }
-              }
-            } else if (typeof rawJson.chiefComplaints === "string" && rawJson.chiefComplaints.trim()) {
-              formComplaints.push(rawJson.chiefComplaints.trim());
-            }
-            if (formComplaints.length === 0 && consultForReason?.chiefComplaints?.length) {
-              formComplaints.push(...consultForReason.chiefComplaints.filter(Boolean));
-            }
-
-            const formDiagFromConsult = (consultForReason?.diagnoses || [])
-              .map((d) => (d.icdCode ? `[${d.icdCode}] ${d.description}` : d.description))
-              .filter(Boolean)
-              .join(", ");
-            const formDiag =
-              (reason === "GENERAL_OPD"
-                ? (rawJson as unknown as GeneralOpdData)?.diagnosisSummary?.trim()
-                : reason === "REFRACTION"
-                ? (rawJson as unknown as RefractionData)?.refractionDiagnosis?.trim()
-                : "") || formDiagFromConsult;
-
-            const formAdvice: string[] = [];
-            if (reason === "GENERAL_OPD") {
-              const g = rawJson as unknown as GeneralOpdData;
-              if (g?.advice?.trim()) formAdvice.push(g.advice.trim());
-            } else if (typeof rawJson.adviceToPatient === "string" && rawJson.adviceToPatient.trim()) {
-              formAdvice.push(rawJson.adviceToPatient.trim());
-            } else if (typeof rawJson.advice === "string" && rawJson.advice.trim()) {
-              formAdvice.push(rawJson.advice.trim());
-            }
-            if (formAdvice.length === 0 && consultForReason?.advice?.trim()) {
-              formAdvice.push(consultForReason.advice.trim());
-            }
-
-            const formInvestigations =
-              reason === "GENERAL_OPD"
-                ? ((rawJson as unknown as GeneralOpdData)?.investigations || [])
-                    .filter((row) => row.checked && row.name?.trim())
-                    .map((row) => row.name.trim())
-                : (consultForReason?.labInvestigations || []).filter(Boolean);
-
-            const formFollowUp =
-              (reason === "GENERAL_OPD"
-                ? (rawJson as unknown as GeneralOpdData)?.followUpDate?.trim()
-                : "") ||
-              consultForReason?.followUpDate ||
-              "";
-
-            const formSummary =
-              (reason === "CASE_SHEET"
-                ? (rawJson as unknown as CaseSheetData)?.historyPresentIllness?.trim()
-                : "") ||
-              (typeof rawJson.clinicalSummary === "string"
-                ? rawJson.clinicalSummary.trim()
-                : "") ||
-              (reason === "GENERAL_OPD"
-                ? (rawJson as unknown as GeneralOpdData)?.ocularExamination?.trim()
-                : "") ||
-              consultForReason?.historyOfPresentIllness?.trim() ||
-              consultForReason?.physicalExamination?.trim() ||
-              "";
-
-            const hasAnyConsultRecord = Boolean(
-              isFilled ||
-                findings.length > 0 ||
-                formSummary ||
-                formTherapies.length > 0 ||
-                formComplaints.length > 0 ||
-                formDiag ||
-                formAdvice.length > 0 ||
-                formInvestigations.length > 0
-            );
-
-            if (hasAnyConsultRecord) {
-              workupForms.push({
-                reason,
-                title: OPD_WORKUP_META[reason]?.label || reason,
-                shortLabel: OPD_WORKUP_META[reason]?.shortLabel || reason,
-                summary: formSummary || undefined,
-                findings,
-                complaints: formComplaints,
-                diagnosis: formDiag || undefined,
-                advice: formAdvice,
-                investigations: formInvestigations,
-                therapies: formTherapies,
-                followUp: formFollowUp || undefined,
-              });
-            }
-          }
-
-          const resolvedReason =
-            targetReason || activeConsult?.workupReason || "GENERAL_OPD";
-          const clinicalFindings = workupForms.flatMap((wf) => wf.findings);
-          const therapies = workupForms.flatMap((wf) => wf.therapies || []);
-
-          const vitalConsult =
-            apptConsults.find(
-              (c) =>
-                c.systolicBp ||
-                c.diastolicBp ||
-                c.pulseRate ||
-                c.temperature ||
-                c.respiratoryRate ||
-                c.spo2 ||
-                c.weightKg ||
-                c.heightCm
-            ) || activeConsult;
-
-          const bpFromLive =
-            liveHistorySheet?.bpSystolic || liveHistorySheet?.bpDiastolic
-              ? `${liveHistorySheet.bpSystolic || "—"}/${liveHistorySheet.bpDiastolic || "—"}`
-              : undefined;
-          const bp =
-            vitalConsult?.systolicBp && vitalConsult?.diastolicBp
-              ? `${vitalConsult.systolicBp}/${vitalConsult.diastolicBp}`
-              : vitalConsult?.systolicBp
-              ? `${vitalConsult.systolicBp}`
-              : bpFromLive;
-          const weightVal = vitalConsult?.weightKg
-            ? `${vitalConsult.weightKg} kg`
-            : liveHistorySheet?.weightKgs
-            ? `${liveHistorySheet.weightKgs} kg`
-            : undefined;
-          const heightVal = vitalConsult?.heightCm
-            ? `${vitalConsult.heightCm} cm`
-            : liveHistorySheet?.heightCms
-            ? `${liveHistorySheet.heightCms} cm`
-            : undefined;
-          const hasAnyVital = Boolean(
-            bp ||
-              vitalConsult?.pulseRate ||
-              vitalConsult?.temperature ||
-              vitalConsult?.respiratoryRate ||
-              vitalConsult?.spo2 ||
-              weightVal ||
-              heightVal
-          );
-
-          const formComplaintsAll = Array.from(
-            new Set(workupForms.flatMap((wf) => wf.complaints || []).filter(Boolean))
-          );
-          const complaints =
-            formComplaintsAll.length > 0
-              ? formComplaintsAll
-              : selectedAppointment.chiefComplaints
-              ? [selectedAppointment.chiefComplaints]
-              : [];
-
-          const formDiagnosesAll = Array.from(
-            new Set(workupForms.map((wf) => wf.diagnosis?.trim()).filter(Boolean))
-          );
-          const diagnosisStr =
-            formDiagnosesAll.length > 0
-              ? formDiagnosesAll.join(" | ")
-              : patientDiagnoses.map((d) => d.description).join(", ");
-
-          const summaryText =
-            workupForms.find((wf) => wf.summary)?.summary ||
-            activeConsult?.historyOfPresentIllness?.trim() ||
-            activeConsult?.physicalExamination?.trim() ||
-            selectedAppointment.notes ||
-            "";
-
-          const adviceLines = Array.from(
-            new Set(workupForms.flatMap((wf) => wf.advice || []).filter(Boolean))
-          );
-          const investigationsList = Array.from(
-            new Set(workupForms.flatMap((wf) => wf.investigations || []).filter(Boolean))
-          );
-          const followUpStr =
-            workupForms.find((wf) => wf.followUp)?.followUp ||
-            liveGeneralOpd?.followUpDate ||
-            activeConsult?.followUpDate ||
-            "";
-
-          const allergyList = Array.from(
-            new Set([
-              ...patientAllergies,
-              ...allFormAllergies,
-            ])
-          );
-
-          const clinicBranding = readSwrCache<{ clinicName?: string }>(
-            "clinic:branding",
-            60 * 60 * 1000
-          );
-
-          return {
-            patientName: currentPatient?.fullName || selectedAppointment.patientName,
-            clinicName: clinicBranding?.clinicName || undefined,
-            uhid: currentPatient?.uhid || selectedAppointment.patientUhid || selectedAppointment.patientId,
-            age: currentPatient?.age && currentPatient.age > 0 ? currentPatient.age : "",
-            gender: currentPatient?.gender && currentPatient.gender !== "other" ? currentPatient.gender : "",
-            phone: currentPatient?.phone || selectedAppointment.patientPhone || "",
-            address: currentPatient?.address || "",
-            bloodGroup: currentPatient?.bloodGroup || undefined,
-            allergies: allergyList,
-            doctorName: activeConsult?.doctorName || selectedAppointment.doctorName,
-            date: activeConsult?.consultationDate
-              ? new Date(activeConsult.consultationDate).toLocaleDateString("en-IN")
-              : selectedAppointment.appointmentDate,
-            time: selectedAppointment.timeSlot,
-            tokenNo: selectedAppointment.tokenNumber
-              ? `TKN-${selectedAppointment.tokenNumber}`
-              : undefined,
-            vitals: hasAnyVital
-              ? {
-                  bp,
-                  pulse: vitalConsult?.pulseRate ? `${vitalConsult.pulseRate} bpm` : undefined,
-                  temp: vitalConsult?.temperature ? `${vitalConsult.temperature} °F` : undefined,
-                  respRate: vitalConsult?.respiratoryRate
-                    ? `${vitalConsult.respiratoryRate}/min`
-                    : undefined,
-                  spo2: vitalConsult?.spo2 ? `${vitalConsult.spo2}%` : undefined,
-                  weight: weightVal,
-                  height: heightVal,
-                }
-              : undefined,
-            complaints,
-            workupSummary: summaryText || undefined,
-            clinicalFindings,
-            workupForms,
-            therapies,
-            advice: adviceLines,
-            investigations: investigationsList,
-            followUp: followUpStr,
-            causeLabel:
-              OPD_WORKUP_META[resolvedReason]?.label ||
-              selectedAppointment.department ||
-              undefined,
-            diagnosis: diagnosisStr,
-            medicines: patientRxItems.map((m) => ({
-              name: m.medicineName,
-              dosage: m.dosage || "",
-              frequency: m.frequency || "",
-              duration: m.durationDays && m.durationDays > 0 ? `${m.durationDays} Days` : "",
-              instructions: m.instructions || "",
-            })),
-            billNo: latestDbInv?.invoiceNumber,
-            invoiceNo: latestDbInv?.invoiceNumber,
-            paidAmount: latestDbInv?.amountPaid !== undefined ? Number(latestDbInv.amountPaid) : undefined,
-            balanceDue: latestDbInv?.balanceDue !== undefined ? Number(latestDbInv.balanceDue) : undefined,
-            paymentStatus: latestDbInv?.paymentStatus || latestDbInv?.status,
-            billingItems: dbBillingItems,
-          };
-        })()}
-        availableTemplates={[
-          { id: "opd_treatment", label: "OPD Treatment (Rx)" },
-          { id: "opd_case_paper", label: "OPD Case Paper" },
-          { id: "opd_billing", label: "OPD Bill (A4)" },
-          { id: "thermal_print", label: "80mm Thermal Bill" },
-          { id: "opd_consent_form", label: "Consent Form" },
-          { id: "lab_order", label: "Lab / Order" },
-        ]}
-          />
-        </>
-      )}
     </div>
   );
 }
