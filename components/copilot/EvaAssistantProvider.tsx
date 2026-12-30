@@ -192,6 +192,16 @@ const WAITING_TOAST = { duration: Infinity, position: "bottom-left", closeButton
 const PAGE_OPEN_TIMEOUT_MS = 20_000;
 const PATIENT_LOAD_TIMEOUT_MS = 15_000;
 
+function whichPatient(choices: EvaPatientChoice[]): { choices: EvaPatientChoice[]; error: string } {
+  return {
+    choices,
+    error:
+      choices.length > 0
+        ? "Which patient is this for? Pick one or say the name."
+        : "Which patient is this for? Say the name or the MRD number.",
+  };
+}
+
 function toActionResult(result: HandlerResult, label: string, failure: string): EvaActionResult {
   if (result && typeof result === "object") {
     return result.ok ? { label, ...result } : { ...result, error: result.error || failure };
@@ -540,6 +550,9 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           const opened = await openPage(home, (b) => Boolean(b.onSelectPatient));
           if (!opened) return { ok: false, error: "The patient list did not open. Please try again." };
           await waitUntil(() => bridge().queueReady === true, PATIENT_LOAD_TIMEOUT_MS);
+          if (!action.appointmentId && !action.patientId && !action.query && !action.patientName) {
+            return { ok: false, ...whichPatient(bridge().getPatientChoices?.() ?? []) };
+          }
           const selected = await bridge().onSelectPatient!({
             appointmentId: action.appointmentId,
             patientId: action.patientId,
@@ -728,10 +741,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
           held.push(action);
           return {
             ok: false,
-            choices,
-            error: choices.length > 0
-              ? "Which patient is this for? Pick one or say the name."
-              : "Which patient is this for? Say the name or the MRD number.",
+            ...whichPatient(choices),
           };
         }
         const here = bridge();

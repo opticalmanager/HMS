@@ -144,49 +144,21 @@ The audit log lists who changed what and when: bills issued, payments, approvals
 
 ## 3. AI-Assisted Clinical Dictation & Transactional Outbox Workflows
 
-### 1. Dedicated Doctor AI Copilot Workspace (`/dashboard/copilot`)
-The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace designed to eliminate clinical charting fatigue while maintaining uncompromising patient safety and deterministic billing:
+### 1. EVA's page (`/dashboard/copilot`)
 
-1. **Unified Conversational & Clinical Canvas (`CopilotWorkspace.tsx`)**:
-   - **Modern AI Hero → Docked Active Workspace**: Starts with a clean greeting, active patient/walk-in status badge, elevated unified `Auto | Dictate | Ask` composer, and 2×2 quick-action cards. On first dictation or message, transitions smoothly into a split-pane clinical workspace (conversation stream + docked composer on the left, sliding Right Clinical Canvas `Patient Details | Prescription | Bill` on the right).
-   - **Strict Zero-Dummy Dictation & Auto Case-Sheet Persistence (`dictation-orchestrator.ts`)**:
-     - Extracts **strictly** what the doctor explicitly speaks or writes. Never injects unsolicited consultation fees/tariffs and never invents unmentioned medicine dosages, frequencies, or durations (missing fields stay empty/0 and are flagged `needsReview: true`).
-     - Draft invoices are created **only** when billable services/charges are explicitly dictated.
-     - On bound patient dictation, automatically persists a structured `DRAFT` Clinical Case Sheet / Medical Workup (`opd_consultations`) linked to the patient's record (promoted to `FINALIZED` upon approval).
-     - **Formal Patient-Shareable Clinical Summary vs. Internal Dictation Separation**: The AI generates a separate, polished `clinicalSummary` in professional medical English strictly from doctor-stated facts (never verbatim Hinglish/conversational transcription). Only `clinicalSummary` (or a deterministic structured fallback) is saved to `opd_consultations.historyOfPresentIllness` and printed on OPD Treatment Rx / OPD Case Paper / Patient Document templates. The raw verbatim `rawTranscript` is stored strictly internally under `workupDataJson.internalDictationTranscript` and rendered only inside collapsed, `print:hidden` clinician drawers.
-     - Follow-up dictations incrementally merge new symptoms, medicines, therapies, and billable items into the active draft without overwriting prior doctor edits.
+1. **Page (`components/copilot/EvaWorkspace.tsx`)**: uses the built-in forms and the same voice engine as the floating icon. It has no forms of its own.
+   - **Start screen (`EvaStartScreen.tsx`)** with EVA's logo, the composer and four starter cards, and the queue on the left (`EvaQueueRail.tsx`, `hooks/useEvaQueue.ts`).
+   - **Patient view (`EvaPatientView.tsx`)** after a patient is opened: `OpdConsultationWorkspace` with **Prescription** (`PrescriptionForm.tsx`) and **Bill** (`components/billing/BillPanel.tsx` around `InvoiceBuilder`) as extra tabs (`openTab`), `OpdPatientActions.tsx` for consent, allergies, report, printouts and uploads, and the conversation. The visit is kept in the address (`?patientId=&appointmentId=`), so a reload returns to it.
+   - **Voice engine (`EvaCommandProvider.tsx`)**: one microphone, live words, auto-send and command run for the icon and the page. `EvaComposer.tsx` and `EvaVoiceDock.tsx` only display it. On other pages the icon carries on.
+   - **Held dictation**: steps for a patient who is not open yet wait in `createActionRun` until one is picked, registered (`QuickPatientRegistrationModal`) or booked (`AppointmentBookingModal`).
+   - **No guessed patients (`isPatientMentioned` in `lib/eva/patient-match.ts`)**: a patient chosen by the model but not mentioned by the speaker is dropped on the server, and the screen asks.
+   - **Form choice**: today's queue is sent with the form of each appointment type, and rule 16 of the planner prompt gives the order.
    - **RBAC-Driven Full-CRM Tool Registry (`modules/ai/copilot/tool-registry.ts`)**:
      - Dynamically resolves permissions from `clinicRoles[actorRole]` in `lib/auth-permissions.ts` and enforces `organizationId` + `branchId` / `allowedBranchIds` scoping on every tool. Unauthorized tools are physically omitted from both the prompt and executor.
      - **Read tools:** `get_today_queue`, `list_appointments`, `search_patients`, `get_patient_full_record` (360° history, workups, Rx, invoices), `get_available_slots`, `search_catalog`, `list_enquiries`, `list_waitlist`, `list_patient_invoices`, `get_clinic_summary`, `list_staff_members`.
      - **Page actions (`EvaAssistantProvider.createActionRun`):** One dictated command runs as one ordered sequence. Each step waits for its page, patient and form to be ready, and the rest is held back if the patient is not certain. A run that left the OPD page returns to its patient for later OPD steps, and Undo or Overwrite only work while that patient is open. Bills always go to `/billing`; there is no billing modal on the OPD page.
      - **Live Draft Control (`patch_active_draft`):** Streams `draft_patch` events to conversationally add/update/remove medicines, therapies, symptoms, billable items, diagnosis, advice, or follow-up days on the open unapproved draft forms.
      - **HITL Confirmation Cards (`/api/crm/copilot/actions/confirm`):** All CRM writes (`BLOCK_SLOT`, `BOOK_FOLLOWUP`, `NOTIFY_STAFF`, `REGISTER_PATIENT`, `UPDATE_PATIENT`, `UPDATE_APPOINTMENT_STATUS`, `RESCHEDULE_APPOINTMENT`, `CREATE_ENQUIRY`) require explicit human confirmation on an interactive card before execution.
-   - **Context Rail (Left Pane - `ContextRail.tsx`)**:
-     - Compact `w-72` (288px) footprint with collapsible visibility state, separating **Active OPD Queue** from a collapsible **Completed & Cancelled** group.
-     - Live, searchable OPD queue with status badges (`Waiting`, `In Consultation`, `Completed`).
-     - Doctor selector with auto-selection of the authenticated doctor's profile.
-     - Selected patient profile card displaying age, gender, UHID, and a prominent **Red Allergy Alert Pill** if confirmed allergies are on file.
-     - 1-click patient switching with immediate context sync and draft reset.
-   - **Clinical Voice Recorder & Real-Time Waveform Equalizer (`DictationWorkspace.tsx`)**:
-     - Native tactile Mic button powered by browser `MediaRecorder` API.
-     - **Industrial On-Demand Microphone Lifecycle & Instant Hardware Teardown**:
-       - Strictly opens microphone hardware (`getUserMedia({ audio: true })`) ONLY when the doctor initiates recording. Never captures in the background or during idle states.
-       - Immediate teardown on `stop`, `discard`, patient switch, or unmount: terminates all tracks (`track.stop()`, `track.enabled = false`), disconnects `MediaStreamAudioSourceNode` and `AnalyserNode`, and closes `AudioContext`, immediately extinguishing browser and OS microphone recording indicators.
-       - Clean hidden mounting state during active consultations: recording console only renders while actively recording or processing, eliminating permanent gray clutter in the feed.
-     - **Pristine Medical Soundwave Equalizer & Real-Time Decibel Meter**:
-       - High-definition mirrored equalizer canvas (`AudioContext`, `AnalyserNode`) rendering 42 smooth rounded pill capsules (`roundRect`) inside a pristine clinical viewport (`bg-white border-slate-200` on `bg-slate-50/50`).
-       - Gradient fill (`#2563EB` Royal Blue to `#60A5FA` Sky Blue) with soft glow.
-       - Live Voice Activity RMS Meter with real-time status badge: green pulsating beacon for `Voice Detected (X%)` vs slate beacon for `Listening for doctor...`.
-       - Secondary **Discard Note** button (`Trash2`) and primary **Done & Extract Record** button (`bg-[#2563EB]`).
-   - **Draft Records View Switcher, Walk-In Patient Binding & Clinical Safeguards**:
-      - Supports immediate voice or text dictation **even when no patient is pre-selected**: patient details (`fullName`, `phone`, `gender`, `age`) are extracted only if explicitly spoken/written in the dictation and otherwise remain cleanly blank.
-      - Renders `PatientDraftDetailsCard.tsx` above the Prescription & Invoice draft cards whenever no patient is bound, enforcing required fields (`Full Name *`, `Mobile Number *` with E.164 normalization & live returning-patient lookup, `Gender *`), inline existing-patient linking, and Enter-as-Tab navigation before saving or approving via `POST /api/crm/copilot/bind-drafts`.
-      - **2-Pane Right-Side Clinical Drafts & Sign-Off Panel**: When drafts are generated, `CopilotWorkspace` transitions into a clean side-by-side split (stream + composer on the left; `PatientDraftDetailsCard`, `DraftPrescriptionCard`, `DraftInvoiceCard`, and a non-overlapping right-aligned `StickyActionBar` footer on the right).
-      - Top segmented section tabs (`[ ?? Patient Details ]`, `[ ?? Prescription (N) ]`, `[ ?? Bill (N) ]`) switch cleanly between one focused view at a time instead of stacking all cards vertically.
-      - Critical **Drug Allergy Alert Banner** (`ClinicalSafetyBanner.tsx`) surfaced only when active drug-allergy conflicts exist, keeping prescriptions and invoices strictly in `DRAFT` status until explicit doctor sign-off.
-     - Interactive `RxPrintModal.tsx` for clean A4 letterhead printing before or after sign-off.
-     - **Sticky Action Bar** with role-aware buttons: Save Draft, Print/Preview Rx, and Finalize/Approve.
-
 2. **Multimodal Audio / Transcript Ingestion Pipeline**:
    - Audio is transmitted as `multipart/form-data` (validated <= 10MB) to `/api/crm/copilot/dictate` or raw text via JSON.
    - Processed by `DictationOrchestrator` using the dual-tier LLM engine (routed to `gemini-3.5-flash-lite` by default for fast execution, with seamless automatic fallback on 503 high demand, 429, or timeouts).
@@ -266,7 +238,7 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
      - `thermal_print`: 80mm thermal OPD Bill receipt layout for counter printers.
    - Live Page Setup Controls: Printer input, Margins (0 - 2.0 inches), single vs double column split with live Column Width slider, typography (8-15 pt font size, 0-15 pt line spacing, font family), header/footer image uploaders & heights, 18+ clinical display toggles, 27 Select Fields checkboxes, Print Order & Label Order modals, and inline template text & variable editing directly on the dark PDF studio canvas.
 2. **In-App Integration Across Core Modules**:
-   - **Doctor AI Copilot (`/dashboard/copilot`)**: Upgraded `RxPrintModal` supports 1-click switching between OPD Treatment (Rx) and OPD Case Paper with direct layout settings link and unconstrained print styles.
+   - **EVA's page (`/dashboard/copilot`)**: the same printouts as the OPD page, from `OpdPatientActions.tsx`.
    - **OPD Clinical Console (`/opd`)**: Actions dropdown provides 1-click generation of OPD Treatment, OPD Case Paper, Consent Form, and Lab Requisition.
    - **IPD Wards (`/ipd`)**: Inpatient records toolbar allows 1-click generation of Discharge Summaries, Initial Nursing Assessments, and Medication Charts.
    - **Billing & POS (`/billing`)**: `UniversalPrintModal` switches between the 80mm thermal receipt and the A4 tax bill of the saved invoice.
