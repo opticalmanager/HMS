@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mergeWorkupPatch, normalizeWorkupPatch } from "@/lib/eva/workup-patch";
-import { isIdentifiedInSpeech, matchQueuePatient, spokenPartOfName } from "@/lib/eva/patient-match";
+import {
+  isIdentifiedInSpeech,
+  matchQueuePatient,
+  soundsLikeName,
+  spokenPartOfName,
+} from "@/lib/eva/patient-match";
+import { requestToRepeat } from "@/lib/eva/recent-turns";
 import { buildBillLines, type BillLine } from "@/lib/eva/bill-prefill";
 import { generalOpdSchema } from "@/lib/validations/opd-workup";
 import {
@@ -11,7 +17,7 @@ import {
   evaPageContextSchema,
   summarizeOutcome,
 } from "@/modules/ai/copilot/voice-planner";
-import { describeEvaError } from "@/lib/eva/errors";
+import { describeEvaError, evaErrorCode } from "@/lib/eva/errors";
 import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
 import { canUseEvaTool, limitContextToAccess } from "@/modules/ai/copilot/access-policy";
 
@@ -125,7 +131,7 @@ test("Eva patient match: full name, MRD, token and phone each find one patient",
 });
 
 test("Eva patient match: a name the model completed is cut back to what was spoken", () => {
-  assert.equal(spokenPartOfName("Rahul Test", "Rahul has arrived, select him"), "rahul");
+  assert.equal(spokenPartOfName("Rahul Test", "Rahul has arrived, select him"), "Rahul");
   assert.equal(spokenPartOfName("Rahul Test", "select the next patient"), undefined);
   assert.equal(isIdentifiedInSpeech(queue[0], "open Rahul, token 1"), true);
   assert.equal(isIdentifiedInSpeech(queue[0], "open Rahul, token 2"), false);
@@ -281,4 +287,38 @@ test("Eva reply: provider errors are put into plain words", () => {
     "The AI service is busy right now. Please try again in a moment."
   );
   assert.doesNotMatch(describeEvaError(new Error('{"error":{"code":400}}')), /[{}]/);
+});
+
+test("Eva errors: each kind of failure has its own reason, without names or queries", () => {
+  const failedQuery = Object.assign(new Error("Failed query: select ... params: Demo Person,503"), {
+    cause: Object.assign(new Error("function does not exist"), { code: "42883" }),
+  });
+  assert.match(describeEvaError(failedQuery), /records could not be reached/);
+  assert.equal(evaErrorCode(failedQuery), "DATABASE:42883");
+  assert.match(describeEvaError(new Error('{"code":429,"quotaId":"RequestsPerDay"}')), /limit for today/);
+  assert.match(describeEvaError(new Error('{"message":"API key not valid"}')), /not set up correctly/);
+  assert.doesNotMatch(describeEvaError(new TypeError("x is undefined")), /undefined/);
+  assert.equal(describeEvaError(new Error("The doctor is on leave.")), "The doctor is on leave.");
+});
+
+test("Eva: 'try again' repeats the last request, and nothing else does", () => {
+  const turns = [
+    { role: "user" as const, text: "book Demo Person for Friday" },
+    { role: "assistant" as const, text: "That took too long." },
+    { role: "user" as const, text: "Try again." },
+    { role: "assistant" as const, text: "That took too long." },
+  ];
+  for (const text of ["Try again.", "please try it again", "Eva, retry", "phir se karo", "फिर से करो"]) {
+    assert.equal(requestToRepeat(text, turns), "book Demo Person for Friday", text);
+  }
+  assert.equal(requestToRepeat("again the left eye is red", turns), null);
+  assert.equal(requestToRepeat("try again", []), null);
+  assert.equal(requestToRepeat("try again", [{ role: "user", text: "x".repeat(600) }]), null);
+});
+
+test("Eva: a doctor's name is found in another spelling", () => {
+  assert.equal(soundsLikeName("Dr. Rajeev", "Dr. Rajiv Example"), true);
+  assert.equal(soundsLikeName("राजीव", "Dr. Rajeev Example"), true);
+  assert.equal(soundsLikeName("Dr. Rajeev Sample", "Dr. Rajiv Example"), false);
+  assert.equal(soundsLikeName("Doctor", ""), false);
 });

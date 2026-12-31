@@ -87,6 +87,10 @@ const withoutCards = (chips: string[], errors: string[], forms: EvaFormRef[]) =>
     .filter(Boolean)
     .join(" ");
 
+/** Adds what the person has to know, unless the text says it already. */
+const withNotes = (text: string, notes: string[]) =>
+  [text, ...notes.filter((note) => !text.includes(note))].join(" ");
+
 const EvaCommandContext = React.createContext<EvaCommand | null>(null);
 
 export function useEvaCommand(): EvaCommand {
@@ -204,6 +208,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
 
       let continueWith = "";
       const actionErrors: string[] = [];
+      const actionNotes: string[] = [];
       const cards: Array<{ cardType: string; payload: Record<string, unknown> }> = [];
       let latestTranscript = fallbackTranscript || "";
       let summaryText = "";
@@ -273,10 +278,12 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
               actionErrors.push(result.error);
             }
             if (result.ok) noteDone(result);
+            if (result.note) actionNotes.push(result.note);
             if (result.ok && ev.action.type === "OPD_SELECT_PATIENT" && waiting) {
               for (const held of waiting.held.splice(0)) {
                 const heldResult = await actionRun.run(held);
                 if (heldResult.ok) noteDone(heldResult);
+                if (heldResult.note) actionNotes.push(heldResult.note);
                 if (heldResult.error) actionErrors.push(heldResult.error);
               }
             }
@@ -400,7 +407,8 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
         setPendingClarification(null);
         const [outcome, reply]: ["done" | "error", string] =
           actionErrors.length > 0 && chips.length === 0
-            ? ["error", actionErrors[0]]
+            ? // A failure of the whole command arrives twice, as an event and in the outcome.
+              ["error", Array.from(new Set(actionErrors)).join(" ")]
             : chips.length > 0
               ? // The model wrote its summary before the actions ran, so it is only shown when
                 // every action worked.
@@ -417,13 +425,16 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
                 : summaryText && summaryText !== "Done."
                   ? ["done", summaryText]
                   : ["error", "No form changes were matched. Please try phrasing it clearly."];
-        setStatusText(reply);
+        setStatusText(withNotes(reply, actionNotes));
         setPhase(outcome);
         if (latestTranscript) {
           showInConversation(
-            outcome === "done" && reply.startsWith(chips.join(" · "))
-              ? withoutCards(chips, actionErrors, forms)
-              : reply
+            withNotes(
+              outcome === "done" && reply.startsWith(chips.join(" · "))
+                ? withoutCards(chips, actionErrors, forms)
+                : reply,
+              actionNotes
+            )
           );
         }
       } catch (err) {
@@ -492,6 +503,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
         setAppliedChips([]);
         setAppliedForms([]);
         const errors: string[] = [];
+        const notes: string[] = [];
         const actions: EvaPageAction[] = [
           {
             type: "OPD_SELECT_PATIENT",
@@ -515,6 +527,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
           }
           if (result.form) forms = addForm(forms, result.form);
           if (result.error) errors.push(result.error);
+          if (result.note) notes.push(result.note);
           setAppliedChips([...lines]);
           setAppliedForms(forms);
         }
@@ -524,12 +537,12 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
         ]
           .filter(Boolean)
           .join(". ");
-        setStatusText(reply);
+        setStatusText(withNotes(reply, notes));
         setPhase(done.length > 0 ? "done" : "error");
         setMessages((prev) => [
           ...prev,
           evaMessage("user", cleaned),
-          evaMessage("assistant", done.length > 0 ? withoutCards(done, errors, forms) : reply, {
+          evaMessage("assistant", withNotes(done.length > 0 ? withoutCards(done, errors, forms) : reply, notes), {
             appliedActions: lines,
             forms,
           }),

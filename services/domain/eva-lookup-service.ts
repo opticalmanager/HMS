@@ -142,7 +142,12 @@ export class EvaLookupService {
   static async findDoctors(organizationId: string, name?: string) {
     const words = nameWords(name ?? "");
     return db
-      .select({ id: doctors.id, fullName: doctors.fullName, specialty: doctors.specialty })
+      .select({
+        id: doctors.id,
+        fullName: doctors.fullName,
+        specialty: doctors.specialty,
+        isActive: doctors.isActive,
+      })
       .from(doctors)
       .where(
         and(
@@ -151,7 +156,7 @@ export class EvaLookupService {
         )
       )
       .orderBy(doctors.fullName)
-      .limit(12);
+      .limit(100);
   }
 
   static async listAppointments(scope: EvaLookupScope, filter: EvaAppointmentFilter) {

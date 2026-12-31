@@ -65,6 +65,13 @@ interface AppointmentBookingModalProps {
   initialDoctorId?: string;
   initialTimeSlot?: string;
   initialChiefComplaints?: string;
+  /** Filled by EVA for somebody who is not registered yet. Keep the same object while open. */
+  newPatientSeed?: {
+    patientName?: string;
+    phone?: string;
+    age?: string;
+    gender?: "male" | "female" | "other";
+  } | null;
   /** Optional initial visit mode (e.g. CARE_PLAN when launched from the Therapy Plans tab). */
   initialVisitMode?: VisitBookingMode;
   initialEnquiryTicket?: {
@@ -292,6 +299,7 @@ export function AppointmentBookingModal({
   initialDoctorId,
   initialTimeSlot,
   initialChiefComplaints,
+  newPatientSeed = null,
   initialVisitMode = "CONSULTATION",
   initialEnquiryTicket = null,
 }: AppointmentBookingModalProps) {
@@ -360,7 +368,7 @@ export function AppointmentBookingModal({
   const [bookingChannel, setBookingChannel] = React.useState<string>(
     isQuickWalkIn ? "WALK_IN" : "WEB"
   );
-  const [patientGender, setPatientGender] = React.useState<"male" | "female" | "other">("male");
+  const [patientGender, setPatientGender] = React.useState<"male" | "female" | "other" | "">("male");
   const [patientDob, setPatientDob] = React.useState("");
   const [patientAge, setPatientAge] = React.useState("");
   const [referralSource, setReferralSource] = React.useState<string>("WALK_IN");
@@ -544,9 +552,10 @@ export function AppointmentBookingModal({
         setSharedPhoneDialogOpen(false);
         setSharedPhoneMode("UNDECIDED");
         promptedPhoneRef.current = "";
-        setPatientGender("male");
+        // EVA leaves the gender open when nobody said it, so the person chooses it.
+        setPatientGender(newPatientSeed ? newPatientSeed.gender ?? "" : "male");
         setPatientDob("");
-        setPatientAge("");
+        setPatientAge(newPatientSeed?.age ?? "");
         setReferralSource("WALK_IN");
         setReferringDoctorName("");
         setHasReferral(false);
@@ -554,11 +563,11 @@ export function AppointmentBookingModal({
         setCommunicationConsent(true);
         setFormData((prev) => ({
           ...prev,
-          fullName: "",
-          phone: "",
+          fullName: newPatientSeed?.patientName ?? "",
+          phone: newPatientSeed?.phone ?? "",
           uhid: "",
           doctorId: isQuickWalkIn ? "" : prev.doctorId,
-          chiefComplaints: "",
+          chiefComplaints: initialChiefComplaints || "",
           appointmentDate: targetDate,
           timeSlot: "",
           selectedSlotStart: "",
@@ -704,6 +713,7 @@ export function AppointmentBookingModal({
     initialDoctorId,
     initialTimeSlot,
     initialChiefComplaints,
+    newPatientSeed,
     initialEnquiryTicket,
     isQuickWalkIn,
     initialVisitMode,
@@ -1201,6 +1211,10 @@ export function AppointmentBookingModal({
       setBookingError("Enter patient name, 10-digit mobile, and branch before joining waitlist.");
       return;
     }
+    if (!selectedPatient && !patientGender) {
+      setBookingError("Please select the patient's gender.");
+      return;
+    }
     if (!communicationConsent) {
       setBookingError("Communication consent is required to send waitlist WhatsApp alerts.");
       return;
@@ -1364,6 +1378,10 @@ export function AppointmentBookingModal({
     const cleanPhone = formData.phone.replace(/\D/g, "");
     if (cleanPhone.length < 10) {
       showValidationError("Please enter a valid 10-digit mobile number.");
+      return;
+    }
+    if (!selectedPatient && !patientGender) {
+      showValidationError("Please select the patient's gender.");
       return;
     }
     if (visitMode !== "CARE_PLAN" && (doctors.length === 0 || !effectiveDoctorId)) {
@@ -2274,7 +2292,9 @@ export function AppointmentBookingModal({
                     placeholder="Enter 10-digit mobile"
                     inputMode="numeric"
                     maxLength={10}
-                    className="pl-8 text-xs h-9 font-mono"
+                    className={`pl-8 text-xs h-9 font-mono ${
+                      newPatientSeed && formData.phone.length < 10 ? "border-amber-400 bg-amber-50" : ""
+                    }`}
                     required
                   />
                 </div>
@@ -2290,10 +2310,13 @@ export function AppointmentBookingModal({
                   <select
                     value={patientGender}
                     onChange={(e) =>
-                      setPatientGender(e.target.value as "male" | "female" | "other")
+                      setPatientGender(e.target.value as "male" | "female" | "other" | "")
                     }
-                    className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
+                    className={`w-full h-9 rounded-md border px-2.5 text-xs text-slate-800 ${
+                      patientGender ? "border-slate-200 bg-white" : "border-amber-400 bg-amber-50"
+                    }`}
                   >
+                    {!patientGender && <option value="">Select gender</option>}
                     <option value="male">Male</option>
                     <option value="female">Female</option>
                     <option value="other">Other</option>

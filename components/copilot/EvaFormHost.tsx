@@ -97,17 +97,19 @@ function EditPatient({ request, onClose, onSaved }: FormProps<"edit_patient">) {
 }
 
 function BookAppointment({ request, onClose, onSaved }: FormProps<"book_appointment">) {
-  const patient = useFormData(
+  const { patientId } = request;
+  const loaded = useFormData(
     request.form,
-    () => loadPatient(request.patientId).then(mapPatientRowToUi),
+    async () => ({ patient: patientId ? mapPatientRowToUi(await loadPatient(patientId)) : null }),
     onClose
   );
-  if (!patient) return null;
+  if (!loaded) return null;
   return (
     <AppointmentBookingModal
       open
       onOpenChange={(open) => !open && onClose()}
-      initialPatient={patient}
+      initialPatient={loaded.patient}
+      newPatientSeed={patientId ? null : request}
       initialDate={request.date}
       initialDoctorId={request.doctorId}
       initialTimeSlot={request.timeSlot}

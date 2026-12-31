@@ -7,7 +7,7 @@ import {
   getEffectiveBranchScope,
   getStaffAccessContext,
 } from "@/lib/auth-guard";
-import { describeEvaError } from "@/lib/eva/errors";
+import { describeEvaError, evaErrorCode } from "@/lib/eva/errors";
 import { validateAiInput } from "@/modules/ai/guardrails";
 import { defaultLlmClient } from "@/modules/ai/llm-client";
 import { recordAiAudit } from "@/modules/ai/telemetry";
@@ -319,6 +319,19 @@ export async function POST(request: NextRequest) {
           });
         } catch (err) {
           const msg = describeEvaError(err);
+          const errorCode = evaErrorCode(err);
+          console.error("[EVA_COMMAND_FAILED]", { traceId, errorCode });
+          void recordAiAudit({
+            organizationId: clinicId,
+            traceId,
+            channel: "WEB_COPILOT",
+            actorRole: role,
+            actorId: user.id,
+            actionType: `voice_command_${inputMode}_${activeTier}`,
+            latencyMs: Date.now() - startedAt,
+            status: "ERROR",
+            errorCode,
+          });
           send({ type: "error", message: msg });
           send({
             type: "done",

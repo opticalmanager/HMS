@@ -196,6 +196,10 @@ export const COPILOT_TOOL_SCHEMAS = {
   prepare_followup_booking: z
     .object({
       patientQuery: spokenName,
+      newPatient: z.boolean().optional(),
+      phone: z.string().trim().max(32).optional(),
+      age: z.preprocess(toNumber, z.number().finite().min(0).max(120).optional()),
+      gender: z.enum(["male", "female", "other"]).optional().catch(undefined),
       doctorName: spokenName,
       patientId: z.string().trim().min(1).optional(),
       doctorId: z.string().trim().min(1).optional(),
