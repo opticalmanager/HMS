@@ -6,12 +6,23 @@ import {
   newConversation,
   subscribeToEva,
   type EvaConversation,
+  type EvaResume,
   type EvaVisit,
 } from "@/lib/eva/eva-store";
+import { isEvaPagePath } from "@/lib/eva/eva-page-path";
+import {
+  addForm,
+  billRef,
+  conversationStatus,
+  isFormOpen,
+  summarizeForm,
+} from "@/lib/eva/form-refs";
+import { formStatesQuery, readFormStates } from "@/lib/eva/form-states";
 import {
   MAX_CONVERSATION_MESSAGES,
   type EvaChatMessage,
   type EvaConversationSummary,
+  type EvaFormRef,
   type SaveEvaConversation,
   type StoredEvaConversation,
 } from "@/lib/validations/eva-conversation";
@@ -19,6 +30,8 @@ import {
 const URL = "/api/crm/copilot/conversations";
 /** Only the id, so that a refresh of this browser tab goes on with the same conversation. */
 const TAB_KEY = "eva_conversation_id";
+/** Set in this browser tab while the open conversation is put away. */
+const AWAY_KEY = "eva_conversation_away";
 const SAVE_AFTER_MS = 1_200;
 const RETRY_AFTER_MS = 20_000;
 /** Browsers refuse larger requests from a page that is closing. */
@@ -36,6 +49,9 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let started: Promise<void> | null = null;
 let startedFor: string | null = null;
 let isSwitchedOff = false;
+/** True once the person left Eva. Coming back then asks whether to go on. */
+let isAway = false;
+let leavingPage: ReturnType<typeof setTimeout> | null = null;
 /** Counted up when another conversation is chosen, so a late answer does not replace it. */
 let turn = 0;
 
@@ -68,6 +84,37 @@ function fromServer(value: unknown): EvaConversation | null {
       : m
   );
   return { id, visit, messages: settled, tab, bill };
+}
+
+/** Survives a refresh, so that a refresh in the middle of the work asks nothing. */
+function setAway(away: boolean) {
+  isAway = away;
+  try {
+    if (away) window.sessionStorage.setItem(AWAY_KEY, "1");
+    else window.sessionStorage.removeItem(AWAY_KEY);
+  } catch {
+    // Only a refresh forgets it.
+  }
+}
+
+/** While Eva listens or works, the conversation goes on wherever the person is. */
+const isWorking = () => {
+  const { isStreaming, voiceStatus } = getEvaState();
+  return isStreaming || ["listening", "transcribing", "executing"].includes(voiceStatus);
+};
+
+/** The forms of the open conversation, with where each stands now. */
+async function reviewForms({ messages, bill, visit }: EvaConversation): Promise<EvaResume> {
+  const filled = messages.reduce<EvaFormRef[]>((all, m) => (m.forms ?? []).reduce(addForm, all), []);
+  if (bill && !filled.some((form) => form.kind === "bill")) filled.push(billRef(bill.items ?? []));
+  if (filled.length === 0) return { status: "chat", openDrafts: 0, forms: [] };
+  const query = formStatesQuery(filled, visit);
+  const states = query ? await readFormStates(query) : null;
+  const forms = filled.map((form) => summarizeForm(form, states, bill !== null));
+  const openDrafts = forms.filter((form) => isFormOpen(form.state)).length;
+  // Without an answer it is not known to be finished.
+  const status = query && !states ? "open" : conversationStatus({ forms, openDrafts });
+  return { status, openDrafts, forms };
 }
 
 const isEmpty = ({ messages, bill, visit }: EvaConversation) =>
@@ -183,13 +230,23 @@ function forgetAll() {
   moved.clear();
   started = null;
   startedFor = null;
+  isAway = false;
   isSwitchedOff = false;
   try {
     window.sessionStorage.removeItem(TAB_KEY);
+    window.sessionStorage.removeItem(AWAY_KEY);
   } catch {
     // Nothing was kept.
   }
   evaStoreActions.setConversation(newConversation());
+}
+
+/** The person closed Eva or left her page. */
+function putAway() {
+  const { resume, isConversationReady } = getEvaState();
+  if (!isConversationReady || isWorking() || (!resume && isEvaPagePath(window.location.pathname))) return;
+  setAway(true);
+  evaStoreActions.setResume(null);
 }
 
 export const evaConversations = {
@@ -203,18 +260,21 @@ export const evaConversations = {
     started ??= (async () => {
       const mine = ++turn;
       let id: string | null = null;
+      let wasAway = true;
       try {
         id = window.sessionStorage.getItem(TAB_KEY);
+        wasAway = !id || window.sessionStorage.getItem(AWAY_KEY) !== null;
       } catch {
         // Handled like a new browser tab.
       }
-      let answer = await ask(id ? `${URL}/${id}` : `${URL}?latest=true`);
-      if (id && answer?.status === 404) answer = await ask(`${URL}?latest=true`);
+      // A new conversation without a message is not on the server, and stays new after a refresh.
+      const answer = await ask(id ? `${URL}/${id}` : `${URL}?latest=true`);
       if (mine !== turn) return;
       const found =
         answer?.status === 200 ? fromServer(answer.data.conversation) : null;
       if (found) saved.set(found.id, found);
       show(found ?? newConversation());
+      setAway(wasAway);
     })();
     return started;
   },
@@ -222,8 +282,15 @@ export const evaConversations = {
   /** Saves changes, also when the person leaves. Returns the function that stops it. */
   watch(): () => void {
     let last = getEvaState().conversation;
+    let lastMode = getEvaState().mode;
     const stop = subscribeToEva(() => {
-      const { conversation, isConversationReady } = getEvaState();
+      const { conversation, isConversationReady, mode } = getEvaState();
+      if (mode !== lastMode) {
+        const wasClosed = lastMode === "closed";
+        lastMode = mode;
+        if (wasClosed) void evaConversations.comeBack("icon");
+        else if (mode === "closed") putAway();
+      }
       if (conversation === last) return;
       last = conversation;
       if (!isConversationReady || saved.get(conversation.id) === conversation) return;
@@ -248,6 +315,11 @@ export const evaConversations = {
    */
   async openForVisit(visit: EvaVisit): Promise<void> {
     await evaConversations.start();
+    // An unanswered question never mixes the old conversation with another patient.
+    const isAsking = getEvaState().resume !== null;
+    const { visit: before } = getEvaState().conversation;
+    if (isAsking && !(before && isSameVisit(before, visit))) evaConversations.startNew();
+    evaConversations.goOn();
     const mine = ++turn;
     const now = getEvaState().conversation;
     if (now.visit && isSameVisit(now.visit, visit)) {
@@ -287,7 +359,10 @@ export const evaConversations = {
 
   /** Opens an earlier conversation with its patient, chat and forms. */
   async open(id: string): Promise<string | null> {
-    if (id === getEvaState().conversation.id) return null;
+    if (id === getEvaState().conversation.id) {
+      evaConversations.goOn();
+      return null;
+    }
     const mine = ++turn;
     await saveAll();
     const local = kept.get(id);
@@ -301,6 +376,7 @@ export const evaConversations = {
       return String(answer?.data.error || "The conversation could not be opened. Check the connection.");
     }
     show(next);
+    setAway(false);
     return null;
   },
 
@@ -309,7 +385,63 @@ export const evaConversations = {
     turn++;
     keep(getEvaState().conversation);
     show(newConversation());
+    setAway(false);
     void saveAll();
+  },
+
+  /** Goes on with the open conversation, also as the answer to the question. */
+  goOn(): void {
+    setAway(false);
+    evaStoreActions.setResume(null);
+  },
+
+  /**
+   * Speaking or typing without an answer to the question starts a new conversation.
+   * Returns true when it did.
+   */
+  beforeCommand(): boolean {
+    const isAsking = getEvaState().resume !== null;
+    if (isAsking) evaConversations.startNew();
+    else setAway(false);
+    return isAsking;
+  },
+
+  /**
+   * The person opened the sticky icon or EVA's page again. When a conversation was put away,
+   * they are asked whether to go on with it. On the page of a patient no question is needed.
+   * Resolves once the question stands. The state of the forms follows.
+   */
+  async comeBack(to: "icon" | "page"): Promise<void> {
+    await evaConversations.start();
+    const { conversation, pageContext, resume, mode } = getEvaState();
+    if (!isAway || resume || isWorking() || (to === "icon" && mode === "closed")) return;
+    if (conversation.messages.length === 0 && !conversation.bill) return evaConversations.goOn();
+    const { activePatientId, activePatientName, activeAppointmentId } = pageContext;
+    if (to === "icon" && activePatientId) {
+      return evaConversations.openForVisit({
+        patientId: activePatientId,
+        patientName: activePatientName || "",
+        appointmentId: activeAppointmentId ?? null,
+      });
+    }
+    const question: EvaResume = { status: null, openDrafts: 0, forms: [] };
+    evaStoreActions.setResume(question);
+    void reviewForms(conversation).then((answer) => {
+      if (getEvaState().resume === question) evaStoreActions.setResume(answer);
+    });
+  },
+
+  /** EVA's page is on the screen. Returns the function for when the person leaves it. */
+  showPage(): () => void {
+    if (leavingPage) clearTimeout(leavingPage);
+    leavingPage = null;
+    return () => {
+      leavingPage = setTimeout(() => {
+        leavingPage = null;
+        // The sticky window or a running command goes on with it.
+        if (getEvaState().mode === "closed") putAway();
+      }, 0);
+    };
   },
 
   async list(): Promise<{ conversations: EvaConversationSummary[] } | { error: string }> {

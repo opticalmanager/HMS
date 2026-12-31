@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Mic,
   Square,
@@ -11,11 +11,9 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  MessageSquare,
   Sparkles,
-  Minus,
   Maximize2,
-  GripHorizontal,
+  RotateCcw,
 } from "lucide-react";
 import { EvaAvatar, type EvaAvatarState } from "./EvaAvatar";
 import { EvaWaveform } from "./EvaWaveform";
@@ -29,20 +27,33 @@ import {
   useEvaPageContext,
   useEvaVoiceStatus,
   useEvaPendingClarification,
+  useEvaResume,
 } from "@/lib/eva/eva-store";
 import { evaConversations } from "@/lib/eva/conversations";
 import { isEvaPagePath } from "@/lib/eva/eva-page-path";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
+import {
+  EvaPanelHeader,
+  evaComposerClass,
+  evaInputClass,
+  evaPanelClass,
+  evaSendButtonClass,
+  evaSuggestionClass,
+} from "./EvaFloatingChatCard";
 import { EvaFormCards } from "./EvaFormCard";
 import { EvaQuestionCard } from "./EvaQuestionCard";
+import { EvaResumeQuestion } from "./EvaResumeQuestion";
 import { useIsDialogOpen } from "./EvaLayer";
 import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
 import { cn } from "@/lib/utils";
 
+const mainButtonClass =
+  "inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 text-sm font-bold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-default disabled:opacity-60";
+
 /**
  * EvaVoiceDock
- * Bottom-anchored brushed-glass voice dock with symmetrical live waveform,
- * aurora recording halo, smooth exponential falloff, and direct in-page control.
+ * The Dictate pop-up: live waveform and words, one large button to speak or stop,
+ * and a text box. It has the size, corner and header of the Chat pop-up.
  */
 export function EvaVoiceDock({
   access,
@@ -75,6 +86,7 @@ export function EvaVoiceDock({
     stop: stopHardware,
   } = command;
   const onEvaPage = isEvaPagePath(usePathname());
+  const router = useRouter();
   const transcriptRef = React.useRef<HTMLParagraphElement | null>(null);
 
   const [typedCmd, setTypedCmd] = React.useState("");
@@ -111,7 +123,7 @@ export function EvaVoiceDock({
 
   const clampDockPos = React.useCallback((x: number, y: number) => {
     const rect = dockRef.current?.getBoundingClientRect();
-    const w = rect?.width || 300;
+    const w = rect?.width || 390;
     const h = rect?.height || 64;
     const pad = 12;
     return {
@@ -173,13 +185,19 @@ export function EvaVoiceDock({
   // Auto-start listening exactly once per dock open. Without the guard, a
   // too-short recording resets phase to "idle" and immediately re-opens the mic
   // in a loop, making it impossible to cancel a recording.
+  const isAsking = useEvaResume() !== null;
   const autoStartedRef = React.useRef(false);
+  // Closing or switching to the chat drops the recording, so nothing may still say "listening".
+  React.useEffect(() => {
+    if (!onEvaPage && mode !== "dictate" && phase === "listening") setPhase("idle");
+  }, [onEvaPage, mode, phase, setPhase]);
   React.useEffect(() => {
     if (!isOpen) {
       autoStartedRef.current = false;
       return;
     }
-    if (onEvaPage) return;
+    // The person first says whether the last conversation goes on.
+    if (onEvaPage || isAsking) return;
     // The dock can open on a command that is still running, and must not listen over it.
     if (phase !== "idle") autoStartedRef.current = true;
     if (autoStartedRef.current) return;
@@ -188,7 +206,7 @@ export function EvaVoiceDock({
       void startListening();
     }, 120);
     return () => window.clearTimeout(t);
-  }, [isOpen, onEvaPage, phase, startListening]);
+  }, [isOpen, onEvaPage, isAsking, phase, startListening]);
 
   if (!isOpen) return null;
 
@@ -229,11 +247,11 @@ export function EvaVoiceDock({
   // Pop-ups keep their buttons at the bottom right, so Eva moves to the left corner.
   const dockPlaceClass = isDialogOpen
     ? "bottom-3 left-3"
-    : `${isOpdPage ? "bottom-16" : "bottom-4"} left-1/2 -translate-x-1/2`;
+    : `${isOpdPage ? "bottom-16" : "bottom-4"} right-3 sm:right-4`;
 
-  const handleContinueInChat = () => {
+  const handleSwitch = (next: "dictate" | "chat") => {
     stopHardware();
-    setMode("chat");
+    setMode(next);
   };
 
   const quickChips = getEvaStarterPrompts({
@@ -249,7 +267,7 @@ export function EvaVoiceDock({
         data-eva-voice-dock
         data-minimized="true"
         role="region"
-        aria-label="Eva AI Voice Assistant (Minimized)"
+        aria-label="EVA dictation, small"
         style={positionStyle}
         onPointerDown={handleDragPointerDown}
         onPointerMove={handleDragPointerMove}
@@ -281,32 +299,32 @@ export function EvaVoiceDock({
                   className="eva-ring-pulse absolute inset-0 rounded-full bg-sky-400/40"
                 />
               )}
-              <EvaAvatar size="xs" state={avatarState} interactive={false} />
+              <EvaAvatar size="sm" state={avatarState} interactive={false} />
             </div>
 
             <div className="flex items-center gap-1.5 pr-1 text-xs font-semibold text-slate-800 whitespace-nowrap">
               {isListening ? (
-                <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-rose-600 tabular-nums">
+                <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-rose-600 tabular-nums">
                   <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
                   {mm}:{ss}
                 </span>
               ) : isBusy ? (
-                <span className="inline-flex items-center gap-1 text-[11px] text-indigo-700">
+                <span className="inline-flex items-center gap-1 text-xs text-indigo-700">
                   <Loader2 className="h-3 w-3 animate-spin" />
                   Working...
                 </span>
               ) : phase === "done" ? (
-                <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
+                  <CheckCircle2 className="h-4 w-4" />
                   Done
                 </span>
               ) : phase === "error" ? (
-                <span className="inline-flex items-center gap-1 text-[11px] text-rose-600">
-                  <AlertCircle className="h-3.5 w-3.5" />
-                  Notice
+                <span className="inline-flex items-center gap-1 text-xs text-rose-600">
+                  <AlertCircle className="h-4 w-4" />
+                  Not done
                 </span>
               ) : (
-                <span>Eva Voice</span>
+                <span>EVA</span>
               )}
             </div>
 
@@ -316,9 +334,9 @@ export function EvaVoiceDock({
                 onClick={() => void command.stopAndRun()}
                 title="Stop & Run"
                 aria-label="Stop & Run"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 pointer-coarse:h-11 pointer-coarse:w-11 bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
               >
-                <Square className="h-2.5 w-2.5 fill-current" />
+                <Square className="h-3 w-3 fill-current" />
               </button>
             ) : (
               <button
@@ -331,30 +349,30 @@ export function EvaVoiceDock({
                 disabled={isBusy}
                 title="Listen again"
                 aria-label="Listen again"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 pointer-coarse:h-11 pointer-coarse:w-11 bg-[#2563EB] text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
               >
-                <Mic className="h-3.5 w-3.5" />
+                <Mic className="h-4 w-4" />
               </button>
             )}
 
             <button
               type="button"
               onClick={toggleMinimized}
-              title="Expand Eva Voice"
-              aria-label="Expand Eva Voice"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
+              title="Expand EVA"
+              aria-label="Expand EVA"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 pointer-coarse:h-11 pointer-coarse:w-11 bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Maximize2 className="h-4 w-4" />
             </button>
 
             <button
               type="button"
               onClick={handleClose}
-              title="Close voice dock"
-              aria-label="Close voice dock"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              title="Close EVA"
+              aria-label="Close EVA"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 pointer-coarse:h-11 pointer-coarse:w-11 bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -362,357 +380,286 @@ export function EvaVoiceDock({
     );
   }
 
+  const isLocked = isOpdPage && pageContext.activeWorkupStatus === "FINALIZED";
+  const subtitle = [
+    patientName || pageContext.pageLabel || "Your clinic assistant",
+    isOpdPage && pageContext.activeWorkupReason?.replace(/_/g, " "),
+    isLocked && "Locked",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const stopButton = (className?: string) => (
+    <button
+      type="button"
+      onClick={() => void command.stopAndRun()}
+      className={cn(mainButtonClass, "bg-rose-600 text-white hover:bg-rose-700 focus-visible:ring-rose-500", className)}
+    >
+      <Square className="h-3.5 w-3.5 fill-current" />
+      Stop &amp; Run
+    </button>
+  );
+  const hasResult = Boolean(transcript) || appliedChips.length > 0 || appliedForms.length > 0;
+
   return (
     <div
       ref={dockRef}
       data-eva-voice-dock
       role="region"
-      aria-label="Eva AI Voice Assistant"
+      aria-label="EVA dictation"
       style={positionStyle}
       className={cn(
-        "fixed z-50 print:hidden",
-        isDialogOpen ? "w-[min(360px,calc(100vw-24px))]" : "w-[min(650px,calc(100vw-24px))]",
-        !dragPos && `${dockPlaceClass} animate-in fade-in slide-in-from-bottom-5 duration-300`,
-        isDragging && "scale-[1.01] select-none"
+        evaPanelClass,
+        "max-h-[calc(100dvh-84px)]",
+        !dragPos &&
+          `${dockPlaceClass} animate-in fade-in slide-in-from-bottom-4 duration-250 motion-reduce:animate-none`,
+        isDragging && "select-none"
       )}
     >
-      {/* Animated Aurora Halo Wrapper */}
-      <div
-        className={cn(
-          "rounded-[24px] p-[1.5px] transition-all duration-500",
-          isActiveHalo
-            ? "eva-aurora-border shadow-[0_20px_60px_-12px_rgba(37,99,235,0.42),0_0_28px_-6px_rgba(124,58,237,0.28)]"
-            : phase === "needs_input" || pendingClarification
-            ? "bg-gradient-to-r from-indigo-300 via-sky-300 to-indigo-300 shadow-[0_16px_48px_-12px_rgba(79,70,229,0.22)]"
-            : phase === "done"
-            ? "bg-gradient-to-r from-emerald-300 via-sky-300 to-teal-300 shadow-[0_16px_48px_-12px_rgba(16,185,129,0.28)]"
-            : phase === "error"
-            ? "bg-gradient-to-r from-rose-300 via-amber-200 to-rose-300 shadow-[0_16px_48px_-12px_rgba(244,63,94,0.25)]"
-            : "bg-gradient-to-r from-sky-200/90 via-indigo-200/80 to-violet-200/90 shadow-[0_18px_50px_-12px_rgba(15,23,42,0.22)]"
-        )}
+      <EvaPanelHeader
+        active="dictate"
+        subtitle={subtitle}
+        avatarState={avatarState}
+        onSwitch={onEvaPage ? undefined : handleSwitch}
+        onOpenPage={
+          onEvaPage || isDialogOpen
+            ? undefined
+            : () => {
+                command.reset();
+                setMode("closed");
+                if (!isAsking) evaConversations.goOn();
+                router.push("/dashboard/copilot");
+              }
+        }
+        onMinimize={toggleMinimized}
+        onClose={handleClose}
+        isCompact={isDialogOpen}
+        dragProps={{
+          onPointerDown: handleDragPointerDown,
+          onPointerMove: handleDragPointerMove,
+          onPointerUp: handleDragPointerUp,
+          onPointerCancel: handleDragPointerUp,
+          title: "Hold and drag to move",
+          className: cn("touch-none select-none", isDragging ? "cursor-grabbing" : "cursor-grab"),
+        }}
       >
-        <div className="relative overflow-hidden rounded-[22.5px] bg-white p-3.5 shadow-lg space-y-3">
-          {/* Subtle top accent bar while recording/processing */}
-          {isActiveHalo && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-sky-400 via-[#2563EB] to-indigo-500"
-            />
-          )}
+        {(messages.length > 0 || visit) && (
+          <button
+            type="button"
+            onClick={() => {
+              command.reset();
+              evaConversations.startNew();
+              setStatusText("New conversation. Tap Speak, or type below.");
+            }}
+            disabled={isBusy || isListening}
+            title="New conversation. This one stays in your chat history."
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 pointer-coarse:h-11"
+          >
+            <SquarePen className="h-4 w-4" />
+            New chat
+          </button>
+        )}
+      </EvaPanelHeader>
 
-          {/* Top Row: Drag Handle + Avatar Orb + Waveform/Status + Tactile Controls */}
-          <div
-            onPointerDown={handleDragPointerDown}
-            onPointerMove={handleDragPointerMove}
-            onPointerUp={handleDragPointerUp}
-            onPointerCancel={handleDragPointerUp}
-            title="Hold and drag to move Eva Voice Dock"
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+        {!isListening && !isBusy && <EvaResumeQuestion />}
+        {isListening ? (
+          <div className="flex items-center gap-3 rounded-2xl bg-blue-50 px-3 py-2">
+            <EvaWaveform className="h-10 min-w-0 flex-1 overflow-hidden bg-transparent px-0 ring-0" />
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[13px] font-bold tabular-nums text-rose-700">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-rose-600" />
+              {mm}:{ss}
+            </span>
+            {isDialogOpen && stopButton()}
+          </div>
+        ) : (
+          (isBusy || (statusText && !isAsking)) && (
+            <div
+              role={phase === "error" ? "alert" : "status"}
+              className={cn(
+                "flex items-start gap-2 rounded-2xl px-3 py-2.5 text-[13px] font-medium leading-5",
+                phase === "error"
+                  ? "bg-rose-50 text-rose-800"
+                  : phase === "done"
+                  ? "bg-emerald-50 text-emerald-800"
+                  : "bg-blue-50 text-blue-900"
+              )}
+            >
+              {isBusy ? (
+                <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
+              ) : phase === "error" ? (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : phase === "done" ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : null}
+              <span className="max-h-32 min-w-0 flex-1 overflow-y-auto whitespace-pre-line [overflow-wrap:anywhere]">
+                {statusText}
+              </span>
+            </div>
+          )
+        )}
+
+        {pendingClarification && !isListening && !isBusy && (
+          <EvaQuestionCard
+            clarification={pendingClarification}
+            disabled={isBusy}
+            onSubmitAnswer={(answer) => {
+              runText(answer);
+            }}
+            onDismiss={() => {
+              setPendingClarification(null);
+              setPhase("idle");
+              setStatusText("Tap Speak, or type below.");
+            }}
+          />
+        )}
+
+        {hasResult && (
+          <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[13px]">
+            {transcript && (
+              <div className="space-y-0.5">
+                <p
+                  ref={transcriptRef}
+                  aria-live={isListening ? "polite" : undefined}
+                  className={cn(
+                    "leading-5 text-slate-800",
+                    isListening
+                      ? "max-h-28 overflow-y-auto"
+                      : showFullTranscript
+                      ? "max-h-40 overflow-y-auto"
+                      : "line-clamp-2"
+                  )}
+                >
+                  <span className="mr-1 font-semibold text-slate-600">
+                    {isListening ? "Hearing:" : "You said:"}
+                  </span>
+                  {transcript}
+                </p>
+                {!isListening && transcript.length > 90 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowFullTranscript((v) => !v)}
+                    className="cursor-pointer text-xs font-semibold text-blue-700 hover:underline pointer-coarse:py-2.5"
+                  >
+                    {showFullTranscript ? "Show less" : "Show full"}
+                  </button>
+                )}
+              </div>
+            )}
+            {appliedChips.length > 0 && (
+              <ul className="space-y-1">
+                {appliedChips.map((chip, i) => (
+                  <li key={i} className="flex items-start gap-1.5 text-[13px] font-medium text-emerald-800">
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                    <span>{chip}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <EvaFormCards forms={withSavedForms(appliedForms)} className="max-h-44 overflow-y-auto" />
+          </div>
+        )}
+
+        <div className={cn("flex gap-2", isDialogOpen && isListening && "hidden")}>
+          {isListening ? (
+            stopButton("flex-1")
+          ) : (
+            <button
+              type="button"
+              onClick={() => void startListening()}
+              disabled={isBusy}
+              className={cn(mainButtonClass, "flex-1 bg-blue-600 text-white hover:bg-blue-700")}
+            >
+              <Mic className="h-[18px] w-[18px]" />
+              {hasResult ? "Speak again" : "Speak"}
+            </button>
+          )}
+          {phase === "error" && transcript.trim() && (
+            <button
+              type="button"
+              onClick={() => runText(transcript)}
+              className={cn(mainButtonClass, "border border-slate-300 bg-white text-slate-800 hover:bg-slate-100")}
+            >
+              <RotateCcw className="h-4 w-4" />
+              Try again
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={autoSendOnPause}
+          onClick={toggleAutoSendOnPause}
+          className={cn(
+            "flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-1 py-1 text-left text-[13px] font-medium text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 pointer-coarse:min-h-11",
+            isDialogOpen && "hidden"
+          )}
+        >
+          Send by itself when I pause
+          <span
+            aria-hidden="true"
             className={cn(
-              "relative flex items-center gap-3.5 touch-none select-none",
-              isDragging ? "cursor-grabbing" : "cursor-grab"
+              "flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors",
+              autoSendOnPause ? "bg-blue-600" : "bg-slate-400"
             )}
           >
-            {/* Avatar Orb with concentric pulse rings */}
-            <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
-              {isListening && (
-                <>
-                  <span
-                    aria-hidden="true"
-                    className="eva-ring-pulse absolute inset-0 rounded-full bg-gradient-to-tr from-sky-400/45 to-violet-400/35"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="eva-ring-pulse-delayed absolute inset-0 rounded-full bg-gradient-to-tr from-blue-500/35 to-fuchsia-400/25"
-                  />
-                </>
+            <span
+              className={cn(
+                "h-4 w-4 rounded-full bg-white transition-transform",
+                autoSendOnPause && "translate-x-4"
               )}
-              <EvaAvatar size="md" state={avatarState} showAura={isActiveHalo} />
-            </div>
+            />
+          </span>
+        </button>
 
-            <div className="flex-1 min-w-0">
-              {/* Meta Header */}
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 text-[13px] font-bold tracking-tight text-slate-900 whitespace-nowrap">
-                  <GripHorizontal className="h-3.5 w-3.5 text-slate-300 shrink-0" />
-                  Eva AI
-                  <Sparkles className="h-3 w-3 text-[#2563EB]" />
-                </span>
-                {!isDialogOpen && (pageContext.pageLabel || patientName) && (
-                  <span className="inline-flex items-center rounded-full border border-sky-200/80 bg-sky-50/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700 truncate max-w-[230px]">
-                    {patientName
-                      ? `${patientName}${
-                          isOpdPage && pageContext.activeWorkupReason
-                            ? ` · ${pageContext.activeWorkupReason.replace(/_/g, " ")}`
-                            : ""
-                        }`
-                      : pageContext.pageLabel}
-                  </span>
-                )}
-                {isOpdPage && pageContext.activeWorkupStatus === "FINALIZED" && (
-                  <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-amber-800 shrink-0">
-                    Locked
-                  </span>
-                )}
-                {isListening && (
-                  <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-rose-200/80 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-600 tabular-nums shadow-2xs">
-                    <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
-                    {mm}:{ss}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={toggleAutoSendOnPause}
-                  aria-pressed={autoSendOnPause}
-                  title="Automatically stop and send after a pause in speech"
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-semibold transition-colors cursor-pointer shrink-0",
-                    !isListening && "ml-auto",
-                    autoSendOnPause
-                      ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                      : "border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100"
-                  )}
-                >
-                  Auto-send
-                </button>
-              </div>
-
-              {/* GPU-accelerated Symmetrical Live Waveform (0 React re-renders/frame) */}
-              {isListening ? (
-                <EvaWaveform className="mt-2" />
-              ) : isBusy ? (
-                <div className="mt-2 flex h-8 items-center gap-2.5 rounded-xl bg-gradient-to-r from-sky-50/70 via-indigo-50/70 to-violet-50/70 px-3 ring-1 ring-inset ring-indigo-200/50">
-                  <div className="flex items-center gap-[3px]">
-                    {[0, 1, 2, 3, 4].map((idx) => (
-                      <span
-                        key={idx}
-                        className="eva-wave-processing h-4 w-[3px] rounded-full bg-gradient-to-t from-[#2563EB] to-violet-500"
-                        style={{ animationDelay: `${idx * 0.14}s` }}
-                      />
-                    ))}
-                  </div>
-                  <span className="text-[11px] font-semibold text-indigo-700 truncate">
-                    {statusText}
-                  </span>
-                </div>
-              ) : (
-                <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-slate-600">
-                  {phase === "done" && (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                  )}
-                  {phase === "error" && (
-                    <AlertCircle className="h-3.5 w-3.5 text-rose-500 shrink-0" />
-                  )}
-                  <span className="min-w-0 max-h-32 overflow-y-auto whitespace-pre-line [overflow-wrap:anywhere]">
-                    {statusText}
-                  </span>
-                  {phase === "error" && transcript.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        runText(transcript);
-                      }}
-                      className="ml-1 shrink-0 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              {isListening ? (
-                <button
-                  type="button"
-                  onClick={() => void command.stopAndRun()}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-full bg-gradient-to-r from-rose-600 to-rose-500 px-3.5 text-xs font-semibold text-white shadow-[0_6px_20px_-4px_rgba(225,29,72,0.55)] transition-all hover:scale-[1.02] hover:from-rose-700 hover:to-rose-600 active:scale-[0.98] cursor-pointer"
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                  Stop &amp; Run
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void startListening()}
-                  disabled={isBusy}
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-[#2563EB] to-indigo-600 text-white shadow-[0_6px_18px_-4px_rgba(37,99,235,0.55)] transition-all hover:scale-105 hover:brightness-110 active:scale-95 disabled:opacity-50 cursor-pointer"
-                  title="Listen again"
-                  aria-label="Listen again"
-                >
-                  {isBusy ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Mic className="h-4 w-4" />
-                  )}
-                </button>
-              )}
-
-              {!onEvaPage && (
-                <button
-                  type="button"
-                  onClick={handleContinueInChat}
-                  title="Continue in Eva AI Chat"
-                  aria-label="Continue in Eva AI Chat"
-                  className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
-                >
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  <span className={isDialogOpen ? "sr-only" : "hidden sm:inline"}>Chat</span>
-                </button>
-              )}
-
-              {(messages.length > 0 || visit) && !isDialogOpen && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    command.reset();
-                    evaConversations.startNew();
-                    setStatusText("New conversation. Tap mic to speak or type a command below.");
-                  }}
-                  disabled={isBusy || isListening}
-                  title="New conversation. This one stays in your list."
-                  aria-label="New conversation"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] disabled:opacity-50 cursor-pointer"
-                >
-                  <SquarePen className="h-4 w-4" />
-                </button>
-              )}
-
+        {!isListening && !isBusy && !isDialogOpen && !hasResult && quickChips.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {quickChips.map((chip) => (
               <button
+                key={chip.label}
                 type="button"
-                onClick={toggleMinimized}
-                title="Minimize voice dock"
-                aria-label="Minimize voice dock"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
+                onClick={() => {
+                  runText(chip.prompt);
+                }}
+                className={evaSuggestionClass}
               >
-                <Minus className="h-4 w-4" />
+                <Sparkles className="h-3.5 w-3.5" />
+                {chip.label}
               </button>
-
-              <button
-                type="button"
-                onClick={handleClose}
-                aria-label="Close voice dock"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+            ))}
           </div>
-
-          {/* Multi-Turn Interactive Question / Clarification Card */}
-          {pendingClarification && !isListening && !isBusy && (
-            <EvaQuestionCard
-              clarification={pendingClarification}
-              disabled={isBusy}
-              onSubmitAnswer={(answer) => {
-                runText(answer);
-              }}
-              onDismiss={() => {
-                setPendingClarification(null);
-                setPhase("idle");
-                setStatusText("Tap mic to speak or type a command below.");
-              }}
-            />
-          )}
-
-          {/* Compact User Transcript Strip + Completed Checklist */}
-          {(transcript || appliedChips.length > 0 || appliedForms.length > 0) && (
-            <div className="rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 text-xs space-y-1.5 animate-in fade-in duration-200">
-              {transcript && (
-                <div className="space-y-0.5">
-                  <p
-                    ref={transcriptRef}
-                    aria-live={isListening ? "polite" : undefined}
-                    className={cn(
-                      "text-slate-700 leading-snug",
-                      isListening
-                        ? "max-h-24 overflow-y-auto"
-                        : showFullTranscript
-                        ? "max-h-40 overflow-y-auto"
-                        : "line-clamp-2"
-                    )}
-                  >
-                    <span className="font-semibold text-slate-500 mr-1">
-                      {isListening ? "Hearing:" : "You said:"}
-                    </span>
-                    {transcript}
-                  </p>
-                  {!isListening && transcript.length > 120 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowFullTranscript((v) => !v)}
-                      className="text-[10px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
-                    >
-                      {showFullTranscript ? "Show less" : "Show full"}
-                    </button>
-                  )}
-                </div>
-              )}
-              {appliedChips.length > 0 && (
-                <ul className="space-y-1 pt-0.5">
-                  {appliedChips.map((chip, i) => (
-                    <li
-                      key={i}
-                      className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-700"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                      <span>{chip}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <EvaFormCards forms={withSavedForms(appliedForms)} className="max-h-44 overflow-y-auto" />
-            </div>
-          )}
-
-          {/* Role- & Page-Aware Quick Command Chips */}
-          {!isListening && !isBusy && !isDialogOpen && quickChips.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {quickChips.map((chip) => (
-                <button
-                  key={chip.label}
-                  type="button"
-                  onClick={() => {
-                    runText(chip.prompt);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-full border border-sky-200/80 bg-sky-50/70 px-2.5 py-0.5 text-[10.5px] font-medium text-sky-800 transition-colors hover:border-sky-300 hover:bg-sky-100 cursor-pointer"
-                >
-                  <Sparkles className="h-2.5 w-2.5 text-[#2563EB]" />
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Modern Pill Command Input */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!typedCmd.trim() || isBusy) return;
-              const v = typedCmd.trim();
-              setTypedCmd("");
-              runText(v);
-            }}
-            className="relative flex items-center gap-2 rounded-full border border-slate-200/90 bg-slate-50/80 pl-3.5 pr-1.5 py-1 transition-all focus-within:border-sky-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-sky-500/12"
-          >
-            <input
-              type="text"
-              value={typedCmd}
-              onChange={(e) => setTypedCmd(e.target.value)}
-              placeholder="Or type a command (e.g. 'Add Myopia Case Sheet', 'Select Aarav')..."
-              className="h-7 flex-1 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={!typedCmd.trim() || isBusy}
-              aria-label="Run command"
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#2563EB] to-indigo-600 text-white shadow-xs transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 cursor-pointer"
-            >
-              <ArrowUp className="h-3.5 w-3.5 stroke-[2.5]" />
-            </button>
-          </form>
-        </div>
+        )}
       </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!typedCmd.trim() || isBusy) return;
+          const v = typedCmd.trim();
+          setTypedCmd("");
+          runText(v);
+        }}
+        className="shrink-0 border-t border-slate-200 bg-white p-3"
+      >
+        <div className={evaComposerClass}>
+          <input
+            type="text"
+            value={typedCmd}
+            onChange={(e) => setTypedCmd(e.target.value)}
+            placeholder="Or type a command"
+            aria-label="Command for EVA"
+            className={evaInputClass}
+          />
+          <button
+            type="submit"
+            disabled={!typedCmd.trim() || isBusy}
+            aria-label="Run command"
+            className={evaSendButtonClass}
+          >
+            <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2.5} />
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

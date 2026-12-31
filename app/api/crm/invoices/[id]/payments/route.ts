@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { AuditService } from "@/services/domain/audit-service";
 import {
   BillingDomainService,
@@ -26,10 +26,11 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId } = await requireApiAccess(
+    const { clinicId, user, role } = await requireApiAccess(
       { billing: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const { id } = await context.params;
     if (!z.string().uuid().safeParse(id).success) {
@@ -41,6 +42,12 @@ export async function GET(
       return NextResponse.json(
         { success: false, error: "Invoice not found.", code: "INVOICE_NOT_FOUND" },
         { status: 404 }
+      );
+    }
+    if (scope.isRestricted && (!existing.branchId || !scope.allowedBranchIds.includes(existing.branchId))) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: Invoice belongs to another branch" },
+        { status: 403 }
       );
     }
 
@@ -68,6 +75,17 @@ export async function POST(
     const { id } = await context.params;
     if (!z.string().uuid().safeParse(id).success) {
       return NextResponse.json({ success: false, error: "Invalid invoice UUID" }, { status: 400 });
+    }
+
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+    if (scope.isRestricted) {
+      const existing = await BillingDomainService.getInvoiceById(clinicId, id);
+      if (existing && (!existing.branchId || !scope.allowedBranchIds.includes(existing.branchId))) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: Invoice belongs to another branch" },
+          { status: 403 }
+        );
+      }
     }
 
     let body: unknown;

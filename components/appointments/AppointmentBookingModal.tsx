@@ -1507,30 +1507,7 @@ export function AppointmentBookingModal({
         }
       }
 
-      const selectedDoc = doctors.find((d) => d.id === effectiveDoctorId) || doctors[0];
-      const isDocUUID =
-        selectedDoc?.id &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedDoc.id);
-
-      if (!isDocUUID) {
-        throw new Error("Please select an eligible practitioner for this branch & appointment type.");
-      }
-
       const isWalkInBooking = isQuickWalkIn || bookingChannel === "WALK_IN";
-      // Only send durationMinutes when the computed duration actually differs from the appointment
-      // type's standard duration AND the user is permitted to override it. Normal single-slot and
-      // multi-slot range bookings omit durationMinutes entirely so the backend uses the type default.
-      const durationPayload =
-        needsDurationOverride && canOverrideDuration && effectiveDurationMins != null
-          ? {
-              durationMinutes: effectiveDurationMins,
-              durationOverrideReason:
-                overrideReason.trim() ||
-                (enableDurationOverride
-                  ? "Supervisor extended slot duration"
-                  : `Multi-slot range booking (${selectedSlotRange.length} slots)`),
-            }
-          : {};
 
       if (visitMode === "CARE_PLAN") {
         const thRes = await fetch("/api/crm/therapy-slots/book", {
@@ -1541,6 +1518,8 @@ export function AppointmentBookingModal({
             patientId,
             appointmentTypeId: effectiveTypeId || null,
             visitType,
+            isWalkIn: isWalkInBooking,
+            bookingChannel,
             chiefComplaints: formData.chiefComplaints || null,
             followUpDate: therapyFollowUpDate || null,
             remarks: therapyRemarks || null,
@@ -1556,16 +1535,93 @@ export function AppointmentBookingModal({
         if (!thRes.ok || !thData?.success) {
           throw new Error(thData?.error || "Failed to book therapy station slot(s).");
         }
-        const bookedCount = Array.isArray(thData.appointments) ? thData.appointments.length : 1;
+        const bookedList: any[] = Array.isArray(thData.appointments) ? thData.appointments : [];
+        const bookedFirst = bookedList[0];
+        const bookedCount = bookedList.length || 1;
+        invalidateSwrCache("appts:list:");
+        invalidateSwrCache("opd:appts:");
+        invalidateSwrCache("dashboard:appts:");
+        window.dispatchEvent(
+          new CustomEvent("hms-appointments-updated", {
+            detail: {
+              appointmentDate: bookedFirst?.appointmentDate || therapySessions[0]?.appointmentDate,
+              branchId: selectedBranchId,
+              isTherapy: true,
+            },
+          })
+        );
+        let mappedTherapy: Appointment | null = null;
+        if (bookedFirst) {
+          mappedTherapy = AppointmentService.createAppointmentRecord(
+            {
+              organizationId: bookedFirst.organizationId,
+              branchId: bookedFirst.branchId || selectedBranchId,
+              patientId: patientId!,
+              patientName: formData.fullName,
+              patientPhone: cleanPhone,
+              patientUhid: uhid || "",
+              doctorId: bookedFirst.doctorId || "",
+              doctorName: "",
+              department: bookedFirst.department || "Vision Therapy",
+              appointmentDate: bookedFirst.appointmentDate || therapySessions[0]?.appointmentDate,
+              timeSlot: bookedFirst.timeSlot || therapySessions[0]?.timeSlot,
+              priority: isWalkInBooking ? "urgent" : "normal",
+              chiefComplaints: formData.chiefComplaints,
+              consultationFee: 0,
+            },
+            bookedFirst.tokenNumber
+          );
+          mappedTherapy.id = bookedFirst.id;
+          mappedTherapy.tokenNumber = bookedFirst.tokenNumber;
+          mappedTherapy.status = bookedFirst.status;
+          mappedTherapy.source = isWalkInBooking ? "walk_in" : "sys";
+          mappedTherapy.bookingChannel = bookedFirst.bookingChannel || bookingChannel;
+          mappedTherapy.branchName = selectedBranch?.name;
+          mappedTherapy.branchCode = selectedBranch?.branchCode;
+          mappedTherapy.seriesId = bookedFirst.seriesId ?? undefined;
+          mappedTherapy.sessionNumber = bookedFirst.sessionNumber ?? undefined;
+          mappedTherapy.totalSessions = bookedFirst.totalSessions ?? undefined;
+          (mappedTherapy as Appointment & { therapyStationNumber?: number | null }).therapyStationNumber =
+            bookedFirst.therapyStationNumber ?? null;
+          if (onBookSuccess) {
+            onBookSuccess(mappedTherapy);
+          }
+        }
         toast.success(
           bookedCount > 1
             ? `Booked ${bookedCount} therapy station sessions.`
-            : `Therapy slot booked on Station S${thData.appointments?.[0]?.therapyStationNumber ?? "?"}.`
+            : `Therapy slot booked on Station S${bookedFirst?.therapyStationNumber ?? "?"}.`
         );
-        window.dispatchEvent(new Event("hms-appointments-updated"));
         onOpenChange(false);
+        if (mappedTherapy) {
+          setTokenPrintAppointment(mappedTherapy);
+        }
         return;
       }
+
+      const selectedDoc = doctors.find((d) => d.id === effectiveDoctorId) || doctors[0];
+      const isDocUUID =
+        selectedDoc?.id &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedDoc.id);
+
+      if (!isDocUUID) {
+        throw new Error("Please select an eligible practitioner for this branch & appointment type.");
+      }
+
+      // Only send durationMinutes when the computed duration actually differs from the appointment
+      // type's standard duration AND the user is permitted to override it. Normal single-slot and
+      // multi-slot range bookings omit durationMinutes entirely so the backend uses the type default.
+      const durationPayload =
+        needsDurationOverride && canOverrideDuration && effectiveDurationMins != null
+          ? {
+              durationMinutes: effectiveDurationMins,
+              durationOverrideReason:
+                overrideReason.trim() ||
+                (enableDurationOverride
+                  ? "Supervisor extended slot duration"
+                  : `Multi-slot range booking (${selectedSlotRange.length} slots)`),
+            }
+          : {};
 
       const apptRes = await fetch("/api/crm/appointments", {
         method: "POST",
@@ -1965,8 +2021,8 @@ export function AppointmentBookingModal({
                         setEnableDurationOverride(false);
                         setOverrideReason("");
                         if (
-                          !isQuickWalkIn &&
-                          (nextType.category === "THERAPY" || nextType.category === "REHABILITATION")
+                          nextType.category === "THERAPY" ||
+                          nextType.category === "REHABILITATION"
                         ) {
                           setVisitMode("CARE_PLAN");
                         }
@@ -2020,7 +2076,7 @@ export function AppointmentBookingModal({
                 </div>
 
                 {selectedType && (
-                  <div className="sm:col-span-3 flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-1.5 text-[10px]">
                     <Badge variant="outline" className="bg-white font-mono">
                       Occupancy: {effectiveDurationMins ?? selectedType.durationMinutes}m
                       {selectedType.bufferAfterMinutes > 0
@@ -2455,6 +2511,7 @@ export function AppointmentBookingModal({
                 onFollowUpDateChange={setTherapyFollowUpDate}
                 remarks={therapyRemarks}
                 onRemarksChange={setTherapyRemarks}
+                isWalkIn={isQuickWalkIn || bookingChannel === "WALK_IN"}
               />
             )}
 
@@ -2919,8 +2976,19 @@ export function AppointmentBookingModal({
           )}
           <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between shrink-0">
             <div className="text-xs text-slate-600">
-              Consultation Fee:{" "}
-              <span className="font-bold text-slate-900 text-sm">₹{formData.fee}</span>
+              {visitMode === "CARE_PLAN" ? (
+                <span>
+                  Therapy Booking:{" "}
+                  <span className="font-bold text-slate-900">
+                    {therapySessions.length} {therapySessions.length === 1 ? "session" : "sessions"}
+                  </span>
+                </span>
+              ) : (
+                <>
+                  Consultation Fee:{" "}
+                  <span className="font-bold text-slate-900 text-sm">₹{formData.fee}</span>
+                </>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <Button

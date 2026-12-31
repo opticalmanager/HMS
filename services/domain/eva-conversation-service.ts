@@ -8,7 +8,7 @@ import { opdRxDrafts } from "@/db/schema/patient-documents";
 import { patients } from "@/db/schema/patients";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { db } from "@/lib/drizzle";
-import { addForm, billRef, formState, isFormOpen } from "@/lib/eva/form-refs";
+import { addForm, billRef, isFormOpen, summarizeForm } from "@/lib/eva/form-refs";
 import {
   joinMessages,
   type EvaConversationContent,
@@ -16,7 +16,6 @@ import {
   type EvaFormRef,
   type EvaFormState,
   type EvaFormStates,
-  type EvaFormSummary,
   type EvaVisitStates,
   type SaveEvaConversation,
   type StoredEvaConversation,
@@ -171,15 +170,8 @@ export class EvaConversationService {
     ]);
     return rows.map(({ row, patientName, uhid }, index) => {
       const states = visibleStates(visits.get(row.appointmentId ?? ""), made, sees);
-      const forms = filled[index].map(
-        (form): EvaFormSummary => ({
-          key: form.key,
-          kind: form.kind,
-          label: form.label,
-          filled: form.filled,
-          popupForm: form.request?.form,
-          state: formState(form, states, row.hasUnsavedBill && sees.billing),
-        })
+      const forms = filled[index].map((form) =>
+        summarizeForm(form, states, row.hasUnsavedBill && sees.billing)
       );
       return {
         id: row.id,

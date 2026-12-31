@@ -32,6 +32,38 @@ const TIME = new Intl.DateTimeFormat("en-IN", {
 const buttonClass =
   "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 cursor-pointer pointer-coarse:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center";
 
+const headerButtonClass =
+  "inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 pointer-coarse:h-11";
+
+const primaryButtonClass =
+  "inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-50 cursor-pointer disabled:cursor-default pointer-coarse:h-11 pointer-coarse:min-w-11";
+
+/** Whether a conversation is finalized. Plain chat without forms has nothing to finalize. */
+export function EvaConversationStatus({
+  status,
+  openDrafts,
+}: {
+  status: "open" | "finalized" | "chat";
+  openDrafts: number;
+}) {
+  if (status === "chat") return null;
+  const isOpen = status === "open";
+  const Icon = isOpen ? CircleDashed : CircleCheck;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border px-1.5 text-[10.5px] font-semibold",
+        isOpen
+          ? "border-amber-200 bg-amber-50 text-amber-800"
+          : "border-emerald-200 bg-emerald-50 text-emerald-700"
+      )}
+    >
+      <Icon className="h-3 w-3" />
+      {isOpen ? `Not finalized${openDrafts > 0 ? ` · ${openDrafts} left` : ""}` : "Finalized"}
+    </span>
+  );
+}
+
 const FILTERS = [
   { key: "all", label: "All" },
   { key: "open", label: "Not finalized" },
@@ -41,30 +73,6 @@ type Filter = (typeof FILTERS)[number]["key"];
 
 const FORMS_SHOWN = 3;
 
-interface NewConversationButtonProps {
-  /** While Eva works, her answer belongs to the conversation on the screen. */
-  disabled?: boolean;
-  onStartNew: () => void;
-  labelClassName: string;
-}
-
-function NewConversationButton({ disabled, onStartNew, labelClassName }: NewConversationButtonProps) {
-  const { messages, visit } = useEvaConversation();
-  if (messages.length === 0 && !visit) return null;
-  return (
-    <button
-      type="button"
-      onClick={onStartNew}
-      disabled={disabled}
-      title="New conversation. This one stays in your chat history."
-      className={buttonClass}
-    >
-      <SquarePen className="h-3.5 w-3.5" />
-      <span className={labelClassName}>New conversation</span>
-    </button>
-  );
-}
-
 interface EvaConversationButtonsProps {
   isListOpen: boolean;
   onListOpenChange: (open: boolean) => void;
@@ -72,33 +80,41 @@ interface EvaConversationButtonsProps {
   onStartNew: () => void;
 }
 
-/** "New conversation" and the chat history, for the narrow header of the chat card. */
+/** "New conversation" and the chat history, for the header of the chat card. */
 export function EvaConversationButtons({
   isListOpen,
   onListOpenChange,
   disabled,
   onStartNew,
 }: EvaConversationButtonsProps) {
+  const { messages, visit } = useEvaConversation();
   return (
-    <span className="flex shrink-0 items-center">
-      <NewConversationButton
-        disabled={disabled}
-        labelClassName="sr-only"
-        onStartNew={() => {
-          onListOpenChange(false);
-          onStartNew();
-        }}
-      />
+    <span className="flex shrink-0 items-center gap-1">
+      {(messages.length > 0 || visit) && (
+        <button
+          type="button"
+          onClick={() => {
+            onListOpenChange(false);
+            onStartNew();
+          }}
+          disabled={disabled}
+          title="New conversation. This one stays in your chat history."
+          className={headerButtonClass}
+        >
+          <SquarePen className="h-4 w-4" />
+          New chat
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onListOpenChange(!isListOpen)}
         disabled={disabled}
         aria-expanded={isListOpen}
         title="Chat history"
-        className={cn(buttonClass, isListOpen && "bg-blue-50 text-blue-700")}
+        className={cn(headerButtonClass, isListOpen && "bg-blue-50 text-blue-700")}
       >
-        <History className="h-3.5 w-3.5" />
-        <span className="sr-only">Chat history</span>
+        <History className="h-4 w-4" />
+        History
       </button>
     </span>
   );
@@ -122,13 +138,26 @@ export function EvaChatHistoryMenu({
 }: EvaChatHistoryMenuProps) {
   const [open, setOpen] = React.useState(false);
   const label = compact ? "max-xl:sr-only" : "max-sm:sr-only";
+  const { messages, visit } = useEvaConversation();
+  const isNew = messages.length === 0 && !visit;
   return (
-    <span className="flex shrink-0 items-center gap-1">
-      <NewConversationButton
-        disabled={disabled}
-        labelClassName={compact ? "sr-only" : "max-sm:sr-only"}
-        onStartNew={onStartNew}
-      />
+    <span className="flex shrink-0 items-center gap-1.5">
+      <button
+        type="button"
+        onClick={onStartNew}
+        disabled={disabled || isNew}
+        title={
+          isNew
+            ? "This is a new conversation"
+            : "New conversation. This one stays in your chat history."
+        }
+        aria-label="New conversation"
+        className={primaryButtonClass}
+      >
+        <SquarePen className="h-3.5 w-3.5" />
+        <span className={compact ? "max-2xl:hidden" : "max-sm:hidden"}>New conversation</span>
+        {compact && <span className="max-xl:hidden 2xl:hidden">New</span>}
+      </button>
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
           <button
@@ -155,7 +184,11 @@ export function EvaChatHistoryMenu({
             aria-label="Chat history"
             className="z-50 flex max-h-[min(36rem,var(--radix-popover-content-available-height))] w-[min(25rem,calc(100vw-1rem))] flex-col overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3 shadow-xl outline-none print:hidden"
           >
-            <EvaConversationList onClose={() => setOpen(false)} onBeforeOpen={onBeforeOpen} />
+            <EvaConversationList
+              onClose={() => setOpen(false)}
+              onBeforeOpen={onBeforeOpen}
+              onStartNew={onStartNew}
+            />
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
@@ -168,6 +201,7 @@ interface EvaConversationListProps {
   onClose: () => void;
   /** Stops what is still running in the open conversation. */
   onBeforeOpen?: () => void;
+  onStartNew: () => void;
 }
 
 /** What Eva changed in one conversation: each form with what went in and where it stands now. */
@@ -216,7 +250,7 @@ function ConversationForms({ forms }: { forms: EvaConversationSummary["forms"] }
 }
 
 /** This person's own conversations, newest first. Opening one brings back its chat and forms. */
-export function EvaConversationList({ onClose, onBeforeOpen }: EvaConversationListProps) {
+export function EvaConversationList({ onClose, onBeforeOpen, onStartNew }: EvaConversationListProps) {
   const { id: openId } = useEvaConversation();
   const [items, setItems] = React.useState<EvaConversationSummary[] | null>(null);
   const [filter, setFilter] = React.useState<Filter>("all");
@@ -268,6 +302,17 @@ export function EvaConversationList({ onClose, onBeforeOpen }: EvaConversationLi
           Close
         </button>
       </div>
+      <button
+        type="button"
+        onClick={() => {
+          onClose();
+          onStartNew();
+        }}
+        className={cn(primaryButtonClass, "w-full")}
+      >
+        <SquarePen className="h-3.5 w-3.5" />
+        New conversation
+      </button>
       {problem && (
         <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
           {problem}
@@ -347,18 +392,7 @@ export function EvaConversationList({ onClose, onBeforeOpen }: EvaConversationLi
                     )}
                     <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-slate-500">
                       {TIME.format(new Date(item.updatedAt))}
-                      {status === "open" && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-1.5 font-semibold text-amber-800">
-                          <CircleDashed className="h-3 w-3" />
-                          Not finalized · {item.openDrafts} left
-                        </span>
-                      )}
-                      {status === "finalized" && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 font-semibold text-emerald-700">
-                          <CircleCheck className="h-3 w-3" />
-                          Finalized
-                        </span>
-                      )}
+                      <EvaConversationStatus status={status} openDrafts={item.openDrafts} />
                     </span>
                   </span>
                   <span className="mt-1.5 flex shrink-0 items-center text-[11px] font-semibold text-blue-700">

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import {
   OpdDomainService,
   OpdNotFoundError,
@@ -11,7 +11,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId } = await requireApiAccess(
+    const { clinicId, user, role } = await requireApiAccess(
       { prescription: ["approve"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canApprovePrescriptions" }
     );
@@ -24,9 +24,11 @@ export async function POST(
       );
     }
 
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
     const consultation = await OpdDomainService.finalizeConsultationWorkup(
       clinicId,
-      id
+      id,
+      scope.isRestricted ? scope.allowedBranchIds : null
     );
 
     return NextResponse.json({

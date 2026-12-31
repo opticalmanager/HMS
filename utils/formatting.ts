@@ -82,3 +82,67 @@ export function formatClinicalDate(dateStr: string | Date | undefined | null): s
 
   return `${day}-${month}-${year}`;
 }
+
+const ONES = [
+  "", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE",
+  "TEN", "ELEVEN", "TWELVE", "THIRTEEN", "FOURTEEN", "FIFTEEN", "SIXTEEN",
+  "SEVENTEEN", "EIGHTEEN", "NINETEEN",
+];
+const TENS = [
+  "", "", "TWENTY", "THIRTY", "FORTY", "FIFTY", "SIXTY", "SEVENTY", "EIGHTY", "NINETY",
+];
+
+function twoDigitWords(n: number): string {
+  if (n < 20) return ONES[n];
+  const t = Math.floor(n / 10);
+  const o = n % 10;
+  return o ? `${TENS[t]} ${ONES[o]}` : TENS[t];
+}
+
+function threeDigitWords(n: number): string {
+  const h = Math.floor(n / 100);
+  const r = n % 100;
+  if (h && r) return `${ONES[h]} HUNDRED ${twoDigitWords(r)}`;
+  if (h) return `${ONES[h]} HUNDRED`;
+  return twoDigitWords(r);
+}
+
+/**
+ * Converts a numeric INR amount into Indian numbering words (Crore / Lakh / Thousand / Hundred / Paise).
+ */
+export function amountInWordsINR(amount: number | undefined | null): string {
+  if (amount === undefined || amount === null || !Number.isFinite(amount)) return "";
+  const abs = Math.abs(amount);
+  const rupees = Math.floor(abs);
+  const paise = Math.round((abs - rupees) * 100);
+
+  if (rupees === 0 && paise === 0) return "₹ ZERO ONLY";
+
+  const parts: string[] = [];
+  let rem = rupees;
+
+  const crore = Math.floor(rem / 10000000);
+  if (crore > 0) {
+    parts.push(`${threeDigitWords(crore)} CRORE`);
+    rem %= 10000000;
+  }
+  const lakh = Math.floor(rem / 100000);
+  if (lakh > 0) {
+    parts.push(`${twoDigitWords(lakh)} LAKH`);
+    rem %= 100000;
+  }
+  const thousand = Math.floor(rem / 1000);
+  if (thousand > 0) {
+    parts.push(`${twoDigitWords(thousand)} THOUSAND`);
+    rem %= 1000;
+  }
+  if (rem > 0) {
+    parts.push(threeDigitWords(rem));
+  }
+
+  let result = parts.length > 0 ? `₹ ${parts.join(" ")}` : "₹ ZERO";
+  if (paise > 0) {
+    result += ` AND ${twoDigitWords(paise)} PAISE`;
+  }
+  return `${result} ONLY`;
+}

@@ -528,7 +528,7 @@ export default function AppointmentsPage() {
     setSelectedPatientForBooking(null);
     setInitialDoctorIdForBooking("");
     setInitialTimeSlotForBooking("");
-    setInitialVisitModeForBooking("CONSULTATION");
+    setInitialVisitModeForBooking(workspaceTab === "therapy" ? "CARE_PLAN" : "CONSULTATION");
     setIsQuickWalkIn(true);
     setBookingModalOpen(true);
   };
@@ -1320,6 +1320,13 @@ export default function AppointmentsPage() {
 
           if (booked) {
             setDbAppointments((prev) => [booked, ...prev.filter((a) => a.id !== booked.id)]);
+            if (
+              (booked as Appointment & { therapyStationNumber?: number | null })
+                .therapyStationNumber
+            ) {
+              setWorkspaceTab("therapy");
+              setTherapySubView("grid");
+            }
             if (booked.appointmentDate && booked.appointmentDate !== selectedDate) {
               setSelectedDate(booked.appointmentDate);
               const [yStr, mStr] = booked.appointmentDate.split("-");

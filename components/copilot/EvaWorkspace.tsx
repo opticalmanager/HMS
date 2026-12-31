@@ -13,7 +13,7 @@ import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { useEvaQueue } from "@/hooks/useEvaQueue";
 import { useStaffAccess } from "@/hooks/useStaffAccess";
 import { evaConversations } from "@/lib/eva/conversations";
-import { useEvaConversation, useEvaConversationReady } from "@/lib/eva/eva-store";
+import { useEvaConversation, useEvaConversationReady, useEvaResume } from "@/lib/eva/eva-store";
 import { EVA_PAGE_PATH } from "@/lib/eva/eva-page-path";
 import { findVisit } from "@/lib/eva/find-visit";
 import type { StaffOperationalControls } from "@/db/schema/staff";
@@ -68,6 +68,9 @@ export function EvaWorkspace() {
 
   const conversation = useEvaConversation();
   const isConversationReady = useEvaConversationReady();
+
+  const isAsking = useEvaResume() !== null;
+  React.useEffect(() => evaConversations.showPage(), []);
 
   const [visit, setVisit] = React.useState<Appointment | null>(null);
   const [patient, setPatient] = React.useState<Patient | null>(null);
@@ -281,6 +284,7 @@ export function EvaWorkspace() {
       ? linkedVisit || queue.queue.find((q) => q.patientId === linkedPatient)?.id
       : undefined;
     void Promise.resolve().then(async () => {
+      if (!id) await evaConversations.comeBack("page");
       setIsLinkRead(true);
       if (!id) return;
       const res = await openVisit(id);
@@ -300,7 +304,8 @@ export function EvaWorkspace() {
   const talkedAboutId = conversation.visit?.appointmentId ?? null;
   const failedIdRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (!isConversationReady || !isLinkRead || opening) return;
+    // Nothing is opened before the person says whether the last conversation goes on.
+    if (!isConversationReady || !isLinkRead || opening || isAsking) return;
     if (talkedAboutId === visitIdRef.current || talkedAboutId === failedIdRef.current) return;
     void Promise.resolve().then(async () => {
       if (!talkedAboutId) return clearVisit();
@@ -310,7 +315,7 @@ export function EvaWorkspace() {
       if (visitIdRef.current) clearVisit();
       if (res.error) toast.error(res.error);
     });
-  }, [talkedAboutId, isConversationReady, isLinkRead, opening, openVisit, clearVisit]);
+  }, [talkedAboutId, isConversationReady, isLinkRead, opening, isAsking, openVisit, clearVisit]);
 
   // Alt+E dictates here like it does on every other page, and Escape drops the dictation.
   React.useEffect(() => {

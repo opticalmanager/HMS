@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
+import { z } from "zod";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { AuditService } from "@/services/domain/audit-service";
 import {
   PrescriptionDomainService,
@@ -18,6 +19,23 @@ export async function POST(
     );
 
     const { id } = await context.params;
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid prescription UUID" },
+        { status: 400 }
+      );
+    }
+
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+    if (scope.isRestricted) {
+      const existing = await PrescriptionDomainService.getPrescriptionById(clinicId, id);
+      if (existing && (!existing.branchId || !scope.allowedBranchIds.includes(existing.branchId))) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: Prescription belongs to another branch" },
+          { status: 403 }
+        );
+      }
+    }
 
     try {
       const approved = await PrescriptionDomainService.approvePrescription({

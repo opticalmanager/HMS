@@ -22,6 +22,7 @@ import {
   type EvaChatMessage,
   type EvaPendingClarification,
 } from "@/lib/eva/eva-store";
+import { evaConversations } from "@/lib/eva/conversations";
 import { isEvaPagePath } from "@/lib/eva/eva-page-path";
 import { addForm } from "@/lib/eva/form-refs";
 import { recentTurns } from "@/lib/eva/recent-turns";
@@ -659,6 +660,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
 
   const branchId = pageContext.activeBranchId ?? null;
   const startListening = React.useCallback(async () => {
+    if (evaConversations.beforeCommand()) patientChoiceRef.current = null;
     setTranscript("");
     setAppliedChips([]);
     setAppliedForms([]);
@@ -681,6 +683,7 @@ export function EvaCommandProvider({ children }: { children: React.ReactNode }) 
   const runText = React.useCallback(
     (text: string) => {
       stopHardware();
+      if (evaConversations.beforeCommand()) patientChoiceRef.current = null;
       void runCommandText(text);
     },
     [stopHardware, runCommandText]
