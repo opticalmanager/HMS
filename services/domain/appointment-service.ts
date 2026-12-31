@@ -1479,6 +1479,7 @@ export class AppointmentDomainService {
           and(
             eq(appointments.organizationId, organizationId),
             eq(appointments.doctorId, doctorId),
+            isNull(appointments.therapyStationNumber),
             inArray(appointments.status, [
               "pending_approval",
               "scheduled",
@@ -1743,6 +1744,7 @@ export class AppointmentDomainService {
           and(
             eq(appointments.organizationId, organizationId),
             eq(appointments.doctorId, doctorId),
+            isNull(appointments.therapyStationNumber),
             inArray(appointments.status, [
               "pending_approval",
               "scheduled",
@@ -2106,6 +2108,7 @@ export class AppointmentDomainService {
           and(
             eq(appointments.organizationId, organizationId),
             eq(appointments.doctorId, doctorId),
+            isNull(appointments.therapyStationNumber),
             inArray(appointments.status, [
               "pending_approval",
               "scheduled",
@@ -2526,6 +2529,7 @@ export class AppointmentDomainService {
             and(
               eq(appointments.organizationId, organizationId),
               inArray(appointments.doctorId, neededDocIds),
+              isNull(appointments.therapyStationNumber),
               inArray(appointments.status, [
                 "pending_approval",
                 "scheduled",
@@ -3325,6 +3329,7 @@ export class AppointmentDomainService {
                   and(
                     eq(appointments.organizationId, clinicId),
                     eq(appointments.doctorId, input.doctorId),
+                    isNull(appointments.therapyStationNumber),
                     inArray(appointments.status, [
                       "pending_approval",
                       "scheduled",
@@ -5942,6 +5947,7 @@ export class AppointmentDomainService {
               and(
                 eq(appointments.organizationId, clinicId),
                 eq(appointments.doctorId, existing.doctorId),
+                isNull(appointments.therapyStationNumber),
                 sql`${appointments.id} <> ${appointmentId}`,
                 inArray(appointments.status, [
                   "pending_approval",

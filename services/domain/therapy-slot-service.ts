@@ -423,7 +423,6 @@ export class TherapySlotService {
     const displayStationCount = Math.max(config.stationCount, maxBookedStation);
     const stations = buildStations(displayStationCount, config.stationLabelsJson);
 
-    const slotSet = new Set(generatedSlots.map((s) => s.startTime));
     const placedIds = new Set<string>();
 
     // First pass: place bookings with explicit stationNumber on their exact slot
@@ -472,7 +471,7 @@ export class TherapySlotService {
       slot.openCount = Math.max(0, config.stationCount - bookedCount);
     }
 
-    const unalignedBookings = bookings.filter((b) => !placedIds.has(b.id) || (!slotSet.has(b.timeSlot) && !placedIds.has(b.id)));
+    const unalignedBookings = bookings.filter((b) => !placedIds.has(b.id));
 
     const totalCapacity = generatedSlots.length * config.stationCount;
     const totalBooked = bookings.length;
@@ -552,6 +551,17 @@ export class TherapySlotService {
         stationNumber?: number | null;
       }>;
       visitType?: "ON_CENTRE" | "TELECOMMUNICATION";
+      isWalkIn?: boolean;
+      bookingChannel?:
+        | "WEB"
+        | "WHATSAPP"
+        | "PHONE_IVR"
+        | "WEBSITE"
+        | "WALK_IN"
+        | "GOOGLE"
+        | "JUSTDIAL"
+        | "SOCIAL_MEDIA"
+        | "VOICE_DOGRAH";
       chiefComplaints?: string | null;
       followUpDate?: string | null;
       remarks?: string | null;
@@ -621,6 +631,10 @@ export class TherapySlotService {
       }
 
       const created: Array<typeof appointments.$inferSelect> = [];
+      const isWalkInBooking = Boolean(input.isWalkIn) || input.bookingChannel === "WALK_IN";
+      const resolvedChannel = isWalkInBooking
+        ? "WALK_IN"
+        : input.bookingChannel || "WEB";
 
       for (let idx = 0; idx < input.sessions.length; idx++) {
         const sess = input.sessions[idx];
@@ -699,7 +713,8 @@ export class TherapySlotService {
             therapyRemarks: input.remarks?.trim() || null,
             source: "WEB",
             visitType: input.visitType || "ON_CENTRE",
-            bookingChannel: "WEB",
+            bookingChannel: resolvedChannel,
+            priority: isWalkInBooking ? "urgent" : "normal",
             status: "scheduled",
             approvalStatus: "NOT_REQUIRED",
             chiefComplaints: input.chiefComplaints?.trim() || null,

@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { and, eq, gt, inArray, lt, or } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
 import { clinicRoles } from "@/lib/auth-permissions";
@@ -171,6 +171,7 @@ export async function GET(request: NextRequest) {
         .where(
           and(
             eq(appointments.organizationId, clinicId),
+            isNull(appointments.therapyStationNumber),
             inArray(appointments.status, [
               "pending_approval",
               "scheduled",

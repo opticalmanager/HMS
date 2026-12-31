@@ -54,6 +54,20 @@ export const bookTherapySessionSchema = z.object({
     .min(1, "Select at least one therapy slot")
     .max(30, "Maximum 30 sessions per booking"),
   visitType: z.enum(["ON_CENTRE", "TELECOMMUNICATION"]).default("ON_CENTRE"),
+  isWalkIn: z.boolean().optional(),
+  bookingChannel: z
+    .enum([
+      "WEB",
+      "WHATSAPP",
+      "PHONE_IVR",
+      "WEBSITE",
+      "WALK_IN",
+      "GOOGLE",
+      "JUSTDIAL",
+      "SOCIAL_MEDIA",
+      "VOICE_DOGRAH",
+    ])
+    .optional(),
   chiefComplaints: z.string().max(1000).optional().nullable(),
   followUpDate: z
     .string()
