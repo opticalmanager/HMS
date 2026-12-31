@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import {
   AppointmentDomainService,
   SchedulingRuleError,
@@ -36,6 +36,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
         { success: false, error: "Invalid appointment UUID" },
         { status: 400 }
       );
+    }
+
+    const scope = await getEffectiveBranchScope(clinicId, user.id, role);
+    if (scope.isRestricted) {
+      const existing = await AppointmentDomainService.getAppointmentById(clinicId, id);
+      if (existing && (!existing.branchId || !scope.allowedBranchIds.includes(existing.branchId))) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: Appointment belongs to another branch" },
+          { status: 403 }
+        );
+      }
     }
 
     let body: unknown;

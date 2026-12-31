@@ -59,6 +59,12 @@ export async function GET(request: NextRequest, context: RouteContext) {
       { appointment: ["read"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid appointment UUID" },
+        { status: 400 }
+      );
+    }
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     // IDOR Protection: Strict compound filter scoping via domain service
@@ -102,6 +108,12 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       { appointment: ["update"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canManageAppointments" }
     );
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid appointment UUID" },
+        { status: 400 }
+      );
+    }
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
     if (scope.isRestricted) {
       const existing = await AppointmentDomainService.getAppointmentById(clinicId, id);
@@ -195,6 +207,12 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
       { appointment: ["cancel"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname, control: "canManageAppointments" }
     );
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json(
+        { success: false, error: "Invalid appointment UUID" },
+        { status: 400 }
+      );
+    }
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
     if (scope.isRestricted) {
       const existing = await AppointmentDomainService.getAppointmentById(clinicId, id);

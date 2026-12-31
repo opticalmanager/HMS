@@ -168,11 +168,20 @@ export async function PATCH(
       await assertControl(clinicId, user.id, role, "canGiveDiscounts");
     }
 
-    const existing = await BillingDomainService.getInvoiceById(clinicId, id);
+    const [existing, scope] = await Promise.all([
+      BillingDomainService.getInvoiceById(clinicId, id),
+      getEffectiveBranchScope(clinicId, user.id, role),
+    ]);
     if (!existing) {
       return NextResponse.json(
         { success: false, error: "Invoice not found." },
         { status: 404 }
+      );
+    }
+    if (scope.isRestricted && (!existing.branchId || !scope.allowedBranchIds.includes(existing.branchId))) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: Invoice belongs to another branch" },
+        { status: 403 }
       );
     }
 

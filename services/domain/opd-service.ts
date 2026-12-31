@@ -434,7 +434,8 @@ export class OpdDomainService {
    */
   static async finalizeConsultationWorkup(
     clinicId: string,
-    consultationId: string
+    consultationId: string,
+    branchLimit?: string[] | null
   ): Promise<OpdConsultationEntity> {
     return db.transaction(async (tx) => {
       const [existing] = await tx
@@ -448,7 +449,10 @@ export class OpdDomainService {
         )
         .limit(1);
 
-      if (!existing) {
+      if (
+        !existing ||
+        (branchLimit && (!existing.branchId || !branchLimit.includes(existing.branchId)))
+      ) {
         throw new OpdNotFoundError("OPD consultation not found in this clinic.");
       }
 
@@ -494,7 +498,8 @@ export class OpdDomainService {
           .where(
             and(
               eq(appointments.id, existing.appointmentId),
-              eq(appointments.organizationId, clinicId)
+              eq(appointments.organizationId, clinicId),
+              inArray(appointments.status, ["scheduled", "arrived", "in_consultation"])
             )
           );
       }
