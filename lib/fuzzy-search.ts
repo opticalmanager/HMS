@@ -1,5 +1,5 @@
 import "server-only";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { db } from "./drizzle";
 import type { MedicineMasterEntity, ServiceTariffEntity } from "@/db/schema";
 
@@ -12,6 +12,33 @@ export interface FuzzyTariffResult extends ServiceTariffEntity {
   score: number;
   needsReview: boolean;
 }
+
+const RECHECK_MISSING_MS = 5 * 60 * 1000;
+let trigramSearch: { available: boolean; checkedAt: number } | null = null;
+
+/**
+ * Whether the database has the `pg_trgm` extension, which finds close spellings. Without it
+ * every query that calls `similarity()` fails, so searches then only match the text itself.
+ */
+export async function hasTrigramSearch(): Promise<boolean> {
+  const isCurrent =
+    trigramSearch &&
+    (trigramSearch.available || Date.now() - trigramSearch.checkedAt < RECHECK_MISSING_MS);
+  if (!isCurrent) {
+    const [row] = await db.execute<{ available: boolean }>(
+      sql`SELECT to_regprocedure('word_similarity(text,text)') IS NOT NULL AS available`
+    );
+    trigramSearch = { available: row?.available === true, checkedAt: Date.now() };
+    if (!trigramSearch.available) {
+      console.warn("[SEARCH] pg_trgm is not installed, so close spellings are not found.");
+    }
+  }
+  return trigramSearch!.available;
+}
+
+/** `similarity()` of a column, or 0 when the database cannot compare spellings. */
+const similarityOf = (column: SQL, query: string, isAvailable: boolean): SQL =>
+  isAvailable ? sql`similarity(${column}, ${query})` : sql`0`;
 
 function isValidUuid(id: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -37,6 +64,10 @@ export async function fuzzyMatchMedicines(
   const cleanQuery = query.trim();
   const ilikePattern = `%${cleanQuery}%`;
   const safeLimit = Math.max(1, Math.min(100, Number.isFinite(limit) ? Math.floor(limit) : 5));
+
+  const canCompare = await hasTrigramSearch();
+  const brandScore = similarityOf(sql`brand_name`, cleanQuery, canCompare);
+  const genericScore = similarityOf(sql`generic_name`, cleanQuery, canCompare);
 
   // Parameterized query using similarity() from pg_trgm
   const results = await db.execute<{
@@ -68,8 +99,8 @@ export async function fuzzyMatchMedicines(
       created_at,
       updated_at,
       GREATEST(
-        similarity(brand_name, ${cleanQuery}),
-        similarity(generic_name, ${cleanQuery}),
+        ${brandScore},
+        ${genericScore},
         CASE 
           WHEN lower(brand_name) = lower(${cleanQuery}) OR lower(generic_name) = lower(${cleanQuery}) THEN 1.0
           WHEN brand_name ILIKE ${ilikePattern} OR generic_name ILIKE ${ilikePattern} THEN 0.55
@@ -80,8 +111,8 @@ export async function fuzzyMatchMedicines(
     WHERE organization_id = ${organizationId}::uuid
       AND is_active = true
       AND (
-        similarity(brand_name, ${cleanQuery}) > 0.1
-        OR similarity(generic_name, ${cleanQuery}) > 0.1
+        ${brandScore} > 0.1
+        OR ${genericScore} > 0.1
         OR brand_name ILIKE ${ilikePattern}
         OR generic_name ILIKE ${ilikePattern}
       )
@@ -133,6 +164,8 @@ export async function fuzzyMatchTariffs(
   const ilikePattern = `%${cleanQuery}%`;
   const safeLimit = Math.max(1, Math.min(100, Number.isFinite(limit) ? Math.floor(limit) : 5));
 
+  const nameScore = similarityOf(sql`name`, cleanQuery, await hasTrigramSearch());
+
   const results = await db.execute<{
     id: string;
     organization_id: string;
@@ -160,7 +193,7 @@ export async function fuzzyMatchTariffs(
       created_at,
       updated_at,
       GREATEST(
-        similarity(name, ${cleanQuery}),
+        ${nameScore},
         CASE 
           WHEN lower(name) = lower(${cleanQuery}) THEN 1.0
           WHEN name ILIKE ${ilikePattern} THEN 0.55
@@ -171,7 +204,7 @@ export async function fuzzyMatchTariffs(
     WHERE organization_id = ${organizationId}::uuid
       AND is_active = true
       AND (
-        similarity(name, ${cleanQuery}) > 0.1
+        ${nameScore} > 0.1
         OR name ILIKE ${ilikePattern}
       )
     ORDER BY raw_score DESC

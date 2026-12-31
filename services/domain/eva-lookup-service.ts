@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, exists, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
+import { hasTrigramSearch } from "@/lib/fuzzy-search";
 import { appointments } from "@/db/schema/appointments";
 import { branches } from "@/db/schema/branches";
 import { doctors } from "@/db/schema/doctors";
@@ -124,6 +125,10 @@ export class EvaLookupService {
     const byName = await find(and(...words.map((w) => ilike(patients.fullName, like(w))))!);
     if (byName.length > 0) return { rows: byName, approximate: false };
 
+    if (!(await hasTrigramSearch())) {
+      // The database cannot compare spellings, so offer patients who share the first name.
+      return { rows: await find(ilike(patients.fullName, like(words[0]))), approximate: true };
+    }
     const name = words.join(" ");
     return {
       rows: await find(
