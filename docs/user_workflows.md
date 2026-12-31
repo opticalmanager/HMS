@@ -115,6 +115,8 @@ flowchart LR
 3. **Book & Track:** Click any empty cell (or **Book Therapy**) to assign a patient (auto-assign first open station or pick `S1..Sn`), supervising doctor, optional Follow-up Date, and Remarks. Click any filled cell to mark Arrived, Complete, or Cancel. Any bookings outside updated slot boundaries appear safely in the overflow tray.
 
 ### EVA AI Dictation Workflow (floating icon and EVA's page, `Alt+E`)
+The floating icon opens a menu with two large buttons, **Dictate** and **Chat**, and a link to EVA's full page. The arrow keys move through it and `Esc` closes it. The icon can be dragged anywhere, and the menu always opens inside the screen.
+
 1. **Dictate or type one command** from any page, for example "Priya has arrived, open her, fill General OPD: headache since 4 months, right eye 6/12". Eva opens the right page and patient, then the form, and fills the spoken fields. The words appear while the person speaks, and the steps start about a second after **Stop & Run**. All 8 OPD forms are covered, including fields recorded without a box, which appear under **Also Recorded**.
 2. **Which patient:** EVA only opens a patient who was named. When two fit, it shows both with MRD number and time, and finishes the command after one is chosen.
 3. **Corrections:** Values already on the form are kept and listed for checking. Saying "change" or "correct" replaces them, and "clear" or "remove" empties them. "Save this form" saves a draft.
