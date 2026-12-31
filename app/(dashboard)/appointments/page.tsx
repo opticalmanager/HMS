@@ -245,6 +245,47 @@ export default function AppointmentsPage() {
     };
   }, [activeBranchId]);
 
+  // Warm the booking metadata cache on idle so the booking modal's upper section (branch / visit
+  // mode / medical type / practitioner) paints instantly on first open instead of waiting for a
+  // cold booking-context round-trip. metaOnly=1 skips the heavy per-date slot evaluation.
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    let cancelled = false;
+    const warm = () => {
+      if (cancelled) return;
+      const params = new URLSearchParams({ metaOnly: "1" });
+      if (activeBranchId) params.set("branchId", activeBranchId);
+      void fetch(`/api/crm/appointments/booking-context?${params.toString()}`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (cancelled || !data?.success || !Array.isArray(data.branches)) return;
+          const orgKey = window.localStorage.getItem("hms_last_active_org_id") || "default";
+          writeSwrCache("booking:meta:v1", {
+            orgKey,
+            branches: data.branches,
+            allAppointmentTypes: data.allAppointmentTypes,
+            allDoctors: data.allDoctors,
+            selectedBranchId: data.selectedBranchId,
+            selectedTypeId: data.selectedTypeId,
+            selectedDoctorId: data.selectedDoctorId,
+          });
+        })
+        .catch(() => {});
+    };
+    const ric = (window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    }).requestIdleCallback;
+    const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void })
+      .cancelIdleCallback;
+    const id = ric ? ric(warm, { timeout: 2500 }) : window.setTimeout(warm, 1000);
+    return () => {
+      cancelled = true;
+      if (ric && cic) cic(id as number);
+      else window.clearTimeout(id as number);
+    };
+  }, [activeBranchId]);
+
   const doctorList = React.useMemo(() => {
     const list = [{ id: "all", name: "All Doctors & Clinics" }];
     for (const d of clinicDoctors) {

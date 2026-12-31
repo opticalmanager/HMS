@@ -438,6 +438,17 @@ export function AppointmentBookingModal({
     openedDateRef.current = targetDate;
 
     const run = async () => {
+      // Instant paint: if branch/type/practitioner metadata is already cached (warmed by the
+      // appointments page prefetch or a prior open), hydrate the upper section synchronously so it
+      // never shows a skeleton while the live booking context refreshes in the background.
+      const cachedMeta = readBookingMetadataCache();
+      if (cachedMeta && cachedMeta.branches.length > 0) {
+        setBranches(cachedMeta.branches);
+        setAllAppointmentTypes(cachedMeta.allAppointmentTypes);
+        setAllDoctors(cachedMeta.allDoctors);
+        setSelectedBranchId(cachedMeta.selectedBranchId);
+        setSelectedTypeId(cachedMeta.selectedTypeId);
+      }
       slotsCacheRef.current.clear();
       setContextLoaded(false);
       setLoadingDoctors(true);
@@ -1109,6 +1120,9 @@ export function AppointmentBookingModal({
       return;
     }
     let active = true;
+    // Debounced so typing the patient name after a full phone number does not fire a lookup POST
+    // on every keystroke (the shared-phone prompt would otherwise flicker).
+    const timer = setTimeout(() => {
     fetch("/api/crm/patients/lookup", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1145,8 +1159,10 @@ export function AppointmentBookingModal({
         }
       })
       .catch(() => {});
+    }, 350);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [open, formData.phone, formData.fullName, selectedPatient]);
 
@@ -1215,7 +1231,7 @@ export function AppointmentBookingModal({
           showValidationError(
             `A patient named "${sameNameMatch.fullName}" (${sameNameMatch.uhid}) is already registered with this mobile number. Select them or enter a different full name.`
           );
-          setIsSubmitting(false);
+          setSubmittingWaitlist(false);
           return;
         }
 
@@ -2779,12 +2795,8 @@ export function AppointmentBookingModal({
           </div>
 
           {/* Footer */}
-          {bookingError && (
-            <div className="px-5 py-2 bg-rose-50 border-t border-rose-200 text-rose-700 text-xs flex items-center gap-2 shrink-0">
-              <AlertCircle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
-              <span className="truncate font-medium">{bookingError}</span>
-            </div>
-          )}
+          {/* Booking errors render as the rich alert at the top of the scroll body (the form also
+              scrolls there on validation failure), so the footer no longer duplicates the message. */}
           {missedSlot && !formData.timeSlot && !loadingSlots && !bookingError && (
             <div
               role="alert"

@@ -35,6 +35,12 @@ export async function GET(request: NextRequest) {
     const requestedBranchId = searchParams.get("branchId") || undefined;
     const requestedTypeId = searchParams.get("appointmentTypeId") || undefined;
     const requestedDoctorId = searchParams.get("doctorId") || undefined;
+    // metaOnly=1 returns just the branch/type/practitioner metadata (served from the 2-min server
+    // cache) and skips the per-date occupancy queries, the in-memory slot loop, and recommendations.
+    // The appointments page uses it to warm the client cache so the booking modal's upper section
+    // paints instantly on first open.
+    const metaOnly =
+      searchParams.get("metaOnly") === "1" || searchParams.get("metaOnly") === "true";
     const dateParam = searchParams.get("date") || "";
     const date =
       dateParam ||
@@ -70,9 +76,10 @@ export async function GET(request: NextRequest) {
     const wideStartUtc = new Date(utcMidnightMs - 14 * 3_600_000);
     const wideEndUtc = new Date(utcMidnightMs + 38 * 3_600_000);
 
-    // Fetch static clinic metadata from 2-min server cache + live date occupancy in ONE parallel batch
-    const [staticMeta, dateHolidays, wideSlotBlocks, dateActiveAppointments] = await Promise.all([
-      getOrSetCache(`booking:static:${clinicId}`, 120_000, async () => {
+    // Static clinic metadata (branches/types/doctors) is served from a 2-min server cache and is all
+    // the branch/visit-mode/type/practitioner selectors need. The heavier per-date occupancy queries
+    // and in-memory slot evaluation below are skipped for metaOnly prefetches.
+    const staticMeta = await getOrSetCache(`booking:static:${clinicId}`, 120_000, async () => {
         const [
           branches,
           allAppointmentTypes,
@@ -123,7 +130,12 @@ export async function GET(request: NextRequest) {
           allCalendars,
           tariffRows,
         };
-      }),
+    });
+
+    // Per-date occupancy for live slot evaluation — skipped entirely for metaOnly prefetches.
+    const [dateHolidays, wideSlotBlocks, dateActiveAppointments] = metaOnly
+      ? [[], [], []]
+      : await Promise.all([
       db
         .select()
         .from(clinicHolidays)
@@ -328,6 +340,31 @@ export async function GET(request: NextRequest) {
       requestedDoctor || preferredDoc || immediateDocs[0] || eligibleDoctors[0] || null;
 
     let selectedDoctorId = primaryDoctor?.id || "";
+
+    // metaOnly prefetch: return the resolved selectors without evaluating any live slots.
+    if (metaOnly) {
+      return NextResponse.json({
+        success: true,
+        date,
+        branches,
+        allAppointmentTypes: enrichedAppointmentTypes,
+        allDoctors,
+        selectedBranchId,
+        selectedTypeId,
+        selectedDoctorId,
+        canOverrideDuration,
+        slots: [],
+        unavailableCode: null,
+        unavailableReason: null,
+        effectiveDurationMinutes: selectedType?.durationMinutes ?? 15,
+        bufferMinutes: selectedType?.bufferAfterMinutes ?? 0,
+        minAdvanceNoticeHours: 0,
+        advanceBookingWindowDays: null,
+        recommendations: null,
+        prefetchedSlotsByDoctor: {},
+      });
+    }
+
     let slotsResult: Awaited<
       ReturnType<typeof AppointmentDomainService.getAvailableSlotsWithContext>
     > | null = null;
