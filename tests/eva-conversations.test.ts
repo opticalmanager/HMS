@@ -424,6 +424,59 @@ describe("The conversation on the screen", () => {
     }
   });
 
+  it("asks a person who comes back, and never mixes the answer", async () => {
+    const comeBackTo = async () => {
+      evaStoreActions.setMode("closed");
+      evaStoreActions.setMode("dictate");
+      // The state of the forms is looked up first.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    const isAsking = () => getEvaState().resume !== null;
+    globalThis.window ??= { location: { pathname: "/patients" } } as Window & typeof globalThis;
+    const { document } = globalThis;
+    Object.assign(globalThis, { document: new EventTarget() });
+    window.addEventListener ??= () => {};
+    window.removeEventListener ??= () => {};
+    const stop = evaConversations.watch();
+    try {
+      await evaConversations.start();
+      await evaConversations.openForVisit(asha);
+      const first = current().id;
+      evaStoreActions.setMode("dictate");
+      evaStoreActions.setMessages([evaMessage("user", "Dry eyes")]);
+      evaStoreActions.updateConversation(first, { bill: unsavedBill });
+
+      await comeBackTo();
+      assert.equal(getEvaState().resume?.status, "open");
+      evaConversations.goOn();
+      assert.deepEqual([isAsking(), current().id], [false, first]);
+
+      await comeBackTo();
+      assert.equal(evaConversations.beforeCommand(), true);
+      assert.deepEqual([isAsking(), current().visit, current().messages], [false, null, []]);
+      await comeBackTo();
+      assert.equal(isAsking(), false, "an unused conversation is not asked about");
+
+      evaStoreActions.setMessages([evaMessage("user", "Who is next?")]);
+      const general = current().id;
+      await comeBackTo();
+      assert.equal(getEvaState().resume?.status, "chat");
+      await evaConversations.openForVisit(ravi);
+      assert.notEqual(current().id, general);
+      assert.deepEqual([current().visit, current().messages], [ravi, []]);
+
+      evaStoreActions.setMessages([evaMessage("user", "Itching")]);
+      evaStoreActions.setVoiceStatus("executing");
+      await comeBackTo();
+      assert.equal(isAsking(), false, "a running command goes on");
+    } finally {
+      stop();
+      evaStoreActions.setVoiceStatus("idle");
+      evaStoreActions.setMode("closed");
+      Object.assign(globalThis, { document });
+    }
+  });
+
   it("is forgotten when the person signs out", async () => {
     await evaConversations.start();
     await evaConversations.openForVisit(asha);

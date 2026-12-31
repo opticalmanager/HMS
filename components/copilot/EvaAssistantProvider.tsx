@@ -900,6 +900,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
     });
     if (!isEvaPagePath(pathnameRef.current)) {
       evaStoreActions.setMode("closed");
+      evaConversations.goOn();
       routerRef.current.push(EVA_PAGE_PATH);
     }
     if (form.kind !== "workup" || !form.workupReason) return { ok: true };

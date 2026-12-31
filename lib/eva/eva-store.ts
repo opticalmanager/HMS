@@ -6,6 +6,7 @@ import { isSameEvaForm, type EvaFormRequest } from "@/lib/eva/form-request";
 import type {
   EvaChatMessage,
   EvaFormRef,
+  EvaFormSummary,
   EvaVisit,
   UnsavedBill,
 } from "@/lib/validations/eva-conversation";
@@ -44,11 +45,20 @@ export interface EvaOpenForm {
   request: EvaFormRequest;
 }
 
+/** "Continue or start new?" stands for the open conversation. */
+export interface EvaResume {
+  /** Null while the state of its forms is looked up. */
+  status: "open" | "finalized" | "chat" | null;
+  openDrafts: number;
+  forms: EvaFormSummary[];
+}
+
 export interface EvaStoreState {
   mode: EvaAssistantMode;
   conversation: EvaConversation;
   /** False until it is known which conversation this person goes on with. */
   isConversationReady: boolean;
+  resume: EvaResume | null;
   isStreaming: boolean;
   voiceStatus: EvaVoiceStatus;
   pageContext: EvaPageContext;
@@ -104,6 +114,7 @@ const INITIAL_STATE: EvaStoreState = {
   mode: "closed",
   conversation: { id: "", visit: null, messages: [], tab: null, bill: null },
   isConversationReady: false,
+  resume: null,
   isStreaming: false,
   voiceStatus: "idle",
   pageContext: DEFAULT_PAGE_CONTEXT,
@@ -189,9 +200,15 @@ export const evaStoreActions = {
       ...state,
       conversation,
       isConversationReady: true,
+      resume: null,
       pendingClarification: null,
       lastError: null,
     };
+    emit();
+  },
+  setResume(resume: EvaResume | null) {
+    if (state.resume === resume) return;
+    state = { ...state, resume };
     emit();
   },
   /** Changes the open conversation. Nothing happens when `id` is no longer the open one. */
@@ -304,6 +321,15 @@ export function useEvaConversation(): EvaConversation {
     subscribeToEva,
     () => state.conversation,
     () => INITIAL_STATE.conversation
+  );
+}
+
+/** The question that stands when the person comes back, or null. */
+export function useEvaResume(): EvaResume | null {
+  return React.useSyncExternalStore(
+    subscribeToEva,
+    () => state.resume,
+    () => null
   );
 }
 
