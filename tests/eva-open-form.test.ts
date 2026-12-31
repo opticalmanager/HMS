@@ -126,6 +126,8 @@ test("one form is not opened twice, and other forms wait behind it", () => {
   assert.equal(evaStoreActions.openForm({ ...edit, city: "Nashik" }), false);
   assert.equal(evaStoreActions.openForm({ form: "register_patient", fullName: "Demo" }), true);
   assert.equal(isSameEvaForm(edit, { ...edit, patientId: crypto.randomUUID() }), false);
+  const booking: EvaFormRequest = { form: "book_appointment", patientName: "Demo One" };
+  assert.equal(isSameEvaForm(booking, { ...booking, patientName: "Demo Two" }), false);
 });
 
 test("commas inside the details of an allergy do not split it", () => {

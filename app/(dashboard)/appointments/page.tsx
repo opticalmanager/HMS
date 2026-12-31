@@ -47,7 +47,6 @@ import { DoctorBreakBlockModal } from "@/components/appointments/DoctorBreakBloc
 import { DoctorAvailabilityModal } from "@/components/appointments/DoctorAvailabilityModal";
 import { QuickPatientRegistrationModal } from "@/components/appointments/QuickPatientRegistrationModal";
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
-import { findPatientByQuery } from "@/lib/eva/find-patient";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { PrintDayScheduleModal } from "@/components/appointments/PrintDayScheduleModal";
@@ -448,26 +447,11 @@ export default function AppointmentsPage() {
       selectedDate,
       selectedDoctorId,
     },
-    onAppointmentsControl: async (payload) => {
+    onAppointmentsControl: (payload) => {
       if (payload.workspaceTab) setWorkspaceTab(payload.workspaceTab);
       if (payload.therapySubView) setTherapySubView(payload.therapySubView);
       if (payload.selectedDate) setSelectedDate(payload.selectedDate);
       if (payload.doctorId) setSelectedDoctorId(payload.doctorId);
-
-      if (payload.openBooking) {
-        const ob = payload.openBooking;
-        if (ob.date) setSelectedDate(ob.date);
-        // Clear what an earlier booking left behind, so it cannot carry over to this patient.
-        setInitialDoctorIdForBooking(ob.doctorId || "");
-        setInitialTimeSlotForBooking(ob.timeSlot || "");
-        setSelectedPatientForBooking(null);
-        const lookup = ob.patientQuery?.trim() ? await findPatientByQuery(ob.patientQuery) : null;
-        if (lookup && "patient" in lookup) setSelectedPatientForBooking(lookup.patient);
-        setBookingModalOpen(true);
-        return lookup && "error" in lookup
-          ? { ok: true, label: "Opened booking", error: lookup.error }
-          : { ok: true, label: "Opened booking" };
-      }
       return true;
     },
   });

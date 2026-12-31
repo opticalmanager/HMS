@@ -2,6 +2,7 @@ import "server-only";
 import { env } from "@/lib/env";
 import type { ClinicRole } from "@/lib/auth-permissions";
 import { isPatientMentioned } from "@/lib/eva/patient-match";
+import { requestToRepeat } from "@/lib/eva/recent-turns";
 import { OPD_WORKUP_REASONS, type OpdWorkupReason } from "@/lib/validations/opd-workup";
 import { defaultLlmClient } from "@/modules/ai/llm-client";
 import { canUseEvaTool, type EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
@@ -127,7 +128,8 @@ export async function runVoiceCommand(
 ): Promise<VoiceRunResult> {
   const { organizationId, pageContext: pageCtx, access } = input;
   const picked = resolvePick(input.pendingIntent, input.text);
-  const transcript = picked?.request || input.text;
+  const transcript =
+    picked?.request || requestToRepeat(input.text, input.recentTurns) || input.text;
   const errors: string[] = [];
   let tier = selectVoiceContextTier(pageCtx, transcript) as ContextTier;
   let otherPatients: string[] = [];

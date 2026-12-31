@@ -10,6 +10,7 @@ import { member, user } from "@/db/schema/auth";
 import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
 import { describeEvaError } from "@/lib/eva/errors";
 import { isPatientMentioned } from "@/lib/eva/patient-match";
+import { requestToRepeat } from "@/lib/eva/recent-turns";
 import { inferWorkupReasonFromAppointmentType } from "@/lib/validations/opd-workup";
 import { defaultLlmClient, LlmClient } from "../llm-client";
 import { DOCTOR_COPILOT_CHAT_PROMPT_V1 } from "../prompts";
@@ -609,6 +610,12 @@ When receiving a tool observation, summarize the findings concisely and clearly 
       promptWithHistory = `User: ${userMessage}\nCopilot:`;
     }
 
+    // Names and values are checked against the words of the request, also after "try again".
+    const spokenRequest =
+      requestToRepeat(
+        userMessage,
+        (history ?? []).map((turn) => ({ role: turn.role, text: turn.content }))
+      ) ?? userMessage;
     const MAX_TOOL_ITERATIONS = 5;
     let iteration = 0;
     let currentPrompt = promptWithHistory;
@@ -652,11 +659,11 @@ When receiving a tool observation, summarize the findings concisely and clearly 
             staffAccess,
             pageContext,
             ctx,
-            spokenText: userMessage,
+            spokenText: spokenRequest,
             isPatientMentioned: (patient) =>
               isPatientMentioned(
                 patient,
-                userMessage,
+                spokenRequest,
                 (history ?? []).map((turn) => turn.content).join("\n")
               ),
             patientId,

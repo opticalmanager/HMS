@@ -12,13 +12,15 @@ export type PatientMatch<T> =
   | { kind: "ambiguous"; entries: T[] }
   | { kind: "none" };
 
-function words(name: string): string[] {
+/** The words of a name as they are written, without titles. */
+function writtenWords(name: string): string[] {
   return name
-    .toLowerCase()
-    .replace(/\b(mr|mrs|ms|master|baby|dr|shri|smt)\b\.?/g, " ")
-    .split(/[^\p{L}\p{N}]+/u)
+    .replace(/\b(mr|mrs|ms|master|baby|dr|shri|smt)\b\.?/gi, " ")
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter(Boolean);
 }
+
+const words = (name: string) => writtenWords(name.toLowerCase());
 
 /**
  * Finds the patient a speaker meant in a list of appointments.
@@ -100,7 +102,7 @@ export function matchQueuePatient<T extends QueuePatientEntry>(
  */
 export function spokenPartOfName(name: string, spokenText: string): string | undefined {
   const spoken = new Set(words(spokenText));
-  return words(name).filter((w) => spoken.has(w)).join(" ") || undefined;
+  return writtenWords(name).filter((w) => spoken.has(w.toLowerCase())).join(" ") || undefined;
 }
 
 /** True when the speaker gave an MRD number, token or phone, which settles who was meant. */
@@ -150,14 +152,26 @@ function isCloseSpelling(a: string, b: string): boolean {
   );
 }
 
+const soundsSame = (a: string, b: string) => soundsOf(a).length > 1 && soundsOf(a) === soundsOf(b);
+
+const spokenWords = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? [];
+
 function isNameSpoken(name: string, text: string): boolean {
-  const spoken = text.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? [];
+  const spoken = spokenWords(text);
   return words(name).some((part) =>
-    spoken.some((word) => {
-      if (!/[\u0900-\u097F]/.test(word)) return isCloseSpelling(part, word);
-      const sounds = soundsOf(part);
-      return sounds.length > 1 && sounds === soundsOf(word);
-    })
+    spoken.some((word) =>
+      /[\u0900-\u097F]/.test(word) ? soundsSame(part, word) : isCloseSpelling(part, word)
+    )
+  );
+}
+
+/** Whether every spoken word is in the name, also in another spelling: "Rajeev" and "Rajiv". */
+export function soundsLikeName(spoken: string, name: string): boolean {
+  const said = words(spoken);
+  const parts = words(name);
+  return (
+    said.length > 0 &&
+    said.every((word) => parts.some((part) => isCloseSpelling(part, word) || soundsSame(part, word)))
   );
 }
 

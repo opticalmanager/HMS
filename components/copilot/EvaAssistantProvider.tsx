@@ -68,6 +68,8 @@ export interface EvaActionResult {
   choices?: EvaPatientChoice[];
   /** The built-in form that was filled. The conversation shows it as a card. */
   form?: EvaFormRef;
+  /** What the person has to know about a step that worked. */
+  note?: string;
 }
 
 export interface EvaSelectPatientResult {
@@ -608,6 +610,7 @@ export function EvaAssistantProvider({ children }: { children: React.ReactNode }
             ok: true,
             label: `Opened the ${action.label}`,
             form: popupRef(formId, action.form, action.label),
+            note: action.note,
           };
         }
 

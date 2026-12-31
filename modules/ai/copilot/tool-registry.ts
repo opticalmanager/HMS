@@ -1,4 +1,5 @@
 import "server-only";
+import crypto from "node:crypto";
 import { eq, ne, and, desc, inArray, } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { appointments } from "@/db/schema/appointments";
@@ -10,10 +11,19 @@ import { invoices } from "@/db/schema/billing";
 import { enquiryTickets } from "@/db/schema/enquiry-tickets";
 import { waitlistEntries } from "@/db/schema/waitlist";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
+import { describeEvaError, evaErrorCode } from "@/lib/eva/errors";
 import type { EvaFormRequest } from "@/lib/eva/form-request";
 import { fuzzyMatchMedicines, fuzzyMatchTariffs } from "@/lib/fuzzy-search";
 import { EvaLookupService, type EvaLookupScope } from "@/services/domain/eva-lookup-service";
-import { isUuid, lookUpDoctor, lookUpPatient, type NeedsChoice } from "@/modules/ai/copilot/named-people";
+import {
+  isUuid,
+  lookUpBookingPatient,
+  lookUpDoctor,
+  lookUpPatient,
+  newPatientName,
+  type NeedsChoice,
+} from "@/modules/ai/copilot/named-people";
+import { recordAiAudit } from "@/modules/ai/telemetry";
 import { clinicRoles, type ClinicRole, type ClinicPermissionStatement } from "@/lib/auth-permissions";
 import { OPD_WORKUP_REASONS, type OpdWorkupReason } from "@/lib/validations/opd-workup";
 import {
@@ -51,6 +61,8 @@ export type EvaPageAction =
       type: "OPEN_FORM";
       form: EvaFormRequest;
       label: string;
+      /** What the person has to know about it, such as why no time is open. */
+      note?: string;
     }
   | {
       type: "NAVIGATE";
@@ -136,12 +148,6 @@ export type EvaPageAction =
       therapySubView?: "grid" | "plans";
       selectedDate?: string;
       doctorId?: string;
-      openBooking?: {
-        patientQuery?: string;
-        doctorId?: string;
-        timeSlot?: string;
-        date?: string;
-      };
     }
   | {
       type: "PATIENTS_CONTROL";
@@ -462,9 +468,9 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   {
     name: "prepare_followup_booking",
     description:
-      "Open the booking form, filled in, for an appointment or follow-up. Leave patientQuery out for the open patient, and timeSlot out for the first open time.",
+      "Open the booking form, filled in, for any new appointment or follow-up, also for somebody who is not registered yet: the same form registers them. Leave patientQuery out for the open patient, and timeSlot out for the first open time. Give age, gender and phone when they were spoken. newPatient is true only when the speaker says that the patient is new.",
     argsHint:
-      '{"patientQuery"?: string, "doctorName"?: string, "date": "YYYY-MM-DD", "timeSlot"?: "HH:mm", "chiefComplaints"?: string}',
+      '{"patientQuery"?: string, "newPatient"?: boolean, "age"?: number, "gender"?: "male"|"female"|"other", "phone"?: string, "doctorName"?: string, "date"?: "YYYY-MM-DD", "timeSlot"?: "HH:mm", "chiefComplaints"?: string}',
     isAllowed: (role) => hasRolePermission(role, "appointment", "create"),
   },
   {
@@ -597,17 +603,17 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   {
     name: "control_appointments_page",
     description:
-      "Control the Appointments module (switches tab/date/doctor or opens the booking modal pre-filled). Auto-navigates to /appointments if called from another page.",
+      "Control the Appointments module (switches tab, date or doctor). To book an appointment use prepare_followup_booking instead. Auto-navigates to /appointments if called from another page.",
     argsHint:
-      '{"workspaceTab"?: "calendar"|"enquiries"|"waitlist"|"therapy", "therapySubView"?: "grid"|"plans", "selectedDate"?: "YYYY-MM-DD", "doctorId"?: string, "openBooking"?: {"patientQuery"?: string, "doctorId"?: string, "timeSlot"?: "HH:mm", "date"?: "YYYY-MM-DD"}}',
+      '{"workspaceTab"?: "calendar"|"enquiries"|"waitlist"|"therapy", "therapySubView"?: "grid"|"plans", "selectedDate"?: "YYYY-MM-DD", "doctorId"?: string}',
     isAllowed: (role) => hasRolePermission(role, "appointment", "read"),
   },
   {
     name: "control_patients_page",
     description:
-      "Control the Patients directory (filter/search or open Quick Patient Registration modal pre-filled). Auto-navigates to /patients if called from another page.",
+      "Control the Patients directory (filter and search). To register a patient use prepare_register_patient instead. Auto-navigates to /patients if called from another page.",
     argsHint:
-      '{"searchQuery"?: string, "kpiFilter"?: "all"|"active"|"confirmed"|"due", "openRegister"?: {"fullName"?: string, "phone"?: string, "age"?: string, "gender"?: "male"|"female"|"other"}}',
+      '{"searchQuery"?: string, "kpiFilter"?: "all"|"active"|"confirmed"|"due"}',
     isAllowed: (role) => hasRolePermission(role, "patient", "read"),
   },
   {
@@ -651,7 +657,6 @@ export function isLookupTool(name: string): boolean {
 const ONE_PATIENT_TOOLS = new Set([
   "get_patient_full_record",
   "list_patient_invoices",
-  "prepare_followup_booking",
   "prepare_appointment_status_update",
   "prepare_reschedule_appointment",
   "prepare_update_patient",
@@ -720,14 +725,14 @@ function comingDate(value: unknown, today: string, spokenText?: string): string 
 }
 
 /** Opens a built-in form with the spoken values in it. Only the person saves it. */
-const openForm = (form: EvaFormRequest, label: string, details = "") => ({
+const openForm = (form: EvaFormRequest, label: string, details = "", note = "") => ({
   result: {
     formOpened: true,
-    message: `Opened the ${label}, not saved yet. ${details}`.trim(),
+    message: [`Opened the ${label}, not saved yet.`, details, note].filter(Boolean).join(" "),
   },
   streamEvent: {
     type: "page_action" as const,
-    action: { type: "OPEN_FORM" as const, form, label },
+    action: { type: "OPEN_FORM" as const, form, label, ...(note ? { note } : {}) },
   },
 });
 
@@ -744,15 +749,88 @@ const PAYMENT_MODE_WORDS: Record<SpokenPaymentMode, RegExp> = {
   netbanking: /net\s?-?banking|bank transfer|neft|imps|rtgs/i,
 };
 
+type ToolOutcome = { result: Record<string, unknown>; streamEvent?: CopilotToolStreamEvent };
+
+/** What a tool does, for telling the person which step did not work. */
+const STEP_NAMES: Record<string, string> = {
+  prepare_followup_booking: "Opening the booking form",
+  prepare_reschedule_appointment: "Moving the appointment",
+  prepare_appointment_status_update: "Changing the appointment",
+  preview_block_doctor_slot: "Opening the form to block time",
+  prepare_register_patient: "Opening the registration form",
+  prepare_update_patient: "Opening the patient's details",
+  prepare_create_enquiry: "Opening the enquiry form",
+  prepare_staff_notification: "Preparing the message to staff",
+  open_patient_profile: "Opening the patient's profile",
+  select_opd_patient: "Opening the patient",
+  prefill_opd_prescription: "Filling the prescription",
+  prefill_opd_billing: "Filling the bill",
+  control_billing_page: "Filling the bill",
+  patch_opd_workup: "Filling the form",
+};
+
+/** Older ways to ask for a form. They open the same form as its own tool, with the same checks. */
+function toFormTool(name: string, args: Record<string, unknown>): [string, Record<string, unknown>] {
+  const booking = args.openBooking;
+  if (name === "control_appointments_page" && booking && typeof booking === "object") {
+    const { patientQuery, doctorId, timeSlot, date } = booking as Record<string, unknown>;
+    const values = { patientQuery, doctorId: doctorId ?? args.doctorId, timeSlot, date: date ?? args.selectedDate };
+    return ["prepare_followup_booking", JSON.parse(JSON.stringify(values))];
+  }
+  const register = args.openRegister;
+  if (name === "control_patients_page" && register && typeof register === "object") {
+    const { fullName, phone, gender, age } = register as Record<string, unknown>;
+    if (typeof fullName === "string" && fullName.trim().length > 1) {
+      const years = Number.parseFloat(String(age));
+      const values = { fullName, phone, gender, age: Number.isFinite(years) ? years : undefined };
+      return ["prepare_register_patient", JSON.parse(JSON.stringify(values))];
+    }
+  }
+  return [name, args];
+}
+
+/**
+ * Runs a tool. A step that breaks says so in its result, so the other steps of the request go
+ * on and the person hears which one failed and why.
+ */
+export async function executeCopilotTool(
+  requested: string,
+  requestedArgs: Record<string, unknown>,
+  options: ToolExecutionContext
+): Promise<ToolOutcome> {
+  const [name, args] = toFormTool(requested, requestedArgs);
+  try {
+    return await runCopilotTool(name, args, options);
+  } catch (err) {
+    const errorCode = evaErrorCode(err);
+    console.error("[EVA_TOOL_FAILED]", { tool: name, errorCode });
+    void recordAiAudit({
+      organizationId: options.organizationId,
+      traceId: crypto.randomUUID(),
+      channel: "WEB_COPILOT",
+      actorRole: options.actorRole,
+      actorId: options.actorUserId,
+      actionType: `eva_tool_${name}`,
+      status: "ERROR",
+      errorCode,
+    });
+    return {
+      result: {
+        error: `${STEP_NAMES[name] ?? "One step"} did not work. ${describeEvaError(err)}`,
+      },
+    };
+  }
+}
+
 /**
  * Executes an authorized Copilot CRM tool with strict RBAC, multi-tenant (`organizationId`),
  * and branch (`branchId` / `allowedBranchIds`) enforcement.
  */
-export async function executeCopilotTool(
+async function runCopilotTool(
   name: string,
   args: Record<string, unknown>,
   options: ToolExecutionContext
-): Promise<{ result: Record<string, unknown>; streamEvent?: CopilotToolStreamEvent }> {
+): Promise<ToolOutcome> {
   const {
     organizationId,
     branchId,
@@ -878,6 +956,38 @@ export async function executeCopilotTool(
     if (found.kind === "choose") return needsChoice(found.choice);
     namedPatient = found.value;
     args.patientId = found.value.id;
+  }
+
+  let unregisteredName: string | null = null;
+  if (name === "prepare_followup_booking" && typeof args.patientQuery === "string" && spokenPatient) {
+    const tapped = newPatientName(args.patientQuery);
+    const fullName = tapped ?? args.patientQuery;
+    const saysNew = /\bnew\b|\bnay[aei]\b|first (?:time|visit)|not registered|नया|नई|नये|नए/i.test(
+      options.spokenText ?? ""
+    );
+    // Nobody is registered under a name, or as new, when that was never said.
+    const isSpoken = options.isPatientMentioned?.({ patientName: fullName }) !== false;
+    const found = await lookUpBookingPatient(
+      lookupScope,
+      tapped ?? spokenPatient,
+      {
+        fullName: isSpoken && !/\d/.test(fullName) ? fullName : null,
+        age: typeof args.age === "number" ? args.age : undefined,
+        isStated: saysNew && (tapped !== null || args.newPatient === true),
+        canRegister: staffAccess
+          ? canUseEvaTool("prepare_register_patient", staffAccess).allowed
+          : hasRolePermission(actorRole, "patient", "create"),
+      },
+      openPatient
+    );
+    if (found.kind === "none") return { result: { error: found.error } };
+    if (found.kind === "choose") return needsChoice(found.choice);
+    if (found.kind === "new") {
+      unregisteredName = found.fullName;
+    } else {
+      namedPatient = found;
+      args.patientId = found.id;
+    }
   }
 
   let namedDoctor: { id: string; fullName: string; specialty: string } | null = null;
@@ -1446,10 +1556,16 @@ export async function executeCopilotTool(
     }
 
     case "prepare_followup_booking": {
-      const targetPatId = isUuid(args.patientId) ? args.patientId : openPatientId;
-      if (!targetPatId) return { result: { error: "Which patient should I book?" } };
-      const date = aheadDate(args.date ?? args.appointmentDate);
-      if (!date) return { result: { error: "Which date should I book?" } };
+      const targetPatId = unregisteredName
+        ? null
+        : isUuid(args.patientId)
+        ? args.patientId
+        : openPatientId;
+      const statedDate = aheadDate(args.date ?? args.appointmentDate);
+      const date = statedDate ?? ctx.todayDateStr;
+      if (date < ctx.todayDateStr) {
+        return { result: { error: `${showDate(date)} is in the past. Which date should I book?` } };
+      }
 
       let doctor = namedDoctor ?? (ctx.doctor?.id === (doctorId || ctx.doctor?.id) ? ctx.doctor : null);
       if (!doctor) {
@@ -1474,19 +1590,27 @@ export async function executeCopilotTool(
       });
       const asked = typeof args.timeSlot === "string" ? args.timeSlot.padStart(5, "0") : null;
       const timeSlot = asked ?? slots[0]?.timeSlot;
-      if (!timeSlot) {
-        return {
-          result: {
-            error: `${doctor.fullName} has no open time on ${showDate(date)}. ${unavailableReason ?? ""}`.trim(),
-          },
-        };
-      }
       const isListed = slots.some((slot) => slot.timeSlot === timeSlot);
-      const patientName = namedPatient?.fullName ?? openPatientName ?? "the open patient";
+      const patientName =
+        unregisteredName ?? namedPatient?.fullName ?? (targetPatId ? openPatientName ?? "the open patient" : null);
+      // A wrong digit would send this patient's messages to a stranger.
+      const digits = String(args.phone ?? "").replace(/\D/g, "").slice(-10);
+      const isPhoneSpoken =
+        digits.length === 10 &&
+        (!options.spokenText || options.spokenText.replace(/\D/g, "").includes(digits));
+      const day = `${doctor.fullName}, ${showDate(date)}`;
       return openForm(
         {
           form: "book_appointment",
-          patientId: targetPatId,
+          ...(targetPatId ? { patientId: targetPatId } : {}),
+          ...(unregisteredName
+            ? {
+                patientName: unregisteredName,
+                phone: isPhoneSpoken ? digits : undefined,
+                age: typeof args.age === "number" ? String(Math.floor(args.age)) : undefined,
+                gender: args.gender as "male" | "female" | "other" | undefined,
+              }
+            : {}),
           doctorId: doctor.id,
           date,
           timeSlot,
@@ -1494,10 +1618,21 @@ export async function executeCopilotTool(
             ? { chiefComplaints: args.chiefComplaints }
             : {}),
         },
-        `booking form for ${patientName}`,
-        `${doctor.fullName}, ${showDate(date)} at ${timeSlot}.${
-          isListed ? "" : " This time is not in the doctor's open times."
-        }`
+        patientName ? `booking form for ${patientName}` : "booking form",
+        slots.length > 0 ? `${day} at ${timeSlot}.` : "",
+        [
+          slots.length === 0 ? `${day}: no time is open. ${unavailableReason ?? ""}`.trim() : "",
+          slots.length > 0 && !isListed ? "This time is not in the doctor's open times." : "",
+          statedDate ? "" : "No date was given, so it shows today.",
+          unregisteredName
+            ? `${unregisteredName} is not registered yet, so saving this form also registers them.${
+                isPhoneSpoken ? "" : " Please add the phone number."
+              }`
+            : "",
+          patientName ? "" : "Please choose the patient.",
+        ]
+          .filter(Boolean)
+          .join(" ")
       );
     }
 
@@ -2191,12 +2326,6 @@ export async function executeCopilotTool(
       ) {
         return { result: { error: "Forbidden: Your account does not have access to Appointments." } };
       }
-      const openBooking = args.openBooking as
-        | { patientQuery?: string; doctorId?: string; timeSlot?: string; date?: string }
-        | undefined;
-      if (openBooking && !allowedByRole("appointment", "create")) {
-        return { result: { error: "Forbidden: Your role cannot book appointments." } };
-      }
       return {
         result: { applied: true, module: "appointments" },
         streamEvent: {
@@ -2207,10 +2336,6 @@ export async function executeCopilotTool(
             therapySubView: args.therapySubView as "grid" | "plans" | undefined,
             selectedDate: typeof args.selectedDate === "string" ? args.selectedDate : undefined,
             doctorId: typeof args.doctorId === "string" ? args.doctorId : undefined,
-            openBooking: openBooking && {
-              ...openBooking,
-              patientQuery: mentionedPatient(openBooking.patientQuery),
-            },
           },
         },
       };

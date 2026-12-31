@@ -522,7 +522,7 @@ export function EvaFloatingChatCard({
                       content:
                         notes.length > 0
                           ? `Please check: ${notes.join(" ")}`
-                          : m.content || ev.errors[0] || ev.summary || "Done.",
+                          : m.content || ev.errors.join(" ") || ev.summary || "Done.",
                     }
                   : m
               )

@@ -5,10 +5,12 @@ import { eq } from "drizzle-orm";
 import { appointments, branches, doctors, organizations, patients } from "@/db/schema";
 import { addAllergies, findAllergyConflicts, formatAllergy, parseAllergy } from "@/lib/allergies";
 import { db } from "@/lib/drizzle";
+import { isPatientMentioned } from "@/lib/eva/patient-match";
 import { dropUnspokenNone } from "@/lib/eva/spoken";
 import { workOutOnsetAge } from "@/lib/eva/workup-patch";
 import { getDefaultAccessForRole } from "@/lib/staff-access";
 import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
+import { executeCopilotTool, type ToolExecutionContext } from "@/modules/ai/copilot/tool-registry";
 import { namedOtherPatients } from "@/modules/ai/copilot/named-people";
 import { finishNotes, splitNotes, wantsNotesOnly } from "@/modules/ai/copilot/notes-check";
 import {
@@ -23,6 +25,7 @@ import {
 import { runVoiceCommand } from "@/modules/ai/copilot/voice-runner";
 import { defaultLlmClient, LlmClient } from "@/modules/ai/llm-client";
 import type { LLMProvider, StreamStructuredRequest } from "@/modules/ai/types";
+import { AppointmentDomainService } from "@/services/domain/appointment-service";
 import { EvaLookupService } from "@/services/domain/eva-lookup-service";
 
 type Stream = (req: StreamStructuredRequest) => AsyncIterable<string>;
@@ -340,6 +343,127 @@ describe("with clinic records", () => {
     const { actions } = await speak("chief complaint itching", [[complaint]], undefined, 1);
     assert.deepEqual(actions.map((a) => a.type), ["OPD_PATCH_WORKUP"]);
     await assert.rejects(() => speak("chief complaint itching", [[complaint]], undefined, 2), /503/);
+  });
+
+  const book = async (
+    args: Record<string, unknown>,
+    text: string,
+    { access: change = {}, ...options }: Partial<ToolExecutionContext> & { access?: Partial<EvaAccessSnapshot> } = {},
+    tool = "prepare_followup_booking"
+  ) => {
+    const base = getDefaultAccessForRole("receptionist");
+    const staffAccess: EvaAccessSnapshot = {
+      ...base,
+      role: "receptionist",
+      allowedPages: ["appointments", "patients", "copilot"],
+      ...change,
+      controls: { ...base.controls, canUseAiCopilot: true, canCreatePatients: true, canManageAppointments: true, ...change.controls },
+    };
+    const { result, streamEvent } = await executeCopilotTool(tool, args, {
+      organizationId: orgs[0],
+      branchId: null,
+      actorUserId: crypto.randomUUID(),
+      actorRole: "receptionist",
+      staffAccess,
+      spokenText: text,
+      isPatientMentioned: (patient) => isPatientMentioned(patient, text),
+      ctx: { linkedDoctorId: null, doctor: null, queue: [], todayDateStr: today } as unknown as ToolExecutionContext["ctx"],
+      ...options,
+    });
+    const action = streamEvent?.type === "page_action" ? streamEvent.action : null;
+    const form = action?.type === "OPEN_FORM" && action.form.form === "book_appointment" ? action.form : null;
+    const choice = result.needsChoice as { question: string; options: Array<{ value: string }> } | undefined;
+    return { form, choice, result, note: action?.type === "OPEN_FORM" ? action.note : undefined };
+  };
+  const inAWeek = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+
+  test("somebody who is not registered is booked with the built-in form", async () => {
+    const said = "book Swati Newperson, 27 years old, phone 9000012345, with Dr Asha, she has myopia";
+    const args = { patientQuery: "Swati Newperson", age: "27", phone: "9000012345", gender: "female", doctorName: "Dr Asha", date: inAWeek, chiefComplaints: "myopia" };
+    const { form, result, note } = await book(args, said);
+    assert.equal(form?.patientId, undefined);
+    assert.equal(form?.patientName, "Swati Newperson");
+    assert.deepEqual([form?.age, form?.phone, form?.gender], ["27", "9000012345", "female"]);
+    assert.equal(form?.date, inAWeek);
+    assert.equal(form?.chiefComplaints, "myopia");
+    // The screen shows the note, and the model reads the same in the result.
+    assert.match(note ?? "", /not registered yet/);
+    assert.ok(String(result.message).includes(note!));
+    // The number was never said, so it stays empty.
+    assert.equal((await book({ ...args, phone: "9999999999" }, said)).form?.phone, undefined);
+    // The older way to ask opens the same form.
+    const older = await book(
+      { openBooking: { patientQuery: "Swati Newperson", date: inAWeek, doctorId: "Dr Asha" } },
+      said,
+      {},
+      "control_appointments_page"
+    );
+    assert.equal(older.form?.patientName, "Swati Newperson");
+  });
+
+  test("a registered patient is never registered twice without a question", async () => {
+    const found = await book({ patientQuery: "Asha Example", doctorName: "asha", age: 21, newPatient: true }, "book Asha Example, 21");
+    assert.equal(found.form?.patientId, ids.asha.patient);
+    const namesake = await book({ patientQuery: "Asha Example", doctorName: "asha", age: 60 }, "book Asha Example, 60 years");
+    assert.equal(namesake.form, null);
+    assert.deepEqual(namesake.choice?.options.map((o) => o.value), ["Asha Example · EVA-1", "New patient: Asha Example"]);
+    const picked = await book(
+      { patientQuery: "New patient: Asha Example", doctorName: "asha", age: 60 },
+      "book Asha Example, 60 years New patient: Asha Example"
+    );
+    assert.equal(picked.form?.patientName, "Asha Example");
+    const kept = await book(
+      { patientQuery: "Asha Example · EVA-1", doctorName: "asha", age: 60 },
+      "book Asha Example, 60 years Asha Example · EVA-1"
+    );
+    assert.equal(kept.form?.patientId, ids.asha.patient);
+  });
+
+  test("a day without an open time still opens the form and says why", async (t) => {
+    t.mock.method(AppointmentDomainService, "getAvailableSlotsWithContext", async () => ({
+      slots: [],
+      unavailableReason: "Dr Asha does not work on this day.",
+    }));
+    const args = { patientQuery: "Asha Example", doctorName: "asha", date: inAWeek };
+    const { form, note } = await book(args, "book Asha Example with Dr Asha in a week");
+    assert.equal(form?.date, inAWeek);
+    assert.equal(form?.timeSlot, undefined);
+    assert.match(note ?? "", /no time is open\. Dr Asha does not work on this day\./);
+  });
+
+  test("a new patient needs the registration tick, and a name that was really said", async () => {
+    const args = { patientQuery: "Swati Newperson", doctorName: "asha", date: inAWeek };
+    const denied = await book(args, "book Swati Newperson", {
+      access: { controls: { canCreatePatients: false } },
+    });
+    assert.equal(denied.form, null);
+    assert.match(String(denied.result.error), /Registering new patients is not enabled/);
+    const invented = await book(args, "book an appointment");
+    assert.equal(invented.form, null);
+    assert.match(String(invented.result.error), /could not find a patient/);
+  });
+
+  test("an unknown doctor is asked for, and a past day is not booked", async () => {
+    const who = { patientQuery: "Asha Example" };
+    const asked = await book({ ...who, doctorName: "Zubin" }, "book Asha Example with Zubin");
+    assert.match(asked.choice?.question ?? "", /could not find a doctor called "Zubin"/);
+    assert.equal(asked.choice?.options.length, 2);
+    assert.equal((await book({ ...who, doctorName: "Aasha" }, "book Asha Example with Aasha")).form?.patientId, ids.asha.patient);
+    const past = await book({ ...who, doctorName: "asha", date: "2020-01-01" }, "book Asha Example for 1 January 2020");
+    assert.match(String(past.result.error), /in the past/);
+  });
+
+  test("a step that breaks says so, and the other steps still run", async (t) => {
+    t.mock.method(console, "error", () => {});
+    t.mock.method(EvaLookupService, "findDoctors", async () => {
+      throw new Error("Failed query: select ... params: Asha Example");
+    });
+    const { result, actions } = await speak("book her with Dr Asha, and chief complaint itching", [
+      [["prepare_followup_booking", { doctorName: "Asha" }], complaint],
+    ]);
+    assert.deepEqual(actions.map((a) => a.type), ["OPD_PATCH_WORKUP"]);
+    assert.match(result.errors[0], /^Opening the booking form did not work\./);
+    assert.doesNotMatch(result.errors[0], /Asha|query/);
   });
 
   test("without the OPD page nothing is filled, whatever the model plans", async () => {

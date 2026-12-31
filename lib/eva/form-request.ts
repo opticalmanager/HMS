@@ -24,7 +24,12 @@ export type EvaFormRequest =
     }
   | {
       form: "book_appointment";
-      patientId: string;
+      /** Left out for somebody who is not registered yet. The form then registers them. */
+      patientId?: string;
+      patientName?: string;
+      phone?: string;
+      age?: string;
+      gender?: "male" | "female" | "other";
       doctorId?: string;
       date?: string;
       timeSlot?: string;
@@ -55,7 +60,9 @@ export function isSameEvaForm(a: EvaFormRequest, b: EvaFormRequest): boolean {
   const target = (r: EvaFormRequest) =>
     "appointmentId" in r
       ? r.appointmentId
-      : "patientId" in r
+      : r.form === "book_appointment"
+      ? r.patientId ?? r.patientName
+      : r.form === "edit_patient"
       ? r.patientId
       : r.form === "register_patient"
       ? r.fullName
