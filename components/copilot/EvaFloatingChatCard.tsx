@@ -9,9 +9,11 @@ import {
   Square,
   Maximize2,
   Loader2,
+  MessageSquareText,
+  Minus,
   Sparkles,
 } from "lucide-react";
-import { EvaAvatar } from "./EvaAvatar";
+import { EvaAvatar, type EvaAvatarState } from "./EvaAvatar";
 import { EvaConversationButtons, EvaConversationList } from "./EvaConversationList";
 import { EvaMessageList } from "./EvaMessageList";
 import {
@@ -44,9 +46,143 @@ import type { CopilotStreamEvent } from "@/modules/ai/copilot/chat-orchestrator"
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
+/** The look that the Dictate and the Chat pop-up share. */
+export const evaPanelClass =
+  "fixed z-50 flex w-[min(390px,calc(100vw-24px))] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-[0_24px_60px_-12px_rgba(15,23,42,0.38)] print:hidden";
+export const evaComposerClass =
+  "flex items-center gap-1.5 rounded-2xl border border-slate-300 bg-white p-1.5 transition-shadow focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-500/15";
+/** 16px on a phone, because iOS zooms the page into a field with smaller text. */
+export const evaInputClass =
+  "h-9 min-w-0 flex-1 bg-transparent px-2 text-base text-slate-900 placeholder:text-slate-500 focus:outline-none sm:text-[13px]";
+export const evaSendButtonClass =
+  "inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-default disabled:bg-slate-200 disabled:text-slate-500 pointer-coarse:h-11 pointer-coarse:w-11";
+export const evaSuggestionClass =
+  "inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 pointer-coarse:min-h-11";
+const headerButtonClass =
+  "inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-white transition-colors hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-white pointer-coarse:h-11 pointer-coarse:w-11";
+
+const PANEL_TABS = [
+  { mode: "dictate", label: "Dictate", icon: Mic, activeClass: "bg-blue-600 text-white shadow-sm" },
+  { mode: "chat", label: "Chat", icon: MessageSquareText, activeClass: "bg-violet-600 text-white shadow-sm" },
+] as const;
+
+interface EvaPanelHeaderProps {
+  active: "dictate" | "chat";
+  subtitle: string;
+  avatarState: EvaAvatarState;
+  /** Without it there is only one pop-up to use here, so the switch is left out. */
+  onSwitch?: (mode: "dictate" | "chat") => void;
+  onOpenPage?: () => void;
+  onMinimize?: () => void;
+  onClose: () => void;
+  /** Beside an open form there is little room, so the switch becomes one button in the bar. */
+  isCompact?: boolean;
+  /** Makes the coloured bar the handle to move the pop-up with. */
+  dragProps?: React.HTMLAttributes<HTMLDivElement>;
+  /** The conversation buttons, beside the switch. */
+  children?: React.ReactNode;
+}
+
+/** The top of both pop-ups: who EVA is working for, and the switch between Dictate and Chat. */
+export function EvaPanelHeader({
+  active,
+  subtitle,
+  avatarState,
+  onSwitch,
+  onOpenPage,
+  onMinimize,
+  onClose,
+  isCompact = false,
+  dragProps,
+  children,
+}: EvaPanelHeaderProps) {
+  const other = PANEL_TABS.find(({ mode }) => mode !== active);
+  return (
+    <div className="shrink-0">
+      <div
+        {...dragProps}
+        className={cn(
+          "flex items-center gap-2.5 bg-linear-to-r from-blue-600 to-violet-600 py-2 pl-3 pr-2 text-white",
+          dragProps?.className
+        )}
+      >
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white">
+          <EvaAvatar size="sm" state={avatarState} interactive={false} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[15px] font-bold leading-5">EVA</div>
+          <div className="truncate text-xs font-medium leading-4 text-white/90">{subtitle}</div>
+        </div>
+        <div className="flex shrink-0 items-center">
+          {isCompact && onSwitch && other && (
+            <button
+              type="button"
+              onClick={() => onSwitch(other.mode)}
+              title={other.label}
+              aria-label={other.label}
+              className={headerButtonClass}
+            >
+              <other.icon className="h-4 w-4" />
+            </button>
+          )}
+          {onOpenPage && (
+            <button
+              type="button"
+              onClick={onOpenPage}
+              title="Open EVA's full page"
+              aria-label="Open EVA's full page"
+              className={headerButtonClass}
+            >
+              <Maximize2 className="h-4 w-4" />
+            </button>
+          )}
+          {onMinimize && (
+            <button
+              type="button"
+              onClick={onMinimize}
+              title="Make EVA small"
+              aria-label="Minimize EVA"
+              className={headerButtonClass}
+            >
+              <Minus className="h-[18px] w-[18px]" />
+            </button>
+          )}
+          <button type="button" onClick={onClose} title="Close EVA" aria-label="Close EVA" className={headerButtonClass}>
+            <X className="h-[18px] w-[18px]" />
+          </button>
+        </div>
+      </div>
+      {!isCompact && (onSwitch || children) && (
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
+          {onSwitch && (
+            <div role="group" aria-label="Use EVA by voice or text" className="flex rounded-xl bg-slate-100 p-1">
+              {PANEL_TABS.map(({ mode, label, icon: Icon, activeClass }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={mode === active}
+                  onClick={() => mode !== active && onSwitch(mode)}
+                  className={cn(
+                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 pointer-coarse:h-10",
+                    mode === active ? activeClass : "text-slate-600 hover:bg-white hover:text-slate-900"
+                  )}
+                >
+                  <Icon className="h-4 w-4" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * EvaFloatingChatCard
- * Modern brushed-glass persistent right-side AI assistant card that stays alive
+ * Persistent right-side AI assistant card that stays alive
  * across CRM page navigation, supporting SSE streaming, reversible page actions,
  * and 1-click confirmation cards for DB-saving writes.
  */
@@ -121,6 +257,14 @@ export function EvaFloatingChatCard({
       toast.error(msg);
     },
   });
+
+  // Leaving the chat turns its microphone off.
+  const { discardRecording } = inlineRecorder;
+  React.useEffect(() => {
+    if (mode === "chat") return;
+    discardRecording();
+    liveSpeech.cancel();
+  }, [mode, discardRecording, liveSpeech]);
 
   React.useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -412,118 +556,59 @@ export function EvaFloatingChatCard({
       data-eva-chat-card
       aria-label="Eva AI Assistant Chat"
       className={cn(
-        "fixed right-4 z-50 flex h-[min(590px,calc(100vh-84px))] w-[min(390px,calc(100vw-24px))] flex-col overflow-hidden rounded-[22px] border border-slate-200/90 bg-white shadow-2xl print:hidden animate-in fade-in slide-in-from-bottom-4 duration-250",
+        evaPanelClass,
+        "right-3 h-[min(600px,calc(100dvh-84px))] animate-in fade-in slide-in-from-bottom-4 duration-250 sm:right-4 motion-reduce:animate-none",
         // On a phone the chat would cover the form that it just opened.
         openForm && "max-sm:hidden",
         isOpdPage ? "bottom-16" : "bottom-4"
       )}
     >
-      {/* Top Aurora Accent Strip */}
-      <div
-        aria-hidden="true"
-        className={cn(
-          "h-[3px] w-full shrink-0",
-          isStreaming
-            ? "eva-aurora-border"
-            : "bg-gradient-to-r from-sky-400 via-[#2563EB] to-violet-500"
-        )}
-      />
-
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-200/70 bg-gradient-to-r from-sky-50/80 via-white to-violet-50/70 px-3.5 py-2.5 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="relative">
-            <EvaAvatar size="sm" state={isStreaming ? "thinking" : "idle"} showAura={isStreaming} />
-            <span
-              aria-hidden="true"
-              className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
-            />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1 text-[13px] font-bold text-slate-900 leading-none">
-              Eva AI
-              <Sparkles className="h-3 w-3 text-[#2563EB]" />
-            </div>
-            <div className="mt-1 text-[10px] font-medium text-slate-500 truncate">
-              {[
-                pageContext.pageLabel || "CRM Assistant",
-                pageContext.activePatientName || visit?.patientName,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setMode("dictate")}
-            title="Switch to live voice dock"
-            aria-label="Switch to live voice dock"
-            className="inline-flex h-7 items-center gap-1 rounded-full border border-sky-200/90 bg-sky-50/80 px-2.5 text-[10px] font-semibold text-[#2563EB] transition-colors hover:bg-sky-100 cursor-pointer"
-          >
-            <Mic className="h-3 w-3" />
-            Voice
-          </button>
-          <EvaConversationButtons
-            isListOpen={isListOpen}
-            onListOpenChange={(open) => setListOpenIn(open ? conversationId : null)}
-            disabled={isStreaming}
-            onStartNew={() => evaConversations.startNew()}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              setMode("closed");
-              router.push("/dashboard/copilot");
-            }}
-            title="Open Full Eva AI Workspace"
-            aria-label="Open Full Eva AI Workspace"
-            className="rounded-full p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-[#2563EB] cursor-pointer"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("closed")}
-            title="Close Eva AI"
-            aria-label="Close Eva AI"
-            className="rounded-full p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
+      <EvaPanelHeader
+        active="chat"
+        subtitle={[
+          pageContext.pageLabel || "Your clinic assistant",
+          pageContext.activePatientName || visit?.patientName,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        avatarState={isStreaming ? "thinking" : "idle"}
+        onSwitch={setMode}
+        onOpenPage={() => {
+          setMode("closed");
+          router.push("/dashboard/copilot");
+        }}
+        onClose={() => setMode("closed")}
+      >
+        <EvaConversationButtons
+          isListOpen={isListOpen}
+          onListOpenChange={(open) => setListOpenIn(open ? conversationId : null)}
+          disabled={isStreaming}
+          onStartNew={() => evaConversations.startNew()}
+        />
+      </EvaPanelHeader>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3.5 bg-gradient-to-b from-slate-50/50 via-white to-sky-50/30">
+      <div className="flex-1 overflow-y-auto space-y-3.5 bg-slate-50 px-3.5 py-3.5">
         {isListOpen ? (
           <EvaConversationList onClose={() => setListOpenIn(null)} />
         ) : messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-9 text-center space-y-3.5">
-            <div className="relative">
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 scale-125 rounded-full bg-gradient-to-tr from-sky-400/25 via-blue-500/20 to-violet-500/25 blur-xl"
-              />
-              <EvaAvatar size="xl" state="idle" showAura={true} />
-            </div>
+            <EvaAvatar size="xl" state="idle" showAura />
             <div>
-              <h3 className="text-sm font-bold text-slate-900">How can Eva AI help?</h3>
-              <p className="mt-1 text-[11.5px] leading-relaxed text-slate-500 max-w-[265px]">
-                Ask about patients, fill OPD forms by voice or text, add workup tabs, or navigate your clinic workspace.
+              <h3 className="text-base font-bold text-slate-900">How can EVA help?</h3>
+              <p className="mt-1 max-w-[280px] text-[13px] leading-relaxed text-slate-600">
+                Ask about a patient, fill a form, book a visit or open any page.
               </p>
             </div>
-            <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+            <div className="flex flex-wrap justify-center gap-2 pt-1">
               {quickPrompts.map((p) => (
                 <button
                   key={p.label}
                   type="button"
                   onClick={() => void sendMessage(p.prompt)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-sky-200/90 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-2xs transition-all hover:-translate-y-0.5 hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
+                  className={evaSuggestionClass}
                 >
-                  <Sparkles className="h-2.5 w-2.5 text-sky-500" />
+                  <Sparkles className="h-3.5 w-3.5" />
                   {p.label}
                 </button>
               ))}
@@ -544,7 +629,7 @@ export function EvaFloatingChatCard({
                 />
               ))}
               {statusLabel && (
-                <span className="ml-1 text-[10px] font-medium text-slate-500">
+                <span className="ml-1 text-xs font-medium text-slate-600">
                   {statusLabel}
                 </span>
               )}
@@ -572,9 +657,9 @@ export function EvaFloatingChatCard({
           e.preventDefault();
           void sendMessage();
         }}
-        className="border-t border-slate-200/70 bg-white p-2.5 shrink-0"
+        className="shrink-0 border-t border-slate-200 bg-white p-3"
       >
-        <div className="flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-50/90 p-1 pl-1.5 transition-all focus-within:border-sky-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-sky-500/12">
+        <div className={evaComposerClass}>
           <button
             type="button"
             disabled={isTranscribingMic || isStreaming}
@@ -590,39 +675,40 @@ export function EvaFloatingChatCard({
             title={inlineRecorder.isRecording ? "Stop & transcribe" : "Voice to text"}
             aria-label={inlineRecorder.isRecording ? "Stop & transcribe" : "Voice to text"}
             className={cn(
-              "inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2 shadow-2xs ring-1 transition-colors cursor-pointer disabled:opacity-50",
+              "inline-flex h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 pointer-coarse:h-11 pointer-coarse:min-w-11",
               inlineRecorder.isRecording
-                ? "bg-rose-600 text-white ring-rose-500"
-                : "bg-white text-slate-600 ring-slate-200/80 hover:bg-sky-50 hover:text-[#2563EB] hover:ring-sky-300"
+                ? "bg-rose-600 text-white hover:bg-rose-700"
+                : "bg-blue-50 text-blue-700 hover:bg-blue-100"
             )}
           >
             {isTranscribingMic ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : inlineRecorder.isRecording ? (
               <>
-                <Square className="h-2.5 w-2.5 fill-current" />
-                <span className="font-mono text-[10px] font-bold tabular-nums">
+                <Square className="h-3 w-3 fill-current" />
+                <span className="text-xs font-bold tabular-nums">
                   {inlineRecorder.seconds}s
                 </span>
               </>
             ) : (
-              <Mic className="h-3.5 w-3.5" />
+              <Mic className="h-4 w-4" />
             )}
           </button>
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask Eva AI or give a command..."
-            className="h-8 flex-1 bg-transparent px-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            placeholder="Ask EVA anything"
+            aria-label="Message to EVA"
+            className={evaInputClass}
           />
           <button
             type="submit"
             disabled={!input.trim() || isStreaming || inlineRecorder.isRecording || isTranscribingMic}
             aria-label="Send message"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#2563EB] to-indigo-600 text-white shadow-xs transition-all hover:scale-105 disabled:opacity-35 disabled:hover:scale-100 cursor-pointer"
+            className={evaSendButtonClass}
           >
-            <ArrowUp className="h-3.5 w-3.5 stroke-[2.5]" />
+            <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2.5} />
           </button>
         </div>
       </form>
