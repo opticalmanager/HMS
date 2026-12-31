@@ -14,7 +14,8 @@ export function isInEvaLayer(target: EventTarget | null | undefined): boolean {
   return pressedInLayer.has(target) || target.closest(EVA_LAYER_SELECTOR) !== null;
 }
 
-const OPEN_DIALOG_SELECTOR = '[role="dialog"][data-state="open"]';
+/** Eva's own menus are not a pop-up that she has to stay above. */
+const OPEN_DIALOG_SELECTOR = '[role="dialog"][data-state="open"]:not([data-eva-menu])';
 
 function subscribeToDialogs(onChange: () => void): () => void {
   // Dialogs are portalled straight into <body>, so watching its children is enough.

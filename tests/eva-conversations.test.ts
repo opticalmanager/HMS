@@ -23,12 +23,13 @@ import {
   newConversation,
   type EvaVisit,
 } from "@/lib/eva/eva-store";
-import { addForm, billRef, formState, popupRef, workupRef } from "@/lib/eva/form-refs";
+import { addForm, billRef, conversationStatus, formState, popupRef, workupRef } from "@/lib/eva/form-refs";
 import { recentTurns } from "@/lib/eva/recent-turns";
 import {
   joinMessages,
   saveEvaConversationSchema,
   type SaveEvaConversation,
+  type StoredEvaConversation,
 } from "@/lib/validations/eva-conversation";
 import { createEmptyWorkupData } from "@/lib/validations/opd-workup";
 import {
@@ -59,6 +60,7 @@ const content = (over: Partial<SaveEvaConversation> = {}): SaveEvaConversation =
   bill: null,
   ...over,
 });
+const allPages = { opd: true, billing: true, appointments: true };
 const unsavedBill: NonNullable<SaveEvaConversation["bill"]> = {
   draft: null,
   items: [
@@ -173,7 +175,7 @@ describe("Stored conversations", () => {
     ];
     for (const stranger of strangers) {
       await assert.rejects(EvaConversationService.get(stranger, conversation), /not found/i);
-      assert.deepEqual(await EvaConversationService.list(stranger), []);
+      assert.deepEqual(await EvaConversationService.list(stranger, allPages), []);
       assert.equal(await EvaConversationService.latest(stranger, { patientId: patientA }), null);
     }
     await assert.rejects(
@@ -240,13 +242,22 @@ describe("Stored conversations", () => {
         conversation,
         content({ patientId: patientB, appointmentId: visitB, messages: [message], bill })
       );
-    const openDrafts = async () =>
-      (await EvaConversationService.list(owner())).find((c) => c.id === conversation)?.openDrafts;
+    const listed = async (sees = allPages) => {
+      const all = await EvaConversationService.list(owner(), sees);
+      return all.find((c) => c.id === conversation)!;
+    };
+    const statesOf = async (sees = allPages) =>
+      (await listed(sees)).forms.map((form) => [form.label, form.filled, form.state]);
     const stateOf = async () =>
       (await EvaConversationService.visitStates(clinic, [visitB])).get(visitB);
 
     await save(unsavedBill);
-    assert.equal(await openDrafts(), 2);
+    assert.equal((await listed()).openDrafts, 2);
+    assert.equal(conversationStatus(await listed()), "open");
+    assert.deepEqual(await statesOf(), [
+      ["General OPD Consultation", "Dry eyes", "not_saved"],
+      ["Bill", "Refraction", "not_saved"],
+    ]);
     await db.insert(opdConsultations).values({
       organizationId: clinic,
       appointmentId: visitB,
@@ -284,7 +295,12 @@ describe("Stored conversations", () => {
       rx: "not_saved",
       bill: "issued",
     });
-    assert.equal(await openDrafts(), 0);
+    assert.equal((await listed()).openDrafts, 0);
+    assert.equal(conversationStatus(await listed()), "finalized");
+    assert.deepEqual(
+      (await statesOf({ ...allPages, billing: false })).map((form) => form[2]),
+      ["finalized", null]
+    );
     assert.deepEqual(
       (await EvaConversationService.visitStates(otherClinic, [visitB])).get(visitB)?.workups,
       {}
@@ -359,6 +375,55 @@ describe("The conversation on the screen", () => {
     assert.notEqual(current().id, earlier);
   });
 
+  it("comes back with its chat, tab and forms after other pages, patients and a refresh", async () => {
+    const answers = globalThis.fetch;
+    const server = new Map<string, StoredEvaConversation>();
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      const url = new URL(String(input), "http://test.local");
+      const key = url.pathname.split("/conversations/")[1];
+      if (init?.method === "PUT") {
+        const { patientId, appointmentId, ...rest } = JSON.parse(String(init.body)) as SaveEvaConversation;
+        const visit = patientId ? { patientId, appointmentId, patientName: "Patient" } : null;
+        server.set(key, { ...rest, id: key, visit, updatedAt: new Date().toISOString() });
+        return Response.json({ success: true });
+      }
+      const about = url.searchParams.get("appointmentId");
+      const found = key
+        ? server.get(key)
+        : [...server.values()].reverse().find((c) => !about || c.visit?.appointmentId === about);
+      return Response.json({ success: true, conversation: found ?? null });
+    }) as typeof fetch;
+    try {
+      const form = workupRef("GENERAL_OPD", "Dry eyes");
+      await evaConversations.start();
+      await evaConversations.openForVisit(asha);
+      const first = current().id;
+      evaStoreActions.setMessages([evaMessage("assistant", "Done.", { forms: [form] })]);
+      evaStoreActions.updateConversation(first, { tab: "bill", bill: unsavedBill });
+      const isWhole = () => {
+        const { id: openId, tab, bill, messages } = current();
+        assert.deepEqual([openId, tab, bill], [first, "bill", unsavedBill]);
+        assert.deepEqual(messages[0].forms, [form]);
+      };
+      for (let round = 0; round < 3; round++) {
+        await evaConversations.openForVisit(ravi);
+        assert.deepEqual([current().messages, current().bill], [[], null]);
+        await evaConversations.openForVisit(asha);
+        isWhole();
+        evaConversations.startNew();
+        assert.equal(await evaConversations.open(first), null);
+        isWhole();
+        // Nothing stays in the browser tab, like after a refresh or on another computer.
+        await evaConversations.forget();
+        await evaConversations.start();
+        await evaConversations.openForVisit(asha);
+        isWhole();
+      }
+    } finally {
+      globalThis.fetch = answers;
+    }
+  });
+
   it("is forgotten when the person signs out", async () => {
     await evaConversations.start();
     await evaConversations.openForVisit(asha);
@@ -396,6 +461,8 @@ describe("What a conversation holds", () => {
       workupRef("GENERAL_OPD", "Vision 6/9")
     );
     assert.deepEqual(forms.map((f) => f.filled), ["Dry eyes. Vision 6/9", "Refraction"]);
+    const longer = addForm(forms, billRef([{ description: "Refraction" }, { description: "Lens" }]));
+    assert.equal(longer[1].filled, "Refraction, Lens");
     assert.equal(formState(forms[1], null, true), "not_saved");
     assert.equal(formState(forms[0], { visit: { workups: {} }, appointments: {} }, false), "not_saved");
     assert.equal(formState(forms[0], null, false), null);

@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   conversationError,
   invalidRequest,
+  readFormAccess,
   requireConversationOwner,
 } from "@/lib/eva/conversation-access";
 import { EvaConversationService } from "@/services/domain/eva-conversation-service";
@@ -18,13 +19,14 @@ export async function GET(request: NextRequest) {
   try {
     const query = querySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
     if (!query.success) return invalidRequest();
-    const { owner } = await requireConversationOwner(request);
+    const { owner, role } = await requireConversationOwner(request);
     const { latest, ...about } = query.data;
-    return NextResponse.json(
-      latest
-        ? { success: true, conversation: await EvaConversationService.latest(owner, about) }
-        : { success: true, conversations: await EvaConversationService.list(owner) }
-    );
+    if (latest) {
+      const conversation = await EvaConversationService.latest(owner, about);
+      return NextResponse.json({ success: true, conversation });
+    }
+    const conversations = await EvaConversationService.list(owner, await readFormAccess(owner, role));
+    return NextResponse.json({ success: true, conversations });
   } catch (error) {
     return conversationError(error);
   }
