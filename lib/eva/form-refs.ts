@@ -5,6 +5,7 @@ import type {
   EvaFormRef,
   EvaFormState,
   EvaFormStates,
+  EvaFormSummary,
 } from "@/lib/validations/eva-conversation";
 import { OPD_WORKUP_META, type OpdWorkupReason } from "@/lib/validations/opd-workup";
 
@@ -78,6 +79,20 @@ export const FORM_STATE_LABELS: Record<EvaFormState, string> = {
   issued: "Issued",
   cancelled: "Cancelled",
 };
+
+/** One line for a list: what went into a form and where it stands now. */
+export const summarizeForm = (
+  form: EvaFormRef,
+  states: EvaFormStates | null,
+  hasUnsavedBill: boolean
+): EvaFormSummary => ({
+  key: form.key,
+  kind: form.kind,
+  label: form.label,
+  filled: form.filled,
+  popupForm: form.request?.form,
+  state: formState(form, states, hasUnsavedBill),
+});
 
 export const isFormOpen = (state: EvaFormState | null) => state === "draft" || state === "not_saved";
 

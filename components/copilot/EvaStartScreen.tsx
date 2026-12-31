@@ -6,8 +6,9 @@ import { EvaAvatar } from "./EvaAvatar";
 import { useEvaCommand } from "./EvaCommandProvider";
 import { EvaComposer } from "./EvaComposer";
 import { EvaMessageList } from "./EvaMessageList";
+import { EvaResumeQuestion } from "./EvaResumeQuestion";
 import type { StaffAccessSnapshot } from "@/hooks/useStaffAccess";
-import { useEvaMessages } from "@/lib/eva/eva-store";
+import { useEvaMessages, useEvaResume } from "@/lib/eva/eva-store";
 import { cn } from "@/lib/utils";
 
 const PLACEHOLDER =
@@ -56,7 +57,8 @@ export function EvaStartScreen({ doctorName, access }: EvaStartScreenProps) {
   const command = useEvaCommand();
   const { isListening, isBusy } = command;
   const endRef = React.useRef<HTMLDivElement>(null);
-  const hasConversation = messages.length > 0;
+  const isAsking = useEvaResume() !== null;
+  const hasConversation = messages.length > 0 && !isAsking;
 
   React.useEffect(() => {
     endRef.current?.scrollIntoView({ block: "nearest" });
@@ -115,6 +117,8 @@ export function EvaStartScreen({ doctorName, access }: EvaStartScreenProps) {
             right forms and fills them for you to check.
           </p>
         </div>
+
+        <EvaResumeQuestion className="mx-auto w-full max-w-lg" />
 
         <EvaComposer placeholder={PLACEHOLDER} roomy />
 

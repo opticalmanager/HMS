@@ -27,6 +27,7 @@ import {
   useEvaPageContext,
   useEvaVoiceStatus,
   useEvaPendingClarification,
+  useEvaResume,
 } from "@/lib/eva/eva-store";
 import { evaConversations } from "@/lib/eva/conversations";
 import { isEvaPagePath } from "@/lib/eva/eva-page-path";
@@ -41,6 +42,7 @@ import {
 } from "./EvaFloatingChatCard";
 import { EvaFormCards } from "./EvaFormCard";
 import { EvaQuestionCard } from "./EvaQuestionCard";
+import { EvaResumeQuestion } from "./EvaResumeQuestion";
 import { useIsDialogOpen } from "./EvaLayer";
 import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
 import { cn } from "@/lib/utils";
@@ -183,6 +185,7 @@ export function EvaVoiceDock({
   // Auto-start listening exactly once per dock open. Without the guard, a
   // too-short recording resets phase to "idle" and immediately re-opens the mic
   // in a loop, making it impossible to cancel a recording.
+  const isAsking = useEvaResume() !== null;
   const autoStartedRef = React.useRef(false);
   // Closing or switching to the chat drops the recording, so nothing may still say "listening".
   React.useEffect(() => {
@@ -193,7 +196,8 @@ export function EvaVoiceDock({
       autoStartedRef.current = false;
       return;
     }
-    if (onEvaPage) return;
+    // The person first says whether the last conversation goes on.
+    if (onEvaPage || isAsking) return;
     // The dock can open on a command that is still running, and must not listen over it.
     if (phase !== "idle") autoStartedRef.current = true;
     if (autoStartedRef.current) return;
@@ -202,7 +206,7 @@ export function EvaVoiceDock({
       void startListening();
     }, 120);
     return () => window.clearTimeout(t);
-  }, [isOpen, onEvaPage, phase, startListening]);
+  }, [isOpen, onEvaPage, isAsking, phase, startListening]);
 
   if (!isOpen) return null;
 
@@ -422,6 +426,7 @@ export function EvaVoiceDock({
             : () => {
                 command.reset();
                 setMode("closed");
+                if (!isAsking) evaConversations.goOn();
                 router.push("/dashboard/copilot");
               }
         }
@@ -456,6 +461,7 @@ export function EvaVoiceDock({
       </EvaPanelHeader>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+        {!isListening && !isBusy && <EvaResumeQuestion />}
         {isListening ? (
           <div className="flex items-center gap-3 rounded-2xl bg-blue-50 px-3 py-2">
             <EvaWaveform className="h-10 min-w-0 flex-1 overflow-hidden bg-transparent px-0 ring-0" />
@@ -466,7 +472,7 @@ export function EvaVoiceDock({
             {isDialogOpen && stopButton()}
           </div>
         ) : (
-          (isBusy || statusText) && (
+          (isBusy || (statusText && !isAsking)) && (
             <div
               role={phase === "error" ? "alert" : "status"}
               className={cn(

@@ -32,7 +32,10 @@ import {
   useEvaStreaming,
   useEvaPageContext,
   useEvaPendingClarification,
+  useEvaResume,
 } from "@/lib/eva/eva-store";
+import { useEvaCommand } from "./EvaCommandProvider";
+import { EvaResumeQuestion } from "./EvaResumeQuestion";
 import { evaConversations } from "@/lib/eva/conversations";
 import { addForm } from "@/lib/eva/form-refs";
 import { recentTurns } from "@/lib/eva/recent-turns";
@@ -214,6 +217,12 @@ export function EvaFloatingChatCard({
   /** The conversation from which the earlier ones are looked at. */
   const [listOpenIn, setListOpenIn] = React.useState<string | null>(null);
   const isListOpen = listOpenIn === conversationId && mode === "chat";
+  const resume = useEvaResume();
+  const command = useEvaCommand();
+  const startNew = () => {
+    command.reset();
+    evaConversations.startNew();
+  };
   const preparingRef = React.useRef(false);
   const bottomRef = React.useRef<HTMLDivElement>(null);
 
@@ -301,6 +310,7 @@ export function EvaFloatingChatCard({
     if (!text || isStreaming || preparingRef.current || inlineRecorder.isRecording || isTranscribingMic) return;
     setInput("");
     setListOpenIn(null);
+    evaConversations.beforeCommand();
     const prepared = await prepare();
     if (!prepared) return;
     const { requestContext, turns } = prepared;
@@ -575,6 +585,7 @@ export function EvaFloatingChatCard({
         onSwitch={setMode}
         onOpenPage={() => {
           setMode("closed");
+          if (!resume) evaConversations.goOn();
           router.push("/dashboard/copilot");
         }}
         onClose={() => setMode("closed")}
@@ -583,14 +594,20 @@ export function EvaFloatingChatCard({
           isListOpen={isListOpen}
           onListOpenChange={(open) => setListOpenIn(open ? conversationId : null)}
           disabled={isStreaming}
-          onStartNew={() => evaConversations.startNew()}
+          onStartNew={startNew}
         />
       </EvaPanelHeader>
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto space-y-3.5 bg-slate-50 px-3.5 py-3.5">
         {isListOpen ? (
-          <EvaConversationList onClose={() => setListOpenIn(null)} />
+          <EvaConversationList
+            onClose={() => setListOpenIn(null)}
+            onBeforeOpen={command.reset}
+            onStartNew={startNew}
+          />
+        ) : resume ? (
+          <EvaResumeQuestion />
         ) : messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-9 text-center space-y-3.5">
             <EvaAvatar size="xl" state="idle" showAura />
