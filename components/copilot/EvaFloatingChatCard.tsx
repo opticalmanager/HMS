@@ -467,7 +467,6 @@ export function EvaFloatingChatCard({
             Voice
           </button>
           <EvaConversationButtons
-            iconsOnly
             isListOpen={isListOpen}
             onListOpenChange={(open) => setListOpenIn(open ? conversationId : null)}
             disabled={isStreaming}

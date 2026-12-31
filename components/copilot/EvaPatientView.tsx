@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { useEvaPageBridge, type EvaActionResult } from "./EvaAssistantProvider";
 import { useEvaCommand } from "./EvaCommandProvider";
 import { EvaComposer } from "./EvaComposer";
-import { EvaConversationButtons, EvaConversationList } from "./EvaConversationList";
+import { EvaChatHistoryMenu } from "./EvaConversationList";
 import { EvaMessageList } from "./EvaMessageList";
 
 interface EvaPatientViewProps {
@@ -65,8 +65,6 @@ export function EvaPatientView({
   const [panelOpen, setPanelOpen] = React.useState(true);
   /** On screens without room for the conversation beside the forms, it opens over them. */
   const [drawerOpen, setDrawerOpen] = React.useState(false);
-  const [listOpenIn, setListOpenIn] = React.useState<string | null>(null);
-  const isListOpen = listOpenIn === conversation.id;
   const [activeReason, setActiveReason] = React.useState<OpdWorkupReason>("GENERAL_OPD");
   const [workups, setWorkups] = React.useState<{
     appointmentId: string;
@@ -107,7 +105,7 @@ export function EvaPatientView({
 
   React.useEffect(() => {
     endRef.current?.scrollIntoView({ block: "nearest" });
-  }, [messages, panelOpen, drawerOpen, isListOpen]);
+  }, [messages, panelOpen, drawerOpen]);
 
   useEvaPageBridge("eva-patient", {
     pageLabel: "Eva AI",
@@ -210,6 +208,12 @@ export function EvaPatientView({
             />
           </div>
         )}
+        <EvaChatHistoryMenu
+          compact
+          disabled={command.isBusy || command.isListening}
+          onStartNew={onClose}
+          onBeforeOpen={command.reset}
+        />
         <button
           type="button"
           onClick={() =>
@@ -292,33 +296,18 @@ export function EvaPatientView({
           >
             <div className="flex min-h-9 shrink-0 items-center justify-between border-b border-slate-200 pl-3 pr-1 text-xs font-bold text-slate-900">
               Conversation
-              <EvaConversationButtons
-                iconsOnly
-                isListOpen={isListOpen}
-                onListOpenChange={(open) => setListOpenIn(open ? conversation.id : null)}
-                disabled={command.isBusy || command.isListening}
-                onStartNew={onClose}
-              />
             </div>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-              {isListOpen && (
-                <EvaConversationList
-                  onClose={() => setListOpenIn(null)}
-                  onBeforeOpen={command.reset}
-                />
-              )}
-              {!isListOpen && messages.length === 0 && (
+              {messages.length === 0 && (
                 <p className="text-xs leading-relaxed text-slate-500">
                   Dictate everything in one go. Eva puts each detail in the right form and opens
                   it for you. Say more at any time to add or change something.
                 </p>
               )}
-              {!isListOpen && (
-                <EvaMessageList
-                  isBusy={command.isBusy}
-                  onFormShown={() => setDrawerOpen(false)}
-                />
-              )}
+              <EvaMessageList
+                isBusy={command.isBusy}
+                onFormShown={() => setDrawerOpen(false)}
+              />
               <div ref={endRef} />
             </div>
             {suggestions.length > 0 && !command.isBusy && !command.isListening && (

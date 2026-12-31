@@ -135,8 +135,16 @@ export interface EvaConversationSummary {
   patientName: string | null;
   patientUhid: string | null;
   updatedAt: string;
-  /** Drafts and unsaved forms that Eva filled in it. */
+  /** The forms that Eva filled in it, with what went in and where each stands now. */
+  forms: EvaFormSummary[];
+  /** Drafts and unsaved forms among them. */
   openDrafts: number;
+}
+
+export interface EvaFormSummary extends Pick<EvaFormRef, "key" | "kind" | "label" | "filled"> {
+  popupForm?: EvaFormRequest["form"];
+  /** Null for a form that this person may not open. */
+  state: EvaFormState | null;
 }
 
 export type EvaFormState =

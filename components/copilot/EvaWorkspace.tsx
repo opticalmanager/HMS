@@ -26,7 +26,7 @@ import {
   type EvaSelectPatientResult,
 } from "./EvaAssistantProvider";
 import { useEvaCommand } from "./EvaCommandProvider";
-import { EvaConversationButtons, EvaConversationList } from "./EvaConversationList";
+import { EvaChatHistoryMenu } from "./EvaConversationList";
 import { EvaPatientView } from "./EvaPatientView";
 import { EvaQueueRail } from "./EvaQueueRail";
 import { EvaStartScreen } from "./EvaStartScreen";
@@ -68,8 +68,6 @@ export function EvaWorkspace() {
 
   const conversation = useEvaConversation();
   const isConversationReady = useEvaConversationReady();
-  const [listOpenIn, setListOpenIn] = React.useState<string | null>(null);
-  const isListOpen = listOpenIn === conversation.id;
 
   const [visit, setVisit] = React.useState<Appointment | null>(null);
   const [patient, setPatient] = React.useState<Patient | null>(null);
@@ -413,11 +411,10 @@ export function EvaWorkspace() {
               </span>
             )}
             <span className="ml-auto">
-              <EvaConversationButtons
-                isListOpen={isListOpen}
-                onListOpenChange={(open) => setListOpenIn(open ? conversation.id : null)}
+              <EvaChatHistoryMenu
                 disabled={command.isBusy || command.isListening}
                 onStartNew={startNew}
+                onBeforeOpen={command.reset}
               />
             </span>
           </div>
@@ -437,18 +434,7 @@ export function EvaWorkspace() {
               </button>
             </div>
           )}
-          {isListOpen ? (
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-              <div className="mx-auto w-full max-w-2xl">
-                <EvaConversationList
-                  onClose={() => setListOpenIn(null)}
-                  onBeforeOpen={command.reset}
-                />
-              </div>
-            </div>
-          ) : (
-            <EvaStartScreen doctorName={queue.ownDoctor?.fullName} access={access} />
-          )}
+          <EvaStartScreen doctorName={queue.ownDoctor?.fullName} access={access} />
         </div>
       )}
 

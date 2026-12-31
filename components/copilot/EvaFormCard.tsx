@@ -34,15 +34,18 @@ const POPUP_ICONS: Record<EvaFormRequest["form"], LucideIcon> = {
   new_enquiry: MessageSquarePlus,
 };
 
-const iconOf = (form: EvaFormRef): LucideIcon =>
+export const evaFormIcon = (
+  form: Pick<EvaFormRef, "kind">,
+  popupForm?: EvaFormRequest["form"]
+): LucideIcon =>
   form.kind === "rx"
     ? Pill
     : form.kind === "bill"
       ? Receipt
       : form.kind === "workup"
         ? ClipboardList
-        : form.request
-          ? POPUP_ICONS[form.request.form]
+        : popupForm
+          ? POPUP_ICONS[popupForm]
           : FileText;
 
 const STATE_STYLES: Record<EvaFormState, string> = {
@@ -54,6 +57,19 @@ const STATE_STYLES: Record<EvaFormState, string> = {
   issued: "border-emerald-200 bg-emerald-50 text-emerald-700",
   cancelled: "border-slate-200 bg-slate-100 text-slate-600",
 };
+
+export function EvaFormStateBadge({ state }: { state: EvaFormState }) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 rounded-full border px-1.5 py-px text-[10px] font-semibold",
+        STATE_STYLES[state]
+      )}
+    >
+      {FORM_STATE_LABELS[state]}
+    </span>
+  );
+}
 
 /** The forms that Eva filled, each with its patient and where it stands now. */
 export function EvaFormCards({
@@ -83,7 +99,7 @@ export function EvaFormCards({
   return (
     <ul aria-label="Forms that Eva filled" className={cn("space-y-1.5", className)}>
       {forms.map((form) => {
-        const Icon = iconOf(form);
+        const Icon = evaFormIcon(form, form.request?.form);
         const state = formState(form, states, bill !== null);
         const patientName = form.kind === "popup" ? form.patientName : visit?.patientName;
         return (
@@ -106,16 +122,7 @@ export function EvaFormCards({
                   <span className="min-w-0 text-[12px] font-semibold leading-snug text-slate-900 [overflow-wrap:anywhere]">
                     {form.label}
                   </span>
-                  {state && (
-                    <span
-                      className={cn(
-                        "shrink-0 rounded-full border px-1.5 py-px text-[10px] font-semibold",
-                        STATE_STYLES[state]
-                      )}
-                    >
-                      {FORM_STATE_LABELS[state]}
-                    </span>
-                  )}
+                  {state && <EvaFormStateBadge state={state} />}
                 </span>
                 {patientName && (
                   <span className="block truncate text-[11px] text-slate-500">{patientName}</span>

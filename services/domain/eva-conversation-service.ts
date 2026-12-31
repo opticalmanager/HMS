@@ -8,11 +8,15 @@ import { opdRxDrafts } from "@/db/schema/patient-documents";
 import { patients } from "@/db/schema/patients";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { db } from "@/lib/drizzle";
+import { addForm, billRef, formState, isFormOpen } from "@/lib/eva/form-refs";
 import {
   joinMessages,
   type EvaConversationContent,
   type EvaConversationSummary,
+  type EvaFormRef,
   type EvaFormState,
+  type EvaFormStates,
+  type EvaFormSummary,
   type EvaVisitStates,
   type SaveEvaConversation,
   type StoredEvaConversation,
@@ -36,6 +40,9 @@ export interface EvaConversationOwner {
   userId: string;
   branchLimit: string[] | null;
 }
+
+/** The pages of today's Staff Access that decide which form states a person may see. */
+export type EvaFormAccess = Record<"opd" | "billing" | "appointments", boolean>;
 
 const LIST_LENGTH = 40;
 /** After this time a new day has started, so the last patient is not opened by itself. */
@@ -135,7 +142,10 @@ export class EvaConversationService {
     return this.stored(found);
   }
 
-  static async list(owner: EvaConversationOwner): Promise<EvaConversationSummary[]> {
+  static async list(
+    owner: EvaConversationOwner,
+    sees: EvaFormAccess
+  ): Promise<EvaConversationSummary[]> {
     const rows = await this.find(
       this.mine(
         owner,
@@ -143,31 +153,42 @@ export class EvaConversationService {
       ),
       LIST_LENGTH
     );
-    const visits = await this.visitStates(
-      owner.organizationId,
-      rows.flatMap(({ row }) => row.appointmentId ?? [])
-    );
-    return rows.map(({ row, patientName, uhid }) => {
-      const forms = new Map(
-        row.contentJson.messages.flatMap((m) => m.forms ?? []).map((form) => [form.key, form])
+    const filled = rows.map(({ row }) => {
+      const { messages, bill } = row.contentJson;
+      const forms = messages.reduce<EvaFormRef[]>((all, m) => (m.forms ?? []).reduce(addForm, all), []);
+      return bill && !forms.some((form) => form.kind === "bill")
+        ? [...forms, billRef(bill.items ?? [])]
+        : forms;
+    });
+    const [visits, made] = await Promise.all([
+      this.visitStates(
+        owner.organizationId,
+        rows.flatMap(({ row }) => row.appointmentId ?? [])
+      ),
+      this.appointmentStates(owner, [
+        ...new Set(filled.flat().flatMap((form) => form.saved?.appointmentId ?? [])),
+      ]),
+    ]);
+    return rows.map(({ row, patientName, uhid }, index) => {
+      const states = visibleStates(visits.get(row.appointmentId ?? ""), made, sees);
+      const forms = filled[index].map(
+        (form): EvaFormSummary => ({
+          key: form.key,
+          kind: form.kind,
+          label: form.label,
+          filled: form.filled,
+          popupForm: form.request?.form,
+          state: formState(form, states, row.hasUnsavedBill && sees.billing),
+        })
       );
-      const state = visits.get(row.appointmentId ?? "") ?? EMPTY_VISIT;
-      const open = [...forms.values()].filter((form) => {
-        if (form.kind === "popup") return !form.saved;
-        if (!row.appointmentId) return false;
-        if (form.kind === "bill") return row.hasUnsavedBill || isOpen(state.bill);
-        return isOpen(
-          form.kind === "rx" ? state.rx : (form.workupReason && state.workups[form.workupReason]) || "not_saved"
-        );
-      });
-      const billCounted = open.some((form) => form.kind === "bill");
       return {
         id: row.id,
         title: row.title,
         patientName: row.patientId ? patientName : null,
         patientUhid: row.patientId ? uhid : null,
         updatedAt: row.updatedAt.toISOString(),
-        openDrafts: open.length + (row.hasUnsavedBill && !billCounted ? 1 : 0),
+        forms,
+        openDrafts: forms.filter((form) => isFormOpen(form.state)).length,
       };
     });
   }
@@ -381,4 +402,19 @@ export class EvaConversationService {
   }
 }
 
-const isOpen = (state: EvaFormState) => state === "draft" || state === "not_saved";
+/** Only the states of the pages that this person may open. */
+export function visibleStates(
+  visit: EvaVisitStates | undefined,
+  made: Record<string, EvaFormState>,
+  sees: EvaFormAccess
+): EvaFormStates {
+  return {
+    visit: visit
+      ? {
+          ...(sees.opd ? { workups: visit.workups, rx: visit.rx } : {}),
+          ...(sees.billing ? { bill: visit.bill } : {}),
+        }
+      : null,
+    appointments: sees.appointments || sees.opd ? made : {},
+  };
+}

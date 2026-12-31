@@ -1,12 +1,26 @@
 "use client";
 
 import * as React from "react";
-import { History, Loader2, MessageSquare, SquarePen, Trash2, UserRound } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  CircleDashed,
+  History,
+  Loader2,
+  MessageSquare,
+  SquarePen,
+  Trash2,
+  UserRound,
+} from "lucide-react";
 import { toast } from "sonner";
 import { evaConversations } from "@/lib/eva/conversations";
 import { useEvaConversation } from "@/lib/eva/eva-store";
+import { conversationStatus } from "@/lib/eva/form-refs";
 import type { EvaConversationSummary } from "@/lib/validations/eva-conversation";
 import { cn } from "@/lib/utils";
+import { EvaFormStateBadge, evaFormIcon } from "./EvaFormCard";
 
 const TIME = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
@@ -18,55 +32,133 @@ const TIME = new Intl.DateTimeFormat("en-IN", {
 const buttonClass =
   "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 cursor-pointer pointer-coarse:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center";
 
-interface EvaConversationButtonsProps {
-  isListOpen: boolean;
-  onListOpenChange: (open: boolean) => void;
+const FILTERS = [
+  { key: "all", label: "All" },
+  { key: "open", label: "Not finalized" },
+  { key: "finalized", label: "Finalized" },
+] as const;
+type Filter = (typeof FILTERS)[number]["key"];
+
+const FORMS_SHOWN = 3;
+
+interface NewConversationButtonProps {
   /** While Eva works, her answer belongs to the conversation on the screen. */
   disabled?: boolean;
   onStartNew: () => void;
-  /** Shows only the icons, for a narrow header. */
-  iconsOnly?: boolean;
+  labelClassName: string;
 }
 
-/** "New conversation" and the way to the earlier ones. */
+function NewConversationButton({ disabled, onStartNew, labelClassName }: NewConversationButtonProps) {
+  const { messages, visit } = useEvaConversation();
+  if (messages.length === 0 && !visit) return null;
+  return (
+    <button
+      type="button"
+      onClick={onStartNew}
+      disabled={disabled}
+      title="New conversation. This one stays in your chat history."
+      className={buttonClass}
+    >
+      <SquarePen className="h-3.5 w-3.5" />
+      <span className={labelClassName}>New conversation</span>
+    </button>
+  );
+}
+
+interface EvaConversationButtonsProps {
+  isListOpen: boolean;
+  onListOpenChange: (open: boolean) => void;
+  disabled?: boolean;
+  onStartNew: () => void;
+}
+
+/** "New conversation" and the chat history, for the narrow header of the chat card. */
 export function EvaConversationButtons({
   isListOpen,
   onListOpenChange,
   disabled,
   onStartNew,
-  iconsOnly,
 }: EvaConversationButtonsProps) {
-  const { messages, visit } = useEvaConversation();
-  const isUsed = messages.length > 0 || visit !== null;
-  const label = iconsOnly ? "sr-only" : "max-sm:sr-only";
   return (
     <span className="flex shrink-0 items-center">
-      {isUsed && (
-        <button
-          type="button"
-          onClick={() => {
-            onListOpenChange(false);
-            onStartNew();
-          }}
-          disabled={disabled}
-          title="New conversation. This one stays in your list."
-          className={buttonClass}
-        >
-          <SquarePen className="h-3.5 w-3.5" />
-          <span className={label}>New conversation</span>
-        </button>
-      )}
+      <NewConversationButton
+        disabled={disabled}
+        labelClassName="sr-only"
+        onStartNew={() => {
+          onListOpenChange(false);
+          onStartNew();
+        }}
+      />
       <button
         type="button"
         onClick={() => onListOpenChange(!isListOpen)}
         disabled={disabled}
         aria-expanded={isListOpen}
-        title="Earlier conversations"
+        title="Chat history"
         className={cn(buttonClass, isListOpen && "bg-blue-50 text-blue-700")}
       >
         <History className="h-3.5 w-3.5" />
-        <span className={label}>Earlier conversations</span>
+        <span className="sr-only">Chat history</span>
       </button>
+    </span>
+  );
+}
+
+interface EvaChatHistoryMenuProps {
+  disabled?: boolean;
+  onStartNew: () => void;
+  /** Stops what is still running in the open conversation. */
+  onBeforeOpen: () => void;
+  /** Leaves room for the patient's own buttons in the same header. */
+  compact?: boolean;
+}
+
+/** The chat history in the top corner of EVA's page, as a dropdown. */
+export function EvaChatHistoryMenu({
+  disabled,
+  onStartNew,
+  onBeforeOpen,
+  compact,
+}: EvaChatHistoryMenuProps) {
+  const [open, setOpen] = React.useState(false);
+  const label = compact ? "max-xl:sr-only" : "max-sm:sr-only";
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      <NewConversationButton
+        disabled={disabled}
+        labelClassName={compact ? "sr-only" : "max-sm:sr-only"}
+        onStartNew={onStartNew}
+      />
+      <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Trigger asChild>
+          <button
+            type="button"
+            disabled={disabled}
+            title="Chat history"
+            className={cn(
+              buttonClass,
+              "border border-slate-300/90 bg-white hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700",
+              open && "border-blue-300 bg-blue-50 text-blue-700"
+            )}
+          >
+            <History className="h-3.5 w-3.5" />
+            <span className={label}>Chat history</span>
+            <ChevronDown className={cn("h-3 w-3 transition-transform", open && "rotate-180")} />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            data-eva-menu
+            align="end"
+            sideOffset={6}
+            collisionPadding={8}
+            aria-label="Chat history"
+            className="z-50 flex max-h-[min(36rem,var(--radix-popover-content-available-height))] w-[min(25rem,calc(100vw-1rem))] flex-col overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3 shadow-xl outline-none print:hidden"
+          >
+            <EvaConversationList onClose={() => setOpen(false)} onBeforeOpen={onBeforeOpen} />
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
     </span>
   );
 }
@@ -78,10 +170,56 @@ interface EvaConversationListProps {
   onBeforeOpen?: () => void;
 }
 
+/** What Eva changed in one conversation: each form with what went in and where it stands now. */
+function ConversationForms({ forms }: { forms: EvaConversationSummary["forms"] }) {
+  const [showAll, setShowAll] = React.useState(false);
+  if (forms.length === 0) return null;
+  const hidden = forms.length - FORMS_SHOWN;
+  return (
+    <div className="border-t border-slate-100 px-2.5 py-1.5">
+      <ul aria-label="Forms changed in this conversation" className="space-y-1">
+        {(showAll ? forms : forms.slice(0, FORMS_SHOWN)).map((form) => {
+          const Icon = evaFormIcon(form, form.popupForm);
+          return (
+            <li key={form.key} className="flex items-start gap-1.5 text-[11px] leading-snug">
+              <Icon className="mt-px h-3.5 w-3.5 shrink-0 text-blue-600" />
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold text-slate-800">{form.label}</span>
+                {form.filled && (
+                  <span
+                    className={cn(
+                      "text-slate-500 [overflow-wrap:anywhere]",
+                      showAll ? "block" : "line-clamp-1"
+                    )}
+                  >
+                    {form.filled}
+                  </span>
+                )}
+              </span>
+              {form.state && <EvaFormStateBadge state={form.state} />}
+            </li>
+          );
+        })}
+      </ul>
+      {(hidden > 0 || showAll || forms.some((form) => (form.filled?.length ?? 0) > 45)) && (
+        <button
+          type="button"
+          onClick={() => setShowAll(!showAll)}
+          aria-expanded={showAll}
+          className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer pointer-coarse:min-h-11"
+        >
+          {showAll ? "Show less" : hidden > 0 ? `Show all ${forms.length} changes` : "Show full details"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** This person's own conversations, newest first. Opening one brings back its chat and forms. */
 export function EvaConversationList({ onClose, onBeforeOpen }: EvaConversationListProps) {
   const { id: openId } = useEvaConversation();
   const [items, setItems] = React.useState<EvaConversationSummary[] | null>(null);
+  const [filter, setFilter] = React.useState<Filter>("all");
   const [problem, setProblem] = React.useState<string | null>(null);
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
@@ -116,16 +254,18 @@ export function EvaConversationList({ onClose, onBeforeOpen }: EvaConversationLi
     else toast.error("The conversation could not be deleted. Please try again.");
   };
 
+  const shown = items?.filter((item) => filter === "all" || conversationStatus(item) === filter);
+
   return (
-    <section aria-label="Earlier conversations" className="space-y-2">
+    <section aria-label="Chat history" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-bold text-slate-900">Earlier conversations</h2>
+        <h2 className="text-xs font-bold text-slate-900">Chat history</h2>
         <button
           type="button"
           onClick={onClose}
           className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer pointer-coarse:min-h-11"
         >
-          Back
+          Close
         </button>
       </div>
       {problem && (
@@ -138,13 +278,39 @@ export function EvaConversationList({ onClose, onBeforeOpen }: EvaConversationLi
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading...
         </p>
       )}
+      {items && items.length > 0 && (
+        <div role="group" aria-label="Show" className="flex gap-1">
+          {FILTERS.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={filter === key}
+              onClick={() => setFilter(key)}
+              className={cn(
+                "h-7 rounded-full border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer pointer-coarse:h-11",
+                filter === key
+                  ? "border-blue-600 bg-blue-600 text-white"
+                  : "border-slate-200 bg-white text-slate-600 hover:border-blue-300 hover:text-blue-700"
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {items && items.length > 0 && shown?.length === 0 && (
+        <p className="py-4 text-xs text-slate-500">
+          {filter === "open" ? "Every conversation is finalized." : "No conversation is finalized yet."}
+        </p>
+      )}
       {items?.length === 0 && (
         <p className="py-6 text-xs leading-relaxed text-slate-500">
           Your conversations with Eva are listed here, with their patient and forms.
         </p>
       )}
       <ul className="space-y-1.5">
-        {items?.map((item) => {
+        {shown?.map((item) => {
+          const status = conversationStatus(item);
           const Icon = item.patientName ? UserRound : MessageSquare;
           const isOpen = item.id === openId;
           return (
@@ -181,13 +347,29 @@ export function EvaConversationList({ onClose, onBeforeOpen }: EvaConversationLi
                     )}
                     <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-slate-500">
                       {TIME.format(new Date(item.updatedAt))}
-                      {isOpen && <span className="font-semibold text-blue-700">Open now</span>}
-                      {item.openDrafts > 0 && (
-                        <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 font-semibold text-amber-800">
-                          {item.openDrafts} not finished
+                      {status === "open" && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-1.5 font-semibold text-amber-800">
+                          <CircleDashed className="h-3 w-3" />
+                          Not finalized · {item.openDrafts} left
+                        </span>
+                      )}
+                      {status === "finalized" && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 font-semibold text-emerald-700">
+                          <CircleCheck className="h-3 w-3" />
+                          Finalized
                         </span>
                       )}
                     </span>
+                  </span>
+                  <span className="mt-1.5 flex shrink-0 items-center text-[11px] font-semibold text-blue-700">
+                    {isOpen ? (
+                      "Open now"
+                    ) : (
+                      <>
+                        {status === "finalized" ? "View" : "Continue"}
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </>
+                    )}
                   </span>
                 </button>
                 <button
@@ -200,6 +382,7 @@ export function EvaConversationList({ onClose, onBeforeOpen }: EvaConversationLi
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
+              <ConversationForms forms={item.forms} />
               {deletingId === item.id && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-2.5 py-2 text-[11px] text-slate-600">
                   <span className="min-w-0 flex-1 basis-40">

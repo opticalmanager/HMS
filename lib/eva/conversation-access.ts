@@ -1,9 +1,15 @@
 import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
-import { getEffectiveBranchScope, handleAuthError, requireApiAccess } from "@/lib/auth-guard";
+import {
+  getEffectiveBranchScope,
+  getStaffAccessContext,
+  handleAuthError,
+  requireApiAccess,
+} from "@/lib/auth-guard";
 import {
   EvaConversationError,
   type EvaConversationOwner,
+  type EvaFormAccess,
 } from "@/services/domain/eva-conversation-service";
 import { isMissingTable } from "@/services/domain/patient-document-service";
 
@@ -25,6 +31,20 @@ export async function requireConversationOwner(request: NextRequest) {
     branchLimit: scope.isRestricted ? scope.allowedBranchIds : null,
   };
   return { owner, role };
+}
+
+/** Which form states this person may see, from today's Staff Access. */
+export async function readFormAccess(
+  owner: EvaConversationOwner,
+  role: Parameters<typeof getStaffAccessContext>[2]
+): Promise<EvaFormAccess> {
+  const { allowedPages } = await getStaffAccessContext(owner.organizationId, owner.userId, role);
+  const hasPage = (page: string) => role === "owner" || allowedPages.includes(page);
+  return {
+    opd: hasPage("opd"),
+    billing: hasPage("billing"),
+    appointments: hasPage("appointments"),
+  };
 }
 
 export const invalidRequest = () =>

@@ -1,6 +1,11 @@
 import type { EvaPageAction } from "@/modules/ai/copilot/tool-registry";
 import { EVA_FORM_LABELS, type EvaFormRequest } from "@/lib/eva/form-request";
-import type { EvaFormRef, EvaFormState, EvaFormStates } from "@/lib/validations/eva-conversation";
+import type {
+  EvaConversationSummary,
+  EvaFormRef,
+  EvaFormState,
+  EvaFormStates,
+} from "@/lib/validations/eva-conversation";
 import { OPD_WORKUP_META, type OpdWorkupReason } from "@/lib/validations/opd-workup";
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -55,10 +60,12 @@ export const popupRef = (id: string, request: EvaFormRequest, label: string): Ev
 export function addForm(forms: EvaFormRef[], next: EvaFormRef): EvaFormRef[] {
   const before = forms.find((form) => form.key === next.key);
   if (!before) return [...forms, next];
-  const filled =
-    before.filled && next.filled && !before.filled.includes(next.filled)
-      ? `${before.filled}. ${next.filled}`.slice(0, 600)
-      : next.filled || before.filled;
+  const [old = "", added = ""] = [before.filled, next.filled];
+  const filled = old.includes(added)
+    ? old
+    : added.includes(old)
+      ? added
+      : `${old}. ${added}`.slice(0, 600);
   return forms.map((form) => (form === before ? { ...before, ...next, filled } : form));
 }
 
@@ -71,6 +78,15 @@ export const FORM_STATE_LABELS: Record<EvaFormState, string> = {
   issued: "Issued",
   cancelled: "Cancelled",
 };
+
+export const isFormOpen = (state: EvaFormState | null) => state === "draft" || state === "not_saved";
+
+/** Finalized means that Eva filled forms and none of them is waiting for a person. */
+export const conversationStatus = ({
+  forms,
+  openDrafts,
+}: Pick<EvaConversationSummary, "forms" | "openDrafts">): "finalized" | "open" | "chat" =>
+  openDrafts > 0 ? "open" : forms.some((form) => form.state !== null) ? "finalized" : "chat";
 
 /** Where a form stands now, or null while that is not known or may not be shown. */
 export function formState(

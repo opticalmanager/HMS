@@ -319,7 +319,7 @@ export const evaConversations = {
       ? { conversations: answer.data.conversations as EvaConversationSummary[] }
       : {
           error: String(
-            answer?.data.error || "Earlier conversations could not be loaded. Check the connection."
+            answer?.data.error || "The chat history could not be loaded. Check the connection."
           ),
         };
   },
