@@ -79,6 +79,7 @@ export const patientIntakeSchema = z
     age: z.coerce.number().int().min(0).max(120).optional(),
     email: z.string().trim().email("Invalid email").optional().or(z.literal("")),
     address: z.string().trim().optional(),
+    permanentAddress: z.string().trim().optional(),
     city: z.string().trim().optional(),
     pincode: z.string().trim().optional(),
     bloodGroup: z.enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]).optional(),

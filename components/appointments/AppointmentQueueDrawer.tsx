@@ -460,7 +460,7 @@ export function AppointmentQueueDrawer({
                     onClick={() => handleStatusChange(apt.id, "arrived")}
                     className="h-6 text-[10px] bg-amber-600 hover:bg-amber-700 text-white px-2 rounded focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                   >
-                    Check In (Arrived)
+                    Confirm Arrival
                   </Button>
                 )}
 

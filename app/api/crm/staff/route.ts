@@ -48,10 +48,10 @@ const createStaffSchema = z
     department: optionalTrimmedString,
     phone: optionalTrimmedString,
     alternatePhone: optionalTrimmedString,
-    gender: z
-      .enum(["male", "female", "other", "prefer_not_to_say"])
-      .optional()
-      .nullable(),
+    gender: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? null : v),
+      z.enum(["male", "female", "other", "prefer_not_to_say"]).optional().nullable(),
+    ),
     dateOfBirth: optionalTrimmedString,
     joiningDate: optionalTrimmedString,
     address: optionalTrimmedString,

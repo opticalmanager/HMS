@@ -14,6 +14,10 @@ import {
   RemoveRowButton,
   VA_OPTIONS,
   NEAR_VA_OPTIONS,
+  SPH_SUGGESTIONS,
+  CYL_SUGGESTIONS,
+  AXIS_SUGGESTIONS,
+  ADD_SUGGESTIONS,
 } from "./ClinicalFormPrimitives";
 
 interface RgpLensFormProps {
@@ -223,18 +227,18 @@ export function RgpLensForm({ data, onChange, readOnly }: RgpLensFormProps) {
               <div>
                 <FieldLabel className="text-slate-700">Over Contact Lens Refraction</FieldLabel>
                 <div className="grid grid-cols-3 gap-2">
-                  <CompactInput placeholder="Sph" value={data[refKey].sph} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], sph: v } })} disabled={readOnly} />
-                  <CompactInput placeholder="Cyl" value={data[refKey].cyl} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], cyl: v } })} disabled={readOnly} />
-                  <CompactInput placeholder="Axis" value={data[refKey].axis} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], axis: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Sph" value={data[refKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], sph: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Cyl" value={data[refKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], cyl: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Axis" value={data[refKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], axis: v } })} disabled={readOnly} />
                 </div>
               </div>
 
               <div>
                 <FieldLabel className="text-slate-700">Over Contact Lens Acceptance</FieldLabel>
                 <div className="grid grid-cols-5 gap-1.5">
-                  <CompactInput placeholder="Sph" value={data[accKey].sph} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], sph: v } })} disabled={readOnly} />
-                  <CompactInput placeholder="Cyl" value={data[accKey].cyl} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], cyl: v } })} disabled={readOnly} />
-                  <CompactInput placeholder="Axis" value={data[accKey].axis} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], axis: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Sph" value={data[accKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], sph: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Cyl" value={data[accKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], cyl: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Axis" value={data[accKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], axis: v } })} disabled={readOnly} />
                   <CompactSelect placeholder="BCVA" value={data[accKey].bcva} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
                   <CompactSelect placeholder="Near" value={data[accKey].nearVision} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], nearVision: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
                 </div>
@@ -243,7 +247,7 @@ export function RgpLensForm({ data, onChange, readOnly }: RgpLensFormProps) {
               <div>
                 <FieldLabel className="text-slate-700">Spherical Equivalence</FieldLabel>
                 <div className="grid grid-cols-3 gap-2">
-                  <CompactInput placeholder="Sph" value={data[seKey].sph} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], sph: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Sph" value={data[seKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], sph: v } })} disabled={readOnly} />
                   <CompactSelect placeholder="BCVA" value={data[seKey].bcva} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
                   <CompactSelect placeholder="Near" value={data[seKey].nearVision} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], nearVision: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
                 </div>
@@ -278,7 +282,7 @@ export function RgpLensForm({ data, onChange, readOnly }: RgpLensFormProps) {
                   <div><FieldLabel>BCVA</FieldLabel><CompactSelect value={fp.bcva} onChange={(v) => updateFp("bcva", v)} options={VA_OPTIONS} disabled={readOnly} /></div>
                   <div>
                     <FieldLabel>Add Near over CL</FieldLabel>
-                    <CompactInput value={fp.addNearValue} onChange={(v) => updateFp("addNearValue", v)} placeholder="+0.00" disabled={readOnly} />
+                    <CompactSelect compact value={fp.addNearValue} onChange={(v) => updateFp("addNearValue", v)} options={ADD_SUGGESTIONS} placeholder="+0.00" disabled={readOnly} />
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

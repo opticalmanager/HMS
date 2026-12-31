@@ -353,6 +353,7 @@ export class PatientDomainService {
       age?: number | null;
       email?: string | null;
       address?: string | null;
+      permanentAddress?: string | null;
       city?: string | null;
       pincode?: string | null;
       bloodGroup?: "A+" | "A-" | "B+" | "B-" | "AB+" | "AB-" | "O+" | "O-" | null;
@@ -471,6 +472,12 @@ export class PatientDomainService {
           patchValues.referralSource = input.referralSource;
           patchValues.referringDoctorName = input.referringDoctorName?.trim() || null;
         }
+        if (input.address !== undefined && input.address !== null && input.address.trim() !== "") {
+          patchValues.address = input.address.trim();
+        }
+        if (input.permanentAddress !== undefined) {
+          patchValues.permanentAddress = input.permanentAddress?.trim() || null;
+        }
 
         let returnedPatient = lookup.patient;
         if (Object.keys(patchValues).length > 0) {
@@ -535,6 +542,7 @@ export class PatientDomainService {
             phoneE164,
             email: input.email?.trim() || null,
             address: input.address?.trim() || null,
+            permanentAddress: input.permanentAddress?.trim() || null,
             city: input.city?.trim() || null,
             pincode: input.pincode?.trim() || null,
             bloodGroup: input.bloodGroup || null,

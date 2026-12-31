@@ -221,7 +221,12 @@ export default function StaffDetailPage() {
       const res = await fetch(`/api/crm/staff/${memberId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ personalDetails: personal }),
+        body: JSON.stringify({
+          personalDetails: {
+            ...personal,
+            gender: personal.gender ? personal.gender : null,
+          },
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {

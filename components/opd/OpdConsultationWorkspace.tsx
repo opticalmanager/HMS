@@ -35,7 +35,10 @@ import { ScleralLensForm } from "@/components/opd/workups/ScleralLensForm";
 import { SoftContactLensForm } from "@/components/opd/workups/SoftContactLensForm";
 import { GeneralOpdForm } from "@/components/opd/workups/GeneralOpdForm";
 import { OpdAiHighlightProvider } from "@/components/opd/workups/OpdAiHighlightContext";
-import { prefillWorkupFromSources } from "@/lib/opd-workup-autofill";
+import {
+  prefillWorkupFromSources,
+  prefillWorkupFromAppointmentAndPatient,
+} from "@/lib/opd-workup-autofill";
 import { z } from "zod";
 import { RefractionForm } from "@/components/opd/workups/RefractionForm";
 import { CaseSheetForm } from "@/components/opd/workups/CaseSheetForm";
@@ -76,7 +79,6 @@ interface OpdConsultationWorkspaceProps {
   appointment: Appointment;
   patient: Patient | null;
   onOpenBillingModal: () => void;
-  onOpenPrescriptionModal?: (context?: { chiefComplaint?: string; diagnosis?: string }) => void;
   onOpenPrintModal: (reason?: OpdWorkupReason) => void;
   onOpenPrintRx?: (reason?: OpdWorkupReason) => void;
   onOpenPrintBill?: () => void;
@@ -86,7 +88,6 @@ interface OpdConsultationWorkspaceProps {
     workups: Record<OpdWorkupReason, AnyOpdWorkupData>
   ) => void;
   onAppointmentUpdated?: () => void;
-  rxCount?: number;
   billCount?: number;
 }
 
@@ -273,14 +274,12 @@ export function OpdConsultationWorkspace({
   appointment,
   patient,
   onOpenBillingModal,
-  onOpenPrescriptionModal,
   onOpenPrintModal,
   onOpenPrintRx,
   onOpenPrintBill,
   onActiveReasonChange,
   onWorkupsSnapshotChange,
   onAppointmentUpdated,
-  rxCount = 0,
   billCount = 0,
 }: OpdConsultationWorkspaceProps) {
   const scopeKey = React.useMemo(
@@ -475,6 +474,31 @@ export function OpdConsultationWorkspace({
     };
   }, [appointment.id, scopeKey, isUuid]);
 
+  // Non-destructively sync Appointment & Patient registration details into open OPD forms
+  React.useEffect(() => {
+    if (isLoading) return;
+    setWorkupsByReason((prev) => {
+      let anyChanged = false;
+      const next = { ...prev };
+      for (const reason of addedPagesRef.current) {
+        if (statusByReason[reason] === "FINALIZED") continue;
+        const { nextData, changed } = prefillWorkupFromAppointmentAndPatient(
+          reason,
+          next[reason],
+          appointment,
+          patient
+        );
+        if (changed) {
+          next[reason] = nextData;
+          anyChanged = true;
+        }
+      }
+      if (!anyChanged) return prev;
+      workupsRef.current = next;
+      return next;
+    });
+  }, [appointment, patient, isLoading, statusByReason]);
+
   const persistSnapshot = React.useCallback(
     (params: {
       nextAddedPages: OpdWorkupReason[];
@@ -506,19 +530,27 @@ export function OpdConsultationWorkspace({
     let nextDirtyReasons = dirtyReasons;
 
     if (statusByReason[reason] !== "FINALIZED") {
-      const { nextData, changed } = prefillWorkupFromSources(
+      const fromSources = prefillWorkupFromSources(
         reason,
         workupsByReason[reason],
         workupsByReason
       );
-      if (changed) {
-        nextWorkups = { ...workupsByReason, [reason]: nextData };
+      const fromAppointment = prefillWorkupFromAppointmentAndPatient(
+        reason,
+        fromSources.nextData,
+        appointment,
+        patient
+      );
+      if (fromSources.changed || fromAppointment.changed) {
+        nextWorkups = { ...workupsByReason, [reason]: fromAppointment.nextData };
         nextDirtyReasons = dirtyReasons.includes(reason)
           ? dirtyReasons
           : [...dirtyReasons, reason];
         setWorkupsByReason(nextWorkups);
         setDirtyReasons(nextDirtyReasons);
-        toast.info(`Auto-filled shared fields into ${OPD_WORKUP_META[reason].shortLabel}`);
+        if (fromSources.changed) {
+          toast.info(`Auto-filled shared fields into ${OPD_WORKUP_META[reason].shortLabel}`);
+        }
       }
     }
 
@@ -1061,42 +1093,9 @@ export function OpdConsultationWorkspace({
     ]
   );
 
-  const handleOpenPrescription = () => {
-    const generalData = workupsByReason.GENERAL_OPD as GeneralOpdData | undefined;
-    const refractionData = workupsByReason.REFRACTION as RefractionData | undefined;
-    const caseSheetData = workupsByReason.CASE_SHEET as CaseSheetData | undefined;
-    const myopiaData = workupsByReason.MYOPIA_CASE_SHEET as MyopiaCaseSheetData | undefined;
-    const caseSheetComplaints = caseSheetData?.chiefComplaints
-      ?.filter((c) => c.complaint.trim())
-      .map((c) =>
-        [
-          c.complaint.trim(),
-          c.eye ? `(${c.eye})` : "",
-          c.durationValue ? `${c.durationValue} ${c.durationUnit}` : "",
-        ]
-          .filter(Boolean)
-          .join(" ")
-      )
-      .join(", ");
-    const chiefComplaint =
-      generalData?.chiefComplaint ||
-      caseSheetComplaints ||
-      caseSheetData?.chiefComplaintsNotes ||
-      (workupsByReason.ORTHOPTICS_BV as OrthopticsBvData | undefined)?.chiefComplaints ||
-      appointment.chiefComplaints ||
-      "";
-    const diagnosis =
-      generalData?.diagnosisSummary ||
-      refractionData?.refractionDiagnosis ||
-      myopiaData?.antiMyopiaStrategy ||
-      appointment.diagnosisSummary ||
-      "";
-    onOpenPrescriptionModal?.({ chiefComplaint, diagnosis });
-  };
-
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-2 overflow-hidden">
-      {/* 1. Upper OPD Toolbar: Quick Rx/Bills + Add Medical Page (+) + Added Pages Switcher */}
+      {/* 1. Upper OPD Toolbar: Quick Bills + Add Medical Page (+) + Added Pages Switcher */}
       <OpdReasonSelector
         selectedReason={selectedReason}
         addedPages={addedPages}
@@ -1107,9 +1106,7 @@ export function OpdConsultationWorkspace({
         dirtyReasons={dirtyReasons}
         statusByReason={statusByReason}
         appointmentTypeName={appointmentTypeName}
-        onOpenPrescriptionModal={onOpenPrescriptionModal ? handleOpenPrescription : undefined}
         onOpenBillingModal={onOpenBillingModal}
-        rxCount={rxCount}
         billCount={billCount}
       />
 
@@ -1397,7 +1394,7 @@ export function OpdConsultationWorkspace({
                   <Printer className="h-3.5 w-3.5" />
                   Print Finalized Case Paper
                 </Button>
-                {rxCount > 0 && onOpenPrintRx && (
+                {onOpenPrintRx && (
                   <Button
                     type="button"
                     size="sm"

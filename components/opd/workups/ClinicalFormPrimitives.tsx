@@ -117,7 +117,7 @@ export function CompactInput({
         }}
         placeholder={placeholder}
         disabled={disabled}
-        className="h-8 text-xs border-0 shadow-none rounded-none bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 px-2.5 tabular-nums flex-1 min-w-0"
+        className="h-8 text-xs border-0 shadow-none rounded-none bg-transparent text-slate-900 caret-slate-900 focus-visible:ring-0 focus-visible:ring-offset-0 px-2.5 tabular-nums flex-1 min-w-0"
       />
       {unit && (
         <span className="px-2 h-8 flex items-center bg-slate-100/90 border-l border-slate-200 text-[10px] font-semibold text-slate-600 shrink-0 select-none">
@@ -137,6 +137,7 @@ export function CompactSelect({
   fieldPath,
   ariaLabel,
   className,
+  compact = false,
 }: {
   value: string;
   onChange: (val: string) => void;
@@ -146,6 +147,7 @@ export function CompactSelect({
   fieldPath?: string;
   ariaLabel?: string;
   className?: string;
+  compact?: boolean;
 }) {
   const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -238,7 +240,8 @@ export function CompactSelect({
     <div
       ref={containerRef}
       className={cn(
-        "relative inline-flex items-center h-8 w-full rounded-md border border-slate-300/90 bg-white shadow-2xs transition-colors hover:border-slate-400 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15",
+        "relative inline-flex items-center w-full border border-slate-300/90 bg-white transition-colors hover:border-slate-400 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15",
+        compact ? "h-8 rounded-full shadow-none" : "h-8 rounded-md shadow-2xs",
         disabled && "bg-slate-50 border-slate-200 opacity-85",
         isHighlighted &&
           "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
@@ -320,7 +323,10 @@ export function CompactSelect({
             setActiveIndex(-1);
           }
         }}
-        className="h-full w-full min-w-0 flex-1 bg-transparent pl-2.5 pr-1 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed disabled:text-slate-500"
+        className={cn(
+          "h-full w-full min-w-0 flex-1 bg-transparent text-xs text-slate-900 caret-slate-900 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed disabled:text-slate-500",
+          compact ? "pl-2 pr-0.5 text-center" : "pl-2.5 pr-1"
+        )}
       />
       <button
         type="button"
@@ -337,7 +343,10 @@ export function CompactSelect({
             openMenu(true);
           }
         }}
-        className="h-full px-1.5 flex items-center justify-center text-slate-400 hover:text-slate-600 disabled:cursor-not-allowed shrink-0 cursor-pointer"
+        className={cn(
+          "h-full flex items-center justify-center text-slate-400 hover:text-slate-600 disabled:cursor-not-allowed shrink-0 cursor-pointer",
+          compact ? "px-1" : "px-1.5"
+        )}
       >
         <ChevronDown
           className={cn(
@@ -356,6 +365,9 @@ export function CompactSelect({
             ref={listRef}
             id={listboxId}
             role="listbox"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+            }}
             style={{
               position: "fixed",
               left: popoverRect.left,
@@ -365,9 +377,10 @@ export function CompactSelect({
                 : undefined,
               minWidth: popoverRect.width,
               maxWidth: 320,
-              zIndex: 80,
+              zIndex: 9999,
+              pointerEvents: "auto",
             }}
-            className="rounded-lg border border-slate-200 bg-white shadow-xl py-1 max-h-56 overflow-y-auto"
+            className="pointer-events-auto rounded-lg border border-slate-200 bg-white shadow-xl py-1 max-h-56 overflow-y-auto"
           >
             {filtered.map((opt, idx) => {
               const isSelected = value === opt.value;
@@ -379,9 +392,14 @@ export function CompactSelect({
                   role="option"
                   aria-selected={isSelected}
                   data-combo-idx={idx}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    selectOption(opt.value);
+                  }}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    selectOption(opt.value);
+                    e.stopPropagation();
                   }}
                   onMouseEnter={() => setActiveIndex(idx)}
                   className={cn(
@@ -448,7 +466,7 @@ export function CompactTextarea({
       disabled={disabled}
       rows={rows}
       className={cn(
-        "w-full rounded-md border border-slate-300/90 bg-white px-2.5 py-1.5 text-xs text-slate-800 shadow-2xs placeholder:text-slate-400 transition-colors hover:border-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50 disabled:border-slate-200",
+        "w-full rounded-md border border-slate-300/90 bg-white px-2.5 py-1.5 text-xs text-slate-900 caret-slate-900 shadow-2xs placeholder:text-slate-400 transition-colors hover:border-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50 disabled:border-slate-200",
         isHighlighted &&
           "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
         className
@@ -598,3 +616,101 @@ export const VA_OPTIONS = [
 ] as const;
 
 export const NEAR_VA_OPTIONS = ["N5", "N6", "N8", "N10", "N12", "N18", "N24", "N36"] as const;
+
+export const SPH_SUGGESTIONS = [
+  "Plano",
+  "0.00",
+  "-0.25",
+  "-0.50",
+  "-0.75",
+  "-1.00",
+  "-1.25",
+  "-1.50",
+  "-1.75",
+  "-2.00",
+  "-2.50",
+  "-3.00",
+  "-3.50",
+  "-4.00",
+  "-5.00",
+  "-6.00",
+  "+0.25",
+  "+0.50",
+  "+0.75",
+  "+1.00",
+  "+1.25",
+  "+1.50",
+  "+1.75",
+  "+2.00",
+  "+2.50",
+  "+3.00",
+] as const;
+
+export const CYL_SUGGESTIONS = [
+  "0.00",
+  "-0.25",
+  "-0.50",
+  "-0.75",
+  "-1.00",
+  "-1.25",
+  "-1.50",
+  "-1.75",
+  "-2.00",
+  "-2.50",
+  "-3.00",
+  "-3.50",
+  "-4.00",
+  "+0.50",
+  "+1.00",
+  "+1.50",
+  "+2.00",
+] as const;
+
+export const AXIS_SUGGESTIONS = [
+  "180",
+  "90",
+  "10",
+  "20",
+  "30",
+  "45",
+  "60",
+  "75",
+  "80",
+  "100",
+  "110",
+  "120",
+  "135",
+  "150",
+  "160",
+  "170",
+] as const;
+
+export const ADD_SUGGESTIONS = [
+  "0.00",
+  "+0.75",
+  "+1.00",
+  "+1.25",
+  "+1.50",
+  "+1.75",
+  "+2.00",
+  "+2.25",
+  "+2.50",
+  "+2.75",
+  "+3.00",
+] as const;
+
+export const PRISM_SUGGESTIONS = [
+  "0",
+  "0.5 PD",
+  "1 PD",
+  "1.5 PD",
+  "2 PD",
+  "3 PD",
+  "4 PD",
+  "5 PD",
+  "6 PD",
+  "8 PD",
+  "10 PD",
+] as const;
+
+export const BASE_SUGGESTIONS = ["Base Up", "Base Down", "Base In", "Base Out"] as const;

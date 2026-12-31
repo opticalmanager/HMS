@@ -14,6 +14,9 @@ import {
   RemoveRowButton,
   VA_OPTIONS,
   NEAR_VA_OPTIONS,
+  SPH_SUGGESTIONS,
+  CYL_SUGGESTIONS,
+  AXIS_SUGGESTIONS,
 } from "./ClinicalFormPrimitives";
 
 interface ScleralLensFormProps {
@@ -267,9 +270,9 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
             </div>
             <FieldLabel className="text-slate-700 pt-1">Over Acceptance (OD)</FieldLabel>
             <div className="grid grid-cols-5 gap-1.5">
-              <CompactInput placeholder="Sph" value={data.overAcceptanceOd.sph} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, sph: v } })} disabled={readOnly} />
-              <CompactInput placeholder="Cyl" value={data.overAcceptanceOd.cyl} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, cyl: v } })} disabled={readOnly} />
-              <CompactInput placeholder="Axis" value={data.overAcceptanceOd.axis} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, axis: v } })} disabled={readOnly} />
+              <CompactSelect compact placeholder="Sph" value={data.overAcceptanceOd.sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, sph: v } })} disabled={readOnly} />
+              <CompactSelect compact placeholder="Cyl" value={data.overAcceptanceOd.cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, cyl: v } })} disabled={readOnly} />
+              <CompactSelect compact placeholder="Axis" value={data.overAcceptanceOd.axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, axis: v } })} disabled={readOnly} />
               <CompactSelect placeholder="BCVA" value={data.overAcceptanceOd.bcva} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
               <CompactSelect placeholder="Add" value={data.overAcceptanceOd.addNear} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, addNear: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
             </div>
@@ -289,9 +292,9 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
             </div>
             <FieldLabel className="text-slate-700 pt-1">Over Acceptance (OS)</FieldLabel>
             <div className="grid grid-cols-5 gap-1.5">
-              <CompactInput placeholder="Sph" value={data.overAcceptanceOs.sph} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, sph: v } })} disabled={readOnly} />
-              <CompactInput placeholder="Cyl" value={data.overAcceptanceOs.cyl} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, cyl: v } })} disabled={readOnly} />
-              <CompactInput placeholder="Axis" value={data.overAcceptanceOs.axis} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, axis: v } })} disabled={readOnly} />
+              <CompactSelect compact placeholder="Sph" value={data.overAcceptanceOs.sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, sph: v } })} disabled={readOnly} />
+              <CompactSelect compact placeholder="Cyl" value={data.overAcceptanceOs.cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, cyl: v } })} disabled={readOnly} />
+              <CompactSelect compact placeholder="Axis" value={data.overAcceptanceOs.axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, axis: v } })} disabled={readOnly} />
               <CompactSelect placeholder="BCVA" value={data.overAcceptanceOs.bcva} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
               <CompactSelect placeholder="Add" value={data.overAcceptanceOs.addNear} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, addNear: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
             </div>

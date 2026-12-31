@@ -292,7 +292,7 @@ function PadCellInput({
         disabled={disabled}
         autoComplete="off"
         className={cn(
-          "h-8 w-full bg-transparent px-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-blue-50/40 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 disabled:cursor-not-allowed disabled:text-slate-500 tabular-nums",
+          "h-8 w-full bg-transparent px-2 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-400 focus:bg-blue-50/40 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 disabled:cursor-not-allowed disabled:text-slate-500 tabular-nums",
           className
         )}
       />
@@ -303,14 +303,16 @@ function PadCellInput({
         filteredSuggestions.length > 0 &&
         createPortal(
           <div
+            onPointerDown={(e) => e.stopPropagation()}
             style={{
               position: "fixed",
               left: rect.left,
               top: rect.openUp ? undefined : rect.top,
               bottom: rect.openUp ? window.innerHeight - rect.top : undefined,
-              zIndex: 70,
+              zIndex: 9999,
+              pointerEvents: "auto",
             }}
-            className="rounded-xl border border-slate-200 bg-white p-2 shadow-xl"
+            className="pointer-events-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl"
           >
             {pickerTitle ? (
               <div className="mb-1.5 flex items-center justify-between px-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
@@ -318,8 +320,9 @@ function PadCellInput({
                 {value.trim() ? (
                   <button
                     type="button"
-                    onMouseDown={(e) => {
+                    onPointerDown={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       onChange("");
                     }}
                     className="text-slate-400 hover:text-rose-600 cursor-pointer normal-case font-medium"
@@ -336,8 +339,9 @@ function PadCellInput({
                   <button
                     key={opt}
                     type="button"
-                    onMouseDown={(e) => {
+                    onPointerDown={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       onChange(opt);
                       setOpen(false);
                     }}

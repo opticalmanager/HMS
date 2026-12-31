@@ -127,6 +127,138 @@ const NEAR_VISION_SUGGESTIONS = [
 
 const COLOR_VISION_OPTIONS = ["Normal", "Defective", "Not Done"] as const;
 const TAC_OPTIONS = ["Normal", "Abnormal", "Not Done"] as const;
+const STEREOPSIS_SUGGESTIONS = [
+  "20 sec",
+  "40 sec",
+  "50 sec",
+  "60 sec",
+  "100 sec",
+  "200 sec",
+  "400 sec",
+  "800 sec",
+  "Nil",
+  "Not Done",
+] as const;
+const SPH_POWER_SUGGESTIONS = [
+  "Plano",
+  "0.00",
+  "-0.25",
+  "-0.50",
+  "-0.75",
+  "-1.00",
+  "-1.25",
+  "-1.50",
+  "-1.75",
+  "-2.00",
+  "-2.50",
+  "-3.00",
+  "-3.50",
+  "-4.00",
+  "-5.00",
+  "-6.00",
+  "+0.25",
+  "+0.50",
+  "+0.75",
+  "+1.00",
+  "+1.25",
+  "+1.50",
+  "+1.75",
+  "+2.00",
+  "+2.50",
+  "+3.00",
+] as const;
+const CYL_POWER_SUGGESTIONS = [
+  "0.00",
+  "-0.25",
+  "-0.50",
+  "-0.75",
+  "-1.00",
+  "-1.25",
+  "-1.50",
+  "-1.75",
+  "-2.00",
+  "-2.50",
+  "-3.00",
+  "-3.50",
+  "-4.00",
+  "+0.50",
+  "+1.00",
+  "+1.50",
+  "+2.00",
+] as const;
+const AXIS_SUGGESTIONS = [
+  "180",
+  "90",
+  "10",
+  "20",
+  "30",
+  "45",
+  "60",
+  "75",
+  "80",
+  "100",
+  "110",
+  "120",
+  "135",
+  "150",
+  "160",
+  "170",
+] as const;
+const ADD_POWER_SUGGESTIONS = [
+  "0.00",
+  "+0.75",
+  "+1.00",
+  "+1.25",
+  "+1.50",
+  "+1.75",
+  "+2.00",
+  "+2.25",
+  "+2.50",
+  "+2.75",
+  "+3.00",
+] as const;
+const PRISM_SUGGESTIONS = [
+  "0",
+  "0.5 PD",
+  "1 PD",
+  "1.5 PD",
+  "2 PD",
+  "3 PD",
+  "4 PD",
+  "5 PD",
+  "6 PD",
+  "8 PD",
+  "10 PD",
+] as const;
+const REFRACTION_REMARKS_SUGGESTIONS = [
+  "Accepted comfortably",
+  "Full correction given",
+  "Undercorrected for adaptation",
+  "Constant wear advised",
+  "Distance wear only",
+  "Near / reading wear only",
+  "Review after cycloplegic refraction",
+  "Trial frame accepted",
+] as const;
+const ISHIHARA_SUGGESTIONS = [
+  "21/21",
+  "17/17",
+  "14/14",
+  "12/14",
+  "8/14",
+  "0/21",
+  "Normal",
+  "Red-Green Deficient",
+  "Not Done",
+] as const;
+const RETINO_NOTES_SUGGESTIONS = [
+  "Dry Retinoscopy",
+  "Cycloplegic Retinoscopy",
+  "Good glow",
+  "Dull reflex",
+  "Scissor reflex",
+  "Patient cooperative",
+] as const;
 const PGP_LENS_TYPES = [
   "Single Vision - Distance",
   "Single Vision - Near",
@@ -247,46 +379,6 @@ function SectionCard({
   );
 }
 
-function PillInput({
-  value,
-  onChange,
-  placeholder,
-  disabled,
-  fieldPath,
-  ariaLabel,
-  className,
-}: {
-  value: string;
-  onChange: (val: string) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  fieldPath?: string;
-  ariaLabel?: string;
-  className?: string;
-}) {
-  const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
-  return (
-    <input
-      type="text"
-      data-eva-field={fieldPath}
-      data-eva-highlighted={isHighlighted ? "true" : undefined}
-      value={value}
-      disabled={disabled}
-      placeholder={placeholder}
-      aria-label={ariaLabel}
-      onChange={(e) => {
-        clear();
-        onChange(e.target.value);
-      }}
-      className={cn(
-        "h-7 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-800 placeholder:text-slate-400 transition-colors hover:border-slate-300 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50 disabled:text-slate-500 tabular-nums",
-        isHighlighted && "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
-        className
-      )}
-    />
-  );
-}
-
 function PillSelect({
   value,
   onChange,
@@ -315,6 +407,7 @@ function PillSelect({
       onChange={onChange}
       options={options}
       placeholder={placeholder}
+      compact
       className={cn("h-7 rounded-md border-slate-200", className)}
     />
   );
@@ -547,39 +640,43 @@ export function RefractionForm({
                   {r.label}
                 </td>
                 <td className="p-1">
-                  <PillInput
+                  <PillSelect
                     fieldPath={`${r.eyePath}.sph`}
                     value={r.val.sph}
                     disabled={readOnly}
+                    ariaLabel={`${r.label} SPH`}
                     onChange={(v) => onUpdateEye(r.key, { sph: v })}
-                    className="text-center"
+                    options={SPH_POWER_SUGGESTIONS}
                   />
                 </td>
                 <td className="p-1">
-                  <PillInput
+                  <PillSelect
                     fieldPath={`${r.eyePath}.cyl`}
                     value={r.val.cyl}
                     disabled={readOnly}
+                    ariaLabel={`${r.label} CYL`}
                     onChange={(v) => onUpdateEye(r.key, { cyl: v })}
-                    className="text-center"
+                    options={CYL_POWER_SUGGESTIONS}
                   />
                 </td>
                 <td className="p-1">
-                  <PillInput
+                  <PillSelect
                     fieldPath={`${r.eyePath}.axis`}
                     value={r.val.axis}
                     disabled={readOnly}
+                    ariaLabel={`${r.label} AXIS`}
                     onChange={(v) => onUpdateEye(r.key, { axis: v })}
-                    className="text-center"
+                    options={AXIS_SUGGESTIONS}
                   />
                 </td>
                 <td className="p-1">
-                  <PillInput
+                  <PillSelect
                     fieldPath={`${r.eyePath}.prism`}
                     value={r.val.prism}
                     disabled={readOnly}
+                    ariaLabel={`${r.label} PRISM`}
                     onChange={(v) => onUpdateEye(r.key, { prism: v })}
-                    className="text-center"
+                    options={PRISM_SUGGESTIONS}
                   />
                 </td>
                 <td className="p-1">
@@ -604,21 +701,24 @@ export function RefractionForm({
                   />
                 </td>
                 <td className="p-1">
-                  <PillInput
+                  <PillSelect
                     fieldPath={`${r.eyePath}.addVal`}
                     value={r.val.addVal}
                     disabled={readOnly}
                     ariaLabel={`${r.label} Add`}
                     onChange={(v) => onUpdateEye(r.key, { addVal: v })}
-                    className="text-center"
+                    options={ADD_POWER_SUGGESTIONS}
                   />
                 </td>
                 <td className="p-1">
-                  <PillInput
+                  <PillSelect
                     fieldPath={`${r.eyePath}.remarks`}
                     value={r.val.remarks}
                     disabled={readOnly}
+                    ariaLabel={`${r.label} Remarks`}
                     onChange={(v) => onUpdateEye(r.key, { remarks: v })}
+                    options={REFRACTION_REMARKS_SUGGESTIONS}
+                    className="text-left"
                   />
                 </td>
               </tr>
@@ -805,12 +905,13 @@ export function RefractionForm({
                       />
                     </td>
                     <td className="p-1.5">
-                      <PillInput
+                      <PillSelect
                         fieldPath={`${eyeKey}.stereopsis`}
                         value={eyeVal.stereopsis}
                         disabled={readOnly}
                         ariaLabel={`${label} Stereopsis`}
                         onChange={(v) => updateVaEye(eyeKey, { stereopsis: v })}
+                        options={STEREOPSIS_SUGGESTIONS}
                         placeholder="e.g. 40 sec"
                       />
                     </td>
@@ -865,39 +966,43 @@ export function RefractionForm({
                         OD (Right)
                       </td>
                       <td className="p-1.5">
-                        <PillInput
+                        <PillSelect
                           fieldPath={`pgpEntries.${idx}.reSph`}
                           value={entry.reSph}
                           disabled={readOnly}
+                          ariaLabel="PGP RE SPH"
                           onChange={(v) => updatePgpEntry(idx, { reSph: v })}
-                          className="text-center"
+                          options={SPH_POWER_SUGGESTIONS}
                         />
                       </td>
                       <td className="p-1.5">
-                        <PillInput
+                        <PillSelect
                           fieldPath={`pgpEntries.${idx}.reCyl`}
                           value={entry.reCyl}
                           disabled={readOnly}
+                          ariaLabel="PGP RE CYL"
                           onChange={(v) => updatePgpEntry(idx, { reCyl: v })}
-                          className="text-center"
+                          options={CYL_POWER_SUGGESTIONS}
                         />
                       </td>
                       <td className="p-1.5">
-                        <PillInput
+                        <PillSelect
                           fieldPath={`pgpEntries.${idx}.reAxis`}
                           value={entry.reAxis}
                           disabled={readOnly}
+                          ariaLabel="PGP RE AXIS"
                           onChange={(v) => updatePgpEntry(idx, { reAxis: v })}
-                          className="text-center"
+                          options={AXIS_SUGGESTIONS}
                         />
                       </td>
                       <td className="p-1.5">
-                        <PillInput
+                        <PillSelect
                           fieldPath={`pgpEntries.${idx}.reAdd`}
                           value={entry.reAdd}
                           disabled={readOnly}
+                          ariaLabel="PGP RE ADD"
                           onChange={(v) => updatePgpEntry(idx, { reAdd: v })}
-                          className="text-center"
+                          options={ADD_POWER_SUGGESTIONS}
                         />
                       </td>
                       <td rowSpan={2} className="p-1.5 align-middle">
@@ -911,11 +1016,13 @@ export function RefractionForm({
                         />
                       </td>
                       <td rowSpan={2} className="p-1.5 align-middle">
-                        <PillInput
+                        <PillSelect
                           fieldPath={`pgpEntries.${idx}.remarks`}
                           value={entry.remarks}
                           disabled={readOnly}
+                          ariaLabel="PGP Remarks"
                           onChange={(v) => updatePgpEntry(idx, { remarks: v })}
+                          options={REFRACTION_REMARKS_SUGGESTIONS}
                         />
                       </td>
                     </tr>
@@ -924,39 +1031,43 @@ export function RefractionForm({
                         OS (Left)
                       </td>
                       <td className="p-1.5">
-                        <PillInput
+                        <PillSelect
                           fieldPath={`pgpEntries.${idx}.leSph`}
                           value={entry.leSph}
                           disabled={readOnly}
+                          ariaLabel="PGP LE SPH"
                           onChange={(v) => updatePgpEntry(idx, { leSph: v })}
-                          className="text-center"
+                          options={SPH_POWER_SUGGESTIONS}
                         />
                       </td>
                       <td className="p-1.5">
-                        <PillInput
+                        <PillSelect
                           fieldPath={`pgpEntries.${idx}.leCyl`}
                           value={entry.leCyl}
                           disabled={readOnly}
+                          ariaLabel="PGP LE CYL"
                           onChange={(v) => updatePgpEntry(idx, { leCyl: v })}
-                          className="text-center"
+                          options={CYL_POWER_SUGGESTIONS}
                         />
                       </td>
                       <td className="p-1.5">
-                        <PillInput
+                        <PillSelect
                           fieldPath={`pgpEntries.${idx}.leAxis`}
                           value={entry.leAxis}
                           disabled={readOnly}
+                          ariaLabel="PGP LE AXIS"
                           onChange={(v) => updatePgpEntry(idx, { leAxis: v })}
-                          className="text-center"
+                          options={AXIS_SUGGESTIONS}
                         />
                       </td>
                       <td className="p-1.5">
-                        <PillInput
+                        <PillSelect
                           fieldPath={`pgpEntries.${idx}.leAdd`}
                           value={entry.leAdd}
                           disabled={readOnly}
+                          ariaLabel="PGP LE ADD"
                           onChange={(v) => updatePgpEntry(idx, { leAdd: v })}
-                          className="text-center"
+                          options={ADD_POWER_SUGGESTIONS}
                         />
                       </td>
                     </tr>
@@ -1006,30 +1117,33 @@ export function RefractionForm({
                       OD (Right)
                     </td>
                     <td className="p-1">
-                      <PillInput
+                      <PillSelect
                         fieldPath="retinoscopyBlocks.0.re.sph"
                         value={primaryRetino.re.sph}
                         disabled={readOnly}
+                        ariaLabel="Retinoscopy RE Sph"
                         onChange={(v) => updateRetinoEye(0, "re", { sph: v })}
-                        className="text-center"
+                        options={SPH_POWER_SUGGESTIONS}
                       />
                     </td>
                     <td className="p-1">
-                      <PillInput
+                      <PillSelect
                         fieldPath="retinoscopyBlocks.0.re.cyl"
                         value={primaryRetino.re.cyl}
                         disabled={readOnly}
+                        ariaLabel="Retinoscopy RE Cyl"
                         onChange={(v) => updateRetinoEye(0, "re", { cyl: v })}
-                        className="text-center"
+                        options={CYL_POWER_SUGGESTIONS}
                       />
                     </td>
                     <td className="p-1">
-                      <PillInput
+                      <PillSelect
                         fieldPath="retinoscopyBlocks.0.re.axis"
                         value={primaryRetino.re.axis}
                         disabled={readOnly}
+                        ariaLabel="Retinoscopy RE Axis"
                         onChange={(v) => updateRetinoEye(0, "re", { axis: v })}
-                        className="text-center"
+                        options={AXIS_SUGGESTIONS}
                       />
                     </td>
                   </tr>
@@ -1038,30 +1152,33 @@ export function RefractionForm({
                       OS (Left)
                     </td>
                     <td className="p-1">
-                      <PillInput
+                      <PillSelect
                         fieldPath="retinoscopyBlocks.0.le.sph"
                         value={primaryRetino.le.sph}
                         disabled={readOnly}
+                        ariaLabel="Retinoscopy LE Sph"
                         onChange={(v) => updateRetinoEye(0, "le", { sph: v })}
-                        className="text-center"
+                        options={SPH_POWER_SUGGESTIONS}
                       />
                     </td>
                     <td className="p-1">
-                      <PillInput
+                      <PillSelect
                         fieldPath="retinoscopyBlocks.0.le.cyl"
                         value={primaryRetino.le.cyl}
                         disabled={readOnly}
+                        ariaLabel="Retinoscopy LE Cyl"
                         onChange={(v) => updateRetinoEye(0, "le", { cyl: v })}
-                        className="text-center"
+                        options={CYL_POWER_SUGGESTIONS}
                       />
                     </td>
                     <td className="p-1">
-                      <PillInput
+                      <PillSelect
                         fieldPath="retinoscopyBlocks.0.le.axis"
                         value={primaryRetino.le.axis}
                         disabled={readOnly}
+                        ariaLabel="Retinoscopy LE Axis"
                         onChange={(v) => updateRetinoEye(0, "le", { axis: v })}
-                        className="text-center"
+                        options={AXIS_SUGGESTIONS}
                       />
                     </td>
                   </tr>
@@ -1215,21 +1332,23 @@ export function RefractionForm({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <FieldLabel>RE Plates Read</FieldLabel>
-                <CompactInput
+                <CompactSelect
                   fieldPath="ishiharaRe"
                   value={formData.ishiharaRe}
                   disabled={readOnly}
                   placeholder="e.g. 21/21"
+                  options={ISHIHARA_SUGGESTIONS}
                   onChange={(v) => onChange({ ...formData, ishiharaRe: v })}
                 />
               </div>
               <div>
                 <FieldLabel>LE Plates Read</FieldLabel>
-                <CompactInput
+                <CompactSelect
                   fieldPath="ishiharaLe"
                   value={formData.ishiharaLe}
                   disabled={readOnly}
                   placeholder="e.g. 21/21"
+                  options={ISHIHARA_SUGGESTIONS}
                   onChange={(v) => onChange({ ...formData, ishiharaLe: v })}
                 />
               </div>
@@ -1309,7 +1428,7 @@ export function RefractionForm({
                               onChange={(e) =>
                                 updateRetinoEye(idx, eye, { vPower: e.target.value })
                               }
-                              className="absolute top-[18px] left-1/2 -translate-x-[112%] w-[62px] h-6 rounded-md border border-slate-300 bg-white px-1 text-center text-[11px] text-slate-800 focus:outline-none focus:border-blue-600 z-10 tabular-nums"
+                              className="absolute top-[18px] left-1/2 -translate-x-[112%] w-[62px] h-6 rounded-md border border-slate-300 bg-white px-1 text-center text-[11px] text-slate-900 caret-slate-900 focus:outline-none focus:border-blue-600 z-10 tabular-nums"
                             />
                             <input
                               type="text"
@@ -1320,7 +1439,7 @@ export function RefractionForm({
                               onChange={(e) =>
                                 updateRetinoEye(idx, eye, { hPower: e.target.value })
                               }
-                              className="absolute top-[58%] left-1/2 -translate-x-[112%] w-[62px] h-6 rounded-md border border-slate-300 bg-white px-1 text-center text-[11px] text-slate-800 focus:outline-none focus:border-blue-600 z-10 tabular-nums"
+                              className="absolute top-[58%] left-1/2 -translate-x-[112%] w-[62px] h-6 rounded-md border border-slate-300 bg-white px-1 text-center text-[11px] text-slate-900 caret-slate-900 focus:outline-none focus:border-blue-600 z-10 tabular-nums"
                             />
                             <span className="absolute top-0 left-1/2 translate-x-2 inline-flex items-center gap-0.5 z-10">
                               <input
@@ -1332,7 +1451,7 @@ export function RefractionForm({
                                 onChange={(e) =>
                                   updateRetinoEye(idx, eye, { vAxis: e.target.value })
                                 }
-                                className="w-[34px] h-5 rounded border border-slate-300 bg-white px-0.5 text-center text-[10.5px] text-slate-800 focus:outline-none focus:border-blue-600 tabular-nums"
+                                className="w-[34px] h-5 rounded border border-slate-300 bg-white px-0.5 text-center text-[10.5px] text-slate-900 caret-slate-900 focus:outline-none focus:border-blue-600 tabular-nums"
                               />
                               <span className="text-[11px] font-bold text-slate-600">&deg;</span>
                             </span>
@@ -1346,7 +1465,7 @@ export function RefractionForm({
                                 onChange={(e) =>
                                   updateRetinoEye(idx, eye, { hAxis: e.target.value })
                                 }
-                                className="w-[34px] h-5 rounded border border-slate-300 bg-white px-0.5 text-center text-[10.5px] text-slate-800 focus:outline-none focus:border-blue-600 tabular-nums"
+                                className="w-[34px] h-5 rounded border border-slate-300 bg-white px-0.5 text-center text-[10.5px] text-slate-900 caret-slate-900 focus:outline-none focus:border-blue-600 tabular-nums"
                               />
                               <span className="text-[11px] font-bold text-slate-600">&deg;</span>
                             </span>
@@ -1363,10 +1482,11 @@ export function RefractionForm({
                           </div>
                         </div>
 
-                        <CompactInput
+                        <CompactSelect
                           value={val.notes}
                           disabled={readOnly}
                           placeholder="Retinoscopy notes..."
+                          options={RETINO_NOTES_SUGGESTIONS}
                           onChange={(v) => updateRetinoEye(idx, eye, { notes: v })}
                         />
                       </div>

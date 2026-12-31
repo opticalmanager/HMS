@@ -81,6 +81,13 @@
     background-color: var(--hms-canvas-bg);
   }
 
+  input,
+  textarea,
+  select,
+  [contenteditable="true"] {
+    caret-color: #0F172A;
+  }
+
   /* Subtle modern scrollbars for clinical tables & side drawers */
   ::-webkit-scrollbar {
     width: 6px;
@@ -160,6 +167,11 @@
   /* Tier 3: clearly defined form inputs, selects, textareas & neutral controls */
   :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]), select, textarea, [data-slot="select-trigger"]):not(.border-0):not(.border-transparent):not(.border-none):not(.dark *):not([data-theme="dark"] *):not([data-printout-paper] *):not(#printout-paper *):not(#printout-paper-print *) {
     border-color: var(--hms-border-tier-3);
+    caret-color: #0F172A;
+  }
+
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]), textarea, [contenteditable="true"]):not(.dark *):not([data-theme="dark"] *) {
+    caret-color: #0F172A;
   }
 
   :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]), select, textarea, [data-slot="select-trigger"]):focus:not(.dark *):not([data-theme="dark"] *):not([data-printout-paper] *):not(#printout-paper *):not(#printout-paper-print *) {

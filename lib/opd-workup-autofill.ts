@@ -1,3 +1,4 @@
+import type { Appointment, Patient } from "@/types/hms";
 import type {
   AnyOpdWorkupData,
   CaseSheetData,
@@ -471,6 +472,191 @@ export function prefillWorkupFromSources(
   if (targetReason === "SOFT_CONTACT_LENS" && gen) {
     const next: SoftContactLensData = structuredClone(targetData as SoftContactLensData);
     setIfEmpty(next, "adviceToPatient", gen.advice);
+    return { nextData: next, changed };
+  }
+
+  return { nextData: targetData, changed: false };
+}
+
+/**
+ * Non-destructively prefills OPD workup forms with appointment & patient registration details
+ * (chief complaints, address, referral doctor, allergies, chronic conditions, and pre-visit notes).
+ */
+export function prefillWorkupFromAppointmentAndPatient(
+  targetReason: OpdWorkupReason,
+  targetData: AnyOpdWorkupData,
+  appointment?: Appointment | null,
+  patient?: Patient | null
+): { nextData: AnyOpdWorkupData; changed: boolean } {
+  if (!appointment && !patient) {
+    return { nextData: targetData, changed: false };
+  }
+
+  let changed = false;
+
+  const setIfEmpty = <T extends Record<string, unknown>, K extends keyof T>(
+    obj: T,
+    key: K,
+    candidate: unknown
+  ) => {
+    if (!hasText(obj[key]) && hasText(candidate)) {
+      obj[key] = candidate.trim() as T[K];
+      changed = true;
+    }
+  };
+
+  const complaints = appointment?.chiefComplaints?.trim() || "";
+  const consultNotes = appointment?.consultationNotes?.trim() || "";
+  const diagSummary = appointment?.diagnosisSummary?.trim() || "";
+  const treatmentPlan = appointment?.treatmentPlan?.trim() || "";
+  const followUpDate = appointment?.recommendedFollowUpDate?.trim() || "";
+  const referredBy =
+    patient?.referringDoctorName?.trim() ||
+    (patient?.referralSource === "DOCTOR_REFERRAL" ? "Doctor Referral" : "");
+  const formattedAddress = [
+    patient?.address?.trim(),
+    patient?.city?.trim(),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const permAddress = patient?.permanentAddress?.trim();
+  const fullPlace =
+    permAddress && permAddress !== patient?.address?.trim() && formattedAddress
+      ? `${formattedAddress} (Perm: ${permAddress})`
+      : formattedAddress || permAddress || "";
+
+  const allergiesList = Array.isArray(patient?.allergies)
+    ? patient.allergies.map((a) => String(a).trim()).filter(Boolean)
+    : [];
+  const chronicList = Array.isArray(patient?.chronicConditions)
+    ? patient.chronicConditions.map((c) => String(c).trim()).filter(Boolean)
+    : [];
+
+  if (targetReason === "GENERAL_OPD") {
+    const next: GeneralOpdData = structuredClone(targetData as GeneralOpdData);
+    setIfEmpty(next, "referredBy", referredBy);
+    setIfEmpty(next, "place", fullPlace);
+    setIfEmpty(next, "chiefComplaint", complaints);
+    setIfEmpty(next, "ocularExamination", consultNotes);
+    setIfEmpty(next, "diagnosisSummary", diagSummary);
+    setIfEmpty(next, "advice", treatmentPlan);
+    setIfEmpty(next, "followUpDate", followUpDate);
+
+    if (chronicList.length > 0 || allergiesList.length > 0) {
+      const checklistSet = new Set(next.historyChecklist || []);
+      const customSet = new Set(next.customHistoryItems || []);
+      const nextDetails: Record<string, string[]> = { ...(next.historyDetails || {}) };
+
+      for (const cond of chronicList) {
+        const mapped = HISTORY_TO_GENERAL_CHECKBOX_MAP[cond.toLowerCase()];
+        const key = mapped || cond;
+        if (!mapped) customSet.add(key);
+        if (!checklistSet.has(key)) {
+          checklistSet.add(key);
+          changed = true;
+        }
+      }
+      if (allergiesList.length > 0) {
+        if (!checklistSet.has("Allergy")) {
+          checklistSet.add("Allergy");
+          customSet.add("Allergy");
+          changed = true;
+        }
+        const existingAllergy = nextDetails.Allergy || [];
+        for (const al of allergiesList) {
+          if (!existingAllergy.includes(al)) {
+            existingAllergy.push(al);
+            changed = true;
+          }
+        }
+        if (existingAllergy.length > 0) nextDetails.Allergy = existingAllergy;
+      }
+
+      next.historyChecklist = Array.from(checklistSet);
+      next.customHistoryItems = Array.from(customSet);
+      next.historyDetails = nextDetails;
+    }
+
+    if (hasText(patient?.specialRequirements)) {
+      setIfEmpty(next, "remarks", patient.specialRequirements);
+    }
+
+    return { nextData: next, changed };
+  }
+
+  if (targetReason === "CASE_SHEET") {
+    const next: CaseSheetData = structuredClone(targetData as CaseSheetData);
+    const hasExistingCc = next.chiefComplaints.some((r) => hasText(r.complaint));
+    if (!hasExistingCc && complaints) {
+      next.chiefComplaints = [
+        {
+          id: next.chiefComplaints[0]?.id || "cc-1",
+          complaint: complaints,
+          eye: next.chiefComplaints[0]?.eye || "",
+          durationValue: next.chiefComplaints[0]?.durationValue || "",
+          durationUnit: next.chiefComplaints[0]?.durationUnit || "Days",
+        },
+      ];
+      changed = true;
+    }
+    setIfEmpty(next, "historyPresentIllness", consultNotes);
+    if (allergiesList.length > 0) {
+      setIfEmpty(next, "allergies", allergiesList.join(", "));
+    }
+    if (chronicList.length > 0) {
+      const hasExistingPi = next.pastIllnesses.some((p) => hasText(p.disease));
+      if (!hasExistingPi) {
+        next.pastIllnesses = chronicList.map((cond, idx) => ({
+          id: `pi-pat-${idx + 1}`,
+          disease: GENERAL_TO_HISTORY_DISEASE_MAP[cond.toLowerCase()] || cond,
+          durationValue: "",
+          durationUnit: "Years" as const,
+        }));
+        changed = true;
+      }
+    }
+    if (hasText(patient?.specialRequirements)) {
+      setIfEmpty(next, "personalHistory", patient.specialRequirements);
+    }
+    return { nextData: next, changed };
+  }
+
+  if (targetReason === "REFRACTION") {
+    const next: RefractionData = structuredClone(targetData as RefractionData);
+    setIfEmpty(next, "refractionDiagnosis", diagSummary);
+    setIfEmpty(next, "dispensingRemarks", consultNotes || treatmentPlan);
+    return { nextData: next, changed };
+  }
+
+  if (targetReason === "ORTHOPTICS_BV") {
+    const next: OrthopticsBvData = structuredClone(targetData as OrthopticsBvData);
+    setIfEmpty(next, "chiefComplaints", complaints);
+    setIfEmpty(next, "otherComments", consultNotes || treatmentPlan);
+    return { nextData: next, changed };
+  }
+
+  if (targetReason === "MYOPIA_CASE_SHEET") {
+    const next: MyopiaCaseSheetData = structuredClone(targetData as MyopiaCaseSheetData);
+    const noteParts = [complaints, consultNotes, diagSummary].filter(Boolean);
+    setIfEmpty(next, "notes", noteParts.join(" | "));
+    return { nextData: next, changed };
+  }
+
+  if (targetReason === "SCLERAL_LENS") {
+    const next: ScleralLensData = structuredClone(targetData as ScleralLensData);
+    setIfEmpty(next, "advice", treatmentPlan);
+    return { nextData: next, changed };
+  }
+
+  if (targetReason === "RGP_LENS") {
+    const next: RgpLensData = structuredClone(targetData as RgpLensData);
+    setIfEmpty(next, "adviceToPatient", treatmentPlan);
+    return { nextData: next, changed };
+  }
+
+  if (targetReason === "SOFT_CONTACT_LENS") {
+    const next: SoftContactLensData = structuredClone(targetData as SoftContactLensData);
+    setIfEmpty(next, "adviceToPatient", treatmentPlan);
     return { nextData: next, changed };
   }
 

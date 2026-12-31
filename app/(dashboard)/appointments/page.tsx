@@ -1164,20 +1164,32 @@ export default function AppointmentsPage() {
                       {formatCurrencyINR(item.consultationFee)}
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={
-                          item.status === "pending_approval" ||
-                          item.status === "cancelled" ||
-                          item.status === "no_show"
-                        }
-                        onClick={() => void handleReferToOpd(item)}
-                        className="h-7 text-[11px] border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                      >
-                        Refer to OPD
-                      </Button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {item.status === "scheduled" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => void handleStatusTransition(item.id, "arrived")}
+                            className="h-7 text-[11px] bg-amber-600 hover:bg-amber-700 text-white"
+                          >
+                            Confirm Arrival
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={
+                            item.status === "pending_approval" ||
+                            item.status === "cancelled" ||
+                            item.status === "no_show"
+                          }
+                          onClick={() => void handleReferToOpd(item)}
+                          className="h-7 text-[11px] border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                        >
+                          Refer to OPD
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))

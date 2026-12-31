@@ -14,6 +14,10 @@ import {
   RemoveRowButton,
   VA_OPTIONS,
   NEAR_VA_OPTIONS,
+  SPH_SUGGESTIONS,
+  CYL_SUGGESTIONS,
+  AXIS_SUGGESTIONS,
+  ADD_SUGGESTIONS,
 } from "./ClinicalFormPrimitives";
 
 interface SoftContactLensFormProps {
@@ -202,18 +206,18 @@ export function SoftContactLensForm({ data, onChange, readOnly }: SoftContactLen
               <div>
                 <FieldLabel className="text-slate-700">Over Contact Lens Refraction</FieldLabel>
                 <div className="grid grid-cols-3 gap-2">
-                  <CompactInput placeholder="Sph" value={data[refKey].sph} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], sph: v } })} disabled={readOnly} />
-                  <CompactInput placeholder="Cyl" value={data[refKey].cyl} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], cyl: v } })} disabled={readOnly} />
-                  <CompactInput placeholder="Axis" value={data[refKey].axis} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], axis: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Sph" value={data[refKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], sph: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Cyl" value={data[refKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], cyl: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Axis" value={data[refKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], axis: v } })} disabled={readOnly} />
                 </div>
               </div>
 
               <div>
                 <FieldLabel className="text-slate-700">Over Contact Lens Acceptance</FieldLabel>
                 <div className="grid grid-cols-5 gap-1.5">
-                  <CompactInput placeholder="Sph" value={data[accKey].sph} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], sph: v } })} disabled={readOnly} />
-                  <CompactInput placeholder="Cyl" value={data[accKey].cyl} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], cyl: v } })} disabled={readOnly} />
-                  <CompactInput placeholder="Axis" value={data[accKey].axis} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], axis: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Sph" value={data[accKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], sph: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Cyl" value={data[accKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], cyl: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Axis" value={data[accKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], axis: v } })} disabled={readOnly} />
                   <CompactSelect placeholder="BCVA" value={data[accKey].bcva} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
                   <CompactSelect placeholder="Near" value={data[accKey].nearVision} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], nearVision: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
                 </div>
@@ -222,9 +226,9 @@ export function SoftContactLensForm({ data, onChange, readOnly }: SoftContactLen
               <div>
                 <FieldLabel className="text-slate-700">Spherical Equivalence</FieldLabel>
                 <div className="grid grid-cols-3 gap-2">
-                  <CompactInput placeholder="Sph" value={data[seKey].sph} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], sph: v } })} disabled={readOnly} />
-                  <CompactInput placeholder="Cyl" value={data[seKey].cyl} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], cyl: v } })} disabled={readOnly} />
-                  <CompactInput placeholder="Axis" value={data[seKey].axis} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], axis: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Sph" value={data[seKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], sph: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Cyl" value={data[seKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], cyl: v } })} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Axis" value={data[seKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], axis: v } })} disabled={readOnly} />
                 </div>
               </div>
             </div>
@@ -246,14 +250,14 @@ export function SoftContactLensForm({ data, onChange, readOnly }: SoftContactLen
                 <EyeColumnHeader eye={eye} />
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   <div><FieldLabel>BC (mm)</FieldLabel><CompactInput value={fp.baseCurveMm} onChange={(v) => updateFp("baseCurveMm", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Sph</FieldLabel><CompactInput value={fp.sph} onChange={(v) => updateFp("sph", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Cyl</FieldLabel><CompactInput value={fp.cyl} onChange={(v) => updateFp("cyl", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Axis</FieldLabel><CompactInput value={fp.axis} onChange={(v) => updateFp("axis", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Sph</FieldLabel><CompactSelect compact value={fp.sph} options={SPH_SUGGESTIONS} onChange={(v) => updateFp("sph", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Cyl</FieldLabel><CompactSelect compact value={fp.cyl} options={CYL_SUGGESTIONS} onChange={(v) => updateFp("cyl", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Axis</FieldLabel><CompactSelect compact value={fp.axis} options={AXIS_SUGGESTIONS} onChange={(v) => updateFp("axis", v)} disabled={readOnly} /></div>
                   <div><FieldLabel>Dia (mm)</FieldLabel><CompactInput value={fp.diameterMm} onChange={(v) => updateFp("diameterMm", v)} disabled={readOnly} /></div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div><FieldLabel>BCVA</FieldLabel><CompactSelect value={fp.bcva} onChange={(v) => updateFp("bcva", v)} options={VA_OPTIONS} disabled={readOnly} /></div>
-                  <div><FieldLabel>Add for near vision CL</FieldLabel><CompactInput value={fp.addNearValue} onChange={(v) => updateFp("addNearValue", v)} placeholder="+0.00" disabled={readOnly} /></div>
+                  <div><FieldLabel>Add for near vision CL</FieldLabel><CompactSelect compact value={fp.addNearValue} options={ADD_SUGGESTIONS} onChange={(v) => updateFp("addNearValue", v)} placeholder="+0.00" disabled={readOnly} /></div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div><FieldLabel>Remarks</FieldLabel><CompactTextarea value={fp.remarks} onChange={(v) => updateFp("remarks", v)} disabled={readOnly} rows={2} /></div>

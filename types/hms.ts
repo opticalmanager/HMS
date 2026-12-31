@@ -18,6 +18,7 @@ export interface Patient {
   phone: string;
   email?: string;
   address?: string;
+  permanentAddress?: string;
   city?: string;
   pincode?: string;
   bloodGroup?: BloodGroup;

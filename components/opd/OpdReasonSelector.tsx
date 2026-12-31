@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Lock,
-  Pill,
   Plus,
   Receipt,
   X,
@@ -27,9 +26,7 @@ interface OpdReasonSelectorProps {
   dirtyReasons?: OpdWorkupReason[];
   statusByReason?: Partial<Record<OpdWorkupReason, "DRAFT" | "FINALIZED">>;
   appointmentTypeName?: string | null;
-  onOpenPrescriptionModal?: () => void;
   onOpenBillingModal?: () => void;
-  rxCount?: number;
   billCount?: number;
 }
 
@@ -43,9 +40,7 @@ export function OpdReasonSelector({
   dirtyReasons = [],
   statusByReason = {},
   appointmentTypeName,
-  onOpenPrescriptionModal,
   onOpenBillingModal,
-  rxCount = 0,
   billCount = 0,
 }: OpdReasonSelectorProps) {
   const [addMenuOpen, setAddMenuOpen] = React.useState(false);
@@ -327,28 +322,8 @@ export function OpdReasonSelector({
           )}
         </div>
 
-        {/* Right: Quick Rx / Bills */}
+        {/* Right: Quick Bills */}
         <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-          {onOpenPrescriptionModal && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onOpenPrescriptionModal}
-              className="h-8 px-2.5 text-xs font-semibold border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100/80 hover:text-indigo-800 gap-1.5 cursor-pointer shadow-2xs"
-              title="Add or manage Patient Prescription (Rx)"
-              aria-label={`Prescription${rxCount > 0 ? ` (${rxCount})` : ""}`}
-            >
-              <Pill className="h-3.5 w-3.5 text-indigo-600" />
-              <span className="hidden xl:inline">Prescription</span>
-              {rxCount > 0 && (
-                <span className="px-1.5 py-0 rounded-full bg-indigo-600 text-white text-[10px] font-mono leading-4">
-                  {rxCount}
-                </span>
-              )}
-            </Button>
-          )}
-
           {onOpenBillingModal && (
             <Button
               type="button"

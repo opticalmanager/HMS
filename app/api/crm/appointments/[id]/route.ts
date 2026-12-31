@@ -46,6 +46,7 @@ const updateAppointmentSchema = z.object({
   consultationFee: z.string().optional(),
   isPaid: z.boolean().optional(),
   sessionNotes: z.string().trim().max(1000).nullable().optional(),
+  callToCabin: z.boolean().optional(),
 });
 
 interface RouteContext {
@@ -141,6 +142,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
           userId: user.id,
           role,
           userEmail: user.email,
+          userName: user.name || undefined,
         }
       );
 

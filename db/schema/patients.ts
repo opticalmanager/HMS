@@ -31,6 +31,7 @@ export const patients = pgTable(
     phoneE164: text("phone_e164"),
     email: text("email"),
     address: text("address"),
+    permanentAddress: text("permanent_address"),
     city: text("city"),
     pincode: text("pincode"),
     stateCode: text("state_code").default("27"),

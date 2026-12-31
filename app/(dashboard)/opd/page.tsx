@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  BellRing,
   Info,
   AlertTriangle,
   FileText,
@@ -16,6 +17,7 @@ import {
   User,
   Users,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
@@ -519,32 +521,80 @@ export default function OpdPage() {
     };
   }, [dbPatients, selectedAppointment]);
 
-  // Ensure selected patient details are fetched even if outside the latest 200 compact rows
+  const fetchedFullPatientIdsRef = React.useRef<Set<string>>(new Set());
+
+  // Always hydrate full patient profile (address, permanentAddress, referringDoctorName, allergies, etc.)
   React.useEffect(() => {
     const apt = selectedAppointment;
-    if (!apt?.patientId) return;
-    if (dbPatients.some((p) => p.id === apt.patientId)) return;
-    const queryTerm = apt.patientUhid || apt.patientPhone || apt.patientName;
-    if (!queryTerm) return;
+    const patId = apt?.patientId;
+    if (!patId) return;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patId);
+    if (!isUuid || fetchedFullPatientIdsRef.current.has(patId)) return;
 
     let active = true;
-    fetch(`/api/crm/patients?query=${encodeURIComponent(queryTerm)}&limit=10&compact=true`)
+    fetchedFullPatientIdsRef.current.add(patId);
+    fetch(`/api/crm/patients/${encodeURIComponent(patId)}`)
       .then((res) => res.json())
       .then((data) => {
-        if (!active || !data?.success || !Array.isArray(data.patients)) return;
-        const match = data.patients.find((p: Patient) => p.id === apt.patientId);
-        if (match) {
-          setDbPatients((prev) =>
-            prev.some((p) => p.id === match.id) ? prev : [match, ...prev]
-          );
-        }
+        if (!active || !data?.success || !data.patient) return;
+        const fullPatient = data.patient as Patient;
+        setDbPatients((prev) => {
+          const exists = prev.some((p) => p.id === fullPatient.id);
+          return exists
+            ? prev.map((p) => (p.id === fullPatient.id ? fullPatient : p))
+            : [fullPatient, ...prev];
+        });
       })
-      .catch(() => {});
+      .catch(() => {
+        fetchedFullPatientIdsRef.current.delete(patId);
+      });
 
     return () => {
       active = false;
     };
-  }, [selectedAppointment, dbPatients]);
+  }, [selectedAppointment?.patientId]);
+
+  const [callingToCabin, setCallingToCabin] = React.useState(false);
+
+  const handleCallToCabin = React.useCallback(async () => {
+    if (!selectedAppointment || callingToCabin) return;
+    setCallingToCabin(true);
+    try {
+      const res = await fetch(
+        `/api/crm/appointments/${encodeURIComponent(selectedAppointment.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            status: "in_consultation",
+            callToCabin: true,
+          }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        toast.error(data.error || "Could not notify reception to call patient to cabin");
+        return;
+      }
+      toast.success(
+        `Reception notified to send ${selectedAppointment.patientName || "patient"} to Doctor Cabin.`
+      );
+      setDbAppointments((prev) =>
+        prev.map((a) =>
+          a.id === selectedAppointment.id ? { ...a, status: "in_consultation" } : a
+        )
+      );
+      invalidateSwrCache("opd:appts:");
+      invalidateSwrCache("appts:list:");
+      invalidateSwrCache("dashboard:appts:");
+      window.dispatchEvent(new Event("hms-appointments-updated"));
+      void loadOpdAppointments();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to notify reception");
+    } finally {
+      setCallingToCabin(false);
+    }
+  }, [selectedAppointment, callingToCabin, loadOpdAppointments]);
 
   const patientAllergies = React.useMemo(() => {
     if (!selectedAppointment) return [];
@@ -783,6 +833,30 @@ export default function OpdPage() {
         {/* Right: Focused Clinical Actions (compact icon buttons) */}
         {selectedAppointment ? (
           <div className="flex items-center gap-1 shrink-0">
+          {(selectedAppointment.status === "arrived" ||
+            selectedAppointment.status === "in_consultation") && (
+            <Button
+              type="button"
+              size="xs"
+              disabled={callingToCabin}
+              onClick={() => void handleCallToCabin()}
+              className={
+                selectedAppointment.status === "in_consultation"
+                  ? "h-7 px-2 text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 gap-1 cursor-pointer mr-0.5"
+                  : "h-7 px-2.5 text-[11px] font-semibold bg-blue-600 text-white hover:bg-blue-700 gap-1 cursor-pointer shadow-2xs mr-0.5"
+              }
+              title="Notify Reception to send patient to Doctor Cabin"
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {callingToCabin
+                  ? "Calling..."
+                  : selectedAppointment.status === "in_consultation"
+                  ? "Recall to Cabin"
+                  : "Call to Cabin"}
+              </span>
+            </Button>
+          )}
           <ConsentStatusChip
             patientId={selectedAppointment.patientId}
             patientName={selectedAppointment.patientName || "Patient"}
@@ -938,18 +1012,6 @@ export default function OpdPage() {
               });
               router.push(`/billing?${qs.toString()}`);
             }}
-            onOpenPrescriptionModal={(ctx) => {
-              const qs = new URLSearchParams({
-                patientId: selectedAppointment.patientId,
-                appointmentId: selectedAppointment.id,
-                ...(selectedAppointment.doctorId
-                  ? { doctorId: selectedAppointment.doctorId }
-                  : {}),
-                ...(ctx?.chiefComplaint ? { chiefComplaint: ctx.chiefComplaint } : {}),
-                ...(ctx?.diagnosis ? { diagnosis: ctx.diagnosis } : {}),
-              });
-              router.push(`/opd/prescription?${qs.toString()}`);
-            }}
             onOpenPrintModal={(reason) => {
               setPrintWorkupReason(reason ?? null);
               setPrintOpdTemplate("opd_case_paper");
@@ -967,7 +1029,6 @@ export default function OpdPage() {
             onActiveReasonChange={handleActiveWorkupReasonChange}
             onWorkupsSnapshotChange={handleWorkupsSnapshotChange}
             onAppointmentUpdated={() => void loadOpdAppointments()}
-            rxCount={patientRxCount}
             billCount={patientBillCount}
           />
         ) : (

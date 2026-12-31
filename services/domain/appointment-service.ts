@@ -27,6 +27,10 @@ import { opdConsultations } from "@/db/schema/clinical";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { auditLogs } from "@/db/schema/audit";
 import { carePlans } from "@/db/schema/care-plans";
+import { member, user } from "@/db/schema/auth";
+import { staffAccessControls } from "@/db/schema/staff";
+import { staffNotifications } from "@/db/schema/notifications";
+import { publishStaffNotification } from "@/lib/realtime/notification-bus";
 import { clinicRoles, type ClinicRole } from "@/lib/auth-permissions";
 import { isPractitionerEligibleForType } from "./appointment-type-service";
 import { enqueueWebhookEvent } from "./notification-service";
@@ -106,6 +110,7 @@ export interface AppointmentActorContext {
   userId: string;
   role: ClinicRole;
   userEmail?: string;
+  userName?: string;
 }
 
 /**
@@ -321,6 +326,7 @@ export interface UpdateAppointmentInput {
   isPaid?: boolean;
   /** Optional per-session note for multi-session therapy / care plan appointments. */
   sessionNotes?: string | null;
+  callToCabin?: boolean;
 }
 
 // -------------------------------------------------------------
@@ -5657,7 +5663,11 @@ export class AppointmentDomainService {
 
     if (input.appointmentDate !== undefined) updateValues.appointmentDate = input.appointmentDate;
     if (input.timeSlot !== undefined) updateValues.timeSlot = input.timeSlot;
-    if (input.status !== undefined) updateValues.status = input.status;
+    if (input.status !== undefined) {
+      updateValues.status = input.status;
+    } else if (input.callToCabin && existing.status === "arrived") {
+      updateValues.status = "in_consultation";
+    }
     if (input.priority !== undefined) updateValues.priority = input.priority;
     if (input.chiefComplaints !== undefined) updateValues.chiefComplaints = input.chiefComplaints;
     if (input.consultationFee !== undefined) updateValues.consultationFee = input.consultationFee;
@@ -5896,7 +5906,7 @@ export class AppointmentDomainService {
     }
 
     try {
-      return await db.transaction(async (tx) => {
+      const updatedAppointment = await db.transaction(async (tx) => {
         const targetDateForLock = input.appointmentDate || existing.appointmentDate;
         const dateChanged = Boolean(
           input.appointmentDate && input.appointmentDate !== existing.appointmentDate
@@ -6264,6 +6274,222 @@ export class AppointmentDomainService {
 
         return updated || null;
       });
+
+      if (updatedAppointment) {
+        const justArrived =
+          updatedAppointment.status === "arrived" && existing.status !== "arrived";
+        const calledToCabin =
+          input.callToCabin === true ||
+          (updatedAppointment.status === "in_consultation" &&
+            existing.status !== "in_consultation");
+
+        if (justArrived || calledToCabin) {
+          try {
+            const patientLabel = existing.patientName || "Patient";
+            const tokenStr = updatedAppointment.tokenNumber
+              ? ` (Token #${updatedAppointment.tokenNumber})`
+              : "";
+            const branchLabel = existing.branchName || "Clinic";
+            const docLabel = existing.doctorName || "Doctor";
+
+            let senderUserId = actor?.userId || "";
+            let senderName = actor?.userName || actor?.userEmail || "Clinic Staff";
+            const senderRole = actor?.role || "staff";
+
+            if (!senderUserId) {
+              const [fallbackSender] = await db
+                .select({
+                  userId: member.userId,
+                  name: user.name,
+                  email: user.email,
+                })
+                .from(member)
+                .innerJoin(user, eq(member.userId, user.id))
+                .where(eq(member.organizationId, clinicId))
+                .limit(1);
+              if (fallbackSender) {
+                senderUserId = fallbackSender.userId;
+                senderName = fallbackSender.name || fallbackSender.email || senderName;
+              }
+            }
+
+            if (senderUserId) {
+              const orgMembers = await db
+                .select({
+                  userId: member.userId,
+                  role: member.role,
+                  dataScopeMode: staffAccessControls.dataScopeMode,
+                  allowedBranchIds: staffAccessControls.allowedBranchIds,
+                  loginEnabled: staffAccessControls.loginEnabled,
+                })
+                .from(member)
+                .leftJoin(
+                  staffAccessControls,
+                  and(
+                    eq(staffAccessControls.organizationId, member.organizationId),
+                    eq(staffAccessControls.memberId, member.id)
+                  )
+                )
+                .where(eq(member.organizationId, clinicId));
+
+              const matchesBranch = (row: (typeof orgMembers)[number]) => {
+                if (row.loginEnabled === false) return false;
+                if (
+                  !updatedAppointment.branchId ||
+                  row.dataScopeMode !== "ASSIGNED_BRANCHES"
+                ) {
+                  return true;
+                }
+                return Array.isArray(row.allowedBranchIds)
+                  ? row.allowedBranchIds.includes(updatedAppointment.branchId)
+                  : true;
+              };
+
+              if (justArrived) {
+                const [docRow] = await db
+                  .select({ userId: doctors.userId })
+                  .from(doctors)
+                  .where(
+                    and(
+                      eq(doctors.organizationId, clinicId),
+                      eq(doctors.id, updatedAppointment.doctorId)
+                    )
+                  )
+                  .limit(1);
+
+                const candidateIds = new Set<string>();
+                if (docRow?.userId) {
+                  candidateIds.add(docRow.userId);
+                } else {
+                  for (const m of orgMembers) {
+                    if (m.role === "doctor" && matchesBranch(m)) {
+                      candidateIds.add(m.userId);
+                    }
+                  }
+                  if (candidateIds.size === 0) {
+                    for (const m of orgMembers) {
+                      if (m.role === "owner" && matchesBranch(m)) {
+                        candidateIds.add(m.userId);
+                      }
+                    }
+                  }
+                }
+
+                const filtered = Array.from(candidateIds).filter((id) => id !== actor?.userId);
+                const recipientIds =
+                  filtered.length > 0 ? filtered : Array.from(candidateIds);
+
+                if (recipientIds.length > 0) {
+                  const inserted = await db
+                    .insert(staffNotifications)
+                    .values(
+                      recipientIds.map((recipientUserId) => ({
+                        organizationId: clinicId,
+                        recipientUserId,
+                        senderUserId,
+                        senderName,
+                        senderRole,
+                        message: `Patient Arrived: ${patientLabel}${tokenStr} has checked in at ${branchLabel} for ${docLabel} (${updatedAppointment.timeSlot}). Ready for OPD.`,
+                        sourcePage: "Appointments",
+                        sourcePath: `/opd?appointmentId=${updatedAppointment.id}&patientId=${updatedAppointment.patientId}`,
+                        patientId: updatedAppointment.patientId,
+                        patientName: existing.patientName ?? null,
+                        patientUhid: existing.patientUhid ?? null,
+                        patientPhone: existing.patientPhone ?? null,
+                        appointmentId: updatedAppointment.id,
+                        branchId: updatedAppointment.branchId,
+                        metadataJson: {
+                          doctorName: existing.doctorName ?? null,
+                          department: updatedAppointment.department,
+                          tokenNumber: updatedAppointment.tokenNumber ?? null,
+                          appointmentDate: updatedAppointment.appointmentDate,
+                          timeSlot: updatedAppointment.timeSlot,
+                          extraNote: "Patient Arrival Confirmed",
+                        },
+                        isRead: false,
+                        isActioned: false,
+                        createdAt: now,
+                      }))
+                    )
+                    .returning();
+                  for (const n of inserted) {
+                    publishStaffNotification(n);
+                  }
+                }
+              }
+
+              if (calledToCabin) {
+                const candidateIds = new Set<string>();
+                for (const m of orgMembers) {
+                  if (m.role === "receptionist" && matchesBranch(m)) {
+                    candidateIds.add(m.userId);
+                  }
+                }
+                if (candidateIds.size === 0) {
+                  for (const m of orgMembers) {
+                    if (m.role === "branch_incharge" && matchesBranch(m)) {
+                      candidateIds.add(m.userId);
+                    }
+                  }
+                }
+                if (candidateIds.size === 0) {
+                  for (const m of orgMembers) {
+                    if (m.role === "receptionist" && m.loginEnabled !== false) {
+                      candidateIds.add(m.userId);
+                    }
+                  }
+                }
+
+                const filtered = Array.from(candidateIds).filter((id) => id !== actor?.userId);
+                const recipientIds =
+                  filtered.length > 0 ? filtered : Array.from(candidateIds);
+
+                if (recipientIds.length > 0) {
+                  const inserted = await db
+                    .insert(staffNotifications)
+                    .values(
+                      recipientIds.map((recipientUserId) => ({
+                        organizationId: clinicId,
+                        recipientUserId,
+                        senderUserId,
+                        senderName,
+                        senderRole,
+                        message: `Call to Cabin: ${docLabel} is calling ${patientLabel}${tokenStr} to the doctor's cabin (${branchLabel}). Please direct the patient.`,
+                        sourcePage: "OPD Clinical",
+                        sourcePath: "/appointments",
+                        patientId: updatedAppointment.patientId,
+                        patientName: existing.patientName ?? null,
+                        patientUhid: existing.patientUhid ?? null,
+                        patientPhone: existing.patientPhone ?? null,
+                        appointmentId: updatedAppointment.id,
+                        branchId: updatedAppointment.branchId,
+                        metadataJson: {
+                          doctorName: existing.doctorName ?? null,
+                          department: updatedAppointment.department,
+                          tokenNumber: updatedAppointment.tokenNumber ?? null,
+                          appointmentDate: updatedAppointment.appointmentDate,
+                          timeSlot: updatedAppointment.timeSlot,
+                          extraNote: "Call to Doctor Cabin",
+                        },
+                        isRead: false,
+                        isActioned: false,
+                        createdAt: now,
+                      }))
+                    )
+                    .returning();
+                  for (const n of inserted) {
+                    publishStaffNotification(n);
+                  }
+                }
+              }
+            }
+          } catch (notifyErr) {
+            console.error("[AppointmentDomainService.updateAppointment] Staff notify failed:", notifyErr);
+          }
+        }
+      }
+
+      return updatedAppointment;
     } catch (err: any) {
       if (err instanceof SlotBlockedError) {
         let suggestedSlots: AvailableSlot[] = [];

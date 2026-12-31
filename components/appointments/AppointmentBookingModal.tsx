@@ -359,6 +359,9 @@ export function AppointmentBookingModal({
   const [patientGender, setPatientGender] = React.useState<"male" | "female" | "other">("male");
   const [patientDob, setPatientDob] = React.useState("");
   const [patientAge, setPatientAge] = React.useState("");
+  const [patientAddress, setPatientAddress] = React.useState("");
+  const [sameAsPermanentAddress, setSameAsPermanentAddress] = React.useState(true);
+  const [permanentAddress, setPermanentAddress] = React.useState("");
   const [referralSource, setReferralSource] = React.useState<string>("WALK_IN");
   const [referringDoctorName, setReferringDoctorName] = React.useState("");
   const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
@@ -478,6 +481,11 @@ export function AppointmentBookingModal({
         setPatientGender(initialPatient.gender || "male");
         setPatientDob(initialPatient.dateOfBirth || "");
         setPatientAge(initialPatient.age !== undefined ? String(initialPatient.age) : "");
+        const curAddr = initialPatient.address || "";
+        const permAddr = initialPatient.permanentAddress || "";
+        setPatientAddress(curAddr);
+        setSameAsPermanentAddress(!permAddr || permAddr === curAddr);
+        setPermanentAddress(permAddr || curAddr);
         setReferralSource(initialPatient.referralSource || "WALK_IN");
         setReferringDoctorName(initialPatient.referringDoctorName || "");
         setHasReferral(initialPatient.referralSource === "DOCTOR_REFERRAL");
@@ -504,6 +512,9 @@ export function AppointmentBookingModal({
         setPatientGender("male");
         setPatientDob("");
         setPatientAge("");
+        setPatientAddress("");
+        setSameAsPermanentAddress(true);
+        setPermanentAddress("");
         setReferralSource(initialEnquiryTicket.referralSource || "PHONE");
         setReferringDoctorName(initialEnquiryTicket.referringDoctorName || "");
         setHasReferral(initialEnquiryTicket.referralSource === "DOCTOR_REFERRAL");
@@ -530,6 +541,9 @@ export function AppointmentBookingModal({
         setPatientGender("male");
         setPatientDob("");
         setPatientAge("");
+        setPatientAddress("");
+        setSameAsPermanentAddress(true);
+        setPermanentAddress("");
         setReferralSource("WALK_IN");
         setReferringDoctorName("");
         setHasReferral(false);
@@ -1062,6 +1076,11 @@ export function AppointmentBookingModal({
     setPatientGender(p.gender || "male");
     setPatientDob(p.dateOfBirth || "");
     setPatientAge(p.age !== undefined && p.age !== null ? String(p.age) : "");
+    const curAddr = p.address || "";
+    const permAddr = p.permanentAddress || "";
+    setPatientAddress(curAddr);
+    setSameAsPermanentAddress(!permAddr || permAddr === curAddr);
+    setPermanentAddress(permAddr || curAddr);
     if (p.referralSource) setReferralSource(p.referralSource);
     if (p.referringDoctorName) setReferringDoctorName(p.referringDoctorName);
     if (p.specialRequirements) setSpecialRequirements(p.specialRequirements);
@@ -1389,6 +1408,11 @@ export function AppointmentBookingModal({
           return;
         }
 
+        const trimmedAddress = patientAddress.trim();
+        const resolvedPermanentAddress = sameAsPermanentAddress
+          ? trimmedAddress
+          : permanentAddress.trim();
+
         const patRes = await fetch("/api/crm/patients", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1399,6 +1423,8 @@ export function AppointmentBookingModal({
             gender: patientGender,
             dateOfBirth: patientDob || undefined,
             age: patientAge ? Number(patientAge) : undefined,
+            address: trimmedAddress || undefined,
+            permanentAddress: resolvedPermanentAddress || undefined,
             referralSource,
             referringDoctorName:
               referralSource === "DOCTOR_REFERRAL" ? referringDoctorName.trim() : undefined,
@@ -1417,6 +1443,26 @@ export function AppointmentBookingModal({
         }
         patientId = patData.patient?.id;
         uhid = patData.patient?.uhid;
+      } else {
+        const trimmedAddress = patientAddress.trim();
+        const resolvedPermanentAddress = sameAsPermanentAddress
+          ? trimmedAddress
+          : permanentAddress.trim();
+        const prevAddress = (selectedPatient?.address || "").trim();
+        const prevPermanentAddress = (selectedPatient?.permanentAddress || "").trim();
+        if (
+          (trimmedAddress || resolvedPermanentAddress) &&
+          (trimmedAddress !== prevAddress || resolvedPermanentAddress !== prevPermanentAddress)
+        ) {
+          await fetch(`/api/crm/patients/${patientId}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              address: trimmedAddress || undefined,
+              permanentAddress: resolvedPermanentAddress || null,
+            }),
+          }).catch(() => {});
+        }
       }
 
       const selectedDoc = doctors.find((d) => d.id === effectiveDoctorId) || doctors[0];
@@ -1644,7 +1690,12 @@ export function AppointmentBookingModal({
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[92vh] flex flex-col p-0 overflow-hidden sm:rounded-2xl shadow-2xl border-slate-200">
+      <DialogContent
+        onPointerDownOutside={(e) => e.preventDefault()}
+        onInteractOutside={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => e.preventDefault()}
+        className="max-w-2xl max-h-[92vh] flex flex-col p-0 overflow-hidden sm:rounded-2xl shadow-2xl border-slate-200"
+      >
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50/80">
           <div className="flex items-center gap-2.5">
@@ -2229,6 +2280,66 @@ export function AppointmentBookingModal({
                 </div>
               </div>
             )}
+
+            {/* Patient Address (Current & Permanent) */}
+            <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700">
+                  {sameAsPermanentAddress ? "Patient Address" : "Current Address"}
+                </label>
+                <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={sameAsPermanentAddress}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setSameAsPermanentAddress(checked);
+                      if (checked) {
+                        setPermanentAddress(patientAddress);
+                      }
+                    }}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                  />
+                  <span>Same address for Current &amp; Permanent Address</span>
+                </label>
+              </div>
+              {sameAsPermanentAddress ? (
+                <Input
+                  value={patientAddress}
+                  onChange={(e) => {
+                    setPatientAddress(e.target.value);
+                    setPermanentAddress(e.target.value);
+                  }}
+                  placeholder="Enter full address (current & permanent)"
+                  className="h-9 text-xs bg-white"
+                />
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[11px] font-medium text-slate-600 block mb-1">
+                      Current Address
+                    </label>
+                    <Input
+                      value={patientAddress}
+                      onChange={(e) => setPatientAddress(e.target.value)}
+                      placeholder="Enter current residential address"
+                      className="h-9 text-xs bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-slate-600 block mb-1">
+                      Permanent Address
+                    </label>
+                    <Input
+                      value={permanentAddress}
+                      onChange={(e) => setPermanentAddress(e.target.value)}
+                      placeholder="Enter permanent address"
+                      className="h-9 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Step 4: Eligible Practitioner Selection (Hidden for Therapy — station-based & not doctor-dependent) */}
             {visitMode !== "CARE_PLAN" && (

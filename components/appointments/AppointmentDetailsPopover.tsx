@@ -763,7 +763,7 @@ export function AppointmentDetailsPopover({
                   onClick={() => handleStatusChange("arrived")}
                   className="col-span-2 bg-amber-600 hover:bg-amber-700 text-white text-xs focus-visible:ring-2 focus-visible:ring-[#2563EB]"
                 >
-                  Check In (Patient Arrived)
+                  Confirm Arrival
                 </Button>
               )}
 

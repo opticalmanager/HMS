@@ -10,6 +10,13 @@ import {
   CompactTextarea,
   AddRowButton,
   RemoveRowButton,
+  VA_OPTIONS,
+  SPH_SUGGESTIONS,
+  CYL_SUGGESTIONS,
+  AXIS_SUGGESTIONS,
+  ADD_SUGGESTIONS,
+  PRISM_SUGGESTIONS,
+  BASE_SUGGESTIONS,
 } from "./ClinicalFormPrimitives";
 
 interface MyopiaCaseSheetFormProps {
@@ -185,13 +192,13 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
                 return (
                   <tr key={eyeKey}>
                     <td className="px-2.5 py-2 font-bold text-slate-800">{label}</td>
-                    <td className="px-1.5 py-1.5"><CompactInput value={row.sph} onChange={(v) => updateEye("sph", v)} disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactInput value={row.cyl} onChange={(v) => updateEye("cyl", v)} disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactInput value={row.axis} onChange={(v) => updateEye("axis", v)} disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactInput value={row.prism} onChange={(v) => updateEye("prism", v)} disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactInput value={row.base} onChange={(v) => updateEye("base", v)} disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactInput value={row.bcva} onChange={(v) => updateEye("bcva", v)} disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactInput value={row.addNear} onChange={(v) => updateEye("addNear", v)} disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.sph} onChange={(v) => updateEye("sph", v)} options={SPH_SUGGESTIONS} placeholder="Sph" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.cyl} onChange={(v) => updateEye("cyl", v)} options={CYL_SUGGESTIONS} placeholder="Cyl" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.axis} onChange={(v) => updateEye("axis", v)} options={AXIS_SUGGESTIONS} placeholder="Axis" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.prism} onChange={(v) => updateEye("prism", v)} options={PRISM_SUGGESTIONS} placeholder="Prism" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.base} onChange={(v) => updateEye("base", v)} options={BASE_SUGGESTIONS} placeholder="Base" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.bcva} onChange={(v) => updateEye("bcva", v)} options={VA_OPTIONS} placeholder="BCVA" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.addNear} onChange={(v) => updateEye("addNear", v)} options={ADD_SUGGESTIONS} placeholder="Add" disabled={readOnly} /></td>
                     <td className="px-1.5 py-1.5"><CompactInput value={row.remarks} onChange={(v) => updateEye("remarks", v)} disabled={readOnly} /></td>
                   </tr>
                 );
@@ -234,16 +241,16 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
                 <div className="grid grid-cols-4 gap-1.5 items-center">
                   <span className="text-[11px] font-semibold text-blue-700 col-span-4">Right Eye (OD)</span>
-                  <CompactInput placeholder="Sph" value={hist.rightSph} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightSph: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
-                  <CompactInput placeholder="Cyl" value={hist.rightCyl} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightCyl: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
-                  <CompactInput placeholder="Axis" value={hist.rightAxis} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightAxis: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Sph" value={hist.rightSph} options={SPH_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightSph: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Cyl" value={hist.rightCyl} options={CYL_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightCyl: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Axis" value={hist.rightAxis} options={AXIS_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightAxis: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
                   <CompactInput placeholder="Remarks" value={hist.rightRemarks} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightRemarks: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
                 </div>
                 <div className="grid grid-cols-4 gap-1.5 items-center">
                   <span className="text-[11px] font-semibold text-indigo-700 col-span-4">Left Eye (OS)</span>
-                  <CompactInput placeholder="Sph" value={hist.leftSph} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftSph: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
-                  <CompactInput placeholder="Cyl" value={hist.leftCyl} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftCyl: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
-                  <CompactInput placeholder="Axis" value={hist.leftAxis} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftAxis: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Sph" value={hist.leftSph} options={SPH_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftSph: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Cyl" value={hist.leftCyl} options={CYL_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftCyl: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact placeholder="Axis" value={hist.leftAxis} options={AXIS_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftAxis: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
                   <CompactInput placeholder="Remarks" value={hist.leftRemarks} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftRemarks: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
                 </div>
               </div>

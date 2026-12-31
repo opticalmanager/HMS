@@ -13,6 +13,9 @@ import {
   RemoveRowButton,
   VA_OPTIONS,
   NEAR_VA_OPTIONS,
+  SPH_SUGGESTIONS,
+  CYL_SUGGESTIONS,
+  AXIS_SUGGESTIONS,
 } from "./ClinicalFormPrimitives";
 
 interface OrthopticsBvFormProps {
@@ -232,27 +235,30 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                       <div className="grid grid-cols-3 gap-2">
                         <div>
                           <FieldLabel>Sph</FieldLabel>
-                          <CompactInput
+                          <CompactSelect
                             value={eyeData.sph}
                             onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "sph", v)}
+                            options={SPH_SUGGESTIONS}
                             placeholder="+/-0.00"
                             disabled={readOnly}
                           />
                         </div>
                         <div>
                           <FieldLabel>Cyl</FieldLabel>
-                          <CompactInput
+                          <CompactSelect
                             value={eyeData.cyl}
                             onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "cyl", v)}
+                            options={CYL_SUGGESTIONS}
                             placeholder="-0.00"
                             disabled={readOnly}
                           />
                         </div>
                         <div>
                           <FieldLabel>Axis</FieldLabel>
-                          <CompactInput
+                          <CompactSelect
                             value={eyeData.axis}
                             onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "axis", v)}
+                            options={AXIS_SUGGESTIONS}
                             placeholder="0-180"
                             disabled={readOnly}
                           />
