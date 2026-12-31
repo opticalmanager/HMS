@@ -5,6 +5,7 @@ import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useClinicLetterhead } from "@/hooks/useClinicLetterhead";
+import { PrintPortal } from "@/components/print/PrintPortal";
 import type { ReportColumn, ReportResult } from "@/lib/reports-catalog";
 
 interface ReportsPrintModalProps {
@@ -31,23 +32,8 @@ export function ReportsPrintModal({
   const clinic = useClinicLetterhead({ id: branchId });
   const contact = [clinic.address, clinic.phone, clinic.email].filter(Boolean).join(" · ");
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl max-h-[90vh] p-0 flex flex-col overflow-hidden print:max-w-none print:max-h-none print:w-full print:h-auto print:overflow-visible print:border-none print:shadow-none">
-        <DialogHeader className="p-4 pr-12 border-b border-slate-200 bg-slate-50 flex flex-row items-center justify-between shrink-0 print:hidden">
-          <DialogTitle className="text-sm font-bold text-slate-900">Print report</DialogTitle>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => window.print()}
-            className="h-9 text-xs gap-1.5 bg-[#2563EB] hover:bg-blue-700 text-white"
-          >
-            <Printer className="h-3.5 w-3.5" /> Print or save as PDF
-          </Button>
-        </DialogHeader>
-
-        <div className="flex-1 overflow-y-auto p-4 bg-slate-100 print:bg-white print:p-0 print:overflow-visible">
-          <div className="bg-white p-5 border border-slate-200 rounded-lg text-slate-800 print:border-none print:p-0">
+  const renderReportContent = () => (
+    <div className="bg-white text-slate-800">
             <div className="border-b-2 border-slate-900 pb-3 mb-4 text-center">
               {clinic.name && <h2 className="text-lg font-bold text-slate-950">{clinic.name}</h2>}
               {contact && <p className="text-xs text-slate-600">{contact}</p>}
@@ -104,9 +90,37 @@ export function ReportsPrintModal({
               {report.truncated ? ", not all records of this period" : ""}. Made on{" "}
               {new Date(report.generatedAt).toLocaleString("en-IN")}.
             </p>
+    </div>
+  );
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-w-5xl max-h-[90vh] p-0 flex flex-col overflow-hidden print:hidden">
+          <DialogHeader className="p-4 pr-12 border-b border-slate-200 bg-slate-50 flex flex-row items-center justify-between shrink-0 print:hidden">
+            <DialogTitle className="text-sm font-bold text-slate-900">Print report</DialogTitle>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => window.print()}
+              className="h-9 text-xs gap-1.5 bg-[#2563EB] hover:bg-blue-700 text-white"
+            >
+              <Printer className="h-3.5 w-3.5" /> Print or save as PDF
+            </Button>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto p-4 bg-slate-100">
+            <div className="bg-white p-5 border border-slate-200 rounded-lg">
+              {renderReportContent()}
+            </div>
           </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+        </DialogContent>
+      </Dialog>
+
+      <PrintPortal open={open}>
+        <style media="print">{"@page { size: A4 portrait; margin: 10mm; }"}</style>
+        {renderReportContent()}
+      </PrintPortal>
+    </>
   );
 }

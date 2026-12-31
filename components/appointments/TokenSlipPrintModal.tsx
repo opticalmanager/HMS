@@ -14,9 +14,9 @@ import type { Appointment } from "@/types/hms";
 import { useClinicLetterhead } from "@/hooks/useClinicLetterhead";
 import { PrintPortal } from "@/components/print/PrintPortal";
 import { formatCurrencyINR } from "@/utils/formatting";
-import { formatSessionLabel } from "@/utils/appointment-time";
+import { formatSessionLabel, formatSlot12h } from "@/utils/appointment-time";
 
-export type TokenPageFormat = "thermal" | "a5" | "a4";
+export type TokenPageFormat = "thermal58" | "thermal" | "a5" | "a4";
 
 const TOKEN_FORMAT_STORAGE_KEY = "clinix_token_print_format";
 
@@ -25,12 +25,14 @@ const PAGE_FORMAT_OPTIONS: Array<{
   label: string;
   dimensions: string;
 }> = [
+  { id: "thermal58", label: "58mm Roll", dimensions: "58mm" },
   { id: "thermal", label: "Thermal Roll", dimensions: "80mm" },
   { id: "a5", label: "A5", dimensions: "148 × 210 mm" },
   { id: "a4", label: "A4", dimensions: "210 × 297 mm" },
 ];
 
 const PRINT_PAGE_CSS: Record<TokenPageFormat, string> = {
+  thermal58: "@media print { @page { size: 58mm auto; margin: 1.5mm; } }",
   thermal: "@media print { @page { size: 80mm auto; margin: 2mm; } }",
   a5: "@media print { @page { size: A5 portrait; margin: 8mm; } }",
   a4: "@media print { @page { size: A4 portrait; margin: 10mm; } }",
@@ -51,7 +53,7 @@ export function TokenSlipPrintModal({
     if (typeof window === "undefined") return "thermal";
     try {
       const saved = window.localStorage.getItem(TOKEN_FORMAT_STORAGE_KEY);
-      if (saved === "thermal" || saved === "a5" || saved === "a4") {
+      if (saved === "thermal58" || saved === "thermal" || saved === "a5" || saved === "a4") {
         return saved;
       }
     } catch {
@@ -89,31 +91,47 @@ export function TokenSlipPrintModal({
 
   const branchDisplayName = appointment.branchName || "";
   const branchDisplayCode = appointment.branchCode || "";
+  const therapyStationNumber = (
+    appointment as Appointment & { therapyStationNumber?: number | null }
+  ).therapyStationNumber;
+  const formattedSlot = formatSlot12h(appointment.timeSlot);
   const visitTypeLabel =
     appointment.appointmentTypeName || appointment.department || "OPD Consultation";
   const generatedTimestamp = new Date().toLocaleString("en-IN");
   const isWalkInSlip =
     (appointment.bookingChannel || "").toUpperCase() === "WALK_IN" ||
     appointment.source === "walk_in";
-  const slipTitle = isWalkInSlip ? "OPD Walk-In Token" : "OPD Appointment Token";
-  const slipBadge = isWalkInSlip ? "OPD Token Slip" : "OPD Appointment Slip";
+  const isTherapySlip = Boolean(therapyStationNumber);
+  const slipTitle = isTherapySlip
+    ? isWalkInSlip
+      ? "Therapy Walk-In Token"
+      : "Therapy Session Token"
+    : isWalkInSlip
+    ? "OPD Walk-In Token"
+    : "OPD Appointment Token";
+  const slipBadge = isTherapySlip
+    ? "Therapy Station Slip"
+    : isWalkInSlip
+    ? "OPD Token Slip"
+    : "OPD Appointment Slip";
 
   const dialogWidthClass =
-    pageFormat === "thermal"
-      ? "max-w-md"
+    pageFormat === "thermal58" || pageFormat === "thermal"
+      ? "max-w-lg"
       : pageFormat === "a5"
       ? "max-w-2xl"
       : "max-w-4xl";
 
   const renderSlipDocument = (isPrintCopy: boolean) => {
-    if (pageFormat === "thermal") {
+    if (pageFormat === "thermal" || pageFormat === "thermal58") {
+      const isNarrow = pageFormat === "thermal58";
       return (
         <div
           data-printout-paper
-          className={`mx-auto w-[76mm] max-w-full bg-white text-slate-900 font-sans ${
+          className={`mx-auto ${isNarrow ? "w-[55mm] text-[10.5px]" : "w-[76mm] text-xs"} max-w-full bg-white text-slate-900 font-sans ${
             isPrintCopy
-              ? "p-1.5 border-none shadow-none"
-              : "border border-slate-300 rounded-lg p-3.5 shadow-sm"
+              ? "p-1 border-none shadow-none"
+              : "border border-slate-300 rounded-lg p-3 shadow-sm"
           }`}
         >
           <div className="text-center border-b border-dashed border-slate-400 pb-2.5 space-y-0.5">
@@ -172,10 +190,18 @@ export function TokenSlipPrintModal({
                 <span className="font-mono text-right">{appointment.patientPhone}</span>
               </div>
             )}
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-500 font-medium shrink-0">Doctor:</span>
-              <span className="font-semibold text-right">{appointment.doctorName}</span>
-            </div>
+            {appointment.doctorName && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 font-medium shrink-0">Doctor:</span>
+                <span className="font-semibold text-right">{appointment.doctorName}</span>
+              </div>
+            )}
+            {therapyStationNumber && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 font-medium shrink-0">Station:</span>
+                <span className="font-mono font-bold text-right">S{therapyStationNumber}</span>
+              </div>
+            )}
             <div className="flex justify-between gap-2">
               <span className="text-slate-500 font-medium shrink-0">Visit Type:</span>
               <span className="text-right">{visitTypeLabel}</span>
@@ -191,7 +217,7 @@ export function TokenSlipPrintModal({
             <div className="flex justify-between gap-2">
               <span className="text-slate-500 font-medium shrink-0">Date &amp; Slot:</span>
               <span className="font-mono font-semibold text-right">
-                {appointment.appointmentDate} • {appointment.timeSlot}
+                {appointment.appointmentDate} • {formattedSlot}
               </span>
             </div>
             <div className="flex justify-between gap-2">
@@ -307,7 +333,8 @@ export function TokenSlipPrintModal({
                 </span>
               </div>
               <div className="font-mono font-semibold text-slate-800 text-xs">
-                Slot: {appointment.timeSlot}
+                Slot: {formattedSlot}
+                {therapyStationNumber ? ` · Station S${therapyStationNumber}` : ""}
               </div>
             </div>
           </div>
@@ -344,12 +371,22 @@ export function TokenSlipPrintModal({
                 Consultation Details
               </div>
               <div className="space-y-1.5">
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Doctor:</span>
-                  <span className="font-semibold text-slate-950 text-right">
-                    {appointment.doctorName}
-                  </span>
-                </div>
+                {appointment.doctorName && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Doctor:</span>
+                    <span className="font-semibold text-slate-950 text-right">
+                      {appointment.doctorName}
+                    </span>
+                  </div>
+                )}
+                {therapyStationNumber && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Station:</span>
+                    <span className="font-mono font-bold text-slate-950 text-right">
+                      S{therapyStationNumber}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Visit Type:</span>
                   <span className="text-right">{visitTypeLabel}</span>
@@ -423,7 +460,7 @@ export function TokenSlipPrintModal({
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    {opt.id === "thermal" ? (
+                    {opt.id === "thermal" || opt.id === "thermal58" ? (
                       <ReceiptText className="h-3 w-3 shrink-0" />
                     ) : (
                       <FileText className="h-3 w-3 shrink-0" />

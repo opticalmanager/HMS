@@ -1504,8 +1504,9 @@ export function AppointmentBookingModal({
             },
           })
         );
-        if (bookedFirst && onBookSuccess) {
-          const mappedTherapy = AppointmentService.createAppointmentRecord(
+        let mappedTherapy: Appointment | null = null;
+        if (bookedFirst) {
+          mappedTherapy = AppointmentService.createAppointmentRecord(
             {
               organizationId: bookedFirst.organizationId,
               branchId: bookedFirst.branchId || selectedBranchId,
@@ -1536,7 +1537,9 @@ export function AppointmentBookingModal({
           mappedTherapy.totalSessions = bookedFirst.totalSessions ?? undefined;
           (mappedTherapy as Appointment & { therapyStationNumber?: number | null }).therapyStationNumber =
             bookedFirst.therapyStationNumber ?? null;
-          onBookSuccess(mappedTherapy);
+          if (onBookSuccess) {
+            onBookSuccess(mappedTherapy);
+          }
         }
         toast.success(
           bookedCount > 1
@@ -1544,6 +1547,9 @@ export function AppointmentBookingModal({
             : `Therapy slot booked on Station S${bookedFirst?.therapyStationNumber ?? "?"}.`
         );
         onOpenChange(false);
+        if (mappedTherapy) {
+          setTokenPrintAppointment(mappedTherapy);
+        }
         return;
       }
 

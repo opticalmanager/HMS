@@ -11,7 +11,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { FileText, Printer, ShieldAlert, Stethoscope, Pill, CheckCircle2 } from "lucide-react";
+import { FileText, Printer, ShieldAlert, Stethoscope, Pill } from "lucide-react";
+import { PrintPortal } from "@/components/print/PrintPortal";
 import type { Patient, Appointment, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
 import type { ClinicLetterhead } from "@/hooks/useClinicLetterhead";
 
@@ -42,37 +43,8 @@ export function ComprehensivePatientReportModal({
 
   if (!patient || !appointment) return null;
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[92vh] flex flex-col p-0 print:max-w-none print:w-full print:max-h-none print:border-none print:shadow-none print:p-0 print:overflow-visible">
-        <DialogHeader className="p-4 border-b border-slate-100 bg-slate-50/70">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="h-7 w-7 rounded-md bg-blue-100 text-blue-700 flex items-center justify-center border border-blue-300">
-                <FileText className="h-4 w-4" />
-              </div>
-              <div>
-                <DialogTitle className="text-sm font-bold text-slate-900">
-                  Comprehensive Patient EMR Case Sheet
-                </DialogTitle>
-                <p className="text-[11px] text-slate-500">
-                  Consolidated outpatient consultation record for clinical audit & referral
-                </p>
-              </div>
-            </div>
-            <Button
-              onClick={handlePrint}
-              size="sm"
-              variant="outline"
-              className="text-xs h-7 gap-1.5 border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              <Printer className="h-3.5 w-3.5" /> Print Report (A4)
-            </Button>
-          </div>
-        </DialogHeader>
-
-        {/* Printable Sheet Viewport */}
-        <div className="p-6 space-y-5 overflow-y-auto flex-1 text-xs bg-white text-slate-800">
+  const renderReportBody = () => (
+    <div className="space-y-5 text-xs bg-white text-slate-800">
           {/* Hospital Clinic Letterhead */}
           <div className="border-b-2 border-slate-800 pb-3 flex items-start justify-between">
             <div>
@@ -230,7 +202,7 @@ export function ComprehensivePatientReportModal({
           </div>
 
           {/* Doctor Signature & Seal Footer */}
-          <div className="pt-8 border-t border-slate-200 flex items-end justify-between">
+          <div className="pt-8 border-t border-slate-200 flex items-end justify-between page-break-inside-avoid">
             <div className="text-[10px] text-slate-500">
               Printed on {new Date().toLocaleString("en-IN")}
             </div>
@@ -240,14 +212,50 @@ export function ComprehensivePatientReportModal({
               </div>
             </div>
           </div>
-        </div>
+    </div>
+  );
 
-        <DialogFooter className="p-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between sm:justify-between">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenChange(false)}
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-w-3xl max-h-[92vh] flex flex-col p-0 print:hidden">
+          <DialogHeader className="p-4 border-b border-slate-100 bg-slate-50/70 print:hidden">
+            <div className="flex items-center justify-between pr-6">
+              <div className="flex items-center gap-2">
+                <div className="h-7 w-7 rounded-md bg-blue-100 text-blue-700 flex items-center justify-center border border-blue-300">
+                  <FileText className="h-4 w-4" />
+                </div>
+                <div>
+                  <DialogTitle className="text-sm font-bold text-slate-900">
+                    Comprehensive Patient EMR Case Sheet
+                  </DialogTitle>
+                  <p className="text-[11px] text-slate-500">
+                    Consolidated outpatient consultation record for clinical audit &amp; referral
+                  </p>
+                </div>
+              </div>
+              <Button
+                onClick={handlePrint}
+                size="sm"
+                variant="outline"
+                className="text-xs h-7 gap-1.5 border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5" /> Print Report (A4)
+              </Button>
+            </div>
+          </DialogHeader>
+
+          {/* Printable Sheet Viewport */}
+          <div className="p-6 overflow-y-auto flex-1 bg-white">
+            {renderReportBody()}
+          </div>
+
+          <DialogFooter className="p-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between sm:justify-between print:hidden">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onOpenChange(false)}
             className="text-xs h-8"
           >
             Close
@@ -264,5 +272,10 @@ export function ComprehensivePatientReportModal({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <PrintPortal open={open}>
+      <style media="print">{"@page { size: A4 portrait; margin: 10mm; }"}</style>
+      {renderReportBody()}
+    </PrintPortal>
+    </>
   );
 }

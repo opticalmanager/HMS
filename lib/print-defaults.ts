@@ -1188,7 +1188,7 @@ export const DEFAULT_PRINT_CONFIGS: Record<PrintTemplateType, DefaultPrintConfig
         time: "21:09:47",
         department: "OPD",
         paymentMode: "CASH",
-        amountInWords: "₹THREE HUNDRED FOURTY FIVE",
+        amountInWords: "₹THREE HUNDRED FORTY FIVE ONLY",
         operatorName: "Dr. John Snow",
       },
     },
