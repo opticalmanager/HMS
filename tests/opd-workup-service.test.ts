@@ -9,8 +9,13 @@ import {
   doctors,
   appointments,
   appointmentTypes,
+  member,
   opdConsultations,
+  staffAccessControls,
+  user,
 } from "../db/schema";
+import { ForbiddenError, requireOpdAccess } from "../lib/auth-guard";
+import { getDefaultAccessForRole } from "../lib/staff-access";
 import {
   OPD_WORKUP_REASONS,
   createEmptyWorkupData,
@@ -19,15 +24,20 @@ import {
 } from "../lib/validations/opd-workup";
 import {
   OpdDomainService,
+  OpdLockedError,
   OpdNotFoundError,
 } from "../services/domain/opd-service";
 
 describe("OPD Reason-Driven Clinical Workups", () => {
   const createdOrgIds: string[] = [];
+  const createdUserIds: string[] = [];
 
   after(async () => {
     for (const orgId of createdOrgIds) {
       await db.delete(organizations).where(eq(organizations.id, orgId));
+    }
+    for (const userId of createdUserIds) {
+      await db.delete(user).where(eq(user.id, userId));
     }
   });
 
@@ -164,6 +174,22 @@ describe("OPD Reason-Driven Clinical Workups", () => {
     const afterFinalize = await OpdDomainService.getConsultationByAppointment(orgA, appt.id);
     assert.ok(afterFinalize.consultations.every((c) => c.status === "FINALIZED"));
 
+    // Someone who may only prepare drafts cannot change a finalized sheet
+    await assert.rejects(
+      () =>
+        OpdDomainService.upsertConsultationWorkup(
+          orgA,
+          {
+            appointmentId: appt.id,
+            patientId: patient.id,
+            workupReason: "MYOPIA_CASE_SHEET",
+            workupData: myopiaData as unknown as Record<string, unknown>,
+          },
+          { allowFinalized: false }
+        ),
+      OpdLockedError
+    );
+
     const [updatedAppt] = await db
       .select({ status: appointments.status })
       .from(appointments)
@@ -178,5 +204,47 @@ describe("OPD Reason-Driven Clinical Workups", () => {
 
     // Explicit cleanup check
     await db.delete(opdConsultations).where(eq(opdConsultations.organizationId, orgA));
+  });
+
+  test("follows each person's own OPD page tick, not their role", async () => {
+    const orgId = crypto.randomUUID();
+    const branchId = crypto.randomUUID();
+    createdOrgIds.push(orgId);
+    await db
+      .insert(organizations)
+      .values({ id: orgId, name: "Access Test", slug: `access-${orgId.slice(0, 8)}` });
+
+    const openAs = async (role: "receptionist" | "branch_incharge", allowedPages: string[]) => {
+      const userId = crypto.randomUUID();
+      const memberId = crypto.randomUUID();
+      const email = `${userId}@example.test`;
+      createdUserIds.push(userId);
+      await db.insert(user).values({ id: userId, name: "Staff", email });
+      await db.insert(member).values({ id: memberId, organizationId: orgId, userId, role });
+      await db.insert(staffAccessControls).values({
+        organizationId: orgId,
+        memberId,
+        userId,
+        allowedPages,
+        dataScopeMode: "ASSIGNED_BRANCHES",
+        allowedBranchIds: [branchId],
+        controls: getDefaultAccessForRole(role).controls,
+      });
+      return requireOpdAccess("draft", {
+        session: {
+          user: { id: userId, email, name: "Staff" },
+          session: { id: crypto.randomUUID(), userId, activeOrganizationId: orgId },
+        },
+        role,
+        redirectIfUnauthorized: false,
+      });
+    };
+
+    const receptionist = await openAs("receptionist", ["patients", "opd"]);
+    assert.equal(receptionist.canApprove, false);
+    assert.deepEqual(receptionist.branchLimit, [branchId]);
+
+    await assert.rejects(() => openAs("receptionist", ["patients"]), ForbiddenError);
+    await assert.rejects(() => openAs("branch_incharge", ["patients"]), ForbiddenError);
   });
 });

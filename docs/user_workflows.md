@@ -54,30 +54,38 @@ flowchart LR
 
 ## 3. Doctor Consultation Workflows
 
-### Mode A: Dedicated Doctor AI Copilot (`/dashboard/copilot`)
-1. **Context Rail:** Shows clinic/doctor selector (locked to own profile for `doctor`), today's OPD queue, and active patient snapshot with red **Allergy Alert** badge.
-2. **Voice / Text Dictation (`POST /api/crm/copilot/dictate`):**
-   - Supports browser `MediaRecorder` audio (`audio/webm` / `audio/mp4`) OR typed/pasted Hinglish/English notes.
-   - Extracts chief complaints, symptoms, diagnosis, follow-up instructions, medicines (grounded via `pg_trgm` against `medicine_master` with `needsReview` flags), therapies/exercises, clinical advice, and billable items (`service_tariffs`).
-   - Runs deterministic allergy cross-checking against `patients.allergies`.
-   - Optionally saves structured summary to `opd_consultations` (`/api/crm/copilot/workup-summary`).
-3. **Human-in-the-Loop (HITL) Draft Review & Approval:**
-   - Doctor edits medicines, therapies, advice, or tariff items inline (`PATCH /api/crm/copilot/drafts`).
-   - Clicking **Approve** (`POST /api/crm/copilot/approve`):
-     - Approves & locks the prescription and enqueues `prescription.approved`.
-     - Role-aware billing: `owner` issues invoice + enqueues `invoice.issued`; `doctor` leaves finalized `DRAFT` invoice ready for the billing desk.
-   - **Print / Preview Rx (`RxPrintModal.tsx`):** Opens `PrintoutEngine` for **OPD Treatment** or **OPD Case Paper** populated with allergies, complaints, diagnosis, AI dictation summary, medicines, therapies table, advice, and follow-up.
+### Mode A: EVA's page (`/dashboard/copilot`)
+1. **Start screen:** EVA's logo and the chat box are in the middle and today's queue is on the left. The person picks a patient, or dictates straight away.
+2. **Choosing the patient:** A patient is opened by a tap in the queue, by a spoken name, MRD number, phone number or token, or by "next patient". EVA never picks one by itself. When nobody was named, it asks "Which patient is this for?", keeps the whole dictation, and fills it in after the answer.
+3. **Patient without a visit today:** EVA offers **Book a walk-in visit**, and **Register** for an unknown name. Both open the built-in forms. Once the visit is booked, the waiting dictation is filled in. Closing the form fills nothing.
+4. **Forms as tabs:** The open patient's OPD forms, the **Prescription** and the **Bill** are tabs at the top. They are the same forms as on the OPD, Prescription and Billing pages, with the same drafts, checks and buttons. On a phone the tabs scroll sideways.
+5. **Which form a finding goes into:** the form that was named, else the open form, else the form of the appointment type, else the only form with a field for it. When this does not settle it, EVA asks once. One dictation can fill several forms, the prescription and the bill.
+6. **Dictating more:** The microphone bar stays at the bottom. Words appear while speaking, **Auto-send** runs the command after a pause, and the conversation is next to the forms on wide screens. "Make it 10 days" changes the prescription. Values already on a form are kept unless the person says to change them.
+7. **Switching patients:** Every patient has their own conversation. Forms and prescriptions are saved as drafts. A bill that is not saved stays with the conversation as **Not saved** and becomes a draft bill only with **Save Draft**.
+   - **Coming back:** After another page, a refresh or on another computer, EVA's page opens with the same patient, tab, chat and entries.
+   - **New conversation:** The button is in the top corner of EVA's page, next to **Chat history**. The earlier conversation stays in the chat history.
+   - **Chat history:** A dropdown in the top right corner. Each conversation shows its patient, time, **Finalized** or **Not finalized** with the number of forms left, and the forms EVA changed with what went in and their state. It can show only the ones that are not finalized. **Continue** or **View** brings back the chat and its forms. After 12 hours EVA starts clean, and the earlier ones are in the list.
+   - **Cards:** Each form that EVA filled is a card in the chat with its patient, what was filled and where it stands now: Not saved, Draft, Saved, Finalized, Approved, Issued or Cancelled. A tap opens the form.
+   - **Privacy:** Conversations are visible only to the person who had them. Deleting one never deletes a form, prescription or saved bill.
+8. **Access:** The OPD forms, the prescription and the patient tools need the OPD page. The Bill tab needs the Billing page. Someone with only one of them sees only that part.
+9. **Other forms:** "Register Sunita, 42, from Pune", "book Asha on 5 January at 11", "move her appointment to Friday", "change his city", "Dr Mehta is on leave tomorrow" and "log an enquiry" open the clinic's own form, already filled in. This works on every page, from the sticky icon and in the chat. Missing details stay empty and required ones are yellow. The person can type them or dictate more into the open form. When several forms were asked for, the next one opens after the first is saved or closed. If the asked time is not open, the form says so and no other time is chosen.
+10. **Always a person's click:** finalizing a form, approving a prescription, issuing a bill, and saving a patient, a booking, blocked time or an enquiry.
 
 ### Mode B: Cause-Driven OPD Clinic (`/opd`)
 1. **Queue Selection:** Selecting a patient automatically minimizes the left queue drawer for maximum clinical workspace.
 2. **Cause-Driven Workup Forms:** Select or auto-load from appointment medical reason (`Orthoptics / BV`, `Myopia Sheet`, `RGP Lens`, `Scleral Lens`, `Soft Lens`, `General OPD`), fill structured clinical parameters, prescribe medicines, finalize consultation (`/api/crm/opd/consultations/[id]/finalize`), and launch `UniversalPrintModal` (OPD Treatment, OPD Case Paper, OPD Bill A4, 80mm Thermal). Each workup sheet prints independently from its own `opd_consultations` row (`appointmentId` + `workupReason`); the page-header **Print Treatment Rx** / **Print OPD Case Paper** menu and the post-finalize **Print Finalized Case Paper** / **Print Finalized Rx** actions all pass the active workup reason. OPD Treatment and OPD Case Paper include the active workup's **Clinical Workup & Findings** (nested fields and repeatable rows rendered with clinical labels) and the treating doctor's real name.
+3. **Saving while typing:** Every change is kept in the browser at once and sent to the clinic about 3 seconds after the last key. The badge at the bottom says whether it is saved. Without a connection the work stays on that computer and is sent when it returns.
+4. **Two computers on one patient:** Edits to different fields are joined. When both changed the same field, the later save keeps its own value and shows what the other person had written. When the form was finalized elsewhere, the page shows the finalized form and lists the entries that were not saved.
+5. **Prescription:** The prescription that is being written works the same way and is written on one form only: `/opd/prescription`. The Prescription button on OPD and EVA both open it. Symptoms, medicines, therapies, advice, follow-up and a note to staff can all be edited there, and an approved prescription can be sent on WhatsApp from the list of earlier prescriptions. A medicine without dosage, frequency or days is marked, and approving asks for it.
+6. **Documents:** **Upload Document / Scan** saves reports and photos to the patient's record. They are also on the **Documents** tab of the patient page.
 
 ---
 
 ## 4. Billing, Invoice Register & Cashier (`/billing`)
 
 1. **New Invoice:** Place of supply (all Indian states searchable/typeable), GST mode (`Include`, `Exclude`, `Exempt`), per-row GST rate & discount, persisted user preferences, and Full / Partial payment collection.
-2. **Invoice Register & Collections Ledger:** Real PostgreSQL invoices with search, status filters (`All`, `Paid`, `Partial`, `Unpaid`), **Update Payment** modal (amount + date picker), **View/Print** (`/billing/invoices/[id]`), and **WhatsApp Share** (Rx / Invoice / Medical summary).
+2. **Invoice Register & Collections Ledger:** Real PostgreSQL invoices with search, status filters (`All`, `Paid`, `Partial`, `Unpaid`, `Drafts`), **Update Payment** modal (amount + date picker), **View/Print** (`/billing/invoices/[id]`), and **WhatsApp Share** (Rx / Invoice / Medical summary).
+   - **Draft bills:** **Save Draft** on the New Invoice form keeps the bill without issuing it. The register lists it under `Drafts`, and **Continue** opens it in the same form (`/billing?draft=<id>`) to change, save again or issue. A draft adds nothing to dues or totals and cannot be paid, printed or sent on WhatsApp. Staff without **Issue Bills** can only save drafts. Entries on the form stay while the register is open.
 
 ---
 
@@ -106,3 +114,23 @@ flowchart LR
 1. **Configure (`/settings/therapy-slots`):** Choose Org Default or a specific branch, set start time (`09:40 AM`), closing time (`06:45 PM`), slot duration (`45`–`60` min default, `30`–`120` supported), active days, and parallel stations (`S1..S6+`) with optional custom room labels.
 2. **View & Manage (`/appointments` → `Therapy Slots (S1–S6+)` tab):** Browse the live `Time × Station` grid for the selected branch and date. Click `+` on the table header to expand station capacity (`S7`, `S8`, ...). Same-day multi-slot patients display a repeat indicator badge.
 3. **Book & Track:** Click any empty cell (or **Book Therapy**) to assign a patient (auto-assign first open station or pick `S1..Sn`), supervising doctor, optional Follow-up Date, and Remarks. Click any filled cell to mark Arrived, Complete, or Cancel. Any bookings outside updated slot boundaries appear safely in the overflow tray.
+
+### EVA AI Dictation Workflow (floating icon and EVA's page, `Alt+E`)
+The floating icon opens a menu with two large buttons, **Dictate** and **Chat**, and a link to EVA's full page. The arrow keys move through it and `Esc` closes it. The icon can be dragged anywhere, and the menu always opens inside the screen.
+
+1. **Dictate or type one command** from any page, for example "Priya has arrived, open her, fill General OPD: headache since 4 months, right eye 6/12". Eva opens the right page and patient, then the form, and fills the spoken fields. The words appear while the person speaks, and the steps start about a second after **Stop & Run**. All 8 OPD forms are covered, including fields recorded without a box, which appear under **Also Recorded**.
+2. **Which patient:** EVA only opens a patient who was named. When two fit, it shows both with MRD number and time, and finishes the command after one is chosen.
+3. **Corrections:** Values already on the form are kept and listed for checking. Saying "change" or "correct" replaces them, and "clear" or "remove" empties them. "Save this form" saves a draft.
+4. **Prescription:** Spoken medicines are added to the draft on the prescription form. "Change the drops to 10 days" and "remove the tablet" edit it. A dosage, frequency or duration that was not spoken is highlighted and must be entered before approval.
+5. **Bill:** Items open in **Billing → New Invoice**, or in the Bill tab on EVA's page. Prices come from the clinic's price list, and anything without a price is flagged.
+6. **Right fields:** Each value goes into the field it belongs to. Notes only hold what has no field of its own. "Myopia for 24 years" is worked out as age at onset from the patient's age, and the sum is shown.
+7. **Questions:** "Is Priya's appointment booked?", "any free slot tomorrow evening?" or "what medicines did he get last time?" are answered on any page from the records the person may see.
+8. **Several steps in one go:** One dictation can fill several forms, for several patients, and move between pages. After a prescription was filled, the next page waits behind a button until the prescription is checked.
+9. **Other pages and pop-ups:** EVA stays usable while a pop-up is open and fills its boxes, for example patient registration, booking and allergies. The person checks them and presses Save.
+10. **Always a person's click:** finalizing a form, approving a prescription, issuing an invoice, booking, moving or cancelling an appointment, and saving a pop-up.
+11. **Access:** the icon appears only for staff who have both **Use AI Copilot** and the **Eva AI** page. EVA follows that person's own Staff Access, not their designation. Anyone with the OPD page can fill and save OPD drafts. Issuing a bill needs the Billing page and **Issue Bills & Collect Payments**.
+
+12. **One conversation on every page:** the icon and EVA's page share it, dictated or typed. "Now make the bill" works on any page for the patient the conversation is about. When the page shows another patient, EVA goes on in that patient's conversation. **New conversation** is in the voice dock and in the chat, and the chat also has the chat history.
+
+### OPD Allergy Records
+The allergy pop-up on the OPD page saves to the patient's record. The same list shows on the patient page, in reports and on printouts, and a prescription with a conflicting medicine shows a warning, also for medicines of the same group.

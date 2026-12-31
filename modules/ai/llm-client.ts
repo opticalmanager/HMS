@@ -16,7 +16,7 @@ import {
 import { GeminiProvider } from "./providers/gemini-provider";
 import { ModelRouter, type AiTaskType } from "./model-router";
 import { validateAiInput, applyPatientSafetyGuardrail, type AiChannel } from "./guardrails";
-import { recordAiAudit } from "./telemetry";
+import { recordAiAudit, type AiAuditEntry } from "./telemetry";
 import { env } from "@/lib/env";
 
 export interface LlmCallOptions {
@@ -31,8 +31,12 @@ export interface LlmCallOptions {
   temperature?: number;
   maxOutputTokens?: number;
   thinkingBudget?: number;
+  /** See `GenerateStructuredRequest.responseSchema`. */
+  responseSchema?: Record<string, unknown>;
   modelOverride?: string;
   timeoutMs?: number;
+  /** Time for the first model, so that part of `timeoutMs` is left for the fallback. */
+  primaryTimeoutMs?: number;
   signal?: AbortSignal;
   /**
    * Raises the inbound guardrail character cap for callers that legitimately
@@ -107,6 +111,31 @@ function isEligibleForFallback(err: any): boolean {
     msg.includes("unavailable") ||
     msg.includes("503")
   );
+}
+
+/** How often the list of models is gone through before EVA says that the service is busy. */
+const MAX_MODEL_TURNS = 3;
+
+export interface StreamStructuredOptions
+  extends Pick<
+    LlmCallOptions,
+    | "organizationId"
+    | "traceId"
+    | "channel"
+    | "actorRole"
+    | "actorId"
+    | "task"
+    | "systemPrompt"
+    | "userPrompt"
+    | "temperature"
+    | "maxOutputTokens"
+    | "maxInputChars"
+  > {
+  /** Models in the order they are tried. */
+  models: string[];
+  responseSchema: Record<string, unknown>;
+  hedgeAfterMs: number;
+  timeoutMs: number;
 }
 
 export class LlmClient {
@@ -260,9 +289,9 @@ export class LlmClient {
     const primaryModel = options.modelOverride || resolution.primaryModel;
     const startMs = Date.now();
     const totalTimeout = options.timeoutMs || Math.max(env.AI_REQUEST_TIMEOUT_MS, 45000);
-    const primaryTimeout = options.timeoutMs
-      ? Math.min(options.timeoutMs, 55000)
-      : Math.min(totalTimeout, 32000);
+    const primaryTimeout =
+      options.primaryTimeoutMs ??
+      (options.timeoutMs ? Math.min(options.timeoutMs, 55000) : Math.min(totalTimeout, 32000));
     let fallbackUsed = false;
 
     try {
@@ -276,6 +305,7 @@ export class LlmClient {
             temperature: options.temperature,
             maxOutputTokens: options.maxOutputTokens,
             thinkingBudget: options.thinkingBudget,
+            responseSchema: options.responseSchema,
             timeoutMs: primaryTimeout,
             signal: options.signal,
           },
@@ -293,6 +323,7 @@ export class LlmClient {
               temperature: options.temperature,
               maxOutputTokens: options.maxOutputTokens,
               thinkingBudget: options.thinkingBudget,
+              responseSchema: options.responseSchema,
               timeoutMs: remainingTimeout,
               signal: options.signal,
             },
@@ -537,6 +568,119 @@ export class LlmClient {
       });
       throw error;
     }
+  }
+
+  /**
+   * Streams one JSON answer from the first model that starts to answer.
+   *
+   * A model that is slow to start is not waited for: after `hedgeAfterMs` the next one is
+   * asked as well, and a model that fails hands over at once. `onText` gets all the text so
+   * far. When the answer breaks off half way, the error is thrown after the text was given.
+   */
+  async streamStructured(
+    options: StreamStructuredOptions,
+    onText: (textSoFar: string) => void
+  ): Promise<{ text: string; model: string; latencyMs: number }> {
+    const provider = this.provider;
+    if (!provider.streamStructured) throw new Error("Active AI provider cannot stream answers.");
+    const traceId = options.traceId || crypto.randomUUID();
+    const channel = options.channel || "WEB_COPILOT";
+    const inputCheck = validateAiInput(options.userPrompt, channel, options.maxInputChars);
+    const startMs = Date.now();
+    const audit = (status: "SUCCESS" | "ERROR" | "BLOCKED", model?: string, errorCode?: string) =>
+      recordAiAudit({
+        organizationId: options.organizationId,
+        traceId,
+        channel: channel as AiAuditEntry["channel"],
+        actorRole: options.actorRole,
+        actorId: options.actorId,
+        actionType: options.task,
+        model,
+        latencyMs: Date.now() - startMs,
+        fallbackUsed: Boolean(model && model !== options.models[0]),
+        status,
+        errorCode,
+      });
+    if (!inputCheck.allowed) {
+      await audit("BLOCKED", undefined, inputCheck.reason);
+      throw new AiPromptBlockedError(inputCheck.reason);
+    }
+
+    const models = Array.from(new Set(options.models));
+    const attempts: AbortController[] = [];
+    let winner: AbortController | null = null;
+    let text = "";
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let running = 0;
+      let hedge: ReturnType<typeof setTimeout> | undefined;
+      const finish = (run: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(hedge);
+        clearTimeout(deadline);
+        attempts.forEach((a) => a.abort());
+        run();
+      };
+      const fail = (err: unknown, model?: string) =>
+        finish(() => {
+          const reason = err instanceof Error ? err.message.slice(0, 200) : "UNKNOWN";
+          void audit("ERROR", model, reason);
+          reject(err);
+        });
+      const deadline = setTimeout(() => fail(new AiTimeoutError()), options.timeoutMs);
+
+      const startNext = () => {
+        clearTimeout(hedge);
+        const turn = attempts.length;
+        const model = models[turn % models.length];
+        if (settled || winner || turn >= models.length * MAX_MODEL_TURNS) return;
+        const attempt = new AbortController();
+        attempts.push(attempt);
+        running++;
+        if (attempts.length % models.length !== 0) hedge = setTimeout(startNext, options.hedgeAfterMs);
+
+        void (async () => {
+          try {
+            for await (const piece of provider.streamStructured!({
+              model,
+              systemPrompt: options.systemPrompt,
+              userPrompt: options.userPrompt,
+              responseSchema: options.responseSchema,
+              temperature: options.temperature,
+              maxOutputTokens: options.maxOutputTokens,
+              signal: attempt.signal,
+            })) {
+              if (settled || (winner && winner !== attempt)) return;
+              if (!winner) {
+                winner = attempt;
+                clearTimeout(hedge);
+                attempts.forEach((a) => a !== attempt && a.abort());
+              }
+              text += piece;
+              onText(text);
+            }
+            if (winner !== attempt) throw new Error("The model returned an empty answer.");
+            finish(() => {
+              void audit("SUCCESS", model);
+              resolve({ text, model, latencyMs: Date.now() - startMs });
+            });
+          } catch (err) {
+            running--;
+            if (settled || (winner && winner !== attempt)) return;
+            if (winner === attempt) fail(err, model);
+            else if (attempts.length % models.length !== 0) startNext();
+            else if (running > 0) return;
+            // Every model is busy. That often lasts for a moment only, so ask again.
+            else if (isEligibleForFallback(err) && attempts.length < models.length * MAX_MODEL_TURNS) {
+              hedge = setTimeout(startNext, 900);
+            } else fail(err, model);
+          }
+        })();
+      };
+      startNext();
+    });
   }
 
   /**

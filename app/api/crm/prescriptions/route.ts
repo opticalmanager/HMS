@@ -1,6 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
+import {
+  assertInBranchLimit,
+  getEffectiveBranchScope,
+  handleAuthError,
+  requireOpdAccess,
+} from "@/lib/auth-guard";
+import { OpdDomainService } from "@/services/domain/opd-service";
 import { PrescriptionDomainService } from "@/services/domain/prescription-service";
 import { VisitExtractionSchema } from "@/lib/validations/clinical-ai";
 
@@ -15,10 +21,11 @@ const createPrescriptionApiSchema = z.object({
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireApiAccess(
-      { prescription: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
-    );
+    const { clinicId, role, user } = await requireOpdAccess("read", {
+      headers: request.headers,
+      redirectIfUnauthorized: false,
+      pathname: request.nextUrl.pathname,
+    });
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     const { searchParams } = new URL(request.url);
@@ -53,10 +60,11 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, role, user } = await requireApiAccess(
-      { prescription: ["draft"] },
-      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
-    );
+    const { clinicId, role, user, branchLimit } = await requireOpdAccess("draft", {
+      headers: request.headers,
+      redirectIfUnauthorized: false,
+      pathname: request.nextUrl.pathname,
+    });
     const scope = await getEffectiveBranchScope(clinicId, user.id, role);
 
     let body: unknown;
@@ -88,6 +96,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (branchLimit) {
+      const { appointmentId, branchId } = parsed.data;
+      assertInBranchLimit(
+        branchLimit,
+        appointmentId
+          ? await OpdDomainService.getAppointmentBranchId(clinicId, appointmentId)
+          : branchId
+      );
+    }
+
     const prescription = await PrescriptionDomainService.createDraftPrescription({
       organizationId: clinicId,
       branchId: parsed.data.branchId,
@@ -96,6 +114,7 @@ export async function POST(request: NextRequest) {
       appointmentId: parsed.data.appointmentId,
       rawTranscript: parsed.data.rawTranscript,
       extraction: parsed.data.extraction,
+      namesChecked: true,
     });
 
     return NextResponse.json(

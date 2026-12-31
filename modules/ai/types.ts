@@ -89,6 +89,12 @@ export interface GenerateStructuredRequest {
   temperature?: number;
   maxOutputTokens?: number;
   thinkingBudget?: number;
+  /**
+   * Schema sent to the model instead of the one derived from Zod. Use it when the Zod
+   * schema has defaults: defaulted fields are sent as optional, and the model may then
+   * leave them out. The response is still validated against the Zod schema.
+   */
+  responseSchema?: Record<string, unknown>;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -141,6 +147,16 @@ export interface StreamTextRequest {
   signal?: AbortSignal;
 }
 
+export interface StreamStructuredRequest {
+  model: string;
+  systemPrompt?: string;
+  userPrompt: string;
+  responseSchema: Record<string, unknown>;
+  temperature?: number;
+  maxOutputTokens?: number;
+  signal: AbortSignal;
+}
+
 export interface LLMProvider {
   readonly name: string;
   generateText(req: GenerateTextRequest): Promise<GenerateTextResponse>;
@@ -157,4 +173,6 @@ export interface LLMProvider {
     zodSchema: z.ZodType<T>
   ): Promise<GenerateStructuredResponse<T>>;
   streamText(req: StreamTextRequest): AsyncGenerator<string, void, unknown>;
+  /** JSON text in pieces, so that its first entries can be used before the last is written. */
+  streamStructured?(req: StreamStructuredRequest): AsyncGenerator<string, void, unknown>;
 }

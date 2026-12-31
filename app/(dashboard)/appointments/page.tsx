@@ -23,7 +23,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useClinicalStore, clinicalStore } from "@/services/clinical-store";
+import type { DoctorBreak } from "@/lib/doctor-breaks";
+import { useKeepFresh } from "@/hooks/useKeepFresh";
 import { formatCurrencyINR } from "@/utils/formatting";
 import { formatSlot12h, getLocalDateStr, mapDbAppointmentToUi } from "@/utils/appointment-time";
 import {
@@ -46,6 +47,7 @@ import { DoctorBreakBlockModal } from "@/components/appointments/DoctorBreakBloc
 import { DoctorAvailabilityModal } from "@/components/appointments/DoctorAvailabilityModal";
 import { QuickPatientRegistrationModal } from "@/components/appointments/QuickPatientRegistrationModal";
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
+import { findPatientByQuery } from "@/lib/eva/find-patient";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { PrintDayScheduleModal } from "@/components/appointments/PrintDayScheduleModal";
@@ -88,7 +90,6 @@ const WORKSPACE_TABS: Array<{
 
 export default function AppointmentsPage() {
   const router = useRouter();
-  const store = useClinicalStore();
   const { activeBranchId } = useActiveBranch();
 
   const [clinicDoctors, setClinicDoctors] = React.useState<{ id: string; name: string; dept: string }[]>([]);
@@ -244,6 +245,47 @@ export default function AppointmentsPage() {
     };
   }, [activeBranchId]);
 
+  // Warm the booking metadata cache on idle so the booking modal's upper section (branch / visit
+  // mode / medical type / practitioner) paints instantly on first open instead of waiting for a
+  // cold booking-context round-trip. metaOnly=1 skips the heavy per-date slot evaluation.
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    let cancelled = false;
+    const warm = () => {
+      if (cancelled) return;
+      const params = new URLSearchParams({ metaOnly: "1" });
+      if (activeBranchId) params.set("branchId", activeBranchId);
+      void fetch(`/api/crm/appointments/booking-context?${params.toString()}`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (cancelled || !data?.success || !Array.isArray(data.branches)) return;
+          const orgKey = window.localStorage.getItem("hms_last_active_org_id") || "default";
+          writeSwrCache("booking:meta:v1", {
+            orgKey,
+            branches: data.branches,
+            allAppointmentTypes: data.allAppointmentTypes,
+            allDoctors: data.allDoctors,
+            selectedBranchId: data.selectedBranchId,
+            selectedTypeId: data.selectedTypeId,
+            selectedDoctorId: data.selectedDoctorId,
+          });
+        })
+        .catch(() => {});
+    };
+    const ric = (window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    }).requestIdleCallback;
+    const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void })
+      .cancelIdleCallback;
+    const id = ric ? ric(warm, { timeout: 2500 }) : window.setTimeout(warm, 1000);
+    return () => {
+      cancelled = true;
+      if (ric && cic) cic(id as number);
+      else window.clearTimeout(id as number);
+    };
+  }, [activeBranchId]);
+
   const doctorList = React.useMemo(() => {
     const list = [{ id: "all", name: "All Doctors & Clinics" }];
     for (const d of clinicDoctors) {
@@ -324,6 +366,33 @@ export default function AppointmentsPage() {
 
   const activeAppointments = dbAppointments;
 
+  // Breaks and leave of the month on screen, from the clinic's database
+  const [doctorBreaks, setDoctorBreaks] = React.useState<DoctorBreak[]>([]);
+  const breakLoadRef = React.useRef(0);
+  const loadBreaks = React.useCallback(async () => {
+    const seq = ++breakLoadRef.current;
+    const monthStart = getLocalDateStr(new Date(currentYear, currentMonth, 1));
+    const monthEnd = getLocalDateStr(new Date(currentYear, currentMonth + 1, 0));
+    const params = new URLSearchParams({
+      from: selectedDate < monthStart ? selectedDate : monthStart,
+      to: selectedDate > monthEnd ? selectedDate : monthEnd,
+    });
+    if (activeBranchId) params.set("branchId", activeBranchId);
+    const res = await fetch(`/api/crm/schedules/breaks?${params}`).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (seq === breakLoadRef.current && res?.ok && Array.isArray(data?.breaks)) {
+      setDoctorBreaks(data.breaks);
+    }
+  }, [currentYear, currentMonth, selectedDate, activeBranchId]);
+  React.useEffect(() => {
+    void Promise.resolve().then(loadBreaks);
+  }, [loadBreaks]);
+
+  useKeepFresh(() => Promise.all([loadAppointments({ skipSwrHydrate: true }), loadBreaks()]), {
+    everyMs: 45_000,
+    events: ["hms-appointments-updated"],
+  });
+
   // Only show real, non-demo, non-walk-in appointments (e.g. WhatsApp / online / phone) awaiting doctor approval
   const pendingApprovalAppointments = React.useMemo(
     () =>
@@ -388,23 +457,16 @@ export default function AppointmentsPage() {
       if (payload.openBooking) {
         const ob = payload.openBooking;
         if (ob.date) setSelectedDate(ob.date);
-        if (ob.doctorId) setInitialDoctorIdForBooking(ob.doctorId);
-        if (ob.timeSlot) setInitialTimeSlotForBooking(ob.timeSlot);
-        if (ob.patientQuery?.trim()) {
-          const q = ob.patientQuery.trim();
-          try {
-            const res = await fetch(
-              `/api/crm/patients?query=${encodeURIComponent(q)}&limit=5&compact=true`
-            );
-            const data = await res.json().catch(() => ({}));
-            if (data?.success && Array.isArray(data.patients) && data.patients.length > 0) {
-              setSelectedPatientForBooking(data.patients[0] as Patient);
-            }
-          } catch {
-            // open booking modal even if search fails
-          }
-        }
+        // Clear what an earlier booking left behind, so it cannot carry over to this patient.
+        setInitialDoctorIdForBooking(ob.doctorId || "");
+        setInitialTimeSlotForBooking(ob.timeSlot || "");
+        setSelectedPatientForBooking(null);
+        const lookup = ob.patientQuery?.trim() ? await findPatientByQuery(ob.patientQuery) : null;
+        if (lookup && "patient" in lookup) setSelectedPatientForBooking(lookup.patient);
         setBookingModalOpen(true);
+        return lookup && "error" in lookup
+          ? { ok: true, label: "Opened booking", error: lookup.error }
+          : { ok: true, label: "Opened booking" };
       }
       return true;
     },
@@ -537,7 +599,6 @@ export default function AppointmentsPage() {
         toast.error(data.error || "Could not update appointment status");
         return;
       }
-      clinicalStore.updateAppointmentStatus(aptId, newStatus);
       invalidateSwrCache("appts:list:");
       invalidateSwrCache("opd:appts:");
       invalidateSwrCache("dashboard:appts:");
@@ -552,7 +613,6 @@ export default function AppointmentsPage() {
       } else if (newStatus === "cancelled") {
         toast.success("Appointment cancelled & freed slot cascaded to waitlist.");
       }
-      void loadAppointments({ skipSwrHydrate: true });
     } catch (e) {
       if (previousApt) {
         setDbAppointments((prev) =>
@@ -1007,7 +1067,7 @@ export default function AppointmentsPage() {
             <AppointmentDayView
               selectedDate={selectedDate}
               appointments={activeAppointments}
-              doctorBlocks={store.doctorBlocks}
+              breaks={doctorBreaks}
               doctors={clinicDoctors}
               selectedDoctorId={selectedDoctorId}
               onSlotClick={handleSlotClickToBook}
@@ -1019,7 +1079,6 @@ export default function AppointmentsPage() {
             <AppointmentWeekView
               selectedDate={selectedDate}
               appointments={activeAppointments}
-              doctorBlocks={store.doctorBlocks}
               selectedDoctorId={selectedDoctorId}
               onSelectDate={(newDate) => setSelectedDate(newDate)}
               onSelectAppointment={handleAppointmentClick}
@@ -1207,6 +1266,10 @@ export default function AppointmentsPage() {
         open={breakBlockModalOpen}
         onOpenChange={setBreakBlockModalOpen}
         selectedDate={selectedDate}
+        doctors={clinicDoctors}
+        breaks={doctorBreaks}
+        branchId={activeBranchId || null}
+        onChanged={loadBreaks}
       />
 
       {/* 2. Doctor Availability Shifts */}
@@ -1314,6 +1377,7 @@ export default function AppointmentsPage() {
         selectedDate={selectedDate}
         selectedDoctorId={selectedDoctorId}
         appointments={activeAppointments}
+        activeBranchId={activeBranchId || null}
       />
 
       {/* 7. Appointment Action / Details Popover */}

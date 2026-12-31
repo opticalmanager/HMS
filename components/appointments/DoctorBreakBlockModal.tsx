@@ -1,115 +1,193 @@
 "use client";
 
 import * as React from "react";
+import { AlertCircle, Clock, Coffee, Loader2, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
-import type { DoctorBlock } from "@/types/hms";
-import { Coffee, Trash2, Clock, AlertTriangle } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { BREAK_REASONS, describeBreak, type DoctorBreak } from "@/lib/doctor-breaks";
+import { invalidateSwrCache } from "@/lib/client-swr";
+import { cn } from "@/lib/utils";
 
 interface DoctorBreakBlockModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  selectedDate?: string;
+  selectedDate: string;
+  doctors: Array<{ id: string; name: string; dept: string }>;
+  /** Breaks of the month on screen. */
+  breaks: DoctorBreak[];
+  /** Null when the page shows all branches. The break then counts at every branch. */
+  branchId: string | null;
+  onChanged: () => void | Promise<void>;
+  /** What Eva heard. Whatever is left out stays empty and is asked for. */
+  seed?: {
+    doctorId?: string;
+    startDate?: string;
+    endDate?: string;
+    startTime?: string;
+    endTime?: string;
+    isFullDay?: boolean;
+    reason?: string;
+  };
+}
+
+interface BookedAppointment {
+  appointmentId: string;
+  patientName: string;
+  appointmentDate: string;
+  timeSlot: string;
+}
+
+const LABEL = "mb-1 block text-xs font-semibold text-slate-700";
+const FIELD =
+  "h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-[13px] text-slate-800";
+
+async function send(url: string, method: "POST" | "DELETE", body?: object) {
+  try {
+    const res = await fetch(url, {
+      method,
+      ...(body
+        ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+        : {}),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      conflicts?: BookedAppointment[];
+      created?: number;
+    };
+    return { ...data, ok: res.ok, error: res.ok ? undefined : data.error || "It was not saved." };
+  } catch {
+    return { ok: false, error: "No connection. Check the internet and try again." };
+  }
 }
 
 export function DoctorBreakBlockModal({
   open,
   onOpenChange,
-  selectedDate = new Date().toISOString().split("T")[0],
+  selectedDate,
+  doctors,
+  breaks,
+  branchId,
+  onChanged,
+  seed,
 }: DoctorBreakBlockModalProps) {
-  const store = useClinicalStore();
-  const [clinicDoctors, setClinicDoctors] = React.useState<
-    Array<{ id: string; name: string; dept: string }>
-  >([]);
-
-  React.useEffect(() => {
-    if (!open) return;
-    let active = true;
-    fetch("/api/crm/doctors")
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active || !data?.success || !Array.isArray(data.doctors)) return;
-        setClinicDoctors(
-          data.doctors.map((d: { id: string; fullName: string; specialty?: string }) => ({
-            id: d.id,
-            name: d.fullName,
-            dept: d.specialty || "General",
-          }))
-        );
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [open]);
-
-  const doctors = React.useMemo(() => {
-    return [
-      { id: "all", name: "All Clinic Doctors", dept: "All Departments" },
-      ...clinicDoctors,
-    ];
-  }, [clinicDoctors]);
-
-  const [doctorId, setDoctorId] = React.useState<string>("all");
-  const [startDate, setStartDate] = React.useState<string>(selectedDate);
-  const [endDate, setEndDate] = React.useState<string>(selectedDate);
-  const [isFullDay, setIsFullDay] = React.useState<boolean>(false);
-  const [startTime, setStartTime] = React.useState<string>("01:00 PM");
-  const [endTime, setEndTime] = React.useState<string>("02:00 PM");
-  const [reason, setReason] = React.useState<DoctorBlock["reason"]>("lunch");
-  const [notes, setNotes] = React.useState<string>("Scheduled Doctor Break");
+  const [doctorId, setDoctorId] = React.useState("all");
+  const [startDate, setStartDate] = React.useState(selectedDate);
+  const [endDate, setEndDate] = React.useState(selectedDate);
+  const [isFullDay, setIsFullDay] = React.useState(false);
+  const [startTime, setStartTime] = React.useState("13:00");
+  const [endTime, setEndTime] = React.useState("14:00");
+  const [reason, setReason] = React.useState<string>(BREAK_REASONS[0]);
+  const [notes, setNotes] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [problem, setProblem] = React.useState<string | null>(null);
+  /** Appointments already booked in this time, waiting for the person's decision. */
+  const [booked, setBooked] = React.useState<BookedAppointment[] | null>(null);
+  const [notifyPatients, setNotifyPatients] = React.useState(false);
 
   React.useEffect(() => {
     if (!open || !selectedDate) return;
     const timer = window.setTimeout(() => {
       setStartDate(selectedDate);
       setEndDate(selectedDate);
+      setBooked(null);
+      setProblem(null);
+      if (!seed) return;
+      const spokenReason = seed.reason?.trim() ?? "";
+      const listed = BREAK_REASONS.find((r) =>
+        spokenReason.toLowerCase().includes(r.toLowerCase().split(" ")[0])
+      );
+      setDoctorId(seed.doctorId ?? "");
+      setStartDate(seed.startDate ?? "");
+      setEndDate(seed.endDate ?? seed.startDate ?? "");
+      setIsFullDay(seed.isFullDay === true);
+      setStartTime(seed.startTime ?? "");
+      setEndTime(seed.endTime ?? "");
+      setReason(listed ?? "Other");
+      const isOnlyListed = listed?.toLowerCase() === spokenReason.toLowerCase();
+      setNotes(isOnlyListed ? "" : spokenReason.slice(0, 200));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [open, selectedDate]);
+  }, [open, selectedDate, seed]);
+  const missing = (value: string) => seed && !value && "border-amber-400 bg-amber-50";
 
-  const existingBlocks = store.doctorBlocks || [];
+  /** A change to the form makes the answer about booked appointments out of date. */
+  const edit = (change: () => void) => {
+    change();
+    setBooked(null);
+    setProblem(null);
+  };
 
-  const handleSave = (e: React.FormEvent) => {
+  const afterChange = async () => {
+    invalidateSwrCache("slots:");
+    invalidateSwrCache("appts:");
+    window.dispatchEvent(new CustomEvent("hms-doctor-schedule-updated"));
+    await onChanged();
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const doctorObj = doctors.find((d) => d.id === doctorId) || doctors[0];
-
-    const newBlock: DoctorBlock = {
-      id: `blk-${Date.now().toString(36)}`,
-      doctorId,
-      doctorName: doctorObj.name,
+    if (busy) return;
+    const body = {
+      doctorIds: doctorId === "all" ? doctors.map((d) => d.id) : [doctorId],
+      branchId,
       startDate,
       endDate: endDate || startDate,
-      startTime: isFullDay ? undefined : startTime,
-      endTime: isFullDay ? undefined : endTime,
-      reason,
-      notes,
-      createdAt: new Date().toISOString(),
+      startTime: isFullDay ? null : startTime,
+      endTime: isFullDay ? null : endTime,
+      reason: notes.trim() ? `${reason}: ${notes.trim()}` : reason,
+      notifyPatients: booked !== null && notifyPatients,
     };
-
-    clinicalStore.addDoctorBlock(newBlock);
+    setBusy(true);
+    setProblem(null);
+    if (booked === null) {
+      const check = await send("/api/crm/schedules/breaks", "POST", { ...body, dryRun: true });
+      if (!check.ok || check.conflicts?.length) {
+        setBusy(false);
+        if (check.ok) setBooked(check.conflicts ?? []);
+        else setProblem(check.error ?? null);
+        return;
+      }
+    }
+    const saved = await send("/api/crm/schedules/breaks", "POST", { ...body, dryRun: false });
+    if (saved.ok) await afterChange();
+    setBusy(false);
+    if (!saved.ok) {
+      setProblem(saved.error ?? null);
+      return;
+    }
+    setBooked(null);
+    toast.success(
+      saved.created ? "Time blocked. It can no longer be booked." : "This time was already blocked."
+    );
     onOpenChange(false);
   };
 
-  const handleRemove = (blockId: string) => {
-    clinicalStore.removeDoctorBlock(blockId);
+  const handleRemove = async (id: string) => {
+    setBusy(true);
+    setProblem(null);
+    const removed = await send(
+      `/api/crm/schedules/blocks?id=${encodeURIComponent(id)}`,
+      "DELETE"
+    );
+    if (removed.ok) await afterChange();
+    else setProblem(removed.error ?? null);
+    setBusy(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto p-6">
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <div className="flex items-center gap-2">
-            <div className="p-2 rounded-lg bg-amber-50 text-amber-700">
+            <div className="rounded-lg bg-amber-50 p-2 text-amber-700">
               <Coffee className="h-5 w-5" />
             </div>
             <div>
@@ -117,202 +195,204 @@ export function DoctorBreakBlockModal({
                 Break &amp; Schedule Blocking
               </DialogTitle>
               <p className="text-xs text-slate-500">
-                Block out consultation slots for doctor breaks, OT surgeries, rounds, or leave
+                Blocked time cannot be booked by staff, on WhatsApp or by phone.{" "}
+                {branchId ? "Counts at the branch chosen at the top of the page." : "Counts at every branch."}
               </p>
             </div>
           </div>
         </DialogHeader>
 
-        <form onSubmit={handleSave} className="space-y-4 pt-2">
-          {/* Doctor Selector */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Select Doctor</label>
+        <form onSubmit={handleSave} className="space-y-3.5 pt-2">
+          <label className="block">
+            <span className={LABEL}>Doctor</span>
             <select
               value={doctorId}
-              onChange={(e) => setDoctorId(e.target.value)}
-              className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-800"
+              onChange={(e) => edit(() => setDoctorId(e.target.value))}
+              required
+              className={cn(FIELD, missing(doctorId))}
             >
+              {!doctorId && <option value="">Choose a doctor</option>}
+              <option value="all">All doctors</option>
               {doctors.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name} ({d.dept})
                 </option>
               ))}
             </select>
-          </div>
+          </label>
 
-          {/* Date Range */}
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Start Date</label>
+            <label>
+              <span className={LABEL}>First day</span>
               <Input
                 type="date"
+                required
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="h-9 text-xs"
-                required
+                onChange={(e) =>
+                  edit(() => {
+                    setStartDate(e.target.value);
+                    if (endDate < e.target.value) setEndDate(e.target.value);
+                  })
+                }
+                className={cn("h-9 text-[13px]", missing(startDate))}
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">End Date</label>
+            </label>
+            <label>
+              <span className={LABEL}>Last day</span>
               <Input
                 type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="h-9 text-xs"
                 required
+                min={startDate}
+                value={endDate}
+                onChange={(e) => edit(() => setEndDate(e.target.value))}
+                className={cn("h-9 text-[13px]", missing(endDate))}
               />
-            </div>
-          </div>
-
-          {/* Full Day Toggle */}
-          <div className="flex items-center gap-2 pt-1">
-            <input
-              type="checkbox"
-              id="fullDayCheck"
-              checked={isFullDay}
-              onChange={(e) => setIsFullDay(e.target.checked)}
-              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 h-4 w-4"
-            />
-            <label htmlFor="fullDayCheck" className="text-xs text-slate-700 font-medium">
-              Block Entire Working Day (Full Leave / Conference)
             </label>
           </div>
 
-          {/* Time Window (if not full day) */}
-          {!isFullDay && (
-            <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 rounded-lg border border-slate-200">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Start Time Slot
-                </label>
-                <select
-                  value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-800"
-                >
-                  <option value="12:00 PM">12:00 PM</option>
-                  <option value="12:30 PM">12:30 PM</option>
-                  <option value="01:00 PM">01:00 PM (Lunch)</option>
-                  <option value="01:30 PM">01:30 PM</option>
-                  <option value="02:00 PM">02:00 PM</option>
-                  <option value="02:30 PM">02:30 PM</option>
-                  <option value="03:00 PM">03:00 PM</option>
-                  <option value="03:30 PM">03:30 PM</option>
-                  <option value="04:00 PM">04:00 PM</option>
-                  <option value="04:30 PM">04:30 PM</option>
-                  <option value="05:00 PM">05:00 PM</option>
-                </select>
-              </div>
+          <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={isFullDay}
+              onChange={(e) => edit(() => setIsFullDay(e.target.checked))}
+              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            Whole day (leave or conference)
+          </label>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  End Time Slot
-                </label>
-                <select
+          {!isFullDay && (
+            <div className="grid grid-cols-2 gap-3">
+              <label>
+                <span className={LABEL}>From</span>
+                <Input
+                  type="time"
+                  required
+                  step={300}
+                  value={startTime}
+                  onChange={(e) => edit(() => setStartTime(e.target.value))}
+                  className={cn("h-9 text-[13px]", missing(startTime))}
+                />
+              </label>
+              <label>
+                <span className={LABEL}>Until</span>
+                <Input
+                  type="time"
+                  required
+                  step={300}
                   value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-800"
-                >
-                  <option value="12:30 PM">12:30 PM</option>
-                  <option value="01:00 PM">01:00 PM</option>
-                  <option value="01:30 PM">01:30 PM</option>
-                  <option value="02:00 PM">02:00 PM (Lunch End)</option>
-                  <option value="02:30 PM">02:30 PM</option>
-                  <option value="03:00 PM">03:00 PM</option>
-                  <option value="03:30 PM">03:30 PM</option>
-                  <option value="04:00 PM">04:00 PM</option>
-                  <option value="04:30 PM">04:30 PM</option>
-                  <option value="05:00 PM">05:00 PM</option>
-                  <option value="06:00 PM">06:00 PM</option>
-                </select>
-              </div>
+                  onChange={(e) => edit(() => setEndTime(e.target.value))}
+                  className={cn("h-9 text-[13px]", missing(endTime))}
+                />
+              </label>
             </div>
           )}
 
-          {/* Reason */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Reason for Blocking</label>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label>
+              <span className={LABEL}>Reason</span>
               <select
                 value={reason}
-                onChange={(e) => setReason(e.target.value as DoctorBlock["reason"])}
-                className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-800"
+                onChange={(e) => edit(() => setReason(e.target.value))}
+                className={FIELD}
               >
-                <option value="lunch">Lunch Break</option>
-                <option value="ot_surgery">OT / Surgical Procedure</option>
-                <option value="meeting">Hospital Meeting / Grand Rounds</option>
-                <option value="ward_duty">IPD Ward Duty / Emergency Duty</option>
-                <option value="leave">Personal Leave / Vacation</option>
-                <option value="other">Other Official Assignment</option>
+                {BREAK_REASONS.map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
               </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Notes / Instructions</label>
+            </label>
+            <label>
+              <span className={LABEL}>Notes</span>
               <Input
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="e.g. Total Hip Replacement in OT-2"
-                className="h-9 text-xs"
+                maxLength={200}
+                onChange={(e) => edit(() => setNotes(e.target.value))}
+                className="h-9 text-[13px]"
               />
-            </div>
+            </label>
           </div>
 
-          <DialogFooter className="pt-2">
+          {booked && booked.length > 0 && (
+            <div role="alert" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+              <p className="font-semibold">
+                {booked.length === 1
+                  ? "1 appointment is already booked in this time. It stays booked."
+                  : `${booked.length} appointments are already booked in this time. They stay booked.`}
+              </p>
+              <ul className="mt-1 max-h-28 space-y-0.5 overflow-y-auto">
+                {booked.map((a) => (
+                  <li key={a.appointmentId}>
+                    {a.patientName}, {a.appointmentDate} at {a.timeSlot}
+                  </li>
+                ))}
+              </ul>
+              <label className="mt-2 flex items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  checked={notifyPatients}
+                  onChange={(e) => setNotifyPatients(e.target.checked)}
+                  className="h-4 w-4 rounded border-amber-300"
+                />
+                Send these patients a WhatsApp message to choose another time
+              </label>
+            </div>
+          )}
+
+          {problem && (
+            <p role="alert" className="flex items-start gap-1.5 text-xs font-medium text-rose-700">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              {problem}
+            </p>
+          )}
+
+          <DialogFooter className="pt-1">
             <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" size="sm" className="bg-[#2563EB] hover:bg-blue-700 text-xs">
-              Confirm &amp; Block Slots
+            <Button
+              type="submit"
+              size="sm"
+              disabled={busy || doctors.length === 0}
+              className="gap-1.5 bg-blue-600 text-xs text-white hover:bg-blue-700"
+            >
+              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {booked ? "Block anyway" : "Block time"}
             </Button>
           </DialogFooter>
         </form>
 
-        {/* List of Active Schedule Blocks */}
-        <div className="mt-6 border-t border-slate-200 pt-4">
-          <div className="text-xs font-bold text-slate-900 mb-2 flex items-center justify-between">
-            <span>Active Blocks for This Month ({existingBlocks.length})</span>
-          </div>
-
-          {existingBlocks.length === 0 ? (
-            <p className="text-xs text-slate-400 italic">No doctor break or block records found.</p>
+        <div className="mt-4 border-t border-slate-200 pt-3">
+          <h3 className="mb-2 text-xs font-bold text-slate-900">
+            Blocked this month ({breaks.length})
+          </h3>
+          {breaks.length === 0 ? (
+            <p className="text-xs text-slate-500">No breaks or leave this month.</p>
           ) : (
-            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-              {existingBlocks.map((blk) => (
-                <div
-                  key={blk.id}
-                  className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 bg-white text-xs hover:border-slate-300"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                      <span>{blk.doctorName}</span>
-                      <Badge variant="outline" className="capitalize text-[10px]">
-                        {blk.reason.replace("_", " ")}
-                      </Badge>
-                    </div>
-                    <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
-                      <span>📅 {blk.startDate}</span>
-                      <span>
-                        <Clock className="inline h-3 w-3 mr-0.5" />
-                        {blk.startTime ? `${blk.startTime} - ${blk.endTime}` : "Full Day"}
-                      </span>
-                      {blk.notes && <span className="italic text-slate-400">• {blk.notes}</span>}
-                    </div>
+            <ul className="max-h-48 divide-y divide-slate-100 overflow-y-auto pr-1">
+              {breaks.map((b) => (
+                <li key={b.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-slate-900">
+                      {b.doctorName} <span className="font-normal text-slate-600">{b.reason}</span>
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      <Clock className="mr-1 inline h-3 w-3" />
+                      {describeBreak(b)}
+                    </p>
                   </div>
-
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => handleRemove(blk.id)}
-                    className="text-rose-600 hover:text-rose-700 hover:bg-rose-50 h-7 w-7 p-0"
-                    title="Remove Block"
+                    disabled={busy}
+                    onClick={() => handleRemove(b.id)}
+                    aria-label={`Remove the break of ${b.doctorName}, ${describeBreak(b)}`}
+                    className="h-8 w-8 shrink-0 p-0 text-rose-600 hover:bg-rose-50 hover:text-rose-700"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
       </DialogContent>

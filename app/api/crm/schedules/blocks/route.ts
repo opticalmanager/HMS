@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireApiAccess, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
+import { assertBranchInScope, requireApiAccess, handleAuthError, ForbiddenError } from "@/lib/auth-guard";
 import { ScheduleService, ScheduleValidationError } from "@/services/domain/schedule-service";
 import { DoctorService } from "@/services/domain/doctor-service";
 import { createDoctorSlotBlockSchema } from "@/lib/validations/master-data";
@@ -141,7 +141,7 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   try {
     // Receptionist has no manage permission -> 403
-    const { clinicId, role, user } = await requireApiAccess(
+    const { clinicId, role, user, scope } = await requireApiAccess(
       { schedule: ["manage_own"] },
       { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
     );
@@ -163,6 +163,8 @@ export async function DELETE(request: NextRequest) {
         { status: 404 }
       );
     }
+
+    if (existingBlock.branchId) assertBranchInScope(scope, existingBlock.branchId);
 
     if (role === "doctor") {
       const ownDoctor = await DoctorService.getDoctorByUserId(clinicId, user.id);

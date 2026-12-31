@@ -15,6 +15,7 @@ import {
 } from "@/lib/auth-guard";
 import { getOrSetCache, invalidateCachePrefix } from "@/lib/server-cache";
 import { DoctorService } from "@/services/domain/doctor-service";
+import { AuditService } from "@/services/domain/audit-service";
 import {
   getDefaultAccessForRole,
   resolveEffectiveAllowedPages,
@@ -491,6 +492,15 @@ export async function POST(request: NextRequest) {
     invalidateStaffAuthCache(clinicId, created.userId);
     invalidateCachePrefix(`clinic:${clinicId}:staff`);
     invalidateCachePrefix(`clinic:${clinicId}:doctors`);
+    await AuditService.record({
+      organizationId: clinicId,
+      actor: { id: currentUser.id, email: currentUser.email, role: creatorRole },
+      action: "STAFF_ADDED",
+      module: "staff",
+      entityType: "staff",
+      entityId: created.userId,
+      newData: { role: input.role },
+    });
 
     return NextResponse.json(
       {

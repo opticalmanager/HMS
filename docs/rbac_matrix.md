@@ -21,8 +21,8 @@ Better Auth manages clinic multi-tenancy (`1 Organization = 1 Clinic`) with cust
 
 ### 4. `doctor` (Consultant / Attending Clinician)
 - **Authority**: Outpatient consultations, clinical diagnoses, vital signs, prescription authorization, and explicit appointment approval (`appointment:approve` for own complex procedures like Custom Made Ocular Prosthesis and Therapy/Rehab reschedule continuity).
-- **Allowed Statements**: `clinic:read`, `branch:read`, `appointmentType:read`, `patient:read/create/update`, `appointment:read/create/update/cancel/approve`, `enquiry:read`, `waitlist:read`, `schedule:read/manage_own`, `prescription:read/draft/approve`, `billing:read/draft`, `knowledge:read`.
-- **Strict Boundaries**: Cannot manage team members, cannot manage branches or appointment types, cannot delete clinic/organization, cannot issue final financial invoices (`billing:issue`), cannot void bills (`billing:void`), cannot modify global AI settings, cannot override supervised slot durations (`appointment:override_duration`), **CANNOT modify another doctor's schedule or slot blocks** (strictly restricted to `manage_own`).
+- **Allowed Statements**: `clinic:read`, `branch:read`, `appointmentType:read`, `patient:read/create/update`, `appointment:read/create/update/cancel/approve`, `enquiry:read`, `waitlist:read`, `schedule:read/manage_own`, `prescription:read/draft/approve`, `billing:read/draft/issue`, `knowledge:read`. Issuing a bill also needs the Billing page and the **Issue Bills & Collect Payments** tick in that doctor's Staff Access.
+- **Strict Boundaries**: Cannot manage team members, cannot manage branches or appointment types, cannot delete clinic/organization, cannot void bills (`billing:void`), cannot modify global AI settings, cannot override supervised slot durations (`appointment:override_duration`), **CANNOT modify another doctor's schedule or slot blocks** (strictly restricted to `manage_own`).
 
 ### 5. `receptionist` (Front Desk / Cashier)
 - **Authority**: Patient registration, omnichannel enquiry ticket intake, waitlist management, queue token generation, appointment booking, and bill receipt collection.
@@ -48,7 +48,7 @@ Better Auth manages clinic multi-tenancy (`1 Organization = 1 Clinic`) with cust
 | `waitlist` | `read`, `create`, `manage` | All | All | All | `read` | All |
 | `schedule` | `read`, `manage_own`, `manage_all` | All | All | All | `read`, `manage_own` | `read` |
 | `prescription` | `read`, `draft`, `approve` | All | `read`, `draft` | `read` | All | — |
-| `billing` | `read`, `draft`, `issue`, `void` | All | All | `read`, `draft`, `issue` | `read`, `draft` | `read`, `draft`, `issue` |
+| `billing` | `read`, `draft`, `issue`, `void` | All | All | `read`, `draft`, `issue` | `read`, `draft`, `issue` | `read`, `draft`, `issue` |
 | `knowledge` | `read`, `manage` | All | All | All | `read` | `read` |
 | `aiSettings` | `read`, `manage` | All | All | — | — | — |
 
@@ -60,7 +60,7 @@ Better Auth manages clinic multi-tenancy (`1 Organization = 1 Clinic`) with cust
 
 ## 3. High-Risk Clinical & Financial Invariants
 
-1. **Mandatory Human-in-the-Loop (HITL) for Prescriptions**: AI models, nurses, and administrators can only create `draft` prescriptions. Only credentialed doctors and clinic owners (`prescription:approve`) can authorize electronic medical prescriptions.
+1. **Mandatory Human-in-the-Loop (HITL) for Prescriptions**: AI models, nurses, administrators and any other staff member with the OPD page can only create `draft` prescriptions. Only credentialed doctors and clinic owners (`prescription:approve`) can authorize electronic medical prescriptions.
 2. **Doctor Schedule Boundary Enforcement**: Clinicians authenticated as `doctor` can only create, update, or block their own clinical slots. Modifying another doctor's schedule throws an explicit `ForbiddenError` (HTTP 403).
 3. **Master Catalog Protection**: Only owners and administrators possess the permissions to alter service tariff pricing or medicine formulary masters. Front desk receptionists attempting writes receive HTTP 403 Forbidden.
 4. **Sole Owner Protection**: A clinic must retain at least one active `owner`. The team management panel strictly prevents demoting or removing the last remaining owner.
@@ -90,16 +90,22 @@ In addition to role-level RBAC (`lib/auth-permissions.ts`), each staff member ha
      | `canEditPatients` | `PATCH /api/crm/patients/:id` |
      | `canDeletePatients` | `DELETE /api/crm/patients/:id`, `POST /api/crm/patients/merge` |
      | `canManageAppointments` | `POST /api/crm/appointments`, `PATCH`/`DELETE /api/crm/appointments/:id`, `POST /api/crm/appointments/:id/approve`, `/approve-reschedule`, `/complete` |
-     | `canApprovePrescriptions` | `POST /api/crm/prescriptions/:id/approve`, `POST /api/crm/opd/consultations/:id/finalize`, `POST /api/crm/copilot/approve` |
-     | `canIssueInvoices` | `POST /api/crm/invoices/:id/issue`, `POST /api/crm/invoices/:id/payments`, `POST /api/crm/care-plans/:carePlanId/invoice` |
+     | `canApprovePrescriptions` | `POST /api/crm/prescriptions/:id/approve`, `POST /api/crm/opd/consultations/:id/finalize` |
+     | `canIssueInvoices` | `POST /api/crm/invoices` when it issues the bill or records a payment, `POST /api/crm/invoices/:id/issue`, `POST /api/crm/invoices/:id/payments`, `POST /api/crm/care-plans/:carePlanId/invoice` |
      | `canGiveDiscounts` | `POST /api/crm/invoices` and `PATCH /api/crm/invoices/:id` when any line item carries a discount |
-     | `canManageInventory` | `POST`/`PATCH /api/crm/catalog/medicines` |
+     | `canManageInventory` | `POST`/`PATCH /api/crm/catalog/medicines`, `POST /api/crm/inventory`, `POST /api/crm/inventory/adjust` |
      | `canUseAiCopilot` | every `/api/crm/copilot/*` route |
      | `canSendWhatsapp` | `POST /api/crm/whatsapp/outbox` |
+     | `canViewFinancials` | `GET /api/crm/reports` for the billing, collection and GST reports |
      | `canManageStaff` | `POST /api/crm/staff`, `PATCH`/`DELETE /api/crm/staff/:memberId` |
 
    - `canManageStaff` is owner-grantable only.
-   - `canVoidOrRefundBills`, `canViewFinancials` and `canExportData` have no dedicated endpoint yet (no invoice-void, reports or export routes exist); they remain stored preferences until those routes ship.
+   - **OPD page tick (`requireOpdAccess()` in `lib/auth-guard.ts`):** opening and saving OPD forms and draft prescriptions (`GET`/`POST /api/crm/opd/consultations`, `PATCH /api/crm/opd/consultations/:id`, `GET`/`POST /api/crm/prescriptions`, `GET`/`PATCH /api/crm/prescriptions/:id`, `/api/crm/opd/allergies`) is allowed for every staff member whose `allowedPages` include `opd`, whatever their designation. A branch-restricted person let in by the tick only reaches records of their own branches. Finalizing and approving still need `prescription:approve` and `canApprovePrescriptions`, and a person who cannot approve gets `409` when changing a finalized form.
+   - **EVA AI** needs both `canUseAiCopilot` and the `copilot` page. The floating icon is hidden without them. What EVA may do is decided by that person's own pages and toggles (`modules/ai/copilot/access-policy.ts`), never by designation: bill tools need the `billing` page, OPD tools the `opd` page, discounts `canGiveDiscounts`. `fill_screen_fields` is refused on a page the person does not have, and always on Staff Access. Questions follow the same rule: appointments need the `appointments`, `opd` or `dashboard` page, a patient's record the `patients`, `opd`, `appointments` or `billing` page. Staff limited to some branches only get records and names of those branches, and an empty branch list shows nothing. The name hints for live dictation follow the same limits. On EVA's page the OPD forms, the prescription and the patient tools need `opd`, and the Bill tab needs `billing`. Blocking time and logging an enquiry need the `appointments` page. Booking and rescheduling need `appointments` or `opd`. These are the pages that the built-in forms themselves need.
+   - **EVA conversations** (`/api/crm/copilot/conversations`) belong to the person who had them. Nobody else can list or open them, also not an owner. Staff Access is checked again when one is opened, so a patient of a branch that was taken away is no longer shown. The chat history gives the state of a form only when the person has its page.
+   - **Documents and prescription drafts** (`/api/crm/opd/documents`, `/api/crm/opd/rx-drafts`) follow the same OPD page tick. Only the uploader or a person who may approve can remove a document.
+   - **Reports** need the `reports` page, and money reports also `canViewFinancials`. **Audit Logs** need the `audit-logs` page. Both are limited to the person's branches.
+   - `canVoidOrRefundBills` and `canExportData` have no dedicated endpoint yet (no invoice-void or export routes exist); they remain stored preferences until those routes ship.
 3. **Branch Data Scope (`dataScopeMode` & `allowedBranchIds`):**
    - `ALL_BRANCHES`: Staff can switch across all active clinic centres (`BranchSwitcher.tsx` shows `"All Centres"`).
    - `ASSIGNED_BRANCHES`: Server guards (`getEffectiveBranchScope` / `getStaffAccessContext` in `lib/auth-guard.ts`) restrict Appointments, Patients, Invoices, Doctors, and Branches to `allowedBranchIds`, and `BranchSwitcher.tsx` hides `"All Centres"`. `assertBranchInScope()` rejects single-record operations targeting a branch outside the scope, and rejects a missing branch (fail-closed).

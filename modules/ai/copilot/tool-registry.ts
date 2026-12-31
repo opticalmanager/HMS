@@ -1,5 +1,5 @@
 import "server-only";
-import { eq, and, desc, ilike, or, inArray, gte, lte } from "drizzle-orm";
+import { eq, ne, and, desc, inArray, } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { appointments } from "@/db/schema/appointments";
 import { patients } from "@/db/schema/patients";
@@ -10,18 +10,48 @@ import { invoices } from "@/db/schema/billing";
 import { enquiryTickets } from "@/db/schema/enquiry-tickets";
 import { waitlistEntries } from "@/db/schema/waitlist";
 import { AppointmentDomainService } from "@/services/domain/appointment-service";
-import { ScheduleService } from "@/services/domain/schedule-service";
+import type { EvaFormRequest } from "@/lib/eva/form-request";
 import { fuzzyMatchMedicines, fuzzyMatchTariffs } from "@/lib/fuzzy-search";
+import { EvaLookupService, type EvaLookupScope } from "@/services/domain/eva-lookup-service";
+import { isUuid, lookUpDoctor, lookUpPatient, type NeedsChoice } from "@/modules/ai/copilot/named-people";
 import { clinicRoles, type ClinicRole, type ClinicPermissionStatement } from "@/lib/auth-permissions";
 import { OPD_WORKUP_REASONS, type OpdWorkupReason } from "@/lib/validations/opd-workup";
+import {
+  isIdentifiedInSpeech,
+  matchQueuePatient,
+  spokenPartOfName,
+  type QueuePatientEntry,
+} from "@/lib/eva/patient-match";
+import { asksForChange, dropUnspokenNone } from "@/lib/eva/spoken";
+import type { EvaScreen, EvaScreenFill } from "@/lib/eva/screen-fields";
+import { getPageKeyForPath } from "@/lib/staff-access";
 import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
 import {
   canUseEvaTool,
+  hasPage,
   isBranchScopedAccess,
   type EvaAccessSnapshot,
 } from "@/modules/ai/copilot/access-policy";
 
+export type EvaOpdModal = "rx" | "billing" | "print" | "allergy" | "report" | "upload";
+
+export interface SpokenBillItem {
+  description: string;
+  category?: "consultation" | "procedure" | "diagnostic" | "optical" | "pharmacy";
+  quantity?: number;
+  /** Left out when the speaker gave no price. The Billing page then looks up the tariff. */
+  unitPrice?: number;
+}
+
+export type SpokenPaymentMode = "cash" | "upi" | "card" | "insurance" | "netbanking";
+
 export type EvaPageAction =
+  | {
+      /** A built-in form to check and save, opened over whichever page is on the screen. */
+      type: "OPEN_FORM";
+      form: EvaFormRequest;
+      label: string;
+    }
   | {
       type: "NAVIGATE";
       href: string;
@@ -34,6 +64,8 @@ export type EvaPageAction =
       patientId?: string;
       query?: string;
       patientName?: string;
+      /** Set by the screen after the person chose to book a visit first. Never by the model. */
+      newVisit?: "walk_in" | "register";
     }
   | {
       type: "OPD_SWITCH_WORKUP";
@@ -45,10 +77,22 @@ export type EvaPageAction =
       workupReason?: OpdWorkupReason;
       patch: Record<string, unknown>;
       summary: string;
+      /** Set when the speaker explicitly corrected a value that is already filled. */
+      overwrite?: boolean;
+      /** Field paths to empty because the speaker asked to remove them. */
+      clear?: string[];
+    }
+  | {
+      type: "OPD_SAVE_WORKUP";
     }
   | {
       type: "OPD_OPEN_MODAL";
-      modal: "rx" | "billing" | "print";
+      modal: EvaOpdModal;
+    }
+  | {
+      type: "SCREEN_FILL";
+      fields: EvaScreenFill[];
+      overwrite?: boolean;
     }
   | {
       type: "OPD_PREFILL_RX";
@@ -73,18 +117,18 @@ export type EvaPageAction =
         duration?: string;
         instructions?: string;
       }>;
+      removeMedicines?: string[];
+      removeTherapies?: string[];
+      removeSymptoms?: string[];
     }
   | {
       type: "OPD_PREFILL_BILLING";
       summary: string;
-      items: Array<{
-        description: string;
-        category?: "consultation" | "procedure" | "diagnostic" | "optical" | "pharmacy";
-        quantity?: number;
-        unitPrice?: number;
-      }>;
+      patientQuery?: string;
+      addToExisting?: boolean;
+      items: SpokenBillItem[];
       discountPercent?: number;
-      paymentMode?: "cash" | "upi" | "card" | "insurance" | "netbanking";
+      paymentMode?: SpokenPaymentMode;
     }
   | {
       type: "APPOINTMENTS_CONTROL";
@@ -117,12 +161,14 @@ export type EvaPageAction =
       search?: string;
       prefillInvoice?: {
         patientQuery?: string;
-        items?: Array<{
-          description: string;
-          quantity?: number;
-          unitPrice?: number;
-        }>;
-        paymentMode?: string;
+        /** Set by the app, never by the model, when the patient is already open. */
+        patientId?: string;
+        appointmentId?: string;
+        doctorId?: string;
+        items?: SpokenBillItem[];
+        addToExisting?: boolean;
+        discountPercent?: number;
+        paymentMode?: SpokenPaymentMode;
       };
     }
   | {
@@ -139,6 +185,12 @@ export interface EvaPageContext {
   activeAppointmentId?: string | null;
   activePatientId?: string | null;
   activePatientName?: string | null;
+  /** Who the conversation is about, also while their record is not on the screen. */
+  conversationPatient?: {
+    patientId: string;
+    appointmentId: string | null;
+    patientName: string;
+  } | null;
   activeWorkupReason?: OpdWorkupReason | null;
   availableWorkupReasons?: OpdWorkupReason[];
   activeWorkupSummary?: Record<string, unknown> | null;
@@ -148,9 +200,22 @@ export interface EvaPageContext {
   openModal?: "rx" | "billing" | "print" | null;
   filledFieldKeys?: string[];
   moduleState?: Record<string, string | number | boolean | null>;
+  /** The prescription that is open, without its blanks. */
+  rxSummary?: Record<string, unknown> | null;
+  /** Inputs of the open pop-up, or of a page that has no command of its own. */
+  screen?: EvaScreen | null;
 }
 
-const EVA_ROUTE_MAP: Array<{ key: string; label: string; href: string; aliases: string[] }> = [
+interface EvaRoute {
+  key: string;
+  label: string;
+  href: string;
+  aliases: string[];
+  /** The Staff Access page that opens this one, when it has no page tick of its own. */
+  page?: string;
+}
+
+const EVA_ROUTE_MAP: EvaRoute[] = [
   { key: "dashboard", label: "Dashboard", href: "/dashboard", aliases: ["dashboard", "home", "overview"] },
   { key: "copilot", label: "Eva AI Workspace", href: "/dashboard/copilot", aliases: ["copilot", "eva", "eva ai", "ai"] },
   { key: "notifications", label: "Notifications", href: "/notifications", aliases: ["notifications", "alerts", "inbox"] },
@@ -164,72 +229,57 @@ const EVA_ROUTE_MAP: Array<{ key: string; label: string; href: string; aliases: 
   { key: "staff", label: "Staff & Doctors", href: "/staff", aliases: ["staff", "doctors", "team"] },
   { key: "audit_logs", label: "Audit Logs", href: "/audit-logs", aliases: ["audit", "logs"] },
   { key: "settings", label: "Settings", href: "/settings", aliases: ["settings", "config", "preferences"] },
+  { key: "historical_entry", label: "Historical Entry & AI Scan", href: "/historical-entry", aliases: ["historical entry", "historical", "old records", "scan files"] },
+  { key: "therapy_plans", page: "appointments", label: "Therapy Plans", href: "/therapy-plans", aliases: ["therapy plans", "therapy", "care packages"] },
+  { key: "settings_clinic", page: "settings", label: "Clinic Profile", href: "/settings/clinic", aliases: ["clinic profile", "clinic settings"] },
+  { key: "settings_branches", page: "settings", label: "Branches & Hours", href: "/settings/branches", aliases: ["branches", "operating hours"] },
+  { key: "settings_practitioners", page: "settings", label: "Practitioners", href: "/settings/practitioners", aliases: ["practitioners", "branch matrix"] },
+  { key: "settings_appointment_types", page: "settings", label: "Appointment Types", href: "/settings/appointment-types", aliases: ["appointment types", "appointment type"] },
+  { key: "settings_schedules", page: "settings", label: "Doctor Schedules", href: "/settings/schedules", aliases: ["doctor schedules", "doctor schedule", "schedule settings"] },
+  { key: "settings_catalog", page: "settings", label: "Master Catalog & Tariffs", href: "/settings/catalog", aliases: ["catalog", "tariffs", "medicine master"] },
+  { key: "settings_team", page: "settings", label: "Team & Roles", href: "/settings/team", aliases: ["team settings", "roles", "permissions"] },
+  { key: "settings_printouts", page: "settings", label: "Printout Templates", href: "/settings/printouts", aliases: ["printouts", "print templates", "print settings"] },
 ];
+
+/** The most specific name wins, so "doctor schedules" is not the appointment schedule. */
+function findEvaRoute(requested: string): EvaRoute | undefined {
+  const exact = EVA_ROUTE_MAP.find((r) => r.key === requested || r.href === requested);
+  if (exact) return exact;
+  let best: { route: EvaRoute; length: number } | undefined;
+  for (const route of EVA_ROUTE_MAP) {
+    for (const alias of route.aliases) {
+      if (requested.includes(alias) && alias.length > (best?.length ?? 0)) {
+        best = { route, length: alias.length };
+      }
+    }
+  }
+  return best?.route;
+}
+
+export const EVA_OPD_MODALS: readonly EvaOpdModal[] = [
+  "rx",
+  "billing",
+  "print",
+  "allergy",
+  "report",
+  "upload",
+];
+
+function isOpdModal(value: string): value is EvaOpdModal {
+  return (EVA_OPD_MODALS as readonly string[]).includes(value);
+}
 
 function isValidWorkupReason(val: unknown): val is OpdWorkupReason {
   return typeof val === "string" && (OPD_WORKUP_REASONS as readonly string[]).includes(val);
 }
 
-export type CopilotActionCardType =
-  | "BLOCK_SLOT"
-  | "BOOK_FOLLOWUP"
-  | "NOTIFY_STAFF"
-  | "REGISTER_PATIENT"
-  | "UPDATE_PATIENT"
-  | "UPDATE_APPOINTMENT_STATUS"
-  | "CREATE_ENQUIRY";
-
-export interface CopilotDraftPatch {
-  chiefComplaint?: string | null;
-  diagnosis?: string | null;
-  clinicalAdvice?: string | null;
-  followUpDays?: number | null;
-  followUpInstructions?: string | null;
-  addSymptoms?: string[];
-  removeSymptoms?: string[];
-  addMedicines?: Array<{
-    brandName: string;
-    dosage?: string;
-    frequency?: string;
-    durationDays?: number;
-    instructions?: string;
-  }>;
-  removeMedicines?: string[];
-  addTherapies?: Array<{
-    therapyName: string;
-    frequency?: string;
-    duration?: string;
-    instructions?: string;
-  }>;
-  removeTherapies?: string[];
-  addBillableItems?: Array<{
-    description: string;
-    quantity?: number;
-    unitPrice?: number;
-  }>;
-  removeBillableItems?: string[];
-  patientDetails?: {
-    fullName?: string;
-    phone?: string;
-    gender?: "male" | "female" | "other";
-    age?: string;
-    allergies?: string[];
-    chronicConditions?: string[];
-    city?: string;
-    address?: string;
-  };
-}
+export type CopilotActionCardType = "NOTIFY_STAFF" | "UPDATE_APPOINTMENT_STATUS";
 
 export type CopilotToolStreamEvent =
   | {
       type: "action_card";
       cardType: CopilotActionCardType;
       payload: Record<string, unknown>;
-    }
-  | {
-      type: "draft_patch";
-      patch: CopilotDraftPatch;
-      summary: string;
     }
   | {
       type: "page_action";
@@ -261,6 +311,8 @@ export interface CopilotContextData {
     patientUhid: string | null;
     doctorId: string;
     doctorName: string | null;
+    /** The form that opens with this visit, from its appointment type. */
+    opdForm?: OpdWorkupReason;
   }>;
   selectedPatient: {
     id: string;
@@ -294,6 +346,12 @@ export interface ToolExecutionContext {
   staffAccess?: EvaAccessSnapshot | null;
   pageContext?: EvaPageContext | null;
   ctx: CopilotContextData;
+  /** What the user said or typed. Used to check the patient the model picked. */
+  spokenText?: string;
+  /** False when the model chose a patient whom the speaker did not mention. */
+  isPatientMentioned?: (patient: Omit<QueuePatientEntry, "id" | "patientId">) => boolean;
+  /** The option a person tapped after EVA asked which record was meant. */
+  pickedValue?: string;
   patientId?: string | null;
   appointmentId?: string | null;
   doctorId?: string | null;
@@ -327,16 +385,18 @@ export interface CopilotToolSpec {
 export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   {
     name: "get_today_queue",
-    description: "Check today's OPD queue for the active branch/clinic or a specific doctor.",
-    argsHint: '{"doctorId"?: string}',
+    description:
+      "Look up today's OPD queue for the open branch, or for one doctor.",
+    argsHint:
+      '{"doctorName"?: string}',
     isAllowed: (role) => hasRolePermission(role, "appointment", "read"),
   },
   {
     name: "list_appointments",
     description:
-      "List appointments for a specific date, a date range (fromDate..toDate), or ALL dates (allDates: true). Returns grouped counts by date and appointment details.",
+      "Look up appointments: of one patient (patientQuery, all dates unless a date is given), of a day, of a range (fromDate..toDate) or of all dates. Use it for \"is X booked\", \"when is X coming\", \"who is coming tomorrow\".",
     argsHint:
-      '{"date"?: "YYYY-MM-DD", "fromDate"?: "YYYY-MM-DD", "toDate"?: "YYYY-MM-DD", "allDates"?: boolean, "doctorId"?: string, "status"?: string, "limit"?: number}',
+      '{"patientQuery"?: string, "doctorName"?: string, "date"?: "YYYY-MM-DD", "fromDate"?: "YYYY-MM-DD", "toDate"?: "YYYY-MM-DD", "allDates"?: boolean, "status"?: string, "limit"?: number}',
     isAllowed: (role) => hasRolePermission(role, "appointment", "read"),
   },
   {
@@ -348,14 +408,17 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   {
     name: "get_patient_full_record",
     description:
-      "Retrieve a patient's complete 360-degree record: demographics, allergies, chronic conditions, recent OPD workups/case sheets, prescriptions, appointments, and billing dues.",
-    argsHint: '{"patientId"?: string, "query"?: string}',
+      "Look up one patient's record: details, allergies, conditions, recent OPD forms, prescriptions, appointments and dues. Leave query out for the open patient.",
+    argsHint:
+      '{"query"?: string}',
     isAllowed: (role) => hasRolePermission(role, "patient", "read"),
   },
   {
     name: "get_available_slots",
-    description: "Check a doctor's open appointment slots for a given date (YYYY-MM-DD).",
-    argsHint: '{"doctorId"?: string, "date": "YYYY-MM-DD"}',
+    description:
+      "Look up a doctor's open appointment times on a date. Give time to check one time.",
+    argsHint:
+      '{"doctorName"?: string, "date": "YYYY-MM-DD", "time"?: "HH:mm"}',
     isAllowed: (role) => hasRolePermission(role, "appointment", "read"),
   },
   {
@@ -378,8 +441,10 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   },
   {
     name: "list_patient_invoices",
-    description: "List recent or pending invoices and balances for a patient or the clinic.",
-    argsHint: '{"patientId"?: string, "paymentStatus"?: "pending"|"partially_paid"|"paid", "limit"?: number}',
+    description:
+      "Look up bills and balances: of the named patient, of the open patient, or of the whole clinic with allPatients.",
+    argsHint:
+      '{"patientQuery"?: string, "allPatients"?: boolean, "paymentStatus"?: "pending"|"partially_paid"|"paid", "limit"?: number}',
     isAllowed: (role) => hasRolePermission(role, "billing", "read"),
   },
   {
@@ -395,55 +460,63 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
   },
   {
-    name: "patch_active_draft",
-    description:
-      "Live-edit the currently open Draft Prescription, Draft Bill, or Walk-in Patient Details form on screen (e.g. add/remove a medicine, therapy, symptom, bill item, update diagnosis, advice, or follow-up days). Only modifies the unapproved DRAFT form.",
-    argsHint:
-      '{"summary": string, "chiefComplaint"?: string, "diagnosis"?: string, "clinicalAdvice"?: string, "followUpDays"?: number, "followUpInstructions"?: string, "addSymptoms"?: string[], "removeSymptoms"?: string[], "addMedicines"?: [{"brandName": string, "dosage"?: string, "frequency"?: string, "durationDays"?: number, "instructions"?: string}], "removeMedicines"?: string[], "addTherapies"?: [{"therapyName": string, "frequency"?: string, "duration"?: string, "instructions"?: string}], "removeTherapies"?: string[], "addBillableItems"?: [{"description": string, "quantity"?: number, "unitPrice"?: number}], "removeBillableItems"?: string[]}',
-    isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
-  },
-  {
     name: "prepare_followup_booking",
-    description: "Prepare an interactive confirmation card to book a follow-up or new appointment.",
+    description:
+      "Open the booking form, filled in, for an appointment or follow-up. Leave patientQuery out for the open patient, and timeSlot out for the first open time.",
     argsHint:
-      '{"patientId"?: string, "doctorId"?: string, "date"?: "YYYY-MM-DD", "timeSlot"?: "HH:mm", "chiefComplaints"?: string}',
+      '{"patientQuery"?: string, "doctorName"?: string, "date": "YYYY-MM-DD", "timeSlot"?: "HH:mm", "chiefComplaints"?: string}',
     isAllowed: (role) => hasRolePermission(role, "appointment", "create"),
   },
   {
     name: "prepare_appointment_status_update",
     description:
-      "Prepare an interactive confirmation card to update an appointment status (arrived, in_consultation, completed, or cancelled).",
-    argsHint: '{"appointmentId": string, "status": "arrived"|"in_consultation"|"completed"|"cancelled", "reason"?: string}',
+      "Prepare a confirmation card to mark an appointment arrived, in_consultation or completed, or to cancel it. currentDate is the date of that appointment, only when it was spoken.",
+    argsHint:
+      '{"patientQuery"?: string, "currentDate"?: "YYYY-MM-DD", "status": "arrived"|"in_consultation"|"completed"|"cancelled", "reason"?: string}',
     isAllowed: (role) =>
       hasRolePermission(role, "appointment", "update") || hasRolePermission(role, "appointment", "cancel"),
   },
   {
+    name: "prepare_reschedule_appointment",
+    description:
+      "Open an existing appointment with its new date or time filled in. currentDate is the date it is on now, only when it was spoken.",
+    argsHint:
+      '{"patientQuery"?: string, "currentDate"?: "YYYY-MM-DD", "date": "YYYY-MM-DD", "timeSlot"?: "HH:mm"}',
+    isAllowed: (role) => hasRolePermission(role, "appointment", "update"),
+  },
+  {
+    name: "open_patient_profile",
+    description: "Open the profile page of one patient, with all visits, forms, bills and documents.",
+    argsHint: '{"patientQuery"?: string}',
+    isAllowed: (role) => hasRolePermission(role, "patient", "read"),
+  },
+  {
     name: "preview_block_doctor_slot",
-    description: "Run dryRun conflict check for blocking a doctor's schedule and present a 2-step confirmation card.",
-    argsHint: '{"doctorId"?: string, "startAt": "ISO timestamp", "endAt": "ISO timestamp", "reason": string}',
+    description: "Open the form that blocks a doctor's time, filled in. Give only spoken days and times. wholeDay is true for leave or a full day.",
+    argsHint: '{"doctorName"?: string, "startDate"?: "YYYY-MM-DD", "endDate"?: "YYYY-MM-DD", "startTime"?: "HH:mm", "endTime"?: "HH:mm", "wholeDay"?: boolean, "reason"?: string}',
     isAllowed: (role) =>
       hasRolePermission(role, "schedule", "manage_own") || hasRolePermission(role, "schedule", "manage_all"),
   },
   {
     name: "prepare_register_patient",
-    description: "Prepare an interactive confirmation card to register a new patient in the CRM.",
+    description: "Open the registration form for a new patient, filled in. Leave out what was not spoken.",
     argsHint:
-      '{"fullName": string, "phone": string, "gender": "male"|"female"|"other", "age"?: number, "city"?: string, "allergies"?: string[], "chronicConditions"?: string[]}',
+      '{"fullName": string, "phone"?: string, "gender"?: "male"|"female"|"other", "age"?: number, "city"?: string, "allergies"?: string[], "chronicConditions"?: string[]}',
     isAllowed: (role) => hasRolePermission(role, "patient", "create"),
   },
   {
     name: "prepare_update_patient",
     description:
-      "Prepare an interactive confirmation card to update an existing patient's record (phone, allergies, chronic conditions, city, address).",
+      "Open a patient's details with changes filled in: a new phone, city or address, or to ADD allergies or chronic conditions. Leave patientQuery out for the open patient.",
     argsHint:
-      '{"patientId"?: string, "phone"?: string, "city"?: string, "address"?: string, "allergies"?: string[], "chronicConditions"?: string[]}',
+      '{"patientQuery"?: string, "phone"?: string, "city"?: string, "address"?: string, "allergies"?: string[], "chronicConditions"?: string[]}',
     isAllowed: (role) => hasRolePermission(role, "patient", "update"),
   },
   {
     name: "prepare_create_enquiry",
-    description: "Prepare an interactive confirmation card to log a new patient enquiry/lead ticket.",
+    description: "Open the enquiry form for a new enquiry or lead, filled in. Leave out what was not spoken.",
     argsHint:
-      '{"patientName": string, "phone": string, "chiefComplaint"?: string, "preferredDate"?: "YYYY-MM-DD", "channel"?: "WALK_IN"|"WHATSAPP"|"PHONE_IVR"|"WEBSITE"|"GOOGLE", "notes"?: string}',
+      '{"patientName": string, "phone"?: string, "chiefComplaint"?: string, "preferredDate"?: "YYYY-MM-DD", "channel"?: "WALK_IN"|"WHATSAPP"|"PHONE_IVR"|"WEBSITE"|"GOOGLE", "notes"?: string}',
     isAllowed: (role) => hasRolePermission(role, "enquiry", "create"),
   },
   {
@@ -456,7 +529,7 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
   {
     name: "navigate_to_page",
     description:
-      "Navigate the user directly to another permitted CRM page (dashboard, opd, appointments, patients, billing, inventory, reports, whatsapp, staff, notifications, settings, audit_logs, copilot).",
+      "Navigate the user directly to another permitted CRM page (dashboard, opd, appointments, patients, billing, inventory, reports, whatsapp, staff, notifications, settings, audit_logs, copilot, historical_entry), therapy_plans (needs appointments) or a settings page: settings_clinic, _branches, _practitioners, _appointment_types, _schedules, _catalog, _team, _printouts.",
     argsHint: '{"page": string}',
     isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
   },
@@ -479,30 +552,45 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     name: "patch_opd_workup",
     description:
       "Fill or update ONLY explicitly stated fields inside the active (or specified) OPD medical workup form on /opd. Use nested JSON objects matching the form schema. Never invent clinical values.",
-    argsHint: '{"workupReason"?: string, "summary": string, "patch": object}',
+    argsHint: '{"workupReason"?: string, "summary": string, "patch": object, "overwrite"?: boolean, "clear"?: string[]}',
+    isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
+  },
+  {
+    name: "save_opd_workup",
+    description:
+      "Save the open OPD workup forms as a DRAFT, the same as the Save button. Never finalizes the consultation.",
+    argsHint: "{}",
     isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
   },
   {
     name: "open_opd_modal",
-    description: "Open a modal directly on the /opd console: 'rx' (prescription), 'billing', or 'print'.",
-    argsHint: '{"modal": "rx"|"billing"|"print"}',
+    description: "Open a pop-up on the /opd console: 'rx' (prescription), 'billing', 'print', 'allergy' (record an allergy: when details are spoken, follow with fill_screen_fields using the labels \"Allergy Type\", \"Severity Rating\", \"Allergen Name\", \"Clinical Reaction Observed\" and no id), 'report' (patient report) or 'upload' (upload a document).",
+    argsHint: '{"modal": "rx"|"billing"|"print"|"allergy"|"report"|"upload"}',
     isAllowed: (role) =>
       hasRolePermission(role, "prescription", "read") || hasRolePermission(role, "billing", "read"),
   },
   {
     name: "prefill_opd_prescription",
     description:
-      "Open the Prescription modal on /opd and pre-fill ONLY explicitly spoken medicines, therapies, diagnosis, chief complaint, symptoms, advice, follow-up days, or instructions. Never invent dosages or drug names.",
+      "Open the prescription form of the open patient and pre-fill ONLY explicitly spoken medicines, therapies, diagnosis, chief complaint, symptoms, advice, follow-up days, or instructions. Never invent dosages or drug names.",
     argsHint:
-      '{"summary": string, "chiefComplaint"?: string, "diagnosis"?: string, "symptoms"?: string[], "clinicalAdvice"?: string, "followUpDays"?: string, "followUpInstructions"?: string, "remarks"?: string, "medicines"?: [{"brandName": string, "dosage"?: string, "frequency"?: string, "durationDays"?: number, "instructions"?: string}], "therapies"?: [{"therapyName": string, "frequency"?: string, "duration"?: string, "instructions"?: string}]}',
+      '{"summary": string, "chiefComplaint"?: string, "diagnosis"?: string, "symptoms"?: string[], "clinicalAdvice"?: string, "followUpDays"?: string, "followUpInstructions"?: string, "remarks"?: string, "medicines"?: [{"brandName": string, "dosage"?: string, "frequency"?: string, "durationDays"?: number, "instructions"?: string}], "therapies"?: [{"therapyName": string, "frequency"?: string, "duration"?: string, "instructions"?: string}], "removeMedicines"?: string[], "removeTherapies"?: string[], "removeSymptoms"?: string[]}',
     isAllowed: (role) => hasRolePermission(role, "prescription", "draft"),
+  },
+  {
+    name: "fill_screen_fields",
+    description:
+      "Type values into the inputs listed under SCREEN FIELDS (the open pop-up, or a page without its own command). It never presses Save.",
+    argsHint:
+      '{"fields": [{"id": string, "label": string, "value": string}], "overwrite"?: boolean}',
+    isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
   },
   {
     name: "prefill_opd_billing",
     description:
-      "Open the Billing modal on /opd and pre-fill ONLY explicitly spoken billable items, prices, quantities, discount %, or payment mode. Never invent prices or items.",
+      "From /opd, open the Billing page for the selected patient and pre-fill ONLY explicitly spoken billable items, prices, quantities, discount %, or payment mode. Never invent prices or items: leave out unitPrice when it was not spoken.",
     argsHint:
-      '{"summary": string, "items": [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}',
+      '{"summary": string, "patientQuery"?: string, "addToExisting"?: boolean, "items": [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}',
     isAllowed: (role) =>
       hasRolePermission(role, "billing", "draft") || hasRolePermission(role, "billing", "issue"),
   },
@@ -519,7 +607,7 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description:
       "Control the Patients directory (filter/search or open Quick Patient Registration modal pre-filled). Auto-navigates to /patients if called from another page.",
     argsHint:
-      '{"searchQuery"?: string, "kpiFilter"?: string, "openRegister"?: {"fullName"?: string, "phone"?: string, "age"?: string, "gender"?: "male"|"female"|"other"}}',
+      '{"searchQuery"?: string, "kpiFilter"?: "all"|"active"|"confirmed"|"due", "openRegister"?: {"fullName"?: string, "phone"?: string, "age"?: string, "gender"?: "male"|"female"|"other"}}',
     isAllowed: (role) => hasRolePermission(role, "patient", "read"),
   },
   {
@@ -527,7 +615,7 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description:
       "Control the Billing module (switch Create/History tab, filter invoice status/search, or prefill a new invoice). Auto-navigates to /billing if called from another page.",
     argsHint:
-      '{"activeTab"?: "create"|"history", "statusFilter"?: "all"|"paid"|"partially_paid"|"pending", "search"?: string, "prefillInvoice"?: {"patientQuery"?: string, "items"?: [{"description": string, "quantity"?: number, "unitPrice"?: number}], "paymentMode"?: string}}',
+      '{"activeTab"?: "create"|"history", "statusFilter"?: "all"|"paid"|"partially_paid"|"pending", "search"?: string, "prefillInvoice"?: {"patientQuery"?: string, "addToExisting"?: boolean, "items"?: [{"description": string, "category"?: "consultation"|"procedure"|"diagnostic"|"optical"|"pharmacy", "quantity"?: number, "unitPrice"?: number}], "discountPercent"?: number, "paymentMode"?: "cash"|"upi"|"card"|"insurance"|"netbanking"}}',
     isAllowed: (role) => hasRolePermission(role, "billing", "read"),
   },
   {
@@ -535,10 +623,74 @@ export const COPILOT_TOOL_SPECS: CopilotToolSpec[] = [
     description:
       "Control the Optical Stock / Inventory module (search, category/stock filter, or open GRN stock-in modal). Auto-navigates to /inventory if called from another page.",
     argsHint:
-      '{"searchTerm"?: string, "categoryFilter"?: string, "stockFilter"?: string, "openGrn"?: boolean}',
+      '{"searchTerm"?: string, "categoryFilter"?: "all"|"frame"|"sunglass"|"lens"|"contact_lens"|"accessory", "stockFilter"?: "all"|"in_stock"|"out_of_stock"|"low_stock", "openGrn"?: boolean}',
     isAllowed: (role) => hasRolePermission(role, "clinic", "read"),
   },
 ];
+
+/** Tools that only read. Their results go back to the model, which then answers from them. */
+const LOOKUP_TOOLS = new Set([
+  "get_today_queue",
+  "list_appointments",
+  "search_patients",
+  "get_patient_full_record",
+  "get_available_slots",
+  "search_catalog",
+  "list_enquiries",
+  "list_waitlist",
+  "list_patient_invoices",
+  "get_clinic_summary",
+  "list_staff_members",
+]);
+
+export function isLookupTool(name: string): boolean {
+  return LOOKUP_TOOLS.has(name);
+}
+
+/** Tools that work on one patient, who can be named instead of being open on the screen. */
+const ONE_PATIENT_TOOLS = new Set([
+  "get_patient_full_record",
+  "list_patient_invoices",
+  "prepare_followup_booking",
+  "prepare_appointment_status_update",
+  "prepare_reschedule_appointment",
+  "prepare_update_patient",
+  "open_patient_profile",
+]);
+
+const NAMED_DOCTOR_TOOLS = new Set([
+  "get_today_queue",
+  "list_appointments",
+  "get_available_slots",
+  "prepare_followup_booking",
+  "preview_block_doctor_slot",
+]);
+
+const UPDATE_LABELS: Record<string, string> = {
+  phone: "phone",
+  city: "city",
+  address: "address",
+  allergies: "allergies",
+  chronicConditions: "conditions",
+};
+
+const NOT_IN_ACCESS = "Not in this person's Staff Access";
+
+const needsChoice = (choice: NeedsChoice) => ({ result: { needsChoice: choice } });
+
+const showDate = (ymd: string) =>
+  new Intl.DateTimeFormat("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${ymd}T00:00:00Z`));
+
+/** Tool names this user may run, used to restrict what the planner can answer with. */
+export function getAuthorizedToolNames(access: EvaAccessSnapshot): string[] {
+  return COPILOT_TOOL_SPECS.filter((t) => canUseEvaTool(t.name, access).allowed).map((t) => t.name);
+}
 
 export function getAuthorizedToolPromptList(
   roleOrAccess: ClinicRole | EvaAccessSnapshot
@@ -552,6 +704,45 @@ export function getAuthorizedToolPromptList(
     (t, idx) => `${idx + 1}. ${t.name}: ${t.description} Args: ${t.argsHint}`
   );
 }
+
+const text = (value: unknown): string | undefined =>
+  (typeof value === "string" && value.trim()) || undefined;
+
+/**
+ * For a day that lies ahead. The model often gives "5 January" the current year in December,
+ * so a day long past moves to the next year, unless that year was really spoken.
+ */
+function comingDate(value: unknown, today: string, spokenText?: string): string | undefined {
+  const date = text(value);
+  if (!date || !today || spokenText?.includes(date.slice(0, 4))) return date;
+  const daysAgo = (Date.parse(today) - Date.parse(date)) / 86_400_000;
+  return daysAgo > 60 && daysAgo < 366 ? `${Number(date.slice(0, 4)) + 1}${date.slice(4)}` : date;
+}
+
+/** Opens a built-in form with the spoken values in it. Only the person saves it. */
+const openForm = (form: EvaFormRequest, label: string, details = "") => ({
+  result: {
+    formOpened: true,
+    message: `Opened the ${label}, not saved yet. ${details}`.trim(),
+  },
+  streamEvent: {
+    type: "page_action" as const,
+    action: { type: "OPEN_FORM" as const, form, label },
+  },
+});
+
+function nameList(value: unknown): string[] | undefined {
+  return Array.isArray(value) && value.length > 0 ? value.map(String) : undefined;
+}
+
+/** The model sometimes adds a payment mode that nobody mentioned, so the words are checked. */
+const PAYMENT_MODE_WORDS: Record<SpokenPaymentMode, RegExp> = {
+  cash: /\bcash\b|nakad|नकद|कैश/i,
+  upi: /upi|u\.p\.i|g\s?pay|google\s?pay|phone\s?pe|paytm|bhim|यूपीआई|पेटीएम/i,
+  card: /card|कार्ड/i,
+  insurance: /insurance|insured|tpa|mediclaim|cashless|बीमा/i,
+  netbanking: /net\s?-?banking|bank transfer|neft|imps|rtgs/i,
+};
 
 /**
  * Executes an authorized Copilot CRM tool with strict RBAC, multi-tenant (`organizationId`),
@@ -573,6 +764,31 @@ export async function executeCopilotTool(
     doctorId,
     patientId,
   } = options;
+
+  // The model may complete a first name to one of several patients. Search only for the
+  // part that was spoken, so the screen can find every patient it fits.
+  const asSpoken = (query?: string) => {
+    const trimmed = query?.trim();
+    if (!trimmed) return undefined;
+    // A number or a tapped choice already says exactly who is meant.
+    if (/\d/.test(trimmed)) return trimmed;
+    return (options.spokenText && spokenPartOfName(trimmed, options.spokenText)) || trimmed;
+  };
+
+  const aheadDate = (value: unknown) => comingDate(value, ctx.todayDateStr, options.spokenText);
+
+  /** Like `asSpoken`, for a patient whose record is changed. A guessed name is dropped. */
+  const mentionedPatient = (query?: string) => {
+    const spoken = asSpoken(query);
+    return spoken && !/\d/.test(spoken) && options.isPatientMentioned?.({ patientName: spoken }) === false
+      ? undefined
+      : spoken;
+  };
+
+  const ifSpoken = (mode?: SpokenPaymentMode) =>
+    mode && (!options.spokenText || PAYMENT_MODE_WORDS[mode].test(options.spokenText))
+      ? mode
+      : undefined;
 
   const spec = COPILOT_TOOL_SPECS.find((t) => t.name === name);
   if (!spec) {
@@ -609,17 +825,21 @@ export async function executeCopilotTool(
     };
   }
 
+  // Once a person's own Staff Access is known, it decides (checked above for this tool).
+  // The designation is only used by legacy callers that do not send it.
+  const allowedByRole = <R extends PermissionResource>(
+    resource: R,
+    action: ClinicPermissionStatement[R][number]
+  ): boolean => (staffAccess ? true : hasRolePermission(actorRole, resource, action));
+
   const scoped = isBranchScopedAccess(staffAccess);
+  // An empty list means a limited person without a branch, who must see nothing.
   const effectiveAllowedBranchIds =
-    allowedBranchIds && allowedBranchIds.length > 0
-      ? allowedBranchIds
-      : scoped.isRestricted
-      ? scoped.allowedBranchIds
-      : undefined;
+    allowedBranchIds ?? (scoped.isRestricted ? scoped.allowedBranchIds : undefined);
 
   const effectiveBranchFilter = (column: typeof appointments.branchId | typeof patients.branchId | typeof invoices.branchId | typeof enquiryTickets.branchId | typeof waitlistEntries.branchId) => {
     const conds = [];
-    if (effectiveAllowedBranchIds && effectiveAllowedBranchIds.length > 0) {
+    if (effectiveAllowedBranchIds) {
       conds.push(inArray(column, effectiveAllowedBranchIds));
     }
     if (branchId) {
@@ -629,6 +849,52 @@ export async function executeCopilotTool(
     }
     return conds;
   };
+
+  const lookupScope: EvaLookupScope = {
+    organizationId,
+    branchIds: effectiveAllowedBranchIds,
+    limitPatients: Boolean(
+      staffAccess && staffAccess.role !== "owner" && staffAccess.canAccessAllClinicPatients === false
+    ),
+  };
+  const openPatientId = patientId || ctx.selectedPatient?.id || null;
+  const openPatientName =
+    options.pageContext?.activePatientName || ctx.selectedPatient?.fullName || null;
+  const openPatient =
+    openPatientId && openPatientName ? { id: openPatientId, name: openPatientName } : null;
+
+  // The model is given names, never record ids to guess from. A name is looked up here, and
+  // an id that is not a real one is treated as a name.
+  const spokenPatient = asSpoken(
+    [args.patientQuery, name === "get_patient_full_record" ? args.query : undefined]
+      .concat(isUuid(args.patientId) ? [] : [args.patientId])
+      .find((v): v is string => typeof v === "string" && v.trim().length > 0)
+  );
+  if (!isUuid(args.patientId)) delete args.patientId;
+  let namedPatient: { id: string; fullName: string } | null = null;
+  if (spokenPatient && ONE_PATIENT_TOOLS.has(name)) {
+    const found = await lookUpPatient(lookupScope, spokenPatient, openPatient);
+    if (found.kind === "none") return { result: { error: found.error } };
+    if (found.kind === "choose") return needsChoice(found.choice);
+    namedPatient = found.value;
+    args.patientId = found.value.id;
+  }
+
+  let namedDoctor: { id: string; fullName: string; specialty: string } | null = null;
+  if (NAMED_DOCTOR_TOOLS.has(name)) {
+    const spokenDoctor =
+      (typeof args.doctorName === "string" && args.doctorName) ||
+      (typeof args.doctorId === "string" && !isUuid(args.doctorId) && args.doctorId) ||
+      "";
+    if (!isUuid(args.doctorId)) delete args.doctorId;
+    if (spokenDoctor) {
+      const found = await lookUpDoctor(organizationId, spokenDoctor);
+      if (found.kind === "none") return { result: { error: found.error } };
+      if (found.kind === "choose") return needsChoice(found.choice);
+      namedDoctor = found.value;
+      args.doctorId = found.value.id;
+    }
+  }
 
   switch (name) {
     case "get_today_queue": {
@@ -680,68 +946,93 @@ export async function executeCopilotTool(
           : undefined;
       const effectiveDate = !allDates && !fromDate && !toDate ? (exactDate || ctx.todayDateStr) : undefined;
 
-      const requestedDocId = typeof args.doctorId === "string" && args.doctorId ? args.doctorId : undefined;
-      // Default to logged-in doctor's own appointments for doctor role unless they explicitly query another
+      const requestedDocId = isUuid(args.doctorId) ? args.doctorId : undefined;
+      const status = args.status as (typeof appointments.$inferSelect)["status"] | undefined;
+
+      // A named patient is searched across the branches this person may see, because the
+      // visit is often at another branch than the one that is open.
+      const isOpenPatient =
+        openPatient &&
+        spokenPatient &&
+        matchQueuePatient([{ id: openPatient.id, patientId: openPatient.id, patientName: openPatient.name }], {
+          query: spokenPatient,
+        }).kind === "match";
+      const people = isUuid(args.patientId)
+        ? { rows: [{ id: args.patientId, fullName: "" }], approximate: false }
+        : isOpenPatient
+        ? { rows: [{ id: openPatient.id, fullName: openPatient.name }], approximate: false }
+        : spokenPatient
+        ? await EvaLookupService.findPatients(lookupScope, spokenPatient)
+        : null;
+      if (people && people.rows.length === 0) {
+        return {
+          result: { count: 0, appointments: [], note: `No patient called "${spokenPatient}" is among the patients this person may see.` },
+        };
+      }
+
+      // Doctors see their own list unless they ask about a patient or another doctor.
       const targetDocId =
-        requestedDocId || (actorRole === "doctor" && ctx.linkedDoctorId ? ctx.linkedDoctorId : undefined);
-      const status = typeof args.status === "string" && args.status ? args.status : undefined;
+        requestedDocId ||
+        (!people && actorRole === "doctor" && ctx.linkedDoctorId ? ctx.linkedDoctorId : undefined);
+      const noDateGiven = allDates || (!exactDate && !fromDate && !toDate);
       const limit = Math.max(1, Math.min(60, Number(args.limit) || (allDates ? 50 : 25)));
 
-      const conditions = [
-        eq(appointments.organizationId, organizationId),
-        ...effectiveBranchFilter(appointments.branchId),
-      ];
-      if (effectiveDate) {
-        conditions.push(eq(appointments.appointmentDate, effectiveDate));
-      } else {
-        if (fromDate) conditions.push(gte(appointments.appointmentDate, fromDate));
-        if (toDate) conditions.push(lte(appointments.appointmentDate, toDate));
-      }
-      if (targetDocId) conditions.push(eq(appointments.doctorId, targetDocId));
-      if (status) {
-        conditions.push(
-          eq(
-            appointments.status,
-            status as "pending_approval" | "scheduled" | "arrived" | "in_consultation" | "completed" | "cancelled" | "no_show"
-          )
-        );
-      }
-
-      const rows = await db
-        .select({
-          id: appointments.id,
-          tokenNumber: appointments.tokenNumber,
-          appointmentDate: appointments.appointmentDate,
-          timeSlot: appointments.timeSlot,
-          status: appointments.status,
-          visitType: appointments.visitType,
-          chiefComplaints: appointments.chiefComplaints,
-          patientId: appointments.patientId,
-          patientName: patients.fullName,
-          patientUhid: patients.uhid,
-          doctorName: doctors.fullName,
-        })
-        .from(appointments)
-        .leftJoin(patients, eq(appointments.patientId, patients.id))
-        .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
-        .where(and(...conditions))
-        .orderBy(desc(appointments.appointmentDate), appointments.tokenNumber)
-        .limit(limit);
+      const rows = await EvaLookupService.listAppointments(lookupScope, {
+        patientIds: people?.rows.map((p) => p.id),
+        doctorId: targetDocId,
+        branchId: people ? null : branchId,
+        date: people && noDateGiven ? undefined : effectiveDate,
+        fromDate,
+        toDate,
+        statuses: status ? [status] : undefined,
+        limit: people && noDateGiven ? 10 : limit,
+      });
 
       const byDateCounts: Record<string, number> = {};
-      for (const r of rows) {
-        byDateCounts[r.appointmentDate] = (byDateCounts[r.appointmentDate] || 0) + 1;
+      for (const row of rows) {
+        byDateCounts[row.appointmentDate] = (byDateCounts[row.appointmentDate] || 0) + 1;
       }
+
+      const openOne =
+        options.appointmentId &&
+        (!people || people.rows.some((p) => p.id === options.patientId))
+          ? await EvaLookupService.getAppointment(lookupScope, options.appointmentId)
+          : null;
 
       return {
         result: {
-          scope: allDates
-            ? "all_dates"
-            : effectiveDate || `${fromDate || "any"}..${toDate || "any"}`,
+          today: ctx.todayDateStr,
+          ...(openOne
+            ? {
+                appointmentOnScreen: {
+                  patientName: openOne.patientName,
+                  day: showDate(openOne.appointmentDate),
+                  timeSlot: openOne.timeSlot,
+                  status: openOne.status,
+                  doctorName: openOne.doctorName,
+                },
+              }
+            : {}),
+          scope:
+            allDates || (people && noDateGiven)
+              ? "all_dates"
+              : effectiveDate || `${fromDate || "any"}..${toDate || "any"}`,
           doctorFiltered: Boolean(targetDocId),
+          onlyOpenBranch: Boolean(!people && branchId),
+          ...(people && people.rows.length > 1
+            ? {
+                note: `${people.approximate ? "No exact match. Similar names" : "Several patients fit"}: ${people.rows
+                  .map((p) => p.fullName)
+                  .join(", ")}. Say which patient each appointment belongs to.`,
+              }
+            : {}),
           count: rows.length,
           byDateCounts,
-          appointments: rows,
+          appointments: rows.map((row) => ({
+            ...row,
+            // Models often get the weekday of a date wrong, so it is worked out here.
+            day: showDate(row.appointmentDate),
+          })),
         },
       };
     }
@@ -750,34 +1041,18 @@ export async function executeCopilotTool(
       const query = String(args.query || "").trim();
       if (!query) return { result: { patients: [], count: 0 } };
 
-      const patientConds = [
-        eq(patients.organizationId, organizationId),
-        or(
-          ilike(patients.fullName, `%${query}%`),
-          ilike(patients.uhid, `%${query}%`),
-          ilike(patients.phone, `%${query}%`)
-        ),
-      ];
-      if (staffAccess && staffAccess.role !== "owner" && staffAccess.canAccessAllClinicPatients === false) {
-        patientConds.push(...effectiveBranchFilter(patients.branchId));
-      }
-
-      const rows = await db
-        .select({
-          id: patients.id,
-          fullName: patients.fullName,
-          uhid: patients.uhid,
-          phone: patients.phone,
-          age: patients.age,
-          gender: patients.gender,
-          allergies: patients.allergies,
-          chronicConditions: patients.chronicConditions,
-        })
-        .from(patients)
-        .where(and(...patientConds))
-        .limit(8);
-
-      return { result: { patients: rows, count: rows.length } };
+      const { rows, approximate } = await EvaLookupService.findPatients(
+        lookupScope,
+        asSpoken(query) ?? query,
+        8
+      );
+      return {
+        result: {
+          patients: rows,
+          count: rows.length,
+          ...(approximate && rows.length > 0 ? { note: "No exact match. These names are similar." } : {}),
+        },
+      };
     }
 
     case "get_patient_full_record": {
@@ -786,29 +1061,7 @@ export async function executeCopilotTool(
           staffAccess.role !== "owner" &&
           staffAccess.canAccessAllClinicPatients === false
       );
-      let targetPatId =
-        (typeof args.patientId === "string" && args.patientId) || patientId || ctx.selectedPatient?.id;
-
-      if (!targetPatId && typeof args.query === "string" && args.query.trim()) {
-        const q = args.query.trim();
-        const findConds = [
-          eq(patients.organizationId, organizationId),
-          or(
-            ilike(patients.fullName, `%${q}%`),
-            ilike(patients.uhid, `%${q}%`),
-            ilike(patients.phone, `%${q}%`)
-          ),
-        ];
-        if (restrictPatientsToBranch) {
-          findConds.push(...effectiveBranchFilter(patients.branchId));
-        }
-        const [found] = await db
-          .select({ id: patients.id })
-          .from(patients)
-          .where(and(...findConds))
-          .limit(1);
-        targetPatId = found?.id;
-      }
+      const targetPatId = isUuid(args.patientId) ? args.patientId : openPatientId;
 
       if (!targetPatId) {
         return { result: { error: "Please select a patient or specify a patient name/UHID." } };
@@ -843,11 +1096,21 @@ export async function executeCopilotTool(
         return { result: { error: "Patient not found in this clinic." } };
       }
 
-      const canReadRx = hasRolePermission(actorRole, "prescription", "read");
-      const canReadBilling = hasRolePermission(actorRole, "billing", "read");
+      const canReadRx = staffAccess
+        ? hasPage(staffAccess, "opd") || hasPage(staffAccess, "patients")
+        : hasRolePermission(actorRole, "prescription", "read");
+      const canReadBilling = staffAccess
+        ? canUseEvaTool("list_patient_invoices", staffAccess).allowed
+        : hasRolePermission(actorRole, "billing", "read");
+
+      const canReadVisits = staffAccess
+        ? canUseEvaTool("list_appointments", staffAccess).allowed || hasPage(staffAccess, "patients")
+        : hasRolePermission(actorRole, "appointment", "read");
 
       const [recentAppts, recentWorkups, recentRx, recentInvoices] = await Promise.all([
-        db
+        !canReadVisits
+          ? Promise.resolve([])
+          : db
           .select({
             id: appointments.id,
             appointmentDate: appointments.appointmentDate,
@@ -861,7 +1124,9 @@ export async function executeCopilotTool(
           .where(and(eq(appointments.organizationId, organizationId), eq(appointments.patientId, targetPatId)))
           .orderBy(desc(appointments.appointmentDate))
           .limit(5),
-        db
+        !canReadRx
+          ? Promise.resolve([])
+          : db
           .select({
             id: opdConsultations.id,
             consultationDate: opdConsultations.consultationDate,
@@ -916,34 +1181,45 @@ export async function executeCopilotTool(
       return {
         result: {
           patient: patientRow,
-          recentAppointments: recentAppts,
-          recentWorkups,
-          recentPrescriptions: canReadRx ? recentRx : "Restricted by role",
-          recentInvoices: canReadBilling ? recentInvoices : "Restricted by role",
+          recentAppointments: canReadVisits ? recentAppts : NOT_IN_ACCESS,
+          recentWorkups: canReadRx ? recentWorkups : NOT_IN_ACCESS,
+          recentPrescriptions: canReadRx ? recentRx : NOT_IN_ACCESS,
+          recentInvoices: canReadBilling ? recentInvoices : NOT_IN_ACCESS,
         },
       };
     }
 
     case "get_available_slots": {
-      const targetDocId = (typeof args.doctorId === "string" && args.doctorId) || doctorId || ctx.doctor?.id;
+      let doctor = namedDoctor;
+      let targetDocId = (isUuid(args.doctorId) && args.doctorId) || doctorId || ctx.doctor?.id;
       if (!targetDocId) {
-        return { result: { error: "Doctor ID is required to fetch available slots." } };
+        const only = await lookUpDoctor(organizationId);
+        if (only.kind === "none") return { result: { error: only.error } };
+        if (only.kind === "choose") return needsChoice(only.choice);
+        doctor = only.value;
+        targetDocId = only.value.id;
       }
-      const date = typeof args.date === "string" && args.date ? args.date : ctx.todayDateStr;
-      try {
-        const slots = await AppointmentDomainService.getAvailableSlots({
-          organizationId,
-          doctorId: targetDocId,
+      const date = aheadDate(args.date) ?? ctx.todayDateStr;
+      const { slots, unavailableReason } = await AppointmentDomainService.getAvailableSlotsWithContext({
+        organizationId,
+        doctorId: targetDocId,
+        date,
+        branchId: branchId || undefined,
+        maxSlots: 50,
+        filterPastSlots: true,
+      });
+      const time = typeof args.time === "string" ? args.time.padStart(5, "0") : null;
+      return {
+        result: {
           date,
-          branchId: branchId || undefined,
-          maxSlots: 8,
-        });
-        return { result: { date, doctorId: targetDocId, availableSlots: slots } };
-      } catch (err: unknown) {
-        return {
-          result: { error: err instanceof Error ? err.message : "Failed to retrieve available slots." },
-        };
-      }
+          day: showDate(date),
+          doctor: doctor?.fullName ?? ctx.doctor?.fullName ?? null,
+          openCount: slots.length,
+          openTimes: slots.slice(0, 16).map((slot) => slot.timeSlot),
+          ...(time ? { askedTime: time, askedTimeIsOpen: slots.some((slot) => slot.timeSlot === time) } : {}),
+          ...(slots.length === 0 && unavailableReason ? { reason: unavailableReason } : {}),
+        },
+      };
     }
 
     case "search_catalog": {
@@ -1046,7 +1322,7 @@ export async function executeCopilotTool(
     case "list_patient_invoices": {
       const limit = Math.max(1, Math.min(20, Number(args.limit) || 10));
       const targetPatId =
-        (typeof args.patientId === "string" && args.patientId) || patientId || ctx.selectedPatient?.id;
+        args.allPatients === true ? null : isUuid(args.patientId) ? args.patientId : openPatientId;
       const conditions = [
         eq(invoices.organizationId, organizationId),
         ...effectiveBranchFilter(invoices.branchId),
@@ -1056,7 +1332,9 @@ export async function executeCopilotTool(
       }
       if (typeof args.paymentStatus === "string" && args.paymentStatus) {
         conditions.push(
-          eq(invoices.paymentStatus, args.paymentStatus as "pending" | "partially_paid" | "paid" | "refunded")
+          eq(invoices.paymentStatus, args.paymentStatus as "pending" | "partially_paid" | "paid" | "refunded"),
+          // Drafts carry "pending" too, but nothing is owed on them yet
+          ne(invoices.status, "DRAFT")
         );
       }
 
@@ -1078,7 +1356,9 @@ export async function executeCopilotTool(
         .orderBy(desc(invoices.createdAt))
         .limit(limit);
 
-      return { result: { count: rows.length, invoices: rows } };
+      return {
+        result: { of: targetPatId ? "one patient" : "all patients", count: rows.length, invoices: rows },
+      };
     }
 
     case "get_clinic_summary": {
@@ -1098,7 +1378,10 @@ export async function executeCopilotTool(
       }
 
       let openEnquiriesCount: number | null = null;
-      if (hasRolePermission(actorRole, "enquiry", "read")) {
+      const canReadEnquiries = staffAccess
+        ? canUseEvaTool("list_enquiries", staffAccess).allowed
+        : hasRolePermission(actorRole, "enquiry", "read");
+      if (canReadEnquiries) {
         const openEnq = await db
           .select({ id: enquiryTickets.id })
           .from(enquiryTickets)
@@ -1124,6 +1407,8 @@ export async function executeCopilotTool(
           .where(
             and(
               eq(invoices.organizationId, organizationId),
+              // A draft bill is not owed yet
+              ne(invoices.status, "DRAFT"),
               inArray(invoices.paymentStatus, ["pending", "partially_paid"]),
               ...effectiveBranchFilter(invoices.branchId)
             )
@@ -1160,399 +1445,232 @@ export async function executeCopilotTool(
       return { result: { count: matches.length, staff: matches } };
     }
 
-    case "patch_active_draft": {
-      const patch: CopilotDraftPatch = {};
-      if (typeof args.chiefComplaint === "string") patch.chiefComplaint = args.chiefComplaint;
-      if (typeof args.diagnosis === "string") patch.diagnosis = args.diagnosis;
-      if (typeof args.clinicalAdvice === "string") patch.clinicalAdvice = args.clinicalAdvice;
-      if (typeof args.followUpDays === "number" && Number.isFinite(args.followUpDays)) {
-        patch.followUpDays = Math.max(0, Math.floor(args.followUpDays));
-      }
-      if (typeof args.followUpInstructions === "string") {
-        patch.followUpInstructions = args.followUpInstructions;
-      }
-      if (Array.isArray(args.addSymptoms)) {
-        patch.addSymptoms = args.addSymptoms.map((s) => String(s).trim()).filter(Boolean);
-      }
-      if (Array.isArray(args.removeSymptoms)) {
-        patch.removeSymptoms = args.removeSymptoms.map((s) => String(s).trim()).filter(Boolean);
-      }
-      if (Array.isArray(args.addMedicines)) {
-        patch.addMedicines = args.addMedicines
-          .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
-          .map((m) => ({
-            brandName: String(m.brandName || "").trim(),
-            dosage: typeof m.dosage === "string" ? m.dosage.trim() : "",
-            frequency: typeof m.frequency === "string" ? m.frequency.trim() : "",
-            durationDays: typeof m.durationDays === "number" ? Math.max(0, Math.floor(m.durationDays)) : 0,
-            instructions: typeof m.instructions === "string" ? m.instructions.trim() : "",
-          }))
-          .filter((m) => m.brandName.length > 0);
-      }
-      if (Array.isArray(args.removeMedicines)) {
-        patch.removeMedicines = args.removeMedicines.map((s) => String(s).trim()).filter(Boolean);
-      }
-      if (Array.isArray(args.addTherapies)) {
-        patch.addTherapies = args.addTherapies
-          .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === "object"))
-          .map((t) => ({
-            therapyName: String(t.therapyName || "").trim(),
-            frequency: typeof t.frequency === "string" ? t.frequency.trim() : "",
-            duration: typeof t.duration === "string" ? t.duration.trim() : "",
-            instructions: typeof t.instructions === "string" ? t.instructions.trim() : "",
-          }))
-          .filter((t) => t.therapyName.length > 0);
-      }
-      if (Array.isArray(args.removeTherapies)) {
-        patch.removeTherapies = args.removeTherapies.map((s) => String(s).trim()).filter(Boolean);
-      }
-      if (Array.isArray(args.addBillableItems)) {
-        patch.addBillableItems = args.addBillableItems
-          .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === "object"))
-          .map((b) => ({
-            description: String(b.description || "").trim(),
-            quantity: typeof b.quantity === "number" && b.quantity > 0 ? Math.floor(b.quantity) : 1,
-            unitPrice: typeof b.unitPrice === "number" && b.unitPrice >= 0 ? b.unitPrice : 0,
-          }))
-          .filter((b) => b.description.length > 0);
-      }
-      if (Array.isArray(args.removeBillableItems)) {
-        patch.removeBillableItems = args.removeBillableItems.map((s) => String(s).trim()).filter(Boolean);
-      }
-
-      const summary =
-        (typeof args.summary === "string" && args.summary.trim()) ||
-        "Updated active clinical draft form.";
-
-      return {
-        result: { applied: true, summary, patch },
-        streamEvent: {
-          type: "draft_patch",
-          patch,
-          summary,
-        },
-      };
-    }
-
     case "prepare_followup_booking": {
-      const targetPatId =
-        (typeof args.patientId === "string" && args.patientId) || patientId || ctx.selectedPatient?.id;
-      const targetDocId =
-        (typeof args.doctorId === "string" && args.doctorId) || doctorId || ctx.doctor?.id;
-      if (!targetPatId || !targetDocId) {
+      const targetPatId = isUuid(args.patientId) ? args.patientId : openPatientId;
+      if (!targetPatId) return { result: { error: "Which patient should I book?" } };
+      const date = aheadDate(args.date ?? args.appointmentDate);
+      if (!date) return { result: { error: "Which date should I book?" } };
+
+      let doctor = namedDoctor ?? (ctx.doctor?.id === (doctorId || ctx.doctor?.id) ? ctx.doctor : null);
+      if (!doctor) {
+        // The doctor of the open visit is the usual choice for a follow-up.
+        const visit =
+          options.appointmentId && targetPatId === openPatientId
+            ? await EvaLookupService.getAppointment(lookupScope, options.appointmentId)
+            : null;
+        const found = await lookUpDoctor(organizationId, visit?.doctorName ?? undefined);
+        if (found.kind === "none") return { result: { error: found.error } };
+        if (found.kind === "choose") return needsChoice(found.choice);
+        doctor = found.value;
+      }
+
+      const { slots, unavailableReason } = await AppointmentDomainService.getAvailableSlotsWithContext({
+        organizationId,
+        doctorId: doctor.id,
+        date,
+        branchId: branchId || undefined,
+        maxSlots: 50,
+        filterPastSlots: true,
+      });
+      const asked = typeof args.timeSlot === "string" ? args.timeSlot.padStart(5, "0") : null;
+      const timeSlot = asked ?? slots[0]?.timeSlot;
+      if (!timeSlot) {
         return {
           result: {
-            error: "Both patient and doctor must be selected or specified to prepare follow-up booking.",
+            error: `${doctor.fullName} has no open time on ${showDate(date)}. ${unavailableReason ?? ""}`.trim(),
           },
         };
       }
-
-      let followUpDateStr =
-        (typeof args.date === "string" && args.date) ||
-        (typeof args.appointmentDate === "string" && args.appointmentDate);
-      if (!followUpDateStr) {
-        const d = new Date();
-        d.setDate(d.getDate() + 3);
-        followUpDateStr = d.toISOString().split("T")[0];
-      }
-
-      let slot = typeof args.timeSlot === "string" && args.timeSlot ? args.timeSlot : undefined;
-      if (!slot) {
-        try {
-          const openSlots = await AppointmentDomainService.getAvailableSlots({
-            organizationId,
-            doctorId: targetDocId,
-            date: followUpDateStr,
-            branchId: branchId || undefined,
-            maxSlots: 1,
-          });
-          slot = openSlots[0]?.timeSlot || "10:30";
-        } catch {
-          slot = "10:30";
-        }
-      }
-
-      const patName =
-        ctx.selectedPatient?.id === targetPatId ? ctx.selectedPatient.fullName : "Selected Patient";
-      const docName = ctx.doctor?.id === targetDocId ? ctx.doctor.fullName : "Assigned Doctor";
-      const payload = {
-        patientId: targetPatId,
-        patientName: patName,
-        doctorId: targetDocId,
-        doctorName: docName,
-        branchId: branchId || null,
-        department: ctx.doctor?.specialty || "General Medicine",
-        appointmentDate: followUpDateStr,
-        timeSlot: slot,
-        chiefComplaints:
-          (typeof args.chiefComplaints === "string" && args.chiefComplaints) || "Follow-up consultation",
-      };
-
-      return {
-        result: {
-          prepared: true,
-          cardType: "BOOK_FOLLOWUP",
-          payload,
-          message: "Follow-up booking card generated for human confirmation.",
+      const isListed = slots.some((slot) => slot.timeSlot === timeSlot);
+      const patientName = namedPatient?.fullName ?? openPatientName ?? "the open patient";
+      return openForm(
+        {
+          form: "book_appointment",
+          patientId: targetPatId,
+          doctorId: doctor.id,
+          date,
+          timeSlot,
+          ...(typeof args.chiefComplaints === "string" && args.chiefComplaints
+            ? { chiefComplaints: args.chiefComplaints }
+            : {}),
         },
-        streamEvent: {
-          type: "action_card",
-          cardType: "BOOK_FOLLOWUP",
-          payload,
-        },
-      };
+        `booking form for ${patientName}`,
+        `${doctor.fullName}, ${showDate(date)} at ${timeSlot}.${
+          isListed ? "" : " This time is not in the doctor's open times."
+        }`
+      );
     }
 
-    case "prepare_appointment_status_update": {
-      const targetApptId =
-        (typeof args.appointmentId === "string" && args.appointmentId) || options.appointmentId;
-      const nextStatus = String(args.status || "").trim();
-      const allowedStatuses = ["arrived", "in_consultation", "completed", "cancelled"];
-      if (!targetApptId || !allowedStatuses.includes(nextStatus)) {
-        return {
-          result: {
-            error: "Valid appointmentId and status (arrived, in_consultation, completed, cancelled) are required.",
-          },
-        };
+    case "prepare_appointment_status_update":
+    case "prepare_reschedule_appointment": {
+      const wantedId = isUuid(args.appointmentId) ? args.appointmentId : null;
+      let appointmentId = wantedId;
+      if (namedPatient) {
+        // A visit is only used when it really belongs to the patient who was named.
+        const all = await EvaLookupService.listOpenAppointments(
+          lookupScope,
+          namedPatient.id,
+          ctx.todayDateStr
+        );
+        const sameDate = all.filter((a) => a.appointmentDate === args.currentDate);
+        // Somebody who already came is not the visit to move, when a later one is booked.
+        const ahead = all.filter((a) => a.status === "scheduled" || a.status === "pending_approval");
+        const open =
+          sameDate.length > 0
+            ? sameDate
+            : name === "prepare_reschedule_appointment" && ahead.length > 0
+            ? ahead
+            : all;
+        if (open.length === 0) {
+          return { result: { error: `${namedPatient.fullName} has no open appointment.` } };
+        }
+        // An id chosen by the model does not count, only one that the person tapped.
+        const tapped = options.pickedValue ? all.find((a) => a.id === options.pickedValue) : null;
+        const chosen = tapped ?? (open.length === 1 ? open[0] : null);
+        if (!chosen) {
+          return needsChoice({
+            question: `Which appointment of ${namedPatient.fullName}?`,
+            argument: "appointmentId",
+            options: open.slice(0, 5).map((a) => ({
+              label: `${showDate(a.appointmentDate)} ${a.timeSlot} · ${a.doctorName ?? "Doctor"}`,
+              value: a.id,
+            })),
+          });
+        }
+        appointmentId = chosen.id;
       }
-      if (nextStatus === "cancelled" && !hasRolePermission(actorRole, "appointment", "cancel")) {
-        return { result: { error: `Permission denied: role '${actorRole}' cannot cancel appointments.` } };
-      }
-      if (nextStatus !== "cancelled" && !hasRolePermission(actorRole, "appointment", "update")) {
-        return { result: { error: `Permission denied: role '${actorRole}' cannot update appointments.` } };
-      }
-
-      const [appt] = await db
-        .select({
-          id: appointments.id,
-          tokenNumber: appointments.tokenNumber,
-          appointmentDate: appointments.appointmentDate,
-          timeSlot: appointments.timeSlot,
-          status: appointments.status,
-          patientName: patients.fullName,
-          doctorName: doctors.fullName,
-        })
-        .from(appointments)
-        .leftJoin(patients, eq(appointments.patientId, patients.id))
-        .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
-        .where(and(eq(appointments.organizationId, organizationId), eq(appointments.id, targetApptId)))
-        .limit(1);
-
-      if (!appt) {
-        return { result: { error: "Appointment not found in this clinic." } };
-      }
-
-      const payload = {
-        appointmentId: appt.id,
-        patientName: appt.patientName || "Patient",
-        doctorName: appt.doctorName || "Doctor",
-        appointmentDate: appt.appointmentDate,
-        timeSlot: appt.timeSlot,
-        currentStatus: appt.status,
-        nextStatus,
+      appointmentId ??= options.appointmentId ?? null;
+      const visit = appointmentId
+        ? await EvaLookupService.getAppointment(lookupScope, appointmentId)
+        : null;
+      if (!visit) return { result: { error: "Which patient's appointment do you mean?" } };
+      const person = visit.patientName || "Patient";
+      const current = `${showDate(visit.appointmentDate)} at ${visit.timeSlot}`;
+      const shared = {
+        appointmentId: visit.id,
+        patientName: person,
+        doctorName: visit.doctorName || "Doctor",
+        appointmentDate: visit.appointmentDate,
+        timeSlot: visit.timeSlot,
+        currentStatus: visit.status,
         reason: typeof args.reason === "string" ? args.reason.trim() : null,
       };
 
+      if (name === "prepare_appointment_status_update") {
+        const nextStatus = String(args.status);
+        if (!allowedByRole("appointment", nextStatus === "cancelled" ? "cancel" : "update")) {
+          return { result: { error: "Changing appointments is not in your access." } };
+        }
+        const payload = {
+          ...shared,
+          nextStatus,
+          summary:
+            nextStatus === "cancelled"
+              ? `Cancel ${person}'s appointment on ${current}.`
+              : `Mark ${person}'s appointment on ${current} as ${nextStatus.replace(/_/g, " ")}.`,
+        };
+        return {
+          result: { prepared: true, cardType: "UPDATE_APPOINTMENT_STATUS", message: payload.summary },
+          streamEvent: { type: "action_card", cardType: "UPDATE_APPOINTMENT_STATUS", payload },
+        };
+      }
+
+      const newDate = aheadDate(args.date) ?? visit.appointmentDate;
+      const newTimeSlot =
+        typeof args.timeSlot === "string" ? args.timeSlot.padStart(5, "0") : visit.timeSlot;
+      return openForm(
+        { form: "edit_appointment", appointmentId: visit.id, date: newDate, timeSlot: newTimeSlot },
+        `appointment form of ${person}`,
+        `From ${current} to ${showDate(newDate)} at ${newTimeSlot}.`
+      );
+    }
+
+    case "open_patient_profile": {
+      const targetPatId = isUuid(args.patientId) ? args.patientId : openPatientId;
+      if (!targetPatId) return { result: { error: "Whose profile should I open?" } };
+      const label = `${namedPatient?.fullName ?? openPatientName ?? "the patient"}'s profile`;
       return {
-        result: {
-          prepared: true,
-          cardType: "UPDATE_APPOINTMENT_STATUS",
-          payload,
-          message: `Prepared confirmation card to update appointment to '${nextStatus}'.`,
-        },
+        result: { navigated: true, page: label },
         streamEvent: {
-          type: "action_card",
-          cardType: "UPDATE_APPOINTMENT_STATUS",
-          payload,
+          type: "page_action",
+          action: { type: "NAVIGATE", href: `/patients/${targetPatId}`, pageKey: "patients", label },
         },
       };
     }
 
     case "preview_block_doctor_slot": {
-      let targetDocId = (typeof args.doctorId === "string" && args.doctorId) || doctorId || ctx.doctor?.id;
-      if (actorRole === "doctor" && ctx.linkedDoctorId) {
-        targetDocId = ctx.linkedDoctorId;
-      }
-      if (!targetDocId) {
-        return { result: { error: "Doctor ID is required to preview slot blocking." } };
-      }
-
-      const startAt =
-        typeof args.startAt === "string" ? new Date(args.startAt) : new Date(Date.now() + 60 * 60 * 1000);
-      const endAt =
-        typeof args.endAt === "string" ? new Date(args.endAt) : new Date(startAt.getTime() + 2 * 60 * 60 * 1000);
-
-      try {
-        const blockDryRun = await ScheduleService.blockDoctorSlot(organizationId, {
-          doctorId: targetDocId,
-          startAt,
-          endAt,
-          reason: (typeof args.reason === "string" && args.reason) || "Doctor leave / surgery preview",
-          dryRun: true,
-        });
-
-        const payload = {
-          doctorId: targetDocId,
-          doctorName: ctx.doctor?.fullName || "Assigned Doctor",
-          startAt: startAt.toISOString(),
-          endAt: endAt.toISOString(),
-          reason: (typeof args.reason === "string" && args.reason) || "Doctor leave / surgery",
-          conflictCount: blockDryRun.conflictCount,
-          conflicts: blockDryRun.conflicts,
-          requiresConfirmation: true,
-        };
-
-        return {
-          result: {
-            dryRun: true,
-            conflictCount: blockDryRun.conflictCount,
-            conflicts: blockDryRun.conflicts,
-            message: `Simulated slot block. Found ${blockDryRun.conflictCount} conflict(s). Action card presented for confirmation.`,
-          },
-          streamEvent: {
-            type: "action_card",
-            cardType: "BLOCK_SLOT",
-            payload,
-          },
-        };
-      } catch (err: unknown) {
-        return {
-          result: { error: err instanceof Error ? err.message : "Failed to simulate slot block." },
-        };
-      }
+      // A doctor may only block their own time. Anybody else says whose time it is.
+      const targetDocId = actorRole === "doctor" ? ctx.linkedDoctorId : namedDoctor?.id;
+      const startDate = aheadDate(args.startDate);
+      const isFullDay = args.wholeDay === true;
+      return openForm(
+        {
+          form: "block_time",
+          doctorId: targetDocId ?? undefined,
+          startDate,
+          endDate: aheadDate(args.endDate) ?? startDate,
+          startTime: isFullDay ? undefined : text(args.startTime)?.padStart(5, "0"),
+          endTime: isFullDay ? undefined : text(args.endTime)?.padStart(5, "0"),
+          isFullDay,
+          reason: text(args.reason),
+        },
+        "form to block time",
+        "The form lists the appointments that are already booked in this time."
+      );
     }
 
     case "prepare_register_patient": {
-      const fullName = String(args.fullName || "").trim();
-      const phone = String(args.phone || "").trim();
-      const gender = String(args.gender || "").toLowerCase();
-      if (!fullName || !phone || !["male", "female", "other"].includes(gender)) {
-        return {
-          result: {
-            error: "fullName, phone, and gender (male/female/other) are required to register a patient.",
-          },
-        };
-      }
-
-      const payload = {
-        fullName,
-        phone,
-        gender: gender as "male" | "female" | "other",
-        age: typeof args.age === "number" && Number.isFinite(args.age) ? Math.floor(args.age) : null,
-        city: typeof args.city === "string" ? args.city.trim() || null : null,
-        allergies: Array.isArray(args.allergies) ? args.allergies.map(String).filter(Boolean) : [],
-        chronicConditions: Array.isArray(args.chronicConditions)
-          ? args.chronicConditions.map(String).filter(Boolean)
-          : [],
-        branchId: branchId || null,
-      };
-
-      return {
-        result: {
-          prepared: true,
-          cardType: "REGISTER_PATIENT",
-          payload,
-          message: `Prepared patient registration card for ${fullName}. User must confirm to create record.`,
+      const fullName = String(args.fullName);
+      const gender = text(args.gender);
+      return openForm(
+        {
+          form: "register_patient",
+          fullName,
+          phone: text(args.phone),
+          gender: gender === "male" || gender === "female" || gender === "other" ? gender : undefined,
+          age: typeof args.age === "number" ? String(Math.floor(args.age)) : undefined,
+          city: text(args.city),
+          allergies: nameList(args.allergies),
+          chronicConditions: nameList(args.chronicConditions),
         },
-        streamEvent: {
-          type: "action_card",
-          cardType: "REGISTER_PATIENT",
-          payload,
-        },
-      };
+        `registration form for ${fullName}`
+      );
     }
 
     case "prepare_update_patient": {
-      const targetPatId =
-        (typeof args.patientId === "string" && args.patientId) || patientId || ctx.selectedPatient?.id;
-      if (!targetPatId) {
-        return { result: { error: "Please select or specify a patient to update." } };
-      }
-
-      const [existing] = await db
-        .select({ id: patients.id, fullName: patients.fullName, uhid: patients.uhid })
-        .from(patients)
-        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, targetPatId)))
-        .limit(1);
-
-      if (!existing) {
-        return { result: { error: "Patient not found in this clinic." } };
-      }
-
-      const updates: Record<string, unknown> = {};
-      if (typeof args.phone === "string" && args.phone.trim()) updates.phone = args.phone.trim();
-      if (typeof args.city === "string" && args.city.trim()) updates.city = args.city.trim();
-      if (typeof args.address === "string" && args.address.trim()) updates.address = args.address.trim();
-      if (Array.isArray(args.allergies)) updates.allergies = args.allergies.map(String).filter(Boolean);
-      if (Array.isArray(args.chronicConditions)) {
-        updates.chronicConditions = args.chronicConditions.map(String).filter(Boolean);
-      }
-
-      if (Object.keys(updates).length === 0) {
-        return { result: { error: "No valid patient fields provided to update." } };
-      }
-
-      const payload = {
-        patientId: existing.id,
-        patientName: existing.fullName,
-        patientUhid: existing.uhid,
-        updates,
+      const targetPatId = isUuid(args.patientId) ? args.patientId : openPatientId;
+      if (!targetPatId) return { result: { error: "Whose details should I change?" } };
+      const changes = {
+        phone: text(args.phone),
+        city: text(args.city),
+        address: text(args.address),
+        allergies: nameList(args.allergies),
+        chronicConditions: nameList(args.chronicConditions),
       };
-
-      return {
-        result: {
-          prepared: true,
-          cardType: "UPDATE_PATIENT",
-          payload,
-          message: `Prepared update confirmation card for ${existing.fullName}.`,
-        },
-        streamEvent: {
-          type: "action_card",
-          cardType: "UPDATE_PATIENT",
-          payload,
-        },
-      };
+      const changed = Object.entries(changes).filter(([, value]) => value);
+      if (changed.length === 0) {
+        return { result: { error: "What should I change in the patient's details?" } };
+      }
+      return openForm(
+        { form: "edit_patient", patientId: targetPatId, ...changes },
+        `details of ${namedPatient?.fullName ?? openPatientName ?? "the open patient"}`,
+        `Filled in: ${changed.map(([key]) => UPDATE_LABELS[key] ?? key).join(", ")}.`
+      );
     }
 
     case "prepare_create_enquiry": {
-      const patientName = String(args.patientName || "").trim();
-      const phone = String(args.phone || "").trim();
-      if (!patientName || !phone) {
-        return { result: { error: "patientName and phone are required to log an enquiry." } };
-      }
-
-      const payload = {
-        patientName,
-        phone,
-        chiefComplaint: typeof args.chiefComplaint === "string" ? args.chiefComplaint.trim() || null : null,
-        preferredDate:
-          typeof args.preferredDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.preferredDate)
-            ? args.preferredDate
-            : null,
-        channel:
-          typeof args.channel === "string" &&
-          ["WALK_IN", "WHATSAPP", "PHONE_IVR", "WEBSITE", "GOOGLE", "JUSTDIAL", "SOCIAL_MEDIA"].includes(
-            args.channel
-          )
-            ? args.channel
-            : "WALK_IN",
-        notes: typeof args.notes === "string" ? args.notes.trim() || null : null,
-        branchId: branchId || null,
-      };
-
-      return {
-        result: {
-          prepared: true,
-          cardType: "CREATE_ENQUIRY",
-          payload,
-          message: `Prepared enquiry ticket card for ${patientName}.`,
+      const patientName = String(args.patientName);
+      return openForm(
+        {
+          form: "new_enquiry",
+          patientName,
+          phone: text(args.phone),
+          chiefComplaint: [text(args.chiefComplaint), text(args.notes)].filter(Boolean).join(". "),
+          preferredDate: aheadDate(args.preferredDate),
+          channel: text(args.channel),
         },
-        streamEvent: {
-          type: "action_card",
-          cardType: "CREATE_ENQUIRY",
-          payload,
-        },
-      };
+        `enquiry form for ${patientName}`
+      );
     }
 
     case "prepare_staff_notification": {
@@ -1690,12 +1808,7 @@ export async function executeCopilotTool(
       if (!requested) {
         return { result: { error: "Target page name is required." } };
       }
-      const target = EVA_ROUTE_MAP.find(
-        (r) =>
-          r.key === requested ||
-          r.href === requested ||
-          r.aliases.some((a) => requested.includes(a))
-      );
+      const target = findEvaRoute(requested);
       if (!target) {
         return {
           result: {
@@ -1707,7 +1820,7 @@ export async function executeCopilotTool(
         actorRole !== "owner" &&
         target.key !== "notifications" &&
         Array.isArray(options.allowedPages) &&
-        !options.allowedPages.includes(target.key)
+        !options.allowedPages.includes(target.page ?? target.key)
       ) {
         return {
           result: {
@@ -1731,8 +1844,8 @@ export async function executeCopilotTool(
 
     case "select_opd_patient": {
       if (
-        !hasRolePermission(actorRole, "appointment", "read") ||
-        !hasRolePermission(actorRole, "patient", "read")
+        !allowedByRole("appointment", "read") ||
+        !allowedByRole("patient", "read")
       ) {
         return { result: { error: "Forbidden: Missing appointment/patient read permission." } };
       }
@@ -1740,18 +1853,50 @@ export async function executeCopilotTool(
       const reqApptId = typeof args.appointmentId === "string" ? args.appointmentId : undefined;
       const reqPatId = typeof args.patientId === "string" ? args.patientId : undefined;
 
-      // First try matching from today's queue for instant accuracy
-      const queueMatch = ctx.queue.find((item) => {
-        if (reqApptId && item.id === reqApptId) return true;
-        if (reqPatId && item.patientId === reqPatId) return true;
-        if (!q) return false;
-        const ql = q.toLowerCase();
-        return (
-          (item.patientName || "").toLowerCase().includes(ql) ||
-          (item.patientUhid || "").toLowerCase().includes(ql) ||
-          String(item.tokenNumber) === q.replace(/^#/, "")
-        );
+      // Match today's queue first. When several patients match, no id is sent, so the
+      // screen asks which one was meant instead of opening the first.
+      const matched = matchQueuePatient(ctx.queue, {
+        appointmentId: reqApptId,
+        patientId: reqPatId,
+        query: q,
       });
+      let queueMatch = matched.kind === "match" ? matched.entry : undefined;
+      let query = q;
+      const isOpen = Boolean(
+        openPatient && (queueMatch?.patientId === openPatient.id || q === openPatient.name)
+      );
+      const isNumber = !queueMatch && /\d/.test(q);
+      if (
+        !isOpen &&
+        !isNumber &&
+        options.isPatientMentioned?.(queueMatch ?? { patientName: q }) === false
+      ) {
+        // Without a name the screen asks which patient is meant, and keeps the rest for them.
+        return {
+          result: { selected: false, message: "No patient was named. The screen is asking which one." },
+          streamEvent: { type: "page_action", action: { type: "OPD_SELECT_PATIENT" } },
+        };
+      }
+      if (queueMatch && options.spokenText && !isIdentifiedInSpeech(queueMatch, options.spokenText)) {
+        const spokenName = spokenPartOfName(queueMatch.patientName || "", options.spokenText);
+        if (spokenName && matchQueuePatient(ctx.queue, { query: spokenName }).kind === "ambiguous") {
+          queueMatch = undefined;
+          query = spokenName;
+        }
+      }
+      if (!queueMatch && query !== q) {
+        return {
+          result: {
+            selected: false,
+            error: `More than one patient matches "${query}". The screen is asking which one.`,
+          },
+          streamEvent: { type: "page_action", action: { type: "OPD_SELECT_PATIENT", query } },
+        };
+      }
+
+      // Not in today's queue, but the conversation knows which visit is meant.
+      const talkedAbout =
+        isOpen && !queueMatch ? options.pageContext?.conversationPatient ?? undefined : undefined;
 
       return {
         result: {
@@ -1764,8 +1909,9 @@ export async function executeCopilotTool(
           type: "page_action",
           action: {
             type: "OPD_SELECT_PATIENT",
-            appointmentId: queueMatch?.id || reqApptId,
-            patientId: queueMatch?.patientId || reqPatId,
+            appointmentId: queueMatch?.id ?? talkedAbout?.appointmentId ?? undefined,
+            patientId:
+              queueMatch?.patientId ?? talkedAbout?.patientId ?? (q ? undefined : reqPatId),
             query: q || undefined,
             patientName: queueMatch?.patientName || q || undefined,
           },
@@ -1774,7 +1920,7 @@ export async function executeCopilotTool(
     }
 
     case "switch_or_add_opd_workup": {
-      if (!hasRolePermission(actorRole, "prescription", "draft")) {
+      if (!allowedByRole("prescription", "draft")) {
         return { result: { error: "Forbidden: Your role cannot add or edit OPD workup forms." } };
       }
       const reason = String(args.workupReason || "").trim().toUpperCase();
@@ -1800,14 +1946,15 @@ export async function executeCopilotTool(
     }
 
     case "patch_opd_workup": {
-      if (!hasRolePermission(actorRole, "prescription", "draft")) {
+      if (!allowedByRole("prescription", "draft")) {
         return { result: { error: "Forbidden: Your role cannot edit OPD workup forms." } };
       }
       const patch = args.patch && typeof args.patch === "object" && !Array.isArray(args.patch)
         ? (args.patch as Record<string, unknown>)
-        : null;
-      if (!patch || Object.keys(patch).length === 0) {
-        return { result: { error: "Non-empty patch object is required." } };
+        : {};
+      const clear = Array.isArray(args.clear) ? args.clear.map(String) : [];
+      if (Object.keys(patch).length === 0 && clear.length === 0) {
+        return { result: { error: "A non-empty patch or clear list is required." } };
       }
       const rawReason = typeof args.workupReason === "string"
         ? args.workupReason.trim().toUpperCase()
@@ -1822,22 +1969,34 @@ export async function executeCopilotTool(
           action: {
             type: "OPD_PATCH_WORKUP",
             workupReason,
-            patch,
+            patch: dropUnspokenNone(patch, options.spokenText),
             summary,
+            overwrite: args.overwrite === true || asksForChange(options.spokenText),
+            ...(clear.length > 0 ? { clear } : {}),
           },
         },
       };
     }
 
+    case "save_opd_workup": {
+      if (!allowedByRole("prescription", "draft")) {
+        return { result: { error: "Forbidden: Your role cannot save OPD workup forms." } };
+      }
+      return {
+        result: { requested: true, status: "DRAFT" },
+        streamEvent: { type: "page_action", action: { type: "OPD_SAVE_WORKUP" } },
+      };
+    }
+
     case "open_opd_modal": {
       const modal = String(args.modal || "").trim().toLowerCase();
-      if (modal !== "rx" && modal !== "billing" && modal !== "print") {
-        return { result: { error: "modal must be 'rx', 'billing', or 'print'." } };
+      if (!isOpdModal(modal)) {
+        return { result: { error: `modal must be one of: ${EVA_OPD_MODALS.join(", ")}.` } };
       }
-      if (modal === "billing" && !hasRolePermission(actorRole, "billing", "read")) {
+      if (modal === "billing" && !allowedByRole("billing", "read")) {
         return { result: { error: "Forbidden: Your role does not have billing access." } };
       }
-      if ((modal === "rx" || modal === "print") && !hasRolePermission(actorRole, "prescription", "read")) {
+      if ((modal === "rx" || modal === "print") && !allowedByRole("prescription", "read")) {
         return { result: { error: "Forbidden: Your role does not have prescription access." } };
       }
       return {
@@ -1853,7 +2012,7 @@ export async function executeCopilotTool(
     }
 
     case "prefill_opd_prescription": {
-      if (!hasRolePermission(actorRole, "prescription", "draft")) {
+      if (!allowedByRole("prescription", "draft")) {
         return { result: { error: "Forbidden: Your role cannot draft prescriptions." } };
       }
       const summary = String(args.summary || "Pre-filled prescription draft").trim();
@@ -1923,6 +2082,33 @@ export async function executeCopilotTool(
             remarks: typeof args.remarks === "string" ? args.remarks.trim() || undefined : undefined,
             medicines: medicines.length ? medicines : undefined,
             therapies: therapies.length ? therapies : undefined,
+            removeMedicines: nameList(args.removeMedicines),
+            removeTherapies: nameList(args.removeTherapies),
+            removeSymptoms: nameList(args.removeSymptoms),
+          },
+        },
+      };
+    }
+
+    case "fill_screen_fields": {
+      const pathname = options.pageContext?.pathname ?? "";
+      const pageKey = getPageKeyForPath(pathname);
+      if (!pageKey || (staffAccess && !hasPage(staffAccess, pageKey))) {
+        return { result: { error: "This page is not enabled in your Staff Access settings." } };
+      }
+      if (pageKey === "staff") {
+        // Logins and permissions decide what Eva itself may do, so they are changed by hand.
+        return { result: { error: "Staff accounts and access settings can only be changed by hand." } };
+      }
+      const fields = Array.isArray(args.fields) ? (args.fields as EvaScreenFill[]) : [];
+      return {
+        result: { filled: true, fieldsCount: fields.length },
+        streamEvent: {
+          type: "page_action",
+          action: {
+            type: "SCREEN_FILL",
+            fields,
+            overwrite: args.overwrite === true || asksForChange(options.spokenText),
           },
         },
       };
@@ -1930,8 +2116,8 @@ export async function executeCopilotTool(
 
     case "prefill_opd_billing": {
       if (
-        !hasRolePermission(actorRole, "billing", "draft") &&
-        !hasRolePermission(actorRole, "billing", "issue")
+        !allowedByRole("billing", "draft") &&
+        !allowedByRole("billing", "issue")
       ) {
         return { result: { error: "Forbidden: Your role cannot draft or issue bills." } };
       }
@@ -1958,7 +2144,7 @@ export async function executeCopilotTool(
             unitPrice:
               typeof rec.unitPrice === "number" && Number.isFinite(rec.unitPrice) && rec.unitPrice >= 0
                 ? rec.unitPrice
-                : 0,
+                : undefined,
           };
         })
         .filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -1978,6 +2164,9 @@ export async function executeCopilotTool(
           action: {
             type: "OPD_PREFILL_BILLING",
             summary,
+            patientQuery:
+              typeof args.patientQuery === "string" ? mentionedPatient(args.patientQuery) : undefined,
+            addToExisting: args.addToExisting === true,
             items,
             discountPercent:
               typeof args.discountPercent === "number" &&
@@ -1987,7 +2176,7 @@ export async function executeCopilotTool(
                 ? args.discountPercent
                 : undefined,
             paymentMode: validModes.has(rawMode)
-              ? (rawMode as "cash" | "upi" | "card" | "insurance" | "netbanking")
+              ? ifSpoken(rawMode as SpokenPaymentMode)
               : undefined,
           },
         },
@@ -2005,7 +2194,7 @@ export async function executeCopilotTool(
       const openBooking = args.openBooking as
         | { patientQuery?: string; doctorId?: string; timeSlot?: string; date?: string }
         | undefined;
-      if (openBooking && !hasRolePermission(actorRole, "appointment", "create")) {
+      if (openBooking && !allowedByRole("appointment", "create")) {
         return { result: { error: "Forbidden: Your role cannot book appointments." } };
       }
       return {
@@ -2018,7 +2207,10 @@ export async function executeCopilotTool(
             therapySubView: args.therapySubView as "grid" | "plans" | undefined,
             selectedDate: typeof args.selectedDate === "string" ? args.selectedDate : undefined,
             doctorId: typeof args.doctorId === "string" ? args.doctorId : undefined,
-            openBooking,
+            openBooking: openBooking && {
+              ...openBooking,
+              patientQuery: mentionedPatient(openBooking.patientQuery),
+            },
           },
         },
       };
@@ -2035,7 +2227,7 @@ export async function executeCopilotTool(
       const openRegister = args.openRegister as
         | { fullName?: string; phone?: string; age?: string; gender?: string }
         | undefined;
-      if (openRegister && !hasRolePermission(actorRole, "patient", "create")) {
+      if (openRegister && !allowedByRole("patient", "create")) {
         return { result: { error: "Forbidden: Your role cannot register patients." } };
       }
       return {
@@ -2063,14 +2255,16 @@ export async function executeCopilotTool(
       const prefillInvoice = args.prefillInvoice as
         | {
             patientQuery?: string;
-            items?: Array<{ description: string; quantity?: number; unitPrice?: number }>;
-            paymentMode?: string;
+            items?: SpokenBillItem[];
+            addToExisting?: boolean;
+            discountPercent?: number;
+            paymentMode?: SpokenPaymentMode;
           }
         | undefined;
       if (
         (args.activeTab === "create" || prefillInvoice) &&
-        !hasRolePermission(actorRole, "billing", "draft") &&
-        !hasRolePermission(actorRole, "billing", "issue")
+        !allowedByRole("billing", "draft") &&
+        !allowedByRole("billing", "issue")
       ) {
         return { result: { error: "Forbidden: Your role cannot draft or issue invoices." } };
       }
@@ -2088,7 +2282,11 @@ export async function executeCopilotTool(
               | "pending"
               | undefined,
             search: typeof args.search === "string" ? args.search : undefined,
-            prefillInvoice,
+            prefillInvoice: prefillInvoice && {
+              ...prefillInvoice,
+              patientQuery: mentionedPatient(prefillInvoice.patientQuery),
+              paymentMode: ifSpoken(prefillInvoice.paymentMode),
+            },
           },
         },
       };
@@ -2104,8 +2302,8 @@ export async function executeCopilotTool(
       }
       if (
         args.openGrn &&
-        !hasRolePermission(actorRole, "clinic", "update") &&
-        !hasRolePermission(actorRole, "branch", "manage")
+        !allowedByRole("clinic", "update") &&
+        !allowedByRole("branch", "manage")
       ) {
         return { result: { error: "Forbidden: Your role cannot open stock-in (GRN) receiving." } };
       }

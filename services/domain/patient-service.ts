@@ -1,5 +1,5 @@
 import "server-only";
-import { eq, and, or, desc, gte, isNull, ne, sql } from "drizzle-orm";
+import { eq, and, or, desc, gte, isNull, ne, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients, type PatientEntity } from "@/db/schema/patients";
 import { appointments, appointmentReschedules } from "@/db/schema/appointments";
@@ -9,6 +9,7 @@ import { appointmentTypes } from "@/db/schema/appointment-types";
 import { opdConsultations } from "@/db/schema/clinical";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { invoices, payments } from "@/db/schema/billing";
+import { patientDocuments } from "@/db/schema/patient-documents";
 import { waitlistEntries } from "@/db/schema/waitlist";
 import { enquiryTickets } from "@/db/schema/enquiry-tickets";
 import { auditLogs } from "@/db/schema/audit";
@@ -628,6 +629,80 @@ export class PatientDomainService {
    * Transactionally merges a duplicate patient record into a primary patient record,
    * preserving all clinical, billing, waitlist & enquiry history and auditing the merge.
    */
+  /**
+   * Rejects a patient of another branch, unless the patient has a visit in one of `branchLimit`.
+   * No limit means the caller may reach every patient of the clinic.
+   */
+  static async assertPatientInBranches(
+    executor: Pick<typeof db, "select">,
+    organizationId: string,
+    patientId: string,
+    patientBranchId: string | null,
+    branchLimit: string[] | null
+  ): Promise<void> {
+    if (!branchLimit || (patientBranchId && branchLimit.includes(patientBranchId))) return;
+    const [visit] = await executor
+      .select({ id: appointments.id })
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.organizationId, organizationId),
+          eq(appointments.patientId, patientId),
+          inArray(appointments.branchId, branchLimit)
+        )
+      )
+      .limit(1);
+    if (!visit) {
+      throw new PatientDomainError("This patient belongs to another branch", 403, "FORBIDDEN");
+    }
+  }
+
+  /**
+   * Reads or changes the allergy list. The row is locked, so two people who add an allergy at
+   * the same time both keep theirs.
+   *
+   * @param branchLimit - Set for people who may only reach patients of these branches.
+   */
+  static async updateAllergies(
+    organizationId: string,
+    patientId: string,
+    change: (current: string[]) => string[],
+    branchLimit: string[] | null,
+    actor: { userId: string; role: ClinicRole; userEmail?: string }
+  ): Promise<string[]> {
+    return db.transaction(async (tx) => {
+      const [patient] = await tx
+        .select({ branchId: patients.branchId, allergies: patients.allergies })
+        .from(patients)
+        .where(and(eq(patients.organizationId, organizationId), eq(patients.id, patientId)))
+        .for("update");
+      if (!patient) throw new PatientDomainError("Patient not found", 404, "NOT_FOUND");
+      await this.assertPatientInBranches(tx, organizationId, patientId, patient.branchId, branchLimit);
+      const current = patient.allergies ?? [];
+      const next = change(current);
+      if (next !== current) {
+        await tx
+          .update(patients)
+          .set({ allergies: next, updatedAt: new Date() })
+          .where(and(eq(patients.organizationId, organizationId), eq(patients.id, patientId)));
+        await tx.insert(auditLogs).values({
+          organizationId,
+          branchId: patient.branchId,
+          actorUserId: actor.userId,
+          userEmail: actor.userEmail || "staff@clinic.local",
+          userRole: actor.role,
+          action: "PATIENT_ALLERGIES_CHANGED",
+          module: "opd",
+          entityType: "patient",
+          entityId: patientId,
+          oldData: { allergies: current },
+          newData: { allergies: next },
+        });
+      }
+      return next;
+    });
+  }
+
   static async mergePatients(
     clinicId: string,
     input: {
@@ -743,6 +818,16 @@ export class PatientDomainService {
         .set({ patientId: primary.id })
         .where(
           and(eq(payments.organizationId, clinicId), eq(payments.patientId, duplicate.id))
+        );
+
+      await tx
+        .update(patientDocuments)
+        .set({ patientId: primary.id })
+        .where(
+          and(
+            eq(patientDocuments.organizationId, clinicId),
+            eq(patientDocuments.patientId, duplicate.id)
+          )
         );
 
       await tx

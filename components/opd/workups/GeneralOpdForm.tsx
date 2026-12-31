@@ -14,9 +14,14 @@ import {
   CompactTextarea,
   AddRowButton,
   RemoveRowButton,
-  NEAR_VA_OPTIONS,
 } from "./ClinicalFormPrimitives";
 import { cn } from "@/lib/utils";
+import { useOpdFieldHighlight, useOpdHighlightPrefix } from "./OpdAiHighlightContext";
+import {
+  HISTORY_CHECKBOX_ITEMS,
+  INVESTIGATION_SUGGESTIONS,
+  NEAR_VA_OPTIONS,
+} from "@/lib/opd/workup-options";
 
 interface GeneralOpdFormProps {
   data: GeneralOpdData;
@@ -30,16 +35,7 @@ interface GeneralOpdFormProps {
   onOpenElaboratedHistorySheet?: () => void;
 }
 
-const HISTORY_CHECKBOX_ITEMS = [
-  "DM",
-  "HTN",
-  "Thyroid",
-  "Migraine",
-  "TBI",
-  "Stroke",
-  "Learning Issues",
-  "Surgery",
-] as const;
+const HISTORY_FIELDS = ["historyChecklist", "historyDetails", "customHistoryItems"];
 
 const EXTRA_HISTORY_SUGGESTIONS = [
   "Allergy",
@@ -50,19 +46,6 @@ const EXTRA_HISTORY_SUGGESTIONS = [
   "Spectacles",
   "Contact Lens",
   "Family H/O",
-] as const;
-
-const INVESTIGATION_SUGGESTIONS = [
-  "Retinoscopy",
-  "Subjective Refraction",
-  "Slit-Lamp Exam",
-  "Tonometry (IOP)",
-  "Dilated Fundoscopy",
-  "OCT Macula / RNFL",
-  "Visual Field",
-  "Corneal Topography",
-  "BV Assessment",
-  "Dry Eye Workup",
 ] as const;
 
 const DISTANCE_VA_CHIPS = [
@@ -196,6 +179,7 @@ function PadCellInput({
   suggestions,
   pickerTitle,
   columns = 4,
+  fieldPath,
   className,
 }: {
   value: string;
@@ -205,8 +189,10 @@ function PadCellInput({
   suggestions?: readonly string[];
   pickerTitle?: string;
   columns?: 2 | 3 | 4;
+  fieldPath?: string;
   className?: string;
 }) {
+  const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const [open, setOpen] = React.useState(false);
   const [rect, setRect] = React.useState<{
@@ -264,6 +250,8 @@ function PadCellInput({
       <input
         ref={inputRef}
         type="text"
+        data-eva-field={fieldPath}
+        data-eva-highlighted={isHighlighted ? "true" : undefined}
         value={value}
         onFocus={() => {
           if (disabled || !suggestions?.length) return;
@@ -282,6 +270,7 @@ function PadCellInput({
           }
         }}
         onChange={(e) => {
+          clear();
           onChange(e.target.value);
           if (!disabled && suggestions?.length) {
             updatePos();
@@ -293,6 +282,7 @@ function PadCellInput({
         autoComplete="off"
         className={cn(
           "h-8 w-full bg-transparent px-2 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-400 focus:bg-blue-50/40 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 disabled:cursor-not-allowed disabled:text-slate-500 tabular-nums",
+          isHighlighted && "bg-indigo-50/60 ring-2 ring-inset ring-indigo-400/50",
           className
         )}
       />
@@ -323,6 +313,7 @@ function PadCellInput({
                     onPointerDown={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
+                      clear();
                       onChange("");
                     }}
                     className="text-slate-400 hover:text-rose-600 cursor-pointer normal-case font-medium"
@@ -342,6 +333,7 @@ function PadCellInput({
                     onPointerDown={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
+                      clear();
                       onChange(opt);
                       setOpen(false);
                     }}
@@ -376,6 +368,7 @@ export function GeneralOpdForm({
   onOpenElaboratedHistorySheet,
 }: GeneralOpdFormProps) {
   const historyChecklist = data.historyChecklist ?? [];
+  const historyFilled = useOpdHighlightPrefix(HISTORY_FIELDS);
   const customHistoryItems = React.useMemo(
     () => data.customHistoryItems ?? [],
     [data.customHistoryItems]
@@ -388,6 +381,11 @@ export function GeneralOpdForm({
     data.investigations && data.investigations.length > 0
       ? data.investigations
       : DEFAULT_GENERAL_INVESTIGATIONS.map((row) => ({ ...row }));
+
+  // Stays open while someone is editing, also after they empty both boxes.
+  const [keepFindings, setKeepFindings] = React.useState(false);
+  const showFindings =
+    keepFindings || Boolean(data.ocularExamination?.trim() || data.diagnosisSummary?.trim());
 
   const [newHistoryName, setNewHistoryName] = React.useState("");
   const [expandedDetailItem, setExpandedDetailItem] = React.useState<string | null>(null);
@@ -628,7 +626,13 @@ export function GeneralOpdForm({
               <FieldLabel className="text-xs font-bold uppercase tracking-wide text-slate-800">
                 H/O:
               </FieldLabel>
-              <div className="rounded-lg border border-slate-200/90 bg-slate-50/50 p-2.5 space-y-1.5">
+              <div
+                data-eva-field="historyChecklist"
+                className={cn(
+                  "rounded-lg border border-slate-200/90 bg-slate-50/50 p-2.5 space-y-1.5",
+                  historyFilled && "ring-2 ring-indigo-400/40 border-indigo-400"
+                )}
+              >
                 {allHistoryItems.map((item) => {
                   const checked = historyChecklist.includes(item);
                   const isCustom = !HISTORY_CHECKBOX_ITEMS.includes(
@@ -931,6 +935,7 @@ export function GeneralOpdForm({
                     />
                     <div className="flex-1 min-w-0 rounded border border-slate-200 bg-white overflow-hidden">
                       <PadCellInput
+                        fieldPath={`investigations.${idx}.name`}
                         value={row.name ?? ""}
                         disabled={readOnly}
                         suggestions={INVESTIGATION_SUGGESTIONS}
@@ -988,6 +993,7 @@ export function GeneralOpdForm({
                       </td>
                       <td className="p-0 border-r border-slate-200">
                         <PadCellInput
+                          fieldPath="unaided.odDistance"
                           value={unaided.odDistance}
                           onChange={(v) => updateUnaided({ odDistance: v })}
                           placeholder="e.g. 6/9"
@@ -999,6 +1005,7 @@ export function GeneralOpdForm({
                       </td>
                       <td className="p-0 border-r border-slate-200">
                         <PadCellInput
+                          fieldPath="unaided.odPh"
                           value={unaided.odPh}
                           onChange={(v) => updateUnaided({ odPh: v })}
                           placeholder="e.g. 6/6"
@@ -1010,6 +1017,7 @@ export function GeneralOpdForm({
                       </td>
                       <td className="p-0">
                         <PadCellInput
+                          fieldPath="unaided.odNear"
                           value={unaided.odNear}
                           onChange={(v) => updateUnaided({ odNear: v })}
                           placeholder="e.g. N6"
@@ -1026,6 +1034,7 @@ export function GeneralOpdForm({
                       </td>
                       <td className="p-0 border-r border-slate-200">
                         <PadCellInput
+                          fieldPath="unaided.osDistance"
                           value={unaided.osDistance}
                           onChange={(v) => updateUnaided({ osDistance: v })}
                           placeholder="e.g. 6/12"
@@ -1037,6 +1046,7 @@ export function GeneralOpdForm({
                       </td>
                       <td className="p-0 border-r border-slate-200">
                         <PadCellInput
+                          fieldPath="unaided.osPh"
                           value={unaided.osPh}
                           onChange={(v) => updateUnaided({ osPh: v })}
                           placeholder="e.g. 6/6p"
@@ -1048,6 +1058,7 @@ export function GeneralOpdForm({
                       </td>
                       <td className="p-0">
                         <PadCellInput
+                          fieldPath="unaided.osNear"
                           value={unaided.osNear}
                           onChange={(v) => updateUnaided({ osNear: v })}
                           placeholder="e.g. N6"
@@ -1097,6 +1108,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-200">
                           <PadCellInput
+                            fieldPath="aidedPgp.odSph"
                             value={aidedPgp.odSph}
                             onChange={(v) => updateAidedPgp({ odSph: v })}
                             placeholder="+/-0.00"
@@ -1109,6 +1121,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-200">
                           <PadCellInput
+                            fieldPath="aidedPgp.odCyl"
                             value={aidedPgp.odCyl}
                             onChange={(v) => updateAidedPgp({ odCyl: v })}
                             placeholder="-0.00"
@@ -1121,6 +1134,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-200">
                           <PadCellInput
+                            fieldPath="aidedPgp.odAxis"
                             value={aidedPgp.odAxis}
                             onChange={(v) => updateAidedPgp({ odAxis: v })}
                             placeholder="0-180°"
@@ -1133,6 +1147,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 bg-slate-100/80">
                           <PadCellInput
+                            fieldPath="aidedPgp.odVa"
                             value={aidedPgp.odVa}
                             onChange={(v) => updateAidedPgp({ odVa: v })}
                             placeholder="6/6"
@@ -1150,6 +1165,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-200">
                           <PadCellInput
+                            fieldPath="aidedPgp.osSph"
                             value={aidedPgp.osSph}
                             onChange={(v) => updateAidedPgp({ osSph: v })}
                             placeholder="+/-0.00"
@@ -1162,6 +1178,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-200">
                           <PadCellInput
+                            fieldPath="aidedPgp.osCyl"
                             value={aidedPgp.osCyl}
                             onChange={(v) => updateAidedPgp({ osCyl: v })}
                             placeholder="-0.00"
@@ -1174,6 +1191,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-200">
                           <PadCellInput
+                            fieldPath="aidedPgp.osAxis"
                             value={aidedPgp.osAxis}
                             onChange={(v) => updateAidedPgp({ osAxis: v })}
                             placeholder="0-180°"
@@ -1186,6 +1204,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 bg-slate-100/80">
                           <PadCellInput
+                            fieldPath="aidedPgp.osVa"
                             value={aidedPgp.osVa}
                             onChange={(v) => updateAidedPgp({ osVa: v })}
                             placeholder="6/6"
@@ -1203,6 +1222,7 @@ export function GeneralOpdForm({
                         </td>
                         <td colSpan={3} className="p-0 border-r border-slate-200 bg-slate-50/60">
                           <PadCellInput
+                            fieldPath="aidedPgp.addPower"
                             value={aidedPgp.addPower}
                             onChange={(v) => updateAidedPgp({ addPower: v })}
                             placeholder="Near Add (e.g. +1.50)"
@@ -1215,6 +1235,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 bg-slate-100/80">
                           <PadCellInput
+                            fieldPath="aidedPgp.addVa"
                             value={aidedPgp.addVa}
                             onChange={(v) => updateAidedPgp({ addVa: v })}
                             placeholder="N6"
@@ -1244,6 +1265,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0">
                           <PadCellInput
+                            fieldPath="aidedPgp.wfdt"
                             value={aidedPgp.wfdt}
                             onChange={(v) => updateAidedPgp({ wfdt: v })}
                             placeholder="4 lights / Fusion"
@@ -1257,6 +1279,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0">
                           <PadCellInput
+                            fieldPath="aidedPgp.coverTest"
                             value={aidedPgp.coverTest}
                             onChange={(v) => updateAidedPgp({ coverTest: v })}
                             placeholder="Ortho / Phoria"
@@ -1270,6 +1293,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0">
                           <PadCellInput
+                            fieldPath="aidedPgp.stereoacuity"
                             value={aidedPgp.stereoacuity}
                             onChange={(v) => updateAidedPgp({ stereoacuity: v })}
                             placeholder='e.g. 40" arc'
@@ -1283,6 +1307,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0">
                           <PadCellInput
+                            fieldPath="aidedPgp.pupillaryResponse"
                             value={aidedPgp.pupillaryResponse}
                             onChange={(v) => updateAidedPgp({ pupillaryResponse: v })}
                             placeholder="PERRLA / No RAPD"
@@ -1328,6 +1353,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-300">
                           <PadCellInput
+                            fieldPath="prescription.odSph"
                             value={prescription.odSph}
                             onChange={(v) => updatePrescription({ odSph: v })}
                             placeholder="+/-0.00"
@@ -1340,6 +1366,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-300">
                           <PadCellInput
+                            fieldPath="prescription.odCyl"
                             value={prescription.odCyl}
                             onChange={(v) => updatePrescription({ odCyl: v })}
                             placeholder="-0.00"
@@ -1352,6 +1379,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-300">
                           <PadCellInput
+                            fieldPath="prescription.odAxis"
                             value={prescription.odAxis}
                             onChange={(v) => updatePrescription({ odAxis: v })}
                             placeholder="0-180°"
@@ -1364,6 +1392,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0">
                           <PadCellInput
+                            fieldPath="prescription.odBcva"
                             value={prescription.odBcva}
                             onChange={(v) => updatePrescription({ odBcva: v })}
                             placeholder="6/6"
@@ -1381,6 +1410,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-300">
                           <PadCellInput
+                            fieldPath="prescription.osSph"
                             value={prescription.osSph}
                             onChange={(v) => updatePrescription({ osSph: v })}
                             placeholder="+/-0.00"
@@ -1393,6 +1423,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-300">
                           <PadCellInput
+                            fieldPath="prescription.osCyl"
                             value={prescription.osCyl}
                             onChange={(v) => updatePrescription({ osCyl: v })}
                             placeholder="-0.00"
@@ -1405,6 +1436,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0 border-r border-slate-300">
                           <PadCellInput
+                            fieldPath="prescription.osAxis"
                             value={prescription.osAxis}
                             onChange={(v) => updatePrescription({ osAxis: v })}
                             placeholder="0-180°"
@@ -1417,6 +1449,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0">
                           <PadCellInput
+                            fieldPath="prescription.osBcva"
                             value={prescription.osBcva}
                             onChange={(v) => updatePrescription({ osBcva: v })}
                             placeholder="6/6"
@@ -1434,6 +1467,7 @@ export function GeneralOpdForm({
                         </td>
                         <td colSpan={3} className="p-0 border-r border-slate-300">
                           <PadCellInput
+                            fieldPath="prescription.addPower"
                             value={prescription.addPower}
                             onChange={(v) => updatePrescription({ addPower: v })}
                             placeholder="Near Add (e.g. +1.50)"
@@ -1446,6 +1480,7 @@ export function GeneralOpdForm({
                         </td>
                         <td className="p-0">
                           <PadCellInput
+                            fieldPath="prescription.addBcva"
                             value={prescription.addBcva}
                             onChange={(v) => updatePrescription({ addBcva: v })}
                             placeholder="N6"
@@ -1477,6 +1512,37 @@ export function GeneralOpdForm({
                 />
               </div>
             </div>
+
+            {/* Shown only when filled, by dictation or from another form: the printed pad has no
+                box for them, but they are saved and printed with this sheet. */}
+            {showFindings ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3" onFocus={() => setKeepFindings(true)}>
+                <div>
+                  <FieldLabel className="text-xs font-bold uppercase tracking-wide text-slate-800 mb-1.5">
+                    OCULAR EXAMINATION:
+                  </FieldLabel>
+                  <CompactTextarea
+                    fieldPath="ocularExamination"
+                    value={data.ocularExamination ?? ""}
+                    onChange={(v) => onChange({ ...data, ocularExamination: v })}
+                    disabled={readOnly}
+                    rows={2}
+                  />
+                </div>
+                <div>
+                  <FieldLabel className="text-xs font-bold uppercase tracking-wide text-slate-800 mb-1.5">
+                    DIAGNOSIS:
+                  </FieldLabel>
+                  <CompactTextarea
+                    fieldPath="diagnosisSummary"
+                    value={data.diagnosisSummary ?? ""}
+                    onChange={(v) => onChange({ ...data, diagnosisSummary: v })}
+                    disabled={readOnly}
+                    rows={2}
+                  />
+                </div>
+              </div>
+            ) : null}
 
             {/* 4. ADVICE: + Follow-up Date */}
             <div className="space-y-1.5">

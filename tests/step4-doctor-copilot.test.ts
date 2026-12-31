@@ -20,10 +20,6 @@ import {
   user,
 } from "../db/schema";
 import {
-  DictationOrchestrator,
-  type DictationResult,
-} from "../modules/ai/copilot/dictation-orchestrator";
-import {
   ChatOrchestrator,
   type CopilotStreamEvent,
 } from "../modules/ai/copilot/chat-orchestrator";
@@ -161,13 +157,11 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
 
   let mockProvider: MockCopilotProvider;
   let testLlmClient: LlmClient;
-  let dictationOrchestrator: DictationOrchestrator;
   let chatOrchestrator: ChatOrchestrator;
 
   before(async () => {
     mockProvider = new MockCopilotProvider();
     testLlmClient = new LlmClient(mockProvider);
-    dictationOrchestrator = new DictationOrchestrator(testLlmClient);
     chatOrchestrator = new ChatOrchestrator(testLlmClient);
 
     // 1. Create Organization
@@ -317,73 +311,6 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
   });
 
   // =========================================================================
-  // Test 1: Dictation Grounding, Prescription Creation & Tariff Auto-Addition
-  // =========================================================================
-  it("1. extracts dictation, grounds drugs/tariffs, and auto-suggests OPD consultation tariff", async () => {
-    const result = await dictationOrchestrator.dictateVisit({
-      organizationId: testOrgId,
-      doctorId: doctorAId,
-      patientId: patientNormalId,
-      actorUserId: doctorAUserId,
-      actorRole: "doctor",
-      text: "Patient Sita Sharma, 28 female, fever and cold since 2 days. Prescribing Dolo 650 TDS and Augmentin 625 BD. Investigation CBC.",
-    });
-
-    assert.ok(result.prescription, "Must create DRAFT prescription");
-    assert.strictEqual(result.prescription.status, "DRAFT", "Must strictly create as DRAFT");
-    assert.strictEqual(result.prescription.patientId, patientNormalId);
-    assert.strictEqual(result.prescription.doctorId, doctorAId);
-
-    // Verify Grounded Medicines
-    assert.strictEqual(result.groundedMedicines.length, 2);
-    const augmentin = result.groundedMedicines.find((m) => m.brandName.includes("Augmentin"));
-    assert.ok(augmentin, "Must match Augmentin");
-    assert.strictEqual(augmentin.genericName, "Amoxicillin and Potassium Clavulanate");
-
-    // Verify Grounded Invoices & Auto-Added Consultation Tariff
-    assert.ok(result.invoice, "Must create DRAFT invoice");
-    assert.strictEqual(result.invoice.status, "DRAFT");
-    assert.ok(result.groundedBillableItems.length >= 2, "Must contain CBC plus auto-added consultation tariff");
-
-    const hasConsultation = result.groundedBillableItems.some((b) =>
-      b.name.toLowerCase().includes("consultation")
-    );
-    assert.ok(hasConsultation, "Must auto-add OPD consultation tariff when omitted by physician");
-  });
-
-  // =========================================================================
-  // Test 2: Deterministic Salt-Level Allergy Cross-Check
-  // =========================================================================
-  it("2. detects salt-level cross-reactivity and flags critical allergy alerts for penicillin and paracetamol", async () => {
-    const result = await dictationOrchestrator.dictateVisit({
-      organizationId: testOrgId,
-      doctorId: doctorAId,
-      patientId: patientAllergicId,
-      actorUserId: doctorAUserId,
-      actorRole: "doctor",
-      text: "Patient Rajesh Kumar, 42 male, fever since 3 days. Prescribing Augmentin 625 and Dolo 650.",
-    });
-
-    assert.ok(result.allergyAlerts.length >= 2, "Must flag allergy alerts for both Paracetamol and Penicillin");
-
-    const penicillinAlert = result.allergyAlerts.find((a) =>
-      a.matchedAllergen.toLowerCase().includes("penicillin")
-    );
-    assert.ok(penicillinAlert, "Must flag Penicillin allergy on Augmentin/Amoxicillin");
-    assert.strictEqual(penicillinAlert.severity, "CRITICAL");
-
-    const paracetamolAlert = result.allergyAlerts.find((a) =>
-      a.matchedAllergen.toLowerCase().includes("paracetamol")
-    );
-    assert.ok(paracetamolAlert, "Must flag Paracetamol allergy on Dolo 650");
-    assert.strictEqual(paracetamolAlert.severity, "CRITICAL");
-
-    // Check that needsReview is set to true on the prescription item
-    const doloItem = result.groundedMedicines.find((m) => m.brandName.includes("Dolo"));
-    assert.strictEqual(doloItem?.needsReview, true, "Allergic items must have needsReview=true");
-  });
-
-  // =========================================================================
   // Test 3: Role-Aware Prescription Approval & Billing Separation
   // =========================================================================
   it("3. allows doctor to approve prescription while keeping invoice as DRAFT_READY_FOR_DESK", async () => {
@@ -477,7 +404,7 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       if (req.userPrompt.includes("Observation [preview_block_doctor_slot]")) {
         return "I have simulated the slot block. Found 1 conflicting patient appointment.";
       }
-      return `\`\`\`json\n{"tool": "preview_block_doctor_slot", "args": {"startAt": "${startAt.toISOString()}", "endAt": "${endAt.toISOString()}", "reason": "Emergency Surgeries"}}\n\`\`\``;
+      return `\`\`\`json\n{"tool": "preview_block_doctor_slot", "args": {"startDate": "${tomorrowStr}", "startTime": "10:00", "endTime": "12:00", "reason": "Emergency Surgeries"}}\n\`\`\``;
     };
 
     const stream = chatOrchestrator.streamChat({
@@ -494,13 +421,19 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
     }
     mockProvider.customGenerateText = undefined;
 
-    // Verify stream emitted BLOCK_SLOT action card
-    const actionCardEvent = events.find((e) => e.type === "action_card" && e.cardType === "BLOCK_SLOT") as any;
-    assert.ok(actionCardEvent, "Must emit BLOCK_SLOT action card event");
-    assert.strictEqual(actionCardEvent.payload.requiresConfirmation, true);
-    assert.strictEqual(actionCardEvent.payload.doctorId, doctorAId);
-    assert.strictEqual(actionCardEvent.payload.conflictCount, 1);
-    assert.strictEqual(actionCardEvent.payload.conflicts[0].appointmentId, conflictAppt.id);
+    // The built-in form opens, filled in. Its own check lists the booked appointments.
+    const formEvent = events.find((e) => e.type === "page_action" && e.action.type === "OPEN_FORM");
+    assert.ok(formEvent?.type === "page_action" && formEvent.action.type === "OPEN_FORM");
+    assert.deepEqual(formEvent.action.form, {
+      form: "block_time",
+      doctorId: doctorAId,
+      startDate: tomorrowStr,
+      endDate: tomorrowStr,
+      startTime: "10:00",
+      endTime: "12:00",
+      isFullDay: false,
+      reason: "Emergency Surgeries",
+    });
 
     // Verify NO block was inserted into doctorSlotBlocks yet
     const blocksBefore = await db
@@ -614,7 +547,7 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
     }
 
     assert.ok(
-      events.some((e) => e.type === "status" && e.status.includes("search_catalog")),
+      events.some((e) => e.type === "status" && e.status.includes("search catalog")),
       "Must yield tool execution status for search_catalog"
     );
     assert.ok(
@@ -645,13 +578,18 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       followupEvents.push(event);
     }
 
-    const followupCard = followupEvents.find(
-      (e) => e.type === "action_card" && e.cardType === "BOOK_FOLLOWUP"
-    ) as any;
-    assert.ok(followupCard, "Must emit BOOK_FOLLOWUP action card");
-    assert.strictEqual(followupCard.payload.appointmentDate, futureFollowupStr);
-    assert.strictEqual(followupCard.payload.timeSlot, "11:00");
-    assert.strictEqual(followupCard.payload.patientId, patientNormalId);
+    const followupForm = followupEvents.find(
+      (e) => e.type === "page_action" && e.action.type === "OPEN_FORM"
+    );
+    assert.ok(followupForm?.type === "page_action" && followupForm.action.type === "OPEN_FORM");
+    assert.deepEqual(followupForm.action.form, {
+      form: "book_appointment",
+      patientId: patientNormalId,
+      doctorId: doctorAId,
+      date: futureFollowupStr,
+      timeSlot: "11:00",
+      chiefComplaints: "Review fever",
+    });
     assert.ok(
       followupEvents.some((e) => e.type === "token" && e.text.includes(futureFollowupStr)),
       "Must yield summary tokens of the follow-up"
@@ -669,7 +607,7 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       if (req.userPrompt.includes("Observation [preview_block_doctor_slot]")) {
         return "Permission was denied because receptionists cannot block physician slots.";
       }
-      return `\`\`\`json\n{"tool": "preview_block_doctor_slot", "args": {"startAt": "${futureTomorrowStr}T10:00:00Z", "endAt": "${futureTomorrowStr}T12:00:00Z"}}\n\`\`\``;
+      return `\`\`\`json\n{"tool": "preview_block_doctor_slot", "args": {"startDate": "${futureTomorrowStr}", "startTime": "10:00", "endTime": "12:00"}}\n\`\`\``;
     };
 
     const stream = chatOrchestrator.streamChat({
@@ -685,9 +623,9 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
       events.push(event);
     }
 
-    // Verify NO action_card of type BLOCK_SLOT is ever emitted for receptionist!
-    const blockCard = events.find((e) => e.type === "action_card");
-    assert.strictEqual(blockCard, undefined, "Receptionist must NEVER receive BLOCK_SLOT action card");
+    // Neither a form nor a card may reach a receptionist.
+    const blockCard = events.find((e) => e.type === "action_card" || e.type === "page_action");
+    assert.strictEqual(blockCard, undefined, "Receptionist must NEVER get the form to block time");
 
     // Verify final tokens mention permission denied
     assert.ok(
@@ -732,108 +670,4 @@ describe("Step 4: Dedicated Doctor AI Copilot Test Suite", () => {
     assert.strictEqual(blockedThrown, true, "Must throw AiPromptBlockedError on prompt injection");
   });
 
-  // =========================================================================
-  // Test 10: Patient-less Dictation (with & without spoken patient details)
-  // =========================================================================
-  it("10. supports dictation without a selected patient, preserving empty fields when unmentioned and extracting when spoken", async () => {
-    const beforeRxCount = (
-      await db.select({ id: prescriptions.id }).from(prescriptions).where(eq(prescriptions.organizationId, testOrgId))
-    ).length;
-    const beforeInvCount = (
-      await db.select({ id: invoices.id }).from(invoices).where(eq(invoices.organizationId, testOrgId))
-    ).length;
-
-    // Case A: No patient details mentioned in dictation -> fields stay null, no orphan DB rows
-    mockProvider.customPatientDetails = {
-      fullName: null,
-      phone: null,
-      age: null,
-      gender: null,
-    };
-
-    const emptyDetailsRes = await dictationOrchestrator.dictateVisit({
-      organizationId: testOrgId,
-      doctorId: doctorAId,
-      patientId: null,
-      actorUserId: doctorAUserId,
-      actorRole: "doctor",
-      text: "High grade fever since 3 days. Prescribing Dolo 650 TDS and CBC.",
-    });
-
-    assert.strictEqual(emptyDetailsRes.requiresPatientBinding, true);
-    assert.strictEqual(emptyDetailsRes.prescription, null, "Must not persist prescription before patient details are bound");
-    assert.strictEqual(emptyDetailsRes.invoice, null, "Must not persist invoice before patient details are bound");
-    assert.strictEqual(emptyDetailsRes.patientDetails.fullName, null);
-    assert.strictEqual(emptyDetailsRes.patientDetails.phone, null);
-    assert.strictEqual(emptyDetailsRes.patientDetails.age, null);
-    assert.strictEqual(emptyDetailsRes.patientDetails.gender, null);
-    assert.ok(emptyDetailsRes.groundedMedicines.length >= 2, "Must still ground medicines against pg_trgm");
-    assert.ok(emptyDetailsRes.groundedBillableItems.length >= 2, "Must still ground tariffs & auto-add consultation");
-
-    const afterRxCount = (
-      await db.select({ id: prescriptions.id }).from(prescriptions).where(eq(prescriptions.organizationId, testOrgId))
-    ).length;
-    const afterInvCount = (
-      await db.select({ id: invoices.id }).from(invoices).where(eq(invoices.organizationId, testOrgId))
-    ).length;
-    assert.strictEqual(afterRxCount, beforeRxCount, "Unbound dictation must not insert orphan prescription rows");
-    assert.strictEqual(afterInvCount, beforeInvCount, "Unbound dictation must not insert orphan invoice rows");
-
-    // Case B: Patient name & phone included in dictation -> extracted & normalized
-    mockProvider.customPatientDetails = {
-      fullName: "Meena Verma",
-      phone: "9876543219",
-      age: 35,
-      gender: "female",
-    };
-
-    const spokenDetailsRes = await dictationOrchestrator.dictateVisit({
-      organizationId: testOrgId,
-      doctorId: doctorAId,
-      patientId: null,
-      actorUserId: doctorAUserId,
-      actorRole: "doctor",
-      text: "Patient Meena Verma, 35 female, phone 9876543219. Fever 3 days, Tab Dolo 650 TDS.",
-    });
-
-    assert.strictEqual(spokenDetailsRes.requiresPatientBinding, true);
-    assert.strictEqual(spokenDetailsRes.patientDetails.fullName, "Meena Verma");
-    assert.strictEqual(spokenDetailsRes.patientDetails.phone, "+919876543219");
-    assert.strictEqual(spokenDetailsRes.patientDetails.age, 35);
-    assert.strictEqual(spokenDetailsRes.patientDetails.gender, "female");
-
-    mockProvider.customPatientDetails = undefined;
-  });
-
-  // =========================================================================
-  // Test 11: Sanitization rejects placeholder patient details & allergy re-check on bind
-  // =========================================================================
-  it("11. sanitizes placeholder patient fields to null and detects allergies when binding unbound items to an allergic patient", () => {
-    const sanitized = DictationOrchestrator.sanitizePatientDetails({
-      fullName: "Unknown",
-      phone: "N/A",
-      age: null,
-      gender: null,
-    });
-    assert.strictEqual(sanitized.fullName, null);
-    assert.strictEqual(sanitized.phone, null);
-
-    const alerts = DictationOrchestrator.checkAllergies(["Penicillin"], [
-      {
-        spokenName: "Augmentin 625",
-        brandName: "Augmentin 625",
-        genericName: "Amoxicillin and Potassium Clavulanate",
-        medicineMasterId: sampleMedicineId,
-        strength: "625mg",
-        dosage: "1 tab",
-        frequency: "BD",
-        durationDays: 5,
-        confidence: 0.95,
-        matchScore: 0.9,
-        needsReview: false,
-      },
-    ]);
-    assert.strictEqual(alerts.length, 1);
-    assert.strictEqual(alerts[0].severity, "CRITICAL");
-  });
 });

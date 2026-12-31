@@ -105,6 +105,7 @@ export interface Appointment {
   patientName?: string;
   patientPhone?: string;
   patientUhid?: string;
+  patientAge?: number | null;
   patientAgeGroup?: string;
   patientIsFrequentRescheduler?: boolean;
   patientRescheduleCount90d?: number;
@@ -181,10 +182,12 @@ export interface PrescriptionItem {
   medicineName: string;
   dosage: string; // e.g. "500 mg"
   frequency: string; // e.g. "1-0-1" or "TDS"
-  timing: "before_food" | "after_food" | "with_food" | "as_needed";
+  /** Only when the doctor stated it. */
+  timing?: "before_food" | "after_food" | "with_food" | "as_needed";
+  /** 0 when the doctor did not state it. */
   durationDays: number;
   instructions?: string;
-  quantity: number;
+  quantity?: number;
 }
 
 export interface DiagnosisEntry {

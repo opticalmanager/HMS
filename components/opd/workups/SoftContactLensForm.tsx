@@ -5,6 +5,7 @@ import type { SoftContactLensData } from "@/lib/validations/opd-workup";
 import {
   FormSection,
   FieldLabel,
+  CompactCheckbox,
   CompactInput,
   CompactSelect,
   CompactTextarea,
@@ -12,25 +13,26 @@ import {
   EyeColumnHeader,
   AddRowButton,
   RemoveRowButton,
-  VA_OPTIONS,
-  NEAR_VA_OPTIONS,
   SPH_SUGGESTIONS,
   CYL_SUGGESTIONS,
   AXIS_SUGGESTIONS,
   ADD_SUGGESTIONS,
 } from "./ClinicalFormPrimitives";
+import {
+  COVERAGE_OPTIONS,
+  DISPLACEMENT_OPTIONS,
+  IMPRESSION_OPTIONS,
+  LAG_OPTIONS,
+  NEAR_VA_OPTIONS,
+  SOFT_TRIAL_RESULT_OPTIONS,
+  VA_OPTIONS,
+} from "@/lib/opd/workup-options";
 
 interface SoftContactLensFormProps {
   data: SoftContactLensData;
   onChange: (next: SoftContactLensData) => void;
   readOnly?: boolean;
 }
-
-const TRIAL_RESULT_OPTIONS = ["Optimal", "Acceptable", "Tight", "Loose", "Rejected"];
-const COVERAGE_OPTIONS = ["Full Limbal Coverage", "Adequate", "Incomplete"];
-const DISPLACEMENT_OPTIONS = ["Centered", "Superior", "Inferior", "Nasal", "Temporal"];
-const LAG_OPTIONS = ["Minimal (< 0.5 mm)", "Moderate (0.5 - 1.0 mm)", "Excessive (> 1.0 mm)"];
-const IMPRESSION_OPTIONS = ["Optimal Fit", "Acceptable Fit", "Tight Fit", "Loose Fit"];
 
 export function SoftContactLensForm({ data, onChange, readOnly }: SoftContactLensFormProps) {
   const addTrial = (eye: "insertedTrialsOd" | "insertedTrialsOs") => {
@@ -87,13 +89,13 @@ export function SoftContactLensForm({ data, onChange, readOnly }: SoftContactLen
                   key={trial.id || idx}
                   className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 items-end rounded-lg border border-slate-300/80 bg-slate-50/40 p-2.5"
                 >
-                  <div><FieldLabel>Base Curve</FieldLabel><CompactInput value={trial.baseCurveMm} onChange={(v) => update("baseCurveMm", v)} unit="mm" disabled={readOnly} /></div>
-                  <div><FieldLabel>Sph</FieldLabel><CompactInput value={trial.sph} onChange={(v) => update("sph", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Cyl</FieldLabel><CompactInput value={trial.cyl} onChange={(v) => update("cyl", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Axis</FieldLabel><CompactInput value={trial.axis} onChange={(v) => update("axis", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Diameter</FieldLabel><CompactInput value={trial.diameterMm} onChange={(v) => update("diameterMm", v)} unit="mm" disabled={readOnly} /></div>
-                  <div><FieldLabel>Remarks</FieldLabel><CompactInput value={trial.remarks} onChange={(v) => update("remarks", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Result</FieldLabel><CompactSelect value={trial.result} onChange={(v) => update("result", v)} options={TRIAL_RESULT_OPTIONS} disabled={readOnly} /></div>
+                  <div><FieldLabel>Base Curve</FieldLabel><CompactInput fieldPath={`${key}.${idx}.baseCurveMm`} value={trial.baseCurveMm} onChange={(v) => update("baseCurveMm", v)} unit="mm" disabled={readOnly} /></div>
+                  <div><FieldLabel>Sph</FieldLabel><CompactInput fieldPath={`${key}.${idx}.sph`} value={trial.sph} onChange={(v) => update("sph", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Cyl</FieldLabel><CompactInput fieldPath={`${key}.${idx}.cyl`} value={trial.cyl} onChange={(v) => update("cyl", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Axis</FieldLabel><CompactInput fieldPath={`${key}.${idx}.axis`} value={trial.axis} onChange={(v) => update("axis", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Diameter</FieldLabel><CompactInput fieldPath={`${key}.${idx}.diameterMm`} value={trial.diameterMm} onChange={(v) => update("diameterMm", v)} unit="mm" disabled={readOnly} /></div>
+                  <div><FieldLabel>Remarks</FieldLabel><CompactInput fieldPath={`${key}.${idx}.remarks`} value={trial.remarks} onChange={(v) => update("remarks", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Result</FieldLabel><CompactSelect fieldPath={`${key}.${idx}.result`} value={trial.result} onChange={(v) => update("result", v)} options={SOFT_TRIAL_RESULT_OPTIONS} disabled={readOnly} /></div>
                   <div className="flex justify-end pb-1">
                     {data[key].length > 1 && (
                       <RemoveRowButton onClick={() => removeTrial(key, trial.id)} disabled={readOnly} />
@@ -121,59 +123,59 @@ export function SoftContactLensForm({ data, onChange, readOnly }: SoftContactLen
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <FieldLabel>Coverage</FieldLabel>
-                    <CompactSelect value={fit.coverage} onChange={(v) => updateFit("coverage", v)} options={COVERAGE_OPTIONS} disabled={readOnly} />
+                    <CompactSelect fieldPath={`${fitKey}.coverage`} value={fit.coverage} onChange={(v) => updateFit("coverage", v)} options={COVERAGE_OPTIONS} disabled={readOnly} />
                   </div>
                   <div>
                     <FieldLabel>Displacement</FieldLabel>
-                    <CompactSelect value={fit.displacement} onChange={(v) => updateFit("displacement", v)} options={DISPLACEMENT_OPTIONS} disabled={readOnly} />
+                    <CompactSelect fieldPath={`${fitKey}.displacement`} value={fit.displacement} onChange={(v) => updateFit("displacement", v)} options={DISPLACEMENT_OPTIONS} disabled={readOnly} />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <div>
                     <FieldLabel>Centration X</FieldLabel>
-                    <CompactInput value={fit.centrationXMm} onChange={(v) => updateFit("centrationXMm", v)} unit="mm" disabled={readOnly} />
+                    <CompactInput fieldPath={`${fitKey}.centrationXMm`} value={fit.centrationXMm} onChange={(v) => updateFit("centrationXMm", v)} unit="mm" disabled={readOnly} />
                   </div>
                   <div>
                     <FieldLabel>Centration Y</FieldLabel>
-                    <CompactInput value={fit.centrationYMm} onChange={(v) => updateFit("centrationYMm", v)} unit="mm" disabled={readOnly} />
+                    <CompactInput fieldPath={`${fitKey}.centrationYMm`} value={fit.centrationYMm} onChange={(v) => updateFit("centrationYMm", v)} unit="mm" disabled={readOnly} />
                   </div>
                   <div>
                     <FieldLabel>Movement</FieldLabel>
-                    <CompactInput value={fit.movementAmountMm} onChange={(v) => updateFit("movementAmountMm", v)} unit="mm" disabled={readOnly} />
+                    <CompactInput fieldPath={`${fitKey}.movementAmountMm`} value={fit.movementAmountMm} onChange={(v) => updateFit("movementAmountMm", v)} unit="mm" disabled={readOnly} />
                   </div>
                   <div>
                     <FieldLabel>Tightness</FieldLabel>
-                    <CompactInput value={fit.tightnessPercent} onChange={(v) => updateFit("tightnessPercent", v)} unit="%" disabled={readOnly} />
+                    <CompactInput fieldPath={`${fitKey}.tightnessPercent`} value={fit.tightnessPercent} onChange={(v) => updateFit("tightnessPercent", v)} unit="%" disabled={readOnly} />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <FieldLabel>Lag</FieldLabel>
-                    <CompactSelect value={fit.lagType} onChange={(v) => updateFit("lagType", v)} options={LAG_OPTIONS} disabled={readOnly} />
+                    <CompactSelect fieldPath={`${fitKey}.lagType`} value={fit.lagType} onChange={(v) => updateFit("lagType", v)} options={LAG_OPTIONS} disabled={readOnly} />
                   </div>
                   <div>
                     <FieldLabel>Lag Amount</FieldLabel>
-                    <CompactInput value={fit.lagMm} onChange={(v) => updateFit("lagMm", v)} unit="mm" disabled={readOnly} />
+                    <CompactInput fieldPath={`${fitKey}.lagMm`} value={fit.lagMm} onChange={(v) => updateFit("lagMm", v)} unit="mm" disabled={readOnly} />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
                   <div>
                     <FieldLabel>Fluting</FieldLabel>
-                    <SegmentedChoice value={fit.fluting} onChange={(v) => updateFit("fluting", v)} options={["No", "Yes"]} disabled={readOnly} />
+                    <SegmentedChoice fieldPath={`${fitKey}.fluting`} value={fit.fluting} onChange={(v) => updateFit("fluting", v)} options={["No", "Yes"]} disabled={readOnly} />
                   </div>
                   <div>
                     <FieldLabel>Rotation (° & R/L)</FieldLabel>
                     <div className="flex gap-1.5 items-center">
-                      <CompactInput value={fit.rotationDeg} onChange={(v) => updateFit("rotationDeg", v)} unit="°" disabled={readOnly} />
-                      <SegmentedChoice value={fit.rotationDirection} onChange={(v) => updateFit("rotationDirection", v)} options={["R", "L"]} disabled={readOnly} />
+                      <CompactInput fieldPath={`${fitKey}.rotationDeg`} value={fit.rotationDeg} onChange={(v) => updateFit("rotationDeg", v)} unit="°" disabled={readOnly} />
+                      <SegmentedChoice fieldPath={`${fitKey}.rotationDirection`} value={fit.rotationDirection} onChange={(v) => updateFit("rotationDirection", v)} options={["R", "L"]} disabled={readOnly} />
                     </div>
                   </div>
                   <div>
                     <FieldLabel>Impression</FieldLabel>
-                    <CompactSelect value={fit.impression} onChange={(v) => updateFit("impression", v)} options={IMPRESSION_OPTIONS} disabled={readOnly} />
+                    <CompactSelect fieldPath={`${fitKey}.impression`} value={fit.impression} onChange={(v) => updateFit("impression", v)} options={IMPRESSION_OPTIONS} disabled={readOnly} />
                   </div>
                 </div>
               </div>
@@ -206,29 +208,29 @@ export function SoftContactLensForm({ data, onChange, readOnly }: SoftContactLen
               <div>
                 <FieldLabel className="text-slate-700">Over Contact Lens Refraction</FieldLabel>
                 <div className="grid grid-cols-3 gap-2">
-                  <CompactSelect compact placeholder="Sph" value={data[refKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], sph: v } })} disabled={readOnly} />
-                  <CompactSelect compact placeholder="Cyl" value={data[refKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], cyl: v } })} disabled={readOnly} />
-                  <CompactSelect compact placeholder="Axis" value={data[refKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], axis: v } })} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`${refKey}.sph`} placeholder="Sph" value={data[refKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], sph: v } })} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`${refKey}.cyl`} placeholder="Cyl" value={data[refKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], cyl: v } })} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`${refKey}.axis`} placeholder="Axis" value={data[refKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [refKey]: { ...data[refKey], axis: v } })} disabled={readOnly} />
                 </div>
               </div>
 
               <div>
                 <FieldLabel className="text-slate-700">Over Contact Lens Acceptance</FieldLabel>
                 <div className="grid grid-cols-5 gap-1.5">
-                  <CompactSelect compact placeholder="Sph" value={data[accKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], sph: v } })} disabled={readOnly} />
-                  <CompactSelect compact placeholder="Cyl" value={data[accKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], cyl: v } })} disabled={readOnly} />
-                  <CompactSelect compact placeholder="Axis" value={data[accKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], axis: v } })} disabled={readOnly} />
-                  <CompactSelect placeholder="BCVA" value={data[accKey].bcva} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
-                  <CompactSelect placeholder="Near" value={data[accKey].nearVision} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], nearVision: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`${accKey}.sph`} placeholder="Sph" value={data[accKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], sph: v } })} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`${accKey}.cyl`} placeholder="Cyl" value={data[accKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], cyl: v } })} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`${accKey}.axis`} placeholder="Axis" value={data[accKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], axis: v } })} disabled={readOnly} />
+                  <CompactSelect fieldPath={`${accKey}.bcva`} placeholder="BCVA" value={data[accKey].bcva} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
+                  <CompactSelect fieldPath={`${accKey}.nearVision`} placeholder="Near" value={data[accKey].nearVision} onChange={(v) => onChange({ ...data, [accKey]: { ...data[accKey], nearVision: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
                 </div>
               </div>
 
               <div>
                 <FieldLabel className="text-slate-700">Spherical Equivalence</FieldLabel>
                 <div className="grid grid-cols-3 gap-2">
-                  <CompactSelect compact placeholder="Sph" value={data[seKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], sph: v } })} disabled={readOnly} />
-                  <CompactSelect compact placeholder="Cyl" value={data[seKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], cyl: v } })} disabled={readOnly} />
-                  <CompactSelect compact placeholder="Axis" value={data[seKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], axis: v } })} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`${seKey}.sph`} placeholder="Sph" value={data[seKey].sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], sph: v } })} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`${seKey}.cyl`} placeholder="Cyl" value={data[seKey].cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], cyl: v } })} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`${seKey}.axis`} placeholder="Axis" value={data[seKey].axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, [seKey]: { ...data[seKey], axis: v } })} disabled={readOnly} />
                 </div>
               </div>
             </div>
@@ -249,19 +251,19 @@ export function SoftContactLensForm({ data, onChange, readOnly }: SoftContactLen
               <div key={finalKey} className="rounded-lg border border-slate-300/80 p-3 space-y-2.5 bg-slate-50/30">
                 <EyeColumnHeader eye={eye} />
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  <div><FieldLabel>BC (mm)</FieldLabel><CompactInput value={fp.baseCurveMm} onChange={(v) => updateFp("baseCurveMm", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Sph</FieldLabel><CompactSelect compact value={fp.sph} options={SPH_SUGGESTIONS} onChange={(v) => updateFp("sph", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Cyl</FieldLabel><CompactSelect compact value={fp.cyl} options={CYL_SUGGESTIONS} onChange={(v) => updateFp("cyl", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Axis</FieldLabel><CompactSelect compact value={fp.axis} options={AXIS_SUGGESTIONS} onChange={(v) => updateFp("axis", v)} disabled={readOnly} /></div>
-                  <div><FieldLabel>Dia (mm)</FieldLabel><CompactInput value={fp.diameterMm} onChange={(v) => updateFp("diameterMm", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>BC (mm)</FieldLabel><CompactInput fieldPath={`${finalKey}.baseCurveMm`} value={fp.baseCurveMm} onChange={(v) => updateFp("baseCurveMm", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Sph</FieldLabel><CompactSelect compact fieldPath={`${finalKey}.sph`} value={fp.sph} options={SPH_SUGGESTIONS} onChange={(v) => updateFp("sph", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Cyl</FieldLabel><CompactSelect compact fieldPath={`${finalKey}.cyl`} value={fp.cyl} options={CYL_SUGGESTIONS} onChange={(v) => updateFp("cyl", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Axis</FieldLabel><CompactSelect compact fieldPath={`${finalKey}.axis`} value={fp.axis} options={AXIS_SUGGESTIONS} onChange={(v) => updateFp("axis", v)} disabled={readOnly} /></div>
+                  <div><FieldLabel>Dia (mm)</FieldLabel><CompactInput fieldPath={`${finalKey}.diameterMm`} value={fp.diameterMm} onChange={(v) => updateFp("diameterMm", v)} disabled={readOnly} /></div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <div><FieldLabel>BCVA</FieldLabel><CompactSelect value={fp.bcva} onChange={(v) => updateFp("bcva", v)} options={VA_OPTIONS} disabled={readOnly} /></div>
-                  <div><FieldLabel>Add for near vision CL</FieldLabel><CompactSelect compact value={fp.addNearValue} options={ADD_SUGGESTIONS} onChange={(v) => updateFp("addNearValue", v)} placeholder="+0.00" disabled={readOnly} /></div>
+                  <div><FieldLabel>BCVA</FieldLabel><CompactSelect fieldPath={`${finalKey}.bcva`} value={fp.bcva} onChange={(v) => updateFp("bcva", v)} options={VA_OPTIONS} disabled={readOnly} /></div>
+                  <div><FieldLabel>Add for near vision CL</FieldLabel><CompactSelect compact fieldPath={`${finalKey}.addNearValue`} value={fp.addNearValue} options={ADD_SUGGESTIONS} onChange={(v) => updateFp("addNearValue", v)} placeholder="+0.00" disabled={readOnly} /></div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div><FieldLabel>Remarks</FieldLabel><CompactTextarea value={fp.remarks} onChange={(v) => updateFp("remarks", v)} disabled={readOnly} rows={2} /></div>
-                  <div><FieldLabel>Notes</FieldLabel><CompactTextarea value={fp.notes} onChange={(v) => updateFp("notes", v)} disabled={readOnly} rows={2} /></div>
+                  <div><FieldLabel>Remarks</FieldLabel><CompactTextarea fieldPath={`${finalKey}.remarks`} value={fp.remarks} onChange={(v) => updateFp("remarks", v)} disabled={readOnly} rows={2} /></div>
+                  <div><FieldLabel>Notes</FieldLabel><CompactTextarea fieldPath={`${finalKey}.notes`} value={fp.notes} onChange={(v) => updateFp("notes", v)} disabled={readOnly} rows={2} /></div>
                 </div>
               </div>
             );
@@ -269,16 +271,13 @@ export function SoftContactLensForm({ data, onChange, readOnly }: SoftContactLen
         </div>
 
         <div className="pt-2 border-t border-slate-100 space-y-2">
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={data.careRegimenExplained}
-              onChange={(e) => onChange({ ...data, careRegimenExplained: e.target.checked })}
-              disabled={readOnly}
-              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-            />
-            <span>Care Regimen Explained</span>
-          </label>
+          <CompactCheckbox
+            fieldPath="careRegimenExplained"
+            label="Care Regimen Explained"
+            checked={data.careRegimenExplained}
+            onChange={(checked) => onChange({ ...data, careRegimenExplained: checked })}
+            disabled={readOnly}
+          />
           <div>
             <FieldLabel>Advice to Patient</FieldLabel>
             <CompactTextarea

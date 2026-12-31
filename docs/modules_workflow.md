@@ -93,7 +93,7 @@ The hospital monolith coordinates patient care through a seamless multi-departme
 
 ### Step 3: Doctor Consultation (OPD — Reason-Driven Workups)
 1. Doctor opens `/opd` master-detail split workspace; selecting any patient from the left **Patient Queue Drawer** automatically minimizes the drawer into a slim vertical rail on desktop (`≥lg`, re-expandable anytime via the rail or header `Queue` button) to give the clinical form full canvas width. On tablet/mobile (`<lg`) the queue renders as an overlay slide-over so it never squeezes the form.
-2. The OPD consultation workspace uses a compact single-row toolbar: an **Added Pages** tab strip (active sheet highlighted; saved ✓ / unsaved dot / finalized lock / close ✕ indicators, arrow-key navigable), a **`+ Add Page`** menu listing all 6 OPD medical sheets (its header also carries the `Booked:` appointment-type hint and the **OPD Cause** selector, which auto-infers the initial sheet from `AppointmentType`), and quick **Prescription** (`OpdPrescriptionModal` backed by `/api/crm/prescriptions` + formulary search) / **Bills** (`OpdBillingModal`) actions:
+2. The OPD consultation workspace uses a compact single-row toolbar: an **Added Pages** tab strip (active sheet highlighted; saved ✓ / unsaved dot / finalized lock / close ✕ indicators, arrow-key navigable), a **`+ Add Page`** menu listing all 6 OPD medical sheets (its header also carries the `Booked:` appointment-type hint and the **OPD Cause** selector, which auto-infers the initial sheet from `AppointmentType`), and quick **Prescription** (opens `/opd/prescription`, whose `PrescriptionForm` is the only prescription form for doctors and EVA, backed by `/api/crm/prescriptions` + formulary search) / **Bills** (`OpdBillingModal`) actions:
    - Doctors can add multiple medical pages for a single patient visit (e.g., `General OPD` + `Myopia Sheet`) and switch back and forth without clearing entered fields; unsaved drafts persist per patient/appointment (`utils/opd-workup-cache.ts`) even across queue patient switches and reloads.
    - **Orthoptics & Vision Therapy (`ORTHOPTICS_BV`)**: Chief complaints, Dist/Near BCVA, repeatable Retinoscopy optical cross, NPA/NPC, Accommodative & Vergence Facility, Fusion Vergence Range (NFV/PFV with Prism Bar), VTS (BI/BO), NRA/PRA, Spherical Adds.
    - **Myopia Case Sheet (`MYOPIA_CASE_SHEET`)**: Onset/spectacle/CL years, current & repeatable historical spectacle powers, anti-myopia strategy, family history, environmental/lifestyle conditions, repeatable Axial Length (mm), Relative Peripheral Refraction, and Thorington Lead/Lag & Phoria.
@@ -101,6 +101,8 @@ The hospital monolith coordinates patient care through a seamless multi-departme
    - **Scleral Lens Fitting Assessment (`SCLERAL_LENS`)**: Wearing & care history, repeatable Scleral Lens parameters OD/OS, Vision & Over Acceptance, Fitting Assessment (Vault, Haptic, MHC, Edge Lift, Impingement, Lens Movement, Conjunctival Crowding, Debris), Cornea OD/OS Tool notes, Fit Impression & Final Adjustments.
    - **Soft Contact Lens (`SOFT_CONTACT_LENS`)**: Repeatable Inserted CL parameters OD/OS, Fitting Assessment (Coverage, Centration X/Y, Displacement, Movement, Lag, Tightness %, Fluting, Rotation R/L, Impression), Over-CL Refraction/Acceptance, Spherical Equivalence, Final CL parameters & Care Regimen.
    - **General OPD (`GENERAL_OPD`)**: Chief complaint, history tags, ocular examination, diagnosis summary, advice & follow-up.
+   - Access follows the person's own **OPD** page tick in Staff Access: anyone who has it can open the forms and save drafts. Finalizing stays with those who may approve, and only they can change a finalized form.
+   - Stored values that have no box on the form are listed under **Also Recorded**, and a red notice appears when saved forms could not be loaded.
 3. The sticky bottom action bar merges the save-status badge, an inline **Staff Handoff** `@tag` input (notifies tagged staff on save/finalize), and the **Patient Detail** / **Save Draft** (or **Save All Drafts**, persisting each dirty workup sheet independently to `opd_consultations` via `POST /api/crm/opd/consultations`) / **Finalize & Complete** (`POST /api/crm/opd/consultations/:id/finalize`) actions, marking all visit sheets `FINALIZED` and the appointment completed.
 4. **Per-Workup Printing & Clinical Labels**: Each added workup sheet prints independently from its own `opd_consultations` row (`appointmentId` + `workupReason`); printing from the active sheet never merges or substitutes another sheet's data. OPD Treatment (Rx) and OPD Case Paper render the active workup's `clinicalFindings` (nested objects and repeatable rows formatted with clinical labels such as `Distance BCVA`, `NPA`, `NPC`, `VTS`, `NRA`, `PRA`, `OD (cm)`, `PCR1`) and `workupSummary`, and the signature block uses the treating doctor's real name. Internal-only keys (`internalDictationTranscript`, `source`, `capturedAt`) are excluded from all patient-facing cards, modals, and printouts.
 
@@ -124,108 +126,45 @@ The hospital monolith coordinates patient care through a seamless multi-departme
 5. 80mm ESC/POS thermal receipt or A4 itemized invoice is printed with strict chrome isolation.
 6. Cashier shift drawer reconciliation balances opening float, collections, safe drops, and closing cash counts.
 
-### Step 7: 16 Healthray Clinical & Financial Management Categories & Sub-Reports
-Hospital administrators, accountants, and clinical heads access 16 operational report categories with dedicated sub-tabs in `/reports`:
-1. **Bill / Receipt Report**: Bills, Bill Item Wise, Bill Receipt, Group Wise, Item Wise Tax, Doctor Share, Discount, Procedure, Operator Wise, Emergency Bills
-2. **Collection Reports**: Total Collection (with formula summary: Current Period + Past Bill Collections = Net Collection), Operator Wise, Department Wise, Refund Report, Daily Cashier Shift Summary, Hospital Status
-3. **Revenue Sharing**: Treating Doctor Share (40/60 split), Department Payout Split
-4. **Referral Reports**: Doctor & Agent Referrals, Diagnostic Referrals
-5. **Patient Report**: Ledger Report, Patient Directory & Visit History, Patient Due / Deposit
-6. **Rx Report**: Drug Dispense & Prescription Frequency, Near-Expiry Stock Valuation
-7. **Consultation Report**: OPD Daily Footfall, Speciality-wise Census, Wait Times
-8. **Hospital Expenses**: Operational & Petty Cash Register, Vendor Purchase Register
-9. **Custom Report**: Custom MIS Queries, Department Summary
-10. **OPD Tracking**: Patient Turnaround & Queue Timers, Hourly Footfall Tracker
-11. **Patient Deposit & Refund**: Advance Deposits, Reversals & Refunds
-12. **Statutory GST Reports**: GSTR-1 Outward Supplies, GSTR-3B Tax Summary
-13. **TAT Reports**: Turnaround Time (Registration to Consultation), Diagnostic Lab TAT
-14. **Download History**: Export Audit Log, User Access Log
-15. **Revenue Leakage Reports**: Concessions, Waivers & Discounts Audit, Cancelled Invoices Register
-16. **Consent & Authorization**: Clinical Consent Forms, Patient Portal & Auth Logs
+### Step 7: Reports (`/reports`) & Audit Log (`/audit-logs`)
+Both pages read the clinic's own records. Nothing on them is sample data.
 
-#### UI/UX Architecture & Ergonomics:
-- **Left Collapsible Category Drawer (`w-56` / 224px)**: Real-time search filtering, active category badge counts, and `<` / `>` toggle button for maximizing tabular workspace.
-- **Horizontal Sub-Tabs Ribbon**: Instant tab-switching across sub-reports with zero latency.
-- **Multi-Field Filter Ribbon**: Duration selector (Today, Yesterday, Last 7/30 Days, This Month, Custom), Start/End date and time inputs, Doctor & Department selectors, Payment Mode filter, UHID/Patient search, OPD/IPD encounter radio buttons, and Due/Cancelled/Settled checkboxes.
-- **Top KPI Statistical Summary Cards**: Formatted in Indian Lakh/Crore (`₹`), mint green badge card (`#e8f5e9`) for Total Paid, soft coral card (`#ffebee`) for Total Due, and math formula cards for Collections.
-- **Enterprise High-Density Data Table**: Sticky headers and sticky left columns (`No.`, `UHID`, `Patient Name`, `Bill #`), status badges, and bottom Grand Total sums row.
-- **Reports Export Engine**: One-click Excel/CSV export (`exportToCsv` with UTF-8 BOM) and official A4 Print Preview with hospital headers.
+- **Billing**: Bills, Bill items, Sales by item, Billing by doctor, Discounts given, Unpaid bills
+- **Collection**: Collection by day, Payments received, Collected by
+- **GST**: GST by rate, GST by bill
+- **Appointments**: Appointments, Visits by doctor, Waiting times, Busy hours
+- **Patients**: New patients, Referrals
+- **Medicines**: Medicines prescribed, Stock to check
+
+Reports can be filtered by period, doctor, payment mode and search where it applies, follow the branch chosen at the top of the page, and can be printed or downloaded for Excel. To add one, describe it in `lib/reports-catalog.ts` and build it in `services/domain/report-service.ts`. A report is only offered when the app records what it needs, so there is none for cancelled bills or refunds yet.
+
+The audit log lists who changed what and when: bills issued, payments, approvals, staff access, documents, breaks, removed drafts and allergies.
 
 ---
 
 ## 3. AI-Assisted Clinical Dictation & Transactional Outbox Workflows
 
-### 1. Dedicated Doctor AI Copilot Workspace (`/dashboard/copilot`)
-The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace designed to eliminate clinical charting fatigue while maintaining uncompromising patient safety and deterministic billing:
+### 1. EVA's page (`/dashboard/copilot`)
 
-1. **Unified Conversational & Clinical Canvas (`CopilotWorkspace.tsx`)**:
-   - **Modern AI Hero → Docked Active Workspace**: Starts with a clean greeting, active patient/walk-in status badge, elevated unified `Auto | Dictate | Ask` composer, and 2×2 quick-action cards. On first dictation or message, transitions smoothly into a split-pane clinical workspace (conversation stream + docked composer on the left, sliding Right Clinical Canvas `Patient Details | Prescription | Bill` on the right).
-   - **Strict Zero-Dummy Dictation & Auto Case-Sheet Persistence (`dictation-orchestrator.ts`)**:
-     - Extracts **strictly** what the doctor explicitly speaks or writes. Never injects unsolicited consultation fees/tariffs and never invents unmentioned medicine dosages, frequencies, or durations (missing fields stay empty/0 and are flagged `needsReview: true`).
-     - Draft invoices are created **only** when billable services/charges are explicitly dictated.
-     - On bound patient dictation, automatically persists a structured `DRAFT` Clinical Case Sheet / Medical Workup (`opd_consultations`) linked to the patient's record (promoted to `FINALIZED` upon approval).
-     - **Formal Patient-Shareable Clinical Summary vs. Internal Dictation Separation**: The AI generates a separate, polished `clinicalSummary` in professional medical English strictly from doctor-stated facts (never verbatim Hinglish/conversational transcription). Only `clinicalSummary` (or a deterministic structured fallback) is saved to `opd_consultations.historyOfPresentIllness` and printed on OPD Treatment Rx / OPD Case Paper / Patient Document templates. The raw verbatim `rawTranscript` is stored strictly internally under `workupDataJson.internalDictationTranscript` and rendered only inside collapsed, `print:hidden` clinician drawers.
-     - Follow-up dictations incrementally merge new symptoms, medicines, therapies, and billable items into the active draft without overwriting prior doctor edits.
+1. **Page (`components/copilot/EvaWorkspace.tsx`)**: uses the built-in forms and the same voice engine as the floating icon. It has no forms of its own.
+   - **Start screen (`EvaStartScreen.tsx`)** with EVA's logo, the composer and four starter cards, and the queue on the left (`EvaQueueRail.tsx`, `hooks/useEvaQueue.ts`).
+   - **Patient view (`EvaPatientView.tsx`)** after a patient is opened: `OpdConsultationWorkspace` with **Prescription** (`PrescriptionForm.tsx`) and **Bill** (`components/billing/BillPanel.tsx` around `InvoiceBuilder`) as extra tabs (`openTab`), `OpdPatientActions.tsx` for consent, allergies, report, printouts and uploads, and the conversation. The page shows the visit of the open conversation. A link with `?appointmentId=` opens that visit.
+   - **Conversation (`lib/eva/eva-store.ts`, `lib/eva/conversations.ts`)**: one for the whole app, about one patient at most. `DashboardShell` loads it once and it is saved about a second after a change. It holds the messages, the open tab and the unsaved bill. `openForVisit` changes to the conversation of another patient and takes only the question about that patient along. `forget` clears it on sign-out and on a clinic change. `EvaChatHistoryMenu` is the dropdown in the top corner of EVA's page, and the chat card shows the same `EvaConversationList`.
+   - **Form cards (`EvaFormCard.tsx`)**: every form that EVA filled is an `EvaFormRef` on its message. `useEvaFormStates` reads its state from the records, and `showForm` brings it back on the screen. After saving a form, prescription or bill call `announceFormsChanged()`.
+   - **Unsaved bill**: `InvoiceBuilder` reports what no bill has yet through `onEdited` and puts it back from `unsaved`. The Billing page joins in through `useBillConversation`.
+   - **Voice engine (`EvaCommandProvider.tsx`)**: one microphone, live words, auto-send and command run for the icon and the page. `EvaComposer.tsx` and `EvaVoiceDock.tsx` only display it. On other pages the icon carries on.
+   - **Held dictation**: steps for a patient who is not open yet wait in `createActionRun` until one is picked, registered (`QuickPatientRegistrationModal`) or booked (`AppointmentBookingModal`).
+   - **No guessed patients (`isPatientMentioned` in `lib/eva/patient-match.ts`)**: a patient chosen by the model but not mentioned by the speaker is dropped on the server, and the screen asks.
+   - **Form choice**: today's queue is sent with the form of each appointment type, and rule 16 of the planner prompt gives the order.
    - **RBAC-Driven Full-CRM Tool Registry (`modules/ai/copilot/tool-registry.ts`)**:
      - Dynamically resolves permissions from `clinicRoles[actorRole]` in `lib/auth-permissions.ts` and enforces `organizationId` + `branchId` / `allowedBranchIds` scoping on every tool. Unauthorized tools are physically omitted from both the prompt and executor.
      - **Read tools:** `get_today_queue`, `list_appointments`, `search_patients`, `get_patient_full_record` (360° history, workups, Rx, invoices), `get_available_slots`, `search_catalog`, `list_enquiries`, `list_waitlist`, `list_patient_invoices`, `get_clinic_summary`, `list_staff_members`.
-     - **Live Draft Control (`patch_active_draft`):** Streams `draft_patch` events to conversationally add/update/remove medicines, therapies, symptoms, billable items, diagnosis, advice, or follow-up days on the open unapproved draft forms.
-     - **HITL Confirmation Cards (`/api/crm/copilot/actions/confirm`):** All CRM writes (`BLOCK_SLOT`, `BOOK_FOLLOWUP`, `NOTIFY_STAFF`, `REGISTER_PATIENT`, `UPDATE_PATIENT`, `UPDATE_APPOINTMENT_STATUS`, `CREATE_ENQUIRY`) require explicit human confirmation on an interactive card before execution.
-   - **Context Rail (Left Pane - `ContextRail.tsx`)**:
-     - Compact `w-72` (288px) footprint with collapsible visibility state, separating **Active OPD Queue** from a collapsible **Completed & Cancelled** group.
-     - Live, searchable OPD queue with status badges (`Waiting`, `In Consultation`, `Completed`).
-     - Doctor selector with auto-selection of the authenticated doctor's profile.
-     - Selected patient profile card displaying age, gender, UHID, and a prominent **Red Allergy Alert Pill** if confirmed allergies are on file.
-     - 1-click patient switching with immediate context sync and draft reset.
-   - **Clinical Voice Recorder & Real-Time Waveform Equalizer (`DictationWorkspace.tsx`)**:
-     - Native tactile Mic button powered by browser `MediaRecorder` API.
-     - **Industrial On-Demand Microphone Lifecycle & Instant Hardware Teardown**:
-       - Strictly opens microphone hardware (`getUserMedia({ audio: true })`) ONLY when the doctor initiates recording. Never captures in the background or during idle states.
-       - Immediate teardown on `stop`, `discard`, patient switch, or unmount: terminates all tracks (`track.stop()`, `track.enabled = false`), disconnects `MediaStreamAudioSourceNode` and `AnalyserNode`, and closes `AudioContext`, immediately extinguishing browser and OS microphone recording indicators.
-       - Clean hidden mounting state during active consultations: recording console only renders while actively recording or processing, eliminating permanent gray clutter in the feed.
-     - **Pristine Medical Soundwave Equalizer & Real-Time Decibel Meter**:
-       - High-definition mirrored equalizer canvas (`AudioContext`, `AnalyserNode`) rendering 42 smooth rounded pill capsules (`roundRect`) inside a pristine clinical viewport (`bg-white border-slate-200` on `bg-slate-50/50`).
-       - Gradient fill (`#2563EB` Royal Blue to `#60A5FA` Sky Blue) with soft glow.
-       - Live Voice Activity RMS Meter with real-time status badge: green pulsating beacon for `Voice Detected (X%)` vs slate beacon for `Listening for doctor...`.
-       - Secondary **Discard Note** button (`Trash2`) and primary **Done & Extract Record** button (`bg-[#2563EB]`).
-   - **Draft Records View Switcher, Walk-In Patient Binding & Clinical Safeguards**:
-      - Supports immediate voice or text dictation **even when no patient is pre-selected**: patient details (`fullName`, `phone`, `gender`, `age`) are extracted only if explicitly spoken/written in the dictation and otherwise remain cleanly blank.
-      - Renders `PatientDraftDetailsCard.tsx` above the Prescription & Invoice draft cards whenever no patient is bound, enforcing required fields (`Full Name *`, `Mobile Number *` with E.164 normalization & live returning-patient lookup, `Gender *`), inline existing-patient linking, and Enter-as-Tab navigation before saving or approving via `POST /api/crm/copilot/bind-drafts`.
-      - **2-Pane Right-Side Clinical Drafts & Sign-Off Panel**: When drafts are generated, `CopilotWorkspace` transitions into a clean side-by-side split (stream + composer on the left; `PatientDraftDetailsCard`, `DraftPrescriptionCard`, `DraftInvoiceCard`, and a non-overlapping right-aligned `StickyActionBar` footer on the right).
-      - Top segmented section tabs (`[ ?? Patient Details ]`, `[ ?? Prescription (N) ]`, `[ ?? Bill (N) ]`) switch cleanly between one focused view at a time instead of stacking all cards vertically.
-      - Critical **Drug Allergy Alert Banner** (`ClinicalSafetyBanner.tsx`) surfaced only when active drug-allergy conflicts exist, keeping prescriptions and invoices strictly in `DRAFT` status until explicit doctor sign-off.
-     - Interactive `RxPrintModal.tsx` for clean A4 letterhead printing before or after sign-off.
-     - **Sticky Action Bar** with role-aware buttons: Save Draft, Print/Preview Rx, and Finalize/Approve.
-
-2. **Multimodal Audio / Transcript Ingestion Pipeline**:
-   - Audio is transmitted as `multipart/form-data` (validated <= 10MB) to `/api/crm/copilot/dictate` or raw text via JSON.
-   - Processed by `DictationOrchestrator` using the dual-tier LLM engine (routed to `gemini-3.5-flash-lite` by default for fast execution, with seamless automatic fallback on 503 high demand, 429, or timeouts).
-   - Serverless API route configured with `export const maxDuration = 60` and 45s audio generation timeouts to prevent premature client aborts.
-   - Structured JSON output conforms strictly to `DoctorDictationExtractionSchema` (`modules/ai/prompts/copilot-dictation.ts`).
-
-3. **Deterministic Salt-Level Allergy Safety Cross-Check**:
-   - Cross-checks prescribed medications against the patient's recorded allergies across 3 clinical levels:
-     1. `spokenName` extracted by the model.
-     2. `brandName` matched in the clinic's catalog.
-     3. `genericName` (active pharmaceutical ingredient/salt) from `medicine_master`.
-   - Utilizes standardized allergen group synonym mappings (e.g., `penicillin` matches `amoxicillin`, `ampicillin`; `nsaid` matches `aspirin`, `ibuprofen`, `diclofenac`).
-   - When a match is detected, the draft prescription displays an unmistakable blocking red warning banner specifying the matched salt and allergen.
-
-4. **Deterministic Catalog Grounding & HITL Prescription Safeguards**:
-   - Parsed medications are grounded deterministically against `medicine_master` via `pg_trgm` fuzzy matching.
-   - Low-confidence matches (<0.45 similarity) or uncataloged medications are visibly marked with yellow `needsReview` badges and remain fully editable.
-   - Prescriptions are strictly created in `status: "DRAFT"`. AI can never directly approve, sign, or finalize a medical record.
-   - Attending doctor reviews, edits fields inline, and clicks **Approve & Send to Desk** or **Approve & Finalize**.
-
-5. **Deterministic Tariff Grounding & Role-Aware Invoice Approval**:
-   - Billable services extracted from dictation are grounded against clinic `service_tariffs` via `fuzzyMatchTariffs`.
-   - Official catalog prices and tax rates are always fetched from PostgreSQL; doctor custom amounts are explicitly labeled with `DOCTOR_OVERRIDE` badges.
-   - If the clinician did not state a consultation fee, `DictationOrchestrator` automatically queries clinic tariffs for `"General Consultation"` or `"Consultation"` and adds it as a suggested line item.
-   - **Role-Aware Approval Logic (`POST /api/crm/copilot/approve`)**:
-     - When signed by a user with role `doctor`: prescription is approved (`APPROVED`), immutable approval lock is placed, outbox notification is queued, while the invoice is retained as `DRAFT` in the database and marked `invoiceStatus: "DRAFT_READY_FOR_DESK"` for front-desk collection.
-     - When signed by a user with `billing:issue` authority (e.g. Owner or Admin) and `issueInvoiceNow: true`: the prescription is approved and the invoice is atomically finalized to `ISSUED`.
-
-6. **Context-Aware Streaming Chat & Bounded Tool Loops**:
+     - **Page actions (`EvaAssistantProvider.createActionRun`):** One dictated command runs as one ordered sequence. Each step waits for its page, patient and form to be ready, and the rest is held back if the patient is not certain. A run that left the OPD page returns to its patient for later OPD steps, and Undo or Overwrite only work while that patient is open. Bills always go to `/billing`; there is no billing modal on the OPD page.
+     - **Built-in forms (`OPEN_FORM`):** `prepare_register_patient`, `prepare_update_patient`, `prepare_followup_booking`, `prepare_reschedule_appointment`, `preview_block_doctor_slot` and `prepare_create_enquiry` write nothing. They send a typed `EvaFormRequest` (`lib/eva/form-request.ts`), and `EvaFormHost` in the app shell opens the clinic's own form with the spoken values, on every page. Several forms wait in a queue, and one form is not opened twice. Values that were not spoken stay empty, and required ones are yellow. A time that is not open is never replaced by another one. More dictation goes into the open form through its `SCREEN FIELDS`.
+     - **Confirmation cards (`/api/crm/copilot/actions/confirm`):** `UPDATE_APPOINTMENT_STATUS` and `NOTIFY_STAFF` have no form, so they show a card with a button.
+2. **Prescription safety**: `PrescriptionForm.tsx` compares every medicine with the patient's allergies (`findAllergyConflicts` in `lib/allergies.ts`, with drug groups) and shows a warning. EVA fills a draft, and only a person with the approval tick approves it.
+3. **Bills**: prices come from the clinic's price list. EVA never invents one. The bill is issued by a person, or kept with **Save Draft**.
+4. **Context-Aware Streaming Chat & Bounded Tool Loops**:
    - `ChatOrchestrator` executes up to 5 tool iterations filtered strictly by the user's RBAC role:
      - `get_today_queue`
      - `search_patients`
@@ -234,9 +173,8 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
      - `prepare_followup_booking`
      - `preview_block_doctor_slot`
    - **Mandatory 2-Step Safe Slot Blocking**:
-     - `preview_block_doctor_slot` always executes `dryRun: true` conflict detection against `appointments`.
-     - Displays an interactive `BLOCK_SLOT_CARD` in the chat thread showing affected patients.
-     - Clicking **Confirm Slot Block** calls `POST /api/crm/copilot/actions/confirm` with `actionType: "CONFIRM_BLOCK_SLOT"`, executing `dryRun: false`, persisting the block in `doctor_slot_blocks`, and enqueuing patient reschedule notifications into `webhook_outbox`.
+     - `preview_block_doctor_slot` opens **Break & Schedule Blocking** with the spoken doctor, days, times and reason.
+     - **Block time** first runs `POST /api/crm/schedules/breaks` with `dryRun: true` and lists the appointments already booked in that time. Only **Block anyway** saves it, and the person chooses whether those patients get a message.
 
 ---
 
@@ -276,10 +214,10 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
      - `thermal_print`: 80mm thermal OPD Bill receipt layout for counter printers.
    - Live Page Setup Controls: Printer input, Margins (0 - 2.0 inches), single vs double column split with live Column Width slider, typography (8-15 pt font size, 0-15 pt line spacing, font family), header/footer image uploaders & heights, 18+ clinical display toggles, 27 Select Fields checkboxes, Print Order & Label Order modals, and inline template text & variable editing directly on the dark PDF studio canvas.
 2. **In-App Integration Across Core Modules**:
-   - **Doctor AI Copilot (`/dashboard/copilot`)**: Upgraded `RxPrintModal` supports 1-click switching between OPD Treatment (Rx) and OPD Case Paper with direct layout settings link and unconstrained print styles.
+   - **EVA's page (`/dashboard/copilot`)**: the same printouts as the OPD page, from `OpdPatientActions.tsx`.
    - **OPD Clinical Console (`/opd`)**: Actions dropdown provides 1-click generation of OPD Treatment, OPD Case Paper, Consent Form, and Lab Requisition.
    - **IPD Wards (`/ipd`)**: Inpatient records toolbar allows 1-click generation of Discharge Summaries, Initial Nursing Assessments, and Medication Charts.
-   - **Billing & POS (`/billing`)**: `ThermalReceiptModal` provides 1-click toggle between 80mm Thermal Receipt and A4 Tax Bill with dynamic totals calculation from line items.
+   - **Billing & POS (`/billing`)**: `UniversalPrintModal` switches between the 80mm thermal receipt and the A4 tax bill of the saved invoice.
    - **Print Isolation**: Strictly isolates document content via `print:hidden` on all workstation headers, sidebars, tabs, and zoom controls, while preserving custom margin padding and enforcing 1:1 print scaling with `print:transform-none`.
 
 
@@ -314,6 +252,7 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 
 ### Billing & Invoice Printout Flow (`/billing` & `/billing/invoices/[id]`)
 - **Invoice Builder (`/billing`)**: Includes typable **Place of Supply** (36 Indian States/UTs), **GST Mode** (`Exclude`, `Include`, `Exempt`), per-row editable **Qty**, **Unit Rate**, **Discount (₹)**, and **GST (%)**, plus **Full / Partial / Unpaid** settlement options with remembered preferences.
+- **Bill inside another page**: `InvoiceBuilder` takes `embedded` (stay on the page after issuing), `active` (its keyboard shortcuts are off while it is hidden), `draft` (continue a saved draft, read by `lib/billing/draft-bill.ts`) and `onDraftSaved`. One form saves to one draft: the first save creates it (`POST`), later saves update it (`PUT /api/crm/invoices/:id`).
 - **Invoice View & Printout (`/billing/invoices/[id]`)**: Displays live payment status (`PAID`, `PARTIALLY PAID`, `UNPAID`), allows collecting remaining balance / marking fully paid (`POST /api/crm/invoices/:id/payments`), and renders the clinic's saved Print Settings template (`opd_billing`, `opd_receipt`, `thermal_print`).
 
 
@@ -324,5 +263,5 @@ The **Doctor AI Copilot** is a high-density, multi-tenant clinical workspace des
 
 ### Optical Stock & Store Inventory (`/inventory`)
 - **Branch-Isolated Optical Stock**: Powered by PostgreSQL (`inventory_items`, `inventory_batches`, `stock_movements`) via `GET /api/crm/inventory`. Selecting a store in the topbar `BranchSwitcher` filters stock strictly to that branch (`NOIDA`, `JAMSHEDPUR`, `PATNA`, etc.); selecting **All Centres** shows combined stock across permitted centres with store badges.
-- **Inward GRN & Stock Adjustments**: Staff with `{ billing: ["issue"] }` can receive new optical shipments for the active store (`POST /api/crm/inventory` via `GrnModal`) or adjust individual frame/batch quantities (`POST /api/crm/inventory/adjust` via `StockAdjustmentModal`) with an audit trail in `stock_movements`.
+- **Inward GRN & Stock Adjustments**: Staff with `{ billing: ["issue"] }` and the **Manage Pharmacy Stock** tick (`canManageInventory`) can receive new optical shipments for the active store (`POST /api/crm/inventory` via `GrnModal`) or adjust individual frame/batch quantities (`POST /api/crm/inventory/adjust` via `StockAdjustmentModal`) with an audit trail in `stock_movements`.
 - **Store Stock Seeding (`db/seed-optical-stock.ts`)**: Idempotently imports Noida, Jamshedpur, and Patna optical frame stock from `db/optical-stock-data.json` into their respective store branches without cross-store leakage.

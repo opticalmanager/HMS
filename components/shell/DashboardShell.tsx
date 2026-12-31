@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { clearOldClinicData } from "@/lib/legacy-browser-data";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
@@ -8,8 +9,12 @@ import { AppSidebar, type ClinicBranding } from "@/components/shell/AppSidebar";
 import { AppTopbar } from "@/components/shell/AppTopbar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { RouteProgressBar } from "@/components/shell/RouteProgressBar";
+import { EvaLayer } from "@/components/copilot/EvaLayer";
 import { EvaFloatingLauncher } from "@/components/copilot/EvaFloatingLauncher";
 import { EvaAssistantProvider } from "@/components/copilot/EvaAssistantProvider";
+import { evaConversations } from "@/lib/eva/conversations";
+import { EvaCommandProvider } from "@/components/copilot/EvaCommandProvider";
+import { EvaFormHost } from "@/components/copilot/EvaFormHost";
 import { EvaVoiceDock } from "@/components/copilot/EvaVoiceDock";
 import { EvaFloatingChatCard } from "@/components/copilot/EvaFloatingChatCard";
 import { cn } from "@/lib/utils";
@@ -36,6 +41,9 @@ export function DashboardShell({
   const [commandOpen, setCommandOpen] = React.useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+
+  // Earlier versions kept clinic records in the browser. They live on the server now.
+  React.useEffect(() => clearOldClinicData(), []);
 
   // Global Keyboard Shortcut: Ctrl+B or Cmd+B to smartly toggle navigation sidebar
   React.useEffect(() => {
@@ -93,11 +101,23 @@ export function DashboardShell({
         : null,
     [liveStaffAccess, initialAccess]
   );
+  // The server needs both the permission and the Eva AI page, so the icon does too.
   const canUseAiCopilot =
-    evaAccess?.role === "owner" || evaAccess?.controls?.canUseAiCopilot !== false;
+    evaAccess?.role === "owner" ||
+    (evaAccess?.controls?.canUseAiCopilot !== false &&
+      evaAccess?.allowedPages?.includes("copilot") !== false);
+
+  const evaPerson = initialAccess ? `${initialAccess.clinicId}:${initialAccess.userId}` : undefined;
+  // The conversation follows the person from page to page, so it is loaded once, here.
+  React.useEffect(() => {
+    if (!canUseAiCopilot) return;
+    void evaConversations.start(evaPerson);
+    return evaConversations.watch();
+  }, [canUseAiCopilot, evaPerson]);
 
   return (
     <EvaAssistantProvider>
+      <EvaCommandProvider>
     <div className="flex min-h-screen bg-[#EDF1F6] w-full overflow-x-clip min-w-0">
       <React.Suspense fallback={null}>
         <RouteProgressBar />
@@ -156,12 +176,16 @@ export function DashboardShell({
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
       {canUseAiCopilot && (
         <>
+        <EvaFormHost />
+        <EvaLayer>
           <EvaVoiceDock access={evaAccess} />
           <EvaFloatingChatCard access={evaAccess} />
           <EvaFloatingLauncher />
+        </EvaLayer>
         </>
       )}
     </div>
+      </EvaCommandProvider>
     </EvaAssistantProvider>
   );
 }

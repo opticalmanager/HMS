@@ -2,8 +2,9 @@
 
 import * as React from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { Mic, MessageSquare, Maximize2 } from "lucide-react";
+import { ArrowRight, MessageSquareText, Mic, X, type LucideIcon } from "lucide-react";
 import { EvaAvatar } from "./EvaAvatar";
+import { isInEvaLayer } from "./EvaLayer";
 import {
   evaStoreActions,
   useEvaMode,
@@ -13,9 +14,15 @@ import {
 import { cn } from "@/lib/utils";
 
 const LAUNCHER_POS_STORAGE_KEY = "eva_ai_launcher_pos_v1";
-const LAUNCHER_SIZE = 56;
+const LAUNCHER_SIZE = 60;
 const VIEWPORT_PAD = 12;
-const DEFAULT_POPUP_ORIGIN_CLASS = "bottom-16 right-0 origin-bottom-right";
+const MENU_WIDTH = 280;
+const MENU_ORIGIN_CLASS = {
+  "up-left": "bottom-[72px] origin-bottom-right",
+  "up-right": "bottom-[72px] origin-bottom-left",
+  "down-left": "top-[72px] origin-top-right",
+  "down-right": "top-[72px] origin-top-left",
+} as const;
 
 function clampLauncherPos(x: number, y: number): { x: number; y: number } {
   return {
@@ -29,7 +36,7 @@ function clampLauncherPos(x: number, y: number): { x: number; y: number } {
  * - Renders on all CRM pages except the Eva AI workspace itself.
  * - Fixed to the bottom-right corner by default; NEVER moves on its own.
  * - Users can hold & drag the button anywhere inside the viewport (persisted in localStorage).
- * - Clicking opens a crisp quick-action menu (Dictate, Ask Eva AI, Open Full Workspace).
+ * - Clicking opens a menu with two large buttons (Dictate, Chat) and a link to EVA's page.
  */
 export function EvaFloatingLauncher() {
   const router = useRouter();
@@ -43,6 +50,8 @@ export function EvaFloatingLauncher() {
   const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const menuRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
   const dragStateRef = React.useRef<{
     pointerId: number;
     startX: number;
@@ -96,6 +105,8 @@ export function EvaFloatingLauncher() {
     if (isCopilotPage) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // This key press closed a pop-up, so Eva stays as it is.
+        if (e.defaultPrevented && !isInEvaLayer(document.activeElement)) return;
         if (mode === "dictate" || mode === "chat") {
           setMode("closed");
         } else if (menuOpen) {
@@ -127,7 +138,9 @@ export function EvaFloatingLauncher() {
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key !== "Escape") return;
+      if (menuRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
+      setMenuOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -137,7 +150,33 @@ export function EvaFloatingLauncher() {
     };
   }, [menuOpen]);
 
+  // The first option takes the focus, so the menu also works from the keyboard
+  React.useEffect(() => {
+    if (menuOpen) menuRef.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [menuOpen]);
+
   if (isCopilotPage || mode === "dictate" || mode === "chat") return null;
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+    const current = items.findIndex((item) => item === document.activeElement);
+    const next =
+      e.key === "ArrowDown"
+        ? (current + 1) % items.length
+        : e.key === "ArrowUp"
+        ? (current - 1 + items.length) % items.length
+        : e.key === "Home"
+        ? 0
+        : e.key === "End"
+        ? items.length - 1
+        : null;
+    if (next === null) {
+      if (e.key === "Tab") setMenuOpen(false);
+      return;
+    }
+    e.preventDefault();
+    items[next]?.focus();
+  };
 
   const navigate = (href: string) => {
     setMenuOpen(false);
@@ -202,15 +241,22 @@ export function EvaFloatingLauncher() {
     setIsDragging(false);
   };
 
-  // Pick popup menu opening quadrant so it never clips off-screen when dragged
-  const dynamicPopupClass = (() => {
-    if (!dragPos || typeof window === "undefined") return DEFAULT_POPUP_ORIGIN_CLASS;
-    const openLeft = dragPos.x > window.innerWidth / 2;
-    const openUp = dragPos.y > window.innerHeight / 2;
-    if (openUp && openLeft) return "bottom-16 right-0 origin-bottom-right";
-    if (openUp && !openLeft) return "bottom-16 left-0 origin-bottom-left";
-    if (!openUp && openLeft) return "top-16 right-0 origin-top-right";
-    return "top-16 left-0 origin-top-left";
+  // Open towards the middle of the screen, and never past its edges, wherever the button is
+  const menuPlace = (() => {
+    if (!dragPos || typeof window === "undefined") {
+      return { className: MENU_ORIGIN_CLASS["up-left"], left: LAUNCHER_SIZE - MENU_WIDTH };
+    }
+    const opensLeft = dragPos.x + LAUNCHER_SIZE / 2 > window.innerWidth / 2;
+    const opensUp = dragPos.y + LAUNCHER_SIZE / 2 > window.innerHeight / 2;
+    const wanted = opensLeft ? dragPos.x + LAUNCHER_SIZE - MENU_WIDTH : dragPos.x;
+    const left = Math.max(
+      VIEWPORT_PAD,
+      Math.min(window.innerWidth - MENU_WIDTH - VIEWPORT_PAD, wanted)
+    );
+    return {
+      className: MENU_ORIGIN_CLASS[`${opensUp ? "up" : "down"}-${opensLeft ? "left" : "right"}`],
+      left: left - dragPos.x,
+    };
   })();
 
   const statusRingClass = pendingClarification || voiceStatus === "needs_input"
@@ -226,8 +272,6 @@ export function EvaFloatingLauncher() {
       ? "listening"
       : voiceStatus === "transcribing" || voiceStatus === "executing"
       ? "thinking"
-      : menuOpen
-      ? "success"
       : "idle";
 
   return (
@@ -241,52 +285,48 @@ export function EvaFloatingLauncher() {
         isDragging && "scale-105 select-none"
       )}
     >
-      {/* Sleek Horizontal Micro-Bar */}
       {menuOpen && (
         <div
+          ref={menuRef}
           role="menu"
-          aria-label="Eva AI Quick Actions"
+          aria-label="EVA quick actions"
+          onKeyDown={handleMenuKeyDown}
+          style={{ left: menuPlace.left, width: MENU_WIDTH }}
           className={cn(
-            "absolute flex items-center gap-1 whitespace-nowrap rounded-full border border-slate-200/90 bg-white p-1 shadow-xl animate-in fade-in zoom-in-95 duration-150",
-            dynamicPopupClass
+            "absolute flex flex-col gap-2 rounded-3xl border border-slate-200 bg-white p-2.5 shadow-[0_24px_60px_-12px_rgba(15,23,42,0.38)] animate-in fade-in zoom-in-95 duration-150 motion-reduce:animate-none",
+            menuPlace.className
           )}
         >
-          <button
-            type="button"
-            role="menuitem"
+          <MenuAction
+            icon={Mic}
+            label="Dictate"
+            hint="Speak to fill forms"
+            shortcut="Alt+E"
+            className="bg-linear-to-r from-blue-600 to-blue-700 shadow-[0_8px_20px_-6px_rgba(37,99,235,0.6)] hover:from-blue-700 hover:to-blue-800 focus-visible:ring-blue-500"
             onClick={() => openMode("dictate")}
-            className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#2563EB] transition-colors hover:bg-blue-100 cursor-pointer"
-          >
-            <Mic className="h-3.5 w-3.5" />
-            Dictate
-          </button>
-          <button
-            type="button"
-            role="menuitem"
+          />
+          <MenuAction
+            icon={MessageSquareText}
+            label="Chat"
+            hint="Type a question or a task"
+            className="bg-linear-to-r from-violet-600 to-violet-700 shadow-[0_8px_20px_-6px_rgba(124,58,237,0.6)] hover:from-violet-700 hover:to-violet-800 focus-visible:ring-violet-500"
             onClick={() => openMode("chat")}
-            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
-          >
-            <MessageSquare className="h-3.5 w-3.5 text-violet-600" />
-            Chat
-          </button>
+          />
           <button
             type="button"
             role="menuitem"
             onClick={() => navigate("/dashboard/copilot")}
-            title="Open Full Eva AI Workspace"
-            aria-label="Open Full Eva AI Workspace"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+            className="group/page flex h-11 cursor-pointer items-center justify-between rounded-2xl px-3.5 text-[13px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           >
-            <Maximize2 className="h-3.5 w-3.5" />
+            Open EVA&apos;s full page
+            <ArrowRight className="h-4 w-4 text-slate-500 transition-transform group-hover/page:translate-x-0.5" />
           </button>
-          <span className="ml-0.5 mr-1.5 hidden sm:inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-slate-500">
-            Alt+E
-          </span>
         </div>
       )}
 
-      {/* Floating Eva AI Mascot Trigger Button (Hold & Drag to Move) */}
+      {/* The EVA button (hold and drag to move) */}
       <button
+        ref={triggerRef}
         type="button"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -301,28 +341,75 @@ export function EvaFloatingLauncher() {
         }}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
-        aria-label="Open Eva AI quick actions"
-        title="Eva AI — Click for menu, Alt+E to dictate, or hold & drag to move"
+        aria-label={menuOpen ? "Close EVA quick actions" : "Open EVA quick actions"}
+        title="EVA: click for Dictate and Chat, Alt+E to dictate, hold and drag to move"
         className={cn(
-          "group relative flex h-14 w-14 touch-none select-none items-center justify-center rounded-full border border-sky-200/90 bg-white shadow-[0_8px_28px_rgba(37,99,235,0.22)] transition-shadow duration-200 hover:shadow-[0_12px_34px_rgba(37,99,235,0.34)] hover:border-sky-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]",
-          isDragging ? "cursor-grabbing shadow-[0_18px_42px_rgba(37,99,235,0.42)]" : "cursor-grab",
-          menuOpen && "ring-4 ring-sky-400/25 border-sky-400"
+          "relative flex h-[60px] w-[60px] touch-none select-none items-center justify-center rounded-full bg-linear-to-br from-sky-400 via-blue-600 to-violet-600 p-[3px] shadow-[0_10px_28px_-4px_rgba(37,99,235,0.55)] transition-shadow duration-200 hover:shadow-[0_14px_36px_-4px_rgba(79,70,229,0.7)] focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/50",
+          isDragging ? "cursor-grabbing" : "cursor-pointer",
+          menuOpen && "ring-4 ring-blue-500/25"
         )}
       >
-        <EvaAvatar
-          size="lg"
-          state={avatarVisualState}
-          interactive={true}
-          showAura={true}
-        />
-        <span
-          aria-hidden="true"
-          className={cn(
-            "absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-white",
-            statusRingClass
-          )}
-        />
+        <span className="flex h-full w-full items-center justify-center rounded-full bg-white">
+          <EvaAvatar size="lg" state={avatarVisualState} interactive={!isDragging} showAura />
+        </span>
+        {menuOpen ? (
+          <span
+            aria-hidden="true"
+            className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-white ring-2 ring-white"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={3} />
+          </span>
+        ) : (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "absolute right-0 top-0 h-3.5 w-3.5 rounded-full ring-2 ring-white",
+              statusRingClass
+            )}
+          />
+        )}
       </button>
     </div>
+  );
+}
+
+function MenuAction({
+  icon: Icon,
+  label,
+  hint,
+  shortcut,
+  className,
+  onClick,
+}: {
+  icon: LucideIcon;
+  label: string;
+  hint: string;
+  shortcut?: string;
+  className: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className={cn(
+        "flex h-16 cursor-pointer items-center gap-3 rounded-2xl px-3 text-left text-white transition-all duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
+        className
+      )}
+    >
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/20">
+        <Icon className="h-5 w-5" strokeWidth={2.25} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[15px] font-bold leading-5">{label}</span>
+        <span className="block text-xs font-medium leading-4 text-white/90">{hint}</span>
+      </span>
+      {shortcut && (
+        <kbd className="hidden rounded-md bg-white/20 px-1.5 py-0.5 font-sans text-[11px] font-semibold sm:block">
+          {shortcut}
+        </kbd>
+      )}
+    </button>
   );
 }

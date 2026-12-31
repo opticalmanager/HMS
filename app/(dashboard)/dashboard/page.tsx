@@ -32,6 +32,7 @@ import {
 } from "@/utils/appointment-time";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { useStaffAccess } from "@/hooks/useStaffAccess";
+import { useKeepFresh } from "@/hooks/useKeepFresh";
 import { readSwrCache, fetchWithSwr, invalidateSwrCache } from "@/lib/client-swr";
 import type { Appointment, AppointmentStatus } from "@/types/hms";
 import {
@@ -233,14 +234,12 @@ export default function DashboardPage() {
 
   React.useEffect(() => {
     void Promise.resolve().then(() => loadDashboardData(false));
-    const handleApptsUpdated = () => {
-      void loadDashboardData(true);
-    };
-    window.addEventListener("hms-appointments-updated", handleApptsUpdated);
-    return () => {
-      window.removeEventListener("hms-appointments-updated", handleApptsUpdated);
-    };
   }, [loadDashboardData]);
+
+  useKeepFresh(() => loadDashboardData(true), {
+    everyMs: 60_000,
+    events: ["hms-appointments-updated"],
+  });
 
   const yesterdayStr = React.useMemo(() => addDays(selectedDate, -1), [selectedDate]);
   const isTodaySelected = selectedDate === getLocalDateStr();
@@ -263,13 +262,13 @@ export default function DashboardPage() {
 
   const dateInvoices = React.useMemo(() => {
     return dbInvoices.filter(
-      (inv) => inv.status !== "VOID" && getInvoiceLocalDate(inv.createdAt) === selectedDate
+      (inv) => inv.status !== "VOID" && inv.status !== "DRAFT" && getInvoiceLocalDate(inv.createdAt) === selectedDate
     );
   }, [dbInvoices, selectedDate]);
 
   const yesterdayInvoices = React.useMemo(() => {
     return dbInvoices.filter(
-      (inv) => inv.status !== "VOID" && getInvoiceLocalDate(inv.createdAt) === yesterdayStr
+      (inv) => inv.status !== "VOID" && inv.status !== "DRAFT" && getInvoiceLocalDate(inv.createdAt) === yesterdayStr
     );
   }, [dbInvoices, yesterdayStr]);
 

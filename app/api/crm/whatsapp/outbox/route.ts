@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, ne } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { patients } from "@/db/schema/patients";
 import { doctors } from "@/db/schema/doctors";
@@ -554,6 +554,8 @@ export async function POST(request: NextRequest) {
         const invConditions = [
           eq(invoices.organizationId, clinicId),
           eq(invoices.patientId, patientRow.id),
+          // Patients never receive a bill that is still a draft
+          ne(invoices.status, "DRAFT"),
         ];
         if (docInput.documentId) {
           invConditions.push(eq(invoices.id, docInput.documentId));
@@ -572,7 +574,7 @@ export async function POST(request: NextRequest) {
               success: false,
               code: "DOCUMENT_NOT_FOUND",
               error:
-                "No invoice or billing receipt has been created for this patient yet.",
+                "No issued bill was found for this patient. Issue the bill first, then send it.",
             },
             { status: 404 }
           );

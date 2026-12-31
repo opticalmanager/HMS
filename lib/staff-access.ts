@@ -86,7 +86,7 @@ export const STAFF_PAGE_CATALOG: StaffPageDefinition[] = [
     key: "audit_logs",
     label: "Audit Logs",
     href: "/audit-logs",
-    description: "Immutable clinical, billing, and security audit trail",
+    description: "Who changed what: patients, appointments, bills, and staff access",
   },
   {
     key: "settings",
@@ -419,6 +419,8 @@ export const STAFF_API_PAGE_KEYS: StaffApiPageMapping[] = [
   { prefix: "/api/crm/waitlist", pages: ["appointments"] },
   { prefix: "/api/crm/care-plans", pages: ["appointments"] },
   { prefix: "/api/crm/therapy-slots", pages: ["appointments", "settings"] },
+  { prefix: "/api/crm/reports", pages: ["reports"] },
+  { prefix: "/api/crm/audit-logs", pages: ["audit_logs"] },
   { prefix: "/api/crm/appointment-types", pages: ["settings"] },
 
   // --- Staff module (the @mention picker is shared by every page) ------------------

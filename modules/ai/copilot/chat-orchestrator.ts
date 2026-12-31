@@ -2,26 +2,30 @@ import "server-only";
 import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { appointments } from "@/db/schema/appointments";
+import { appointmentTypes } from "@/db/schema/appointment-types";
 import { patients } from "@/db/schema/patients";
 import { doctors } from "@/db/schema/doctors";
 import { clinicProfiles } from "@/db/schema/clinic-profiles";
 import { member, user } from "@/db/schema/auth";
 import { staffAccessControls, staffProfiles } from "@/db/schema/staff";
+import { describeEvaError } from "@/lib/eva/errors";
+import { isPatientMentioned } from "@/lib/eva/patient-match";
+import { inferWorkupReasonFromAppointmentType } from "@/lib/validations/opd-workup";
 import { defaultLlmClient, LlmClient } from "../llm-client";
 import { DOCTOR_COPILOT_CHAT_PROMPT_V1 } from "../prompts";
 import type { ClinicRole } from "@/lib/auth-permissions";
-import type { EvaAccessSnapshot } from "./access-policy";
+import { limitContextToAccess, type EvaAccessSnapshot } from "./access-policy";
+import { buildScreenValuesSection, conversationPatientNote } from "./voice-planner";
 import {
   executeCopilotTool,
   getAuthorizedToolPromptList,
   type CopilotActionCardType,
   type CopilotContextData,
-  type CopilotDraftPatch,
   type EvaPageAction,
   type EvaPageContext,
 } from "./tool-registry";
 
-export type { CopilotActionCardType, CopilotDraftPatch, EvaPageAction, EvaPageContext };
+export type { CopilotActionCardType, EvaPageAction, EvaPageContext };
 
 export type CopilotStreamEvent =
   | { type: "status"; status: string }
@@ -30,11 +34,6 @@ export type CopilotStreamEvent =
       type: "action_card";
       cardType: CopilotActionCardType;
       payload: Record<string, unknown>;
-    }
-  | {
-      type: "draft_patch";
-      patch: CopilotDraftPatch;
-      summary: string;
     }
   | {
       type: "page_action";
@@ -46,32 +45,6 @@ export type CopilotStreamEvent =
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
-}
-
-export interface ActiveDraftSnapshot {
-  chiefComplaint?: string;
-  symptoms?: string[];
-  diagnosis?: string;
-  clinicalAdvice?: string;
-  followUpDays?: number | null;
-  followUpInstructions?: string;
-  medicines?: Array<{
-    brandName?: string;
-    dosage?: string;
-    frequency?: string;
-    durationDays?: number;
-  }>;
-  therapies?: Array<{
-    therapyName?: string;
-    frequency?: string;
-    duration?: string;
-  }>;
-  billableItems?: Array<{
-    description?: string;
-    quantity?: number;
-    amount?: number;
-  }>;
-  isApproved?: boolean;
 }
 
 export interface RunChatOptions {
@@ -87,7 +60,6 @@ export interface RunChatOptions {
   patientId?: string | null;
   appointmentId?: string | null;
   doctorId?: string | null;
-  activeDraft?: ActiveDraftSnapshot | null;
   history?: ChatMessage[];
   signal?: AbortSignal;
 }
@@ -95,6 +67,17 @@ export interface RunChatOptions {
 export interface ParsedToolCall {
   tool: string;
   args: Record<string, unknown>;
+}
+
+const MAX_TOOLS_PER_REPLY = 8;
+
+/** Every tool block of one reply, in order, so one message can fill several forms. */
+export function parseToolCalls(text: string): ParsedToolCall[] {
+  const blocks = text?.match(/```(?:json)?\s*\{[\s\S]*?\}\s*```/g) ?? [];
+  const calls = blocks.map(parseToolCall).filter((c): c is ParsedToolCall => c !== null);
+  if (calls.length > 0) return calls.slice(0, MAX_TOOLS_PER_REPLY);
+  const single = parseToolCall(text);
+  return single ? [single] : [];
 }
 
 export function parseToolCall(text: string): ParsedToolCall | null {
@@ -177,7 +160,7 @@ export function invalidateLinkedDoctorCache(organizationId?: string, actorUserId
 }
 
 const FULL_CONTEXT_HINT_RE =
-  /\b(switch|select|change patient|next patient|queue|appointments?|schedule|slots?|book|reschedule|cancel|block|notify|tag|@|staff|reception|doctor|enquiry|enquiries|waitlist|summary|report|invoices?|pending bills?|navigate|open\s+(?:dashboard|appointments|patients|billing|inventory|reports|whatsapp|staff|settings|audit|notifications))\b/i;
+  /\b(switch|select|patients?|token|arrived|next|queue|appointments?|schedule|slots?|book|reschedule|cancel|block|notify|tag|@|staff|reception|doctor|enquiry|enquiries|waitlist|summary|report|invoices?|pending bills?|navigate|open\s+(?:dashboard|appointments|patients|billing|inventory|reports|whatsapp|staff|settings|audit|notifications))\b/i;
 
 /**
  * Selects the minimum DB context tier for a voice/sticky command:
@@ -224,6 +207,8 @@ export class ChatOrchestrator {
    * - `"full"`: complete context including full staff directory (default for `/chat` & `/dashboard/copilot`).
    */
   async buildContext(options: {
+    /** Limits the loaded context to what this person's Staff Access lets them see. */
+    staffAccess?: EvaAccessSnapshot | null;
     organizationId: string;
     branchId?: string | null;
     allowedBranchIds?: string[];
@@ -278,7 +263,7 @@ export class ChatOrchestrator {
         eq(appointments.organizationId, organizationId),
         eq(appointments.appointmentDate, todayDateStr),
       ];
-      if (allowedBranchIds && allowedBranchIds.length > 0) {
+      if (allowedBranchIds) {
         queueConditions.push(inArray(appointments.branchId, allowedBranchIds));
       }
       if (branchId && (!allowedBranchIds || allowedBranchIds.includes(branchId))) {
@@ -288,7 +273,7 @@ export class ChatOrchestrator {
         queueConditions.push(eq(appointments.doctorId, doctorId));
       }
 
-      queueRows = await db
+      const rows = await db
         .select({
           id: appointments.id,
           tokenNumber: appointments.tokenNumber,
@@ -300,13 +285,27 @@ export class ChatOrchestrator {
           patientUhid: patients.uhid,
           doctorId: appointments.doctorId,
           doctorName: doctors.fullName,
+          department: appointments.department,
+          typeCode: appointmentTypes.code,
+          typeName: appointmentTypes.name,
         })
         .from(appointments)
         .leftJoin(patients, eq(appointments.patientId, patients.id))
         .leftJoin(doctors, eq(appointments.doctorId, doctors.id))
+        .leftJoin(
+          appointmentTypes,
+          and(
+            eq(appointments.appointmentTypeId, appointmentTypes.id),
+            eq(appointmentTypes.organizationId, organizationId)
+          )
+        )
         .where(and(...queueConditions))
         .orderBy(appointments.tokenNumber)
         .limit(30);
+      queueRows = rows.map(({ department, typeCode, typeName, ...visit }) => ({
+        ...visit,
+        opdForm: inferWorkupReasonFromAppointmentType(typeCode, typeName || department),
+      }));
     }
 
     // Selected Patient (single-row lookup unless skipped)
@@ -454,7 +453,7 @@ export class ChatOrchestrator {
         });
     }
 
-    return {
+    const context: CopilotContextData = {
       todayDateStr,
       timezone,
       branchId: branchId || null,
@@ -465,6 +464,7 @@ export class ChatOrchestrator {
       linkedDoctorId,
       staffList,
     };
+    return limitContextToAccess(context, options.staffAccess);
   }
 
   /**
@@ -484,7 +484,6 @@ export class ChatOrchestrator {
       patientId,
       appointmentId,
       doctorId,
-      activeDraft,
       history,
     } = options;
 
@@ -498,6 +497,7 @@ export class ChatOrchestrator {
       appointmentId,
       doctorId,
       actorUserId,
+      staffAccess,
     });
 
     const queueSummary =
@@ -534,15 +534,11 @@ Chronic Conditions: ${JSON.stringify(ctx.selectedPatient.chronicConditions || []
             )
             .join("\n");
 
-    const draftSummary = activeDraft
-      ? JSON.stringify(activeDraft)
-      : "No active consultation draft open right now.";
-
     const authorizedTools = getAuthorizedToolPromptList(staffAccess ?? actorRole);
 
     const activePageSummary = pageContext
       ? `Route: ${pageContext.pathname}${pageContext.pageLabel ? ` (${pageContext.pageLabel})` : ""}${
-          pageContext.activePatientName ? ` | Active Patient: ${pageContext.activePatientName}` : ""
+          pageContext.activePatientName ? ` | Active Patient: ${pageContext.activePatientName}${conversationPatientNote(pageContext)}` : ""
         }${
           pageContext.activeWorkupReason ? ` | Active OPD Form: ${pageContext.activeWorkupReason}` : ""
         }${
@@ -563,8 +559,10 @@ Chronic Conditions: ${JSON.stringify(ctx.selectedPatient.chronicConditions || []
 
 CURRENT CLINIC CONTEXT:
 Clinic Date: ${ctx.todayDateStr} (${ctx.timezone})
-User Role: ${actorRole.toUpperCase()}
-ACTIVE SCREEN: ${activePageSummary}
+Pages in this user's Staff Access: ${
+        actorRole === "owner" ? "ALL" : allowedPages?.join(", ") || "none"
+      }
+ACTIVE SCREEN: ${activePageSummary}${buildScreenValuesSection(pageContext)}
 
 ACTIVE DOCTOR:
 ${doctorSummary}
@@ -572,28 +570,28 @@ ${doctorSummary}
 SELECTED PATIENT IN CONSOLE:
 ${patientSummary}
 
-ACTIVE CONSULTATION DRAFT ON SCREEN:
-${draftSummary}
-
 CLINIC STAFF DIRECTORY (for @tagging / notifications):
 ${staffDirectorySummary}
 
 TODAY'S OPD QUEUE (${ctx.queue.length} patients):
 ${queueSummary}
 
-AUTHORIZED CRM TOOLS FOR ROLE '${actorRole.toUpperCase()}' (Bounded Loop Max 5 iterations):
+AUTHORIZED CRM TOOLS, taken from this user's own Staff Access settings (Bounded Loop Max 5 iterations):
 ${authorizedTools.join("\n")}
 
 TOOL INVOCATION PROTOCOL:
-- Answer questions about today's queue, active patient basics, or active draft directly from the context above when sufficient.
+- Answer questions about today's queue, or active patient basics directly from the context above when sufficient.
 - Use read tools whenever the user asks for full patient history/past workups/past prescriptions/invoices (get_patient_full_record), appointments on other dates or across ALL dates (list_appointments — pass {"allDates": true} when user asks for "all dates", "all appointments", or "upcoming appointments"!), open slots (get_available_slots), catalog/tariffs (search_catalog), enquiries (list_enquiries), waitlist (list_waitlist), clinic summary (get_clinic_summary), or unlisted patients (search_patients).
 - When answering about appointments across dates, present a clear date-grouped summary with counts, times, patient names, status, and doctor name. Never mention unrelated pending bills unless the user asks about billing.
-- Use patch_active_draft when the user asks to edit, add, or remove items on the currently open Draft Prescription, Draft Bill, or Patient Details form (only when isApproved is not true).
 - When on /opd (or asked to control the page), use select_opd_patient, switch_or_add_opd_workup, patch_opd_workup (ONLY with explicitly stated clinical values — never invent measurements!), open_opd_modal, or navigate_to_page.
-- Use prepare_* / preview_* tools for all CRM writes (booking, updating appointment status, blocking slots, registering/updating patients, logging enquiries, notifying staff). These show an interactive confirmation card — never claim the write is already executed before user confirmation.
-- If the user asks for an action not in your AUTHORIZED CRM TOOLS list, politely inform them their role (${actorRole}) does not have permission for that operation.
+- To change, copy or remove something already on the open form or prescription, work from ON-SCREEN VALUES: send a list row with its shown "id" plus only the changed fields, use "clear" in patch_opd_workup to empty a field or remove a row, "removeMedicines" in prefill_opd_prescription, and "overwrite": true when a filled field changes.
+- Use fill_screen_fields for the inputs listed under SCREEN FIELDS when no specific tool fits. Saving, sending and deleting there are done by the user.
+- Use prepare_* / preview_* tools for all CRM writes. Booking, rescheduling, blocking time, registering or updating patients and logging enquiries open the built-in form with the values that were given, also when some are missing. A status change, a cancellation and a staff notification show a confirmation card. The user saves or confirms, so never claim that it is already done.
+- When a result contains "needsChoice", ask its question, list its options, and wait. Never pick one yourself.
+- To ask about a named patient or doctor, pass the spoken name in patientQuery or doctorName. Never make up an id.
+- If the user asks for an action not in your AUTHORIZED CRM TOOLS list, politely tell them it is not enabled in their Staff Access settings and that the clinic owner can enable it. Never refuse because of a job title.
 
-If invoking a tool, output ONLY a single JSON block on a new line:
+If invoking tools, output ONLY JSON blocks, one block per tool, in the order they should run. Put every action of the request that does not depend on a look-up result in the same reply:
 \`\`\`json
 {"tool": "TOOL_NAME", "args": { ... }}
 \`\`\`
@@ -637,9 +635,11 @@ When receiving a tool observation, summarize the findings concisely and clearly 
         });
 
         const rawText = response.text || "";
-        const toolCall = parseToolCall(rawText);
+        const toolCalls = parseToolCalls(rawText);
 
-        if (toolCall) {
+        if (toolCalls.length > 0) {
+          currentPrompt += `\nAssistant: ${rawText}`;
+          for (const toolCall of toolCalls) {
           yield { type: "status", status: `Running ${toolCall.tool.replace(/_/g, " ")}...` };
 
           const { result, streamEvent } = await executeCopilotTool(toolCall.tool, toolCall.args, {
@@ -652,6 +652,13 @@ When receiving a tool observation, summarize the findings concisely and clearly 
             staffAccess,
             pageContext,
             ctx,
+            spokenText: userMessage,
+            isPatientMentioned: (patient) =>
+              isPatientMentioned(
+                patient,
+                userMessage,
+                (history ?? []).map((turn) => turn.content).join("\n")
+              ),
             patientId,
             appointmentId,
             doctorId,
@@ -661,7 +668,9 @@ When receiving a tool observation, summarize the findings concisely and clearly 
             yield streamEvent;
           }
 
-          currentPrompt += `\nAssistant: ${rawText}\nObservation [${toolCall.tool}]: ${JSON.stringify(result)}\nAssistant:`;
+          currentPrompt += `\nObservation [${toolCall.tool}]: ${JSON.stringify(result).slice(0, 12000)}`;
+          }
+          currentPrompt += "\nAssistant:";
           continue;
         }
 
@@ -702,7 +711,7 @@ When receiving a tool observation, summarize the findings concisely and clearly 
     } catch (err: unknown) {
       yield {
         type: "error",
-        message: err instanceof Error ? err.message : "Failed to generate copilot response.",
+        message: describeEvaError(err),
       };
     }
 

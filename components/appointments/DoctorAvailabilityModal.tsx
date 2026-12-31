@@ -12,7 +12,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { clinicalStore } from "@/services/clinical-store";
 import type { DoctorWeeklySchedule } from "@/types/hms";
 import { CalendarCheck, Save, Loader2, AlertCircle, ExternalLink, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
@@ -364,7 +363,6 @@ export function DoctorAvailabilityModal({
       }
 
       setConflicts([]);
-      clinicalStore.updateDoctorAvailability(schedule);
       invalidateSwrCache("slots:");
       invalidateSwrCache("appts:");
       invalidateSwrCache("doctor:");

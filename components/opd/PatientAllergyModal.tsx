@@ -12,15 +12,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
-import type { PatientAllergy, AllergyType, AllergySeverity } from "@/types/hms";
-import { AlertTriangle, Plus, Trash2, ShieldAlert, Sparkles, Check } from "lucide-react";
+import { forgetUnsavedAllergy, readUnsavedAllergies } from "@/lib/legacy-browser-data";
+import { isRealAllergy, parseAllergy } from "@/lib/allergies";
+import type { PatientAllergies } from "@/hooks/usePatientAllergies";
+import type { AllergyType, AllergySeverity } from "@/types/hms";
+import { AlertTriangle, Plus, Trash2, ShieldAlert, Check, Loader2 } from "lucide-react";
 
 interface PatientAllergyModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   patientId: string;
   patientName: string;
+  record: PatientAllergies;
+  /** Opens on the form for a new allergy. */
+  startAdding?: boolean;
 }
 
 export function PatientAllergyModal({
@@ -28,53 +33,76 @@ export function PatientAllergyModal({
   onOpenChange,
   patientId,
   patientName,
+  record,
+  startAdding = false,
 }: PatientAllergyModalProps) {
-  const store = useClinicalStore();
-
   const [allergyType, setAllergyType] = React.useState<AllergyType>("drug");
   const [allergen, setAllergen] = React.useState("");
   const [severity, setSeverity] = React.useState<AllergySeverity>("moderate");
   const [reaction, setReaction] = React.useState("");
-  const [onsetDate, setOnsetDate] = React.useState("");
-  const [showAddForm, setShowAddForm] = React.useState(false);
+  const [showAddForm, setShowAddForm] = React.useState(startAdding);
+  const [busy, setBusy] = React.useState(false);
+  const [problem, setProblem] = React.useState<string | null>(null);
+  /** The entry whose removal is waiting for a second click. */
+  const [removing, setRemoving] = React.useState<string | null>(null);
 
-  const patientAllergies = React.useMemo(() => {
-    return store.patientAllergies.filter((a) => a.patientId === patientId);
-  }, [store.patientAllergies, patientId]);
+  const entries = (record.allergies ?? []).filter(isRealAllergy);
+  const isLoading = record.allergies === null && !record.loadError;
 
-  const handleAddAllergy = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!allergen.trim()) return;
+  // This pop-up used to keep entries in the browser only. They are offered for saving here.
+  const [saved, setSaved] = React.useState(0);
+  const onlyOnThisComputer = React.useMemo(
+    () => (open && saved >= 0 ? readUnsavedAllergies(patientId) : []),
+    [open, saved, patientId]
+  );
 
-    // Check duplicate
-    const exists = patientAllergies.some(
-      (a) => a.allergen.toLowerCase() === allergen.trim().toLowerCase()
-    );
-    if (exists) {
-      alert("This allergen is already documented for this patient.");
+  const handleAddAllergy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!allergen.trim() || busy) return;
+    setBusy(true);
+    setProblem(null);
+    const saved = await record.add({
+      allergen: allergen.trim(),
+      allergyType,
+      severity,
+      reaction: reaction.trim() || undefined,
+    });
+    setBusy(false);
+    if (!saved.ok) {
+      setProblem(saved.error ?? null);
       return;
     }
-
-    const newAllergy: PatientAllergy = {
-      id: `allg-${Date.now()}`,
-      patientId,
-      allergyType,
-      allergen: allergen.trim(),
-      severity,
-      reaction: reaction.trim() || "Clinical sensitivity observed",
-      onsetDate: onsetDate || new Date().toISOString().split("T")[0],
-      createdAt: new Date().toISOString(),
-    };
-
-    clinicalStore.addPatientAllergy(newAllergy);
     setAllergen("");
     setReaction("");
-    setOnsetDate("");
     setShowAddForm(false);
   };
 
-  const handleRemove = (id: string) => {
-    clinicalStore.removePatientAllergy(id);
+  const handleRemove = async (entry: string) => {
+    if (removing !== entry) {
+      setRemoving(entry);
+      return;
+    }
+    setBusy(true);
+    setProblem((await record.remove(entry)).error ?? null);
+    setRemoving(null);
+    setBusy(false);
+  };
+
+  const saveLocalEntries = async () => {
+    setBusy(true);
+    setProblem(null);
+    for (const item of onlyOnThisComputer) {
+      const saved = await record.add({
+        allergen: item.allergen,
+        allergyType: item.allergyType,
+        severity: item.severity,
+        reaction: item.reaction || undefined,
+      });
+      if (saved.ok || saved.alreadyListed) forgetUnsavedAllergy(item.id);
+      else setProblem(saved.error ?? null);
+    }
+    setSaved((n) => n + 1);
+    setBusy(false);
   };
 
   return (
@@ -96,15 +124,43 @@ export function PatientAllergyModal({
               </div>
             </div>
             <Badge
-              variant={patientAllergies.length > 0 ? "danger" : "outline"}
+              variant={entries.length > 0 ? "danger" : "outline"}
               className="text-xs"
             >
-              {patientAllergies.length} Active {patientAllergies.length === 1 ? "Alert" : "Alerts"}
+              {entries.length} Active {entries.length === 1 ? "Alert" : "Alerts"}
             </Badge>
           </div>
         </DialogHeader>
 
         <div className="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
+          {(problem || record.loadError) && (
+            <p
+              role="alert"
+              className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 font-medium text-rose-700"
+            >
+              {problem || record.loadError}
+            </p>
+          )}
+
+          {onlyOnThisComputer.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">
+              <span>
+                Saved only on this computer:{" "}
+                <strong>{onlyOnThisComputer.map((a) => a.allergen).join(", ")}</strong>
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void saveLocalEntries()}
+                className="h-7 text-xs"
+              >
+                Save to patient record
+              </Button>
+            </div>
+          )}
+
           {/* Allergies Table */}
           <div className="border border-slate-200 rounded-lg overflow-hidden bg-white">
             <Table>
@@ -114,52 +170,66 @@ export function PatientAllergyModal({
                   <TableHead>Allergen / Substance</TableHead>
                   <TableHead className="w-24">Severity</TableHead>
                   <TableHead>Clinical Reaction</TableHead>
-                  <TableHead className="w-12 text-center"></TableHead>
+                  <TableHead className="w-20 text-center"></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {patientAllergies.length === 0 ? (
+                {entries.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={5} className="text-center py-6 text-slate-400">
-                      No documented drug or food allergies on file for this patient.
+                      {isLoading
+                        ? "Loading allergies…"
+                        : record.loadError
+                        ? "Allergies not loaded."
+                        : "No documented drug or food allergies on file for this patient."}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  patientAllergies.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell className="capitalize font-medium text-slate-700">
-                        {item.allergyType}
-                      </TableCell>
-                      <TableCell className="font-semibold text-slate-900">
-                        {item.allergen}
-                      </TableCell>
-                      <TableCell>
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            item.severity === "severe"
-                              ? "bg-rose-100 text-rose-800 border border-rose-300"
-                              : item.severity === "moderate"
-                              ? "bg-amber-100 text-amber-800 border border-amber-300"
-                              : "bg-blue-100 text-blue-800 border border-blue-200"
-                          }`}
-                        >
-                          {item.severity}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-slate-600">
-                        {item.reaction}
-                      </TableCell>
-                      <TableCell className="text-center">
-                        <button
-                          onClick={() => handleRemove(item.id)}
-                          className="text-slate-400 hover:text-rose-600 p-1 rounded cursor-pointer"
-                          title="Remove allergy"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                  entries.map((entry) => {
+                    const item = parseAllergy(entry);
+                    return (
+                      <TableRow key={entry}>
+                        <TableCell className="capitalize font-medium text-slate-700">
+                          {item.allergyType ?? "–"}
+                        </TableCell>
+                        <TableCell className="font-semibold text-slate-900">{item.allergen}</TableCell>
+                        <TableCell>
+                          {item.severity ? (
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                item.severity === "severe"
+                                  ? "bg-rose-100 text-rose-800 border border-rose-300"
+                                  : item.severity === "moderate"
+                                  ? "bg-amber-100 text-amber-800 border border-amber-300"
+                                  : "bg-blue-100 text-blue-800 border border-blue-200"
+                              }`}
+                            >
+                              {item.severity}
+                            </span>
+                          ) : (
+                            "–"
+                          )}
+                        </TableCell>
+                        <TableCell className="text-slate-600">{item.reaction ?? "–"}</TableCell>
+                        <TableCell className="text-center">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleRemove(entry)}
+                            className={`p-1 rounded cursor-pointer disabled:opacity-50 ${
+                              removing === entry
+                                ? "text-rose-700 font-semibold text-[11px]"
+                                : "text-slate-400 hover:text-rose-600"
+                            }`}
+                            aria-label={`Remove ${item.allergen}`}
+                            title={`Remove ${item.allergen}`}
+                          >
+                            {removing === entry ? "Remove?" : <Trash2 className="h-3.5 w-3.5" />}
+                          </button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
                 )}
               </TableBody>
             </Table>
@@ -244,9 +314,11 @@ export function PatientAllergyModal({
                 <Button
                   type="submit"
                   size="sm"
+                  disabled={busy}
                   className="h-7 text-xs gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
                 >
-                  <Check className="h-3 w-3" /> Save Allergy Record
+                  {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                  Save Allergy Record
                 </Button>
               </div>
             </form>

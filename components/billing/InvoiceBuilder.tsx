@@ -1,5 +1,6 @@
 "use client";
 
+import { useClinicLetterhead } from "@/hooks/useClinicLetterhead";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
@@ -20,12 +21,12 @@ import {
   X,
   User,
   Glasses,
+  Save,
   Sparkles,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { formatCurrencyINR } from "@/utils/formatting";
-import { clinicalStore, useClinicalStore } from "@/services/clinical-store";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import {
   INDIAN_STATES,
@@ -39,6 +40,12 @@ import type { InvoiceItem, Invoice, PaymentMode, Patient, InventoryItem } from "
 import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
 import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
 import { toast } from "sonner";
+import { buildBillLines } from "@/lib/eva/bill-prefill";
+import type { SpokenBillItem } from "@/modules/ai/copilot/tool-registry";
+import type { DraftBill } from "@/lib/billing/draft-bill";
+import { announceFormsChanged } from "@/lib/eva/forms-changed";
+import type { UnsavedBill } from "@/lib/validations/eva-conversation";
+import { useStaffAccess } from "@/hooks/useStaffAccess";
 
 interface BillingPreferences {
   placeOfSupply: string;
@@ -93,9 +100,9 @@ function getBillingPreferencesServerSnapshot(): string {
   return "";
 }
 
-function parseBillingPreferences(raw: string, defaultStateCode?: string): BillingPreferences {
+function parseBillingPreferences(raw: string, defaultStateCode: string): BillingPreferences {
   const defaultState =
-    INDIAN_STATES.find((s) => s.code === (defaultStateCode || "09")) || INDIAN_STATES[0];
+    INDIAN_STATES.find((s) => s.code === defaultStateCode) || INDIAN_STATES[0];
   const fallback: BillingPreferences = {
     placeOfSupply: `${defaultState.code} - ${defaultState.name}`,
     gstMode: "exclude",
@@ -177,7 +184,21 @@ export interface InvoiceBillingEntity {
   isDefault?: boolean;
 }
 
+/** A dictated bill, filled in for a person to check. It never issues the invoice. */
+export interface BillPrefill {
+  nonce: string;
+  patientId?: string;
+  /** The bill is for a different patient than the one on screen, so earlier items are cleared. */
+  startNew: boolean;
+  items: SpokenBillItem[];
+  addToExisting?: boolean;
+  discountPercent?: number;
+  paymentMode?: PaymentMode;
+  onApplied: (warnings: string[]) => void;
+}
+
 interface InvoiceBuilderProps {
+  prefill?: BillPrefill | null;
   patientId?: string;
   patientName?: string;
   patientPhone?: string;
@@ -190,6 +211,17 @@ interface InvoiceBuilderProps {
   initialConsultationFee?: number;
   selectedEntity?: InvoiceBillingEntity | null;
   onInvoiceCreated?: (invoice: Invoice) => void;
+  /** A saved draft to continue. Give the builder a new `key` to open a different one. */
+  draft?: DraftBill | null;
+  onDraftSaved?: (draft: { id: string; invoiceNumber: string }) => void;
+  /** Shown inside another page: stay there after issuing instead of opening the invoice page. */
+  embedded?: boolean;
+  /** False while the form is mounted but hidden, so its keyboard shortcuts stay off. */
+  active?: boolean;
+  /** Entries from before that no bill has yet. They are put back once, into an unchanged form. */
+  unsaved?: UnsavedBill | null;
+  /** Gets the entries that no bill has yet, or null when everything on screen is saved. */
+  onEdited?: (bill: UnsavedBill | null) => void;
 }
 
 export function InvoiceBuilder({
@@ -204,11 +236,25 @@ export function InvoiceBuilder({
   doctorName = "",
   initialConsultationFee,
   selectedEntity = null,
+  prefill = null,
   onInvoiceCreated,
+  draft = null,
+  onDraftSaved,
+  embedded = false,
+  active = true,
+  unsaved = null,
+  onEdited,
 }: InvoiceBuilderProps) {
   const router = useRouter();
-  const store = useClinicalStore();
   const { activeBranchId } = useActiveBranch();
+  // The first two digits of a GSTIN are the state. It decides between CGST + SGST and IGST.
+  const { gstin } = useClinicLetterhead({ id: activeBranchId });
+  const clinicStateCode = INDIAN_STATES.some((s) => s.code === gstin.slice(0, 2))
+    ? gstin.slice(0, 2)
+    : "09";
+  const { access } = useStaffAccess();
+  // The server checks this again; until access has loaded the button stays usable.
+  const canIssue = !access || access.role === "owner" || access.controls.canIssueInvoices === true;
 
   const [selectedPatient, setSelectedPatient] = React.useState<{
     forPropPatientId: string;
@@ -262,8 +308,8 @@ export function InvoiceBuilder({
     getBillingPreferencesServerSnapshot
   );
   const parsedPrefs = React.useMemo(
-    () => parseBillingPreferences(rawStoredPrefs, store.settings.stateCode),
-    [rawStoredPrefs, store.settings.stateCode]
+    () => parseBillingPreferences(rawStoredPrefs, clinicStateCode),
+    [rawStoredPrefs, clinicStateCode]
   );
 
   const entityKey = selectedEntity?.id ?? "default";
@@ -273,7 +319,17 @@ export function InvoiceBuilder({
     gstMode?: GstMode;
     paymentOption?: "full" | "partial" | "unpaid";
     paymentMode?: PaymentMode;
-  }>({ entityKey: "" });
+  }>(() =>
+    draft
+      ? {
+          entityKey: draft.billingEntityId ?? entityKey,
+          placeOfSupply: draft.placeOfSupply,
+          gstMode: draft.gstMode,
+          paymentOption: draft.paymentOption,
+          paymentMode: draft.paymentMode,
+        }
+      : { entityKey: "" }
+  );
 
   const entityPlaceOfSupply = React.useMemo(() => {
     if (!selectedEntity) return undefined;
@@ -332,7 +388,9 @@ export function InvoiceBuilder({
     setPrefOverrides((prev) => ({ ...prev, paymentMode: value }));
   }, []);
 
-  const [invoiceDate, setInvoiceDate] = React.useState<string>(() => getLocalTodayIso());
+  const [invoiceDate, setInvoiceDate] = React.useState<string>(
+    () => draft?.invoiceDate ?? getLocalTodayIso()
+  );
   const [stateDropdownOpen, setStateDropdownOpen] = React.useState(false);
   const [stateHighlightIdx, setStateHighlightIdx] = React.useState(0);
   const [partialPaidInput, setPartialPaidInput] = React.useState<string>("");
@@ -463,7 +521,9 @@ export function InvoiceBuilder({
     ];
   }, [patientId, doctorName, initialConsultationFee]);
 
-  const [editedItems, setEditedItems] = React.useState<BuilderLineItem[] | null>(null);
+  const [editedItems, setEditedItems] = React.useState<BuilderLineItem[] | null>(
+    draft?.items ?? null
+  );
   const items = editedItems ?? defaultInitialItems;
 
   const setItems = React.useCallback(
@@ -514,6 +574,7 @@ export function InvoiceBuilder({
       isActive?: boolean;
     }>
   >([]);
+  const [catalogLoaded, setCatalogLoaded] = React.useState(false);
   const [itemSuggestOpen, setItemSuggestOpen] = React.useState(false);
   const [itemHighlightIdx, setItemHighlightIdx] = React.useState(0);
   const [selectedRecommendationMeta, setSelectedRecommendationMeta] = React.useState<string | null>(
@@ -545,6 +606,7 @@ export function InvoiceBuilder({
       if (tariffRes.status === "fulfilled" && tariffRes.value?.success) {
         setTariffCatalog(tariffRes.value.tariffs ?? []);
       }
+      setCatalogLoaded(true);
     });
 
     return () => {
@@ -581,28 +643,8 @@ export function InvoiceBuilder({
       });
     }
 
-    for (const srv of store.settings.serviceCatalog) {
-      const keyName = srv.name.trim().toLowerCase();
-      if (!keyName || seenNames.has(keyName)) continue;
-      seenNames.add(keyName);
-
-      const cat = mapCatalogCategoryToInvoiceCategory(srv.category);
-      out.push({
-        key: `srv-${srv.id}`,
-        source: "service",
-        title: srv.name,
-        description: srv.name,
-        category: cat,
-        unitPrice: srv.standardRate,
-        gstRate: srv.gstRate,
-        subtitle: [srv.serviceCode, srv.category].filter(Boolean).join(" · "),
-        badgeLabel: "Service",
-        searchText: `${srv.name} ${srv.serviceCode} ${srv.category}`.toLowerCase(),
-      });
-    }
-
     return out;
-  }, [tariffCatalog, store.settings.serviceCatalog]);
+  }, [tariffCatalog]);
 
   const allRecommendations = React.useMemo<BillingRecommendation[]>(() => {
     const inventoryRecs: BillingRecommendation[] = inventoryCatalog.map((item) => {
@@ -659,6 +701,54 @@ export function InvoiceBuilder({
 
     return [...serviceRecommendations, ...inventoryRecs];
   }, [serviceRecommendations, inventoryCatalog]);
+
+  // Fill a dictated bill once the clinic's price list is loaded, so prices come from it.
+  const appliedPrefillRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!prefill || !catalogLoaded || appliedPrefillRef.current === prefill.nonce) return;
+    appliedPrefillRef.current = prefill.nonce;
+    const { lines, warnings } = buildBillLines({
+      spoken: prefill.items,
+      catalog: [
+        ...tariffCatalog
+          .filter((t) => t.isActive !== false)
+          .map((t) => ({
+            title: t.name,
+            category: mapCatalogCategoryToInvoiceCategory(t.category),
+            unitPrice: Number(t.price) || 0,
+            gstRate: Number(t.taxRate) || 0,
+          })),
+        ...inventoryCatalog.map((i) => ({
+          title: i.name,
+          category: "medicine" as const,
+          unitPrice: i.sellingPrice,
+          gstRate: i.gstRate,
+        })),
+      ],
+      current: prefill.startNew ? defaultInitialItems : items,
+      untouched: prefill.startNew || editedItems === null,
+      addToExisting: prefill.addToExisting,
+      discountPercent: prefill.discountPercent,
+      idPrefix: `eva-${prefill.nonce}`,
+    });
+    const mode = prefill.paymentMode;
+    const { onApplied } = prefill;
+    queueMicrotask(() => {
+      setItems(lines);
+      if (mode) setPaymentMode(mode);
+      onApplied(warnings);
+    });
+  }, [
+    prefill,
+    catalogLoaded,
+    tariffCatalog,
+    inventoryCatalog,
+    defaultInitialItems,
+    items,
+    editedItems,
+    setItems,
+    setPaymentMode,
+  ]);
 
   const itemSuggestions = React.useMemo<BillingRecommendation[]>(() => {
     const q = newItem.description.trim().toLowerCase();
@@ -789,7 +879,7 @@ export function InvoiceBuilder({
     }
 
     const posCode = extractStateCode(placeOfSupply);
-    const clinicCode = selectedEntity?.stateCode || store.settings.stateCode || "09";
+    const clinicCode = selectedEntity?.stateCode || clinicStateCode;
     const isInterState = Boolean(posCode && clinicCode && posCode !== clinicCode);
 
     return {
@@ -800,7 +890,7 @@ export function InvoiceBuilder({
       grandTotal: round2(grandTotal),
       isInterState,
     };
-  }, [computedLines, placeOfSupply, selectedEntity?.stateCode, store.settings.stateCode]);
+  }, [computedLines, placeOfSupply, selectedEntity?.stateCode, clinicStateCode]);
 
   const paidNowAmount = React.useMemo(() => {
     if (paymentOption === "full") return totals.grandTotal;
@@ -816,9 +906,86 @@ export function InvoiceBuilder({
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [successToast, setSuccessToast] = React.useState("");
   const [createdInvoice, setCreatedInvoice] = React.useState<Invoice | null>(null);
+  const [isSavingDraft, setIsSavingDraft] = React.useState(false);
+  const [savedDraft, setSavedDraft] = React.useState<{
+    id: string;
+    invoiceNumber: string;
+    updatedAt: string;
+    billingEntityId: string | null;
+  } | null>(draft);
+  const isBusy = isSubmitting || isSavingDraft;
+
+  // What a person or Eva entered is kept with the conversation until a bill has it.
+  const entries = React.useMemo<Omit<UnsavedBill, "draft">>(
+    () => ({
+      items:
+        editedItems?.map(
+          (
+            { id, description, category, quantity, unitPrice, gstRate, discount, amount },
+            index
+          ) => ({
+            id: id ?? `line-${index}`,
+            description,
+            category,
+            quantity,
+            unitPrice,
+            gstRate,
+            discount,
+            amount,
+          })
+        ) ?? null,
+      settings: prefOverrides,
+      invoiceDate,
+      partialPaid: partialPaidInput,
+      transactionRef,
+    }),
+    [editedItems, prefOverrides, invoiceDate, partialPaidInput, transactionRef]
+  );
+  const entriesKey = JSON.stringify(entries);
+  const [savedKey, setSavedKey] = React.useState(entriesKey);
+  const [isLinked, setIsLinked] = React.useState(false);
+  const isOfThisDraft =
+    unsaved === null ||
+    (unsaved.draft?.id === savedDraft?.id && unsaved.draft?.updatedAt === savedDraft?.updatedAt);
+  if (onEdited && !isLinked) {
+    setIsLinked(true);
+    if (unsaved && isOfThisDraft && entriesKey === savedKey) {
+      setEditedItems(unsaved.items);
+      setPrefOverrides(unsaved.settings);
+      setInvoiceDate(unsaved.invoiceDate);
+      setPartialPaidInput(unsaved.partialPaid);
+      setTransactionRef(unsaved.transactionRef);
+    }
+  }
+  const [wasDropped] = React.useState(!isOfThisDraft);
+  React.useEffect(() => {
+    if (wasDropped) {
+      toast.info(
+        "This bill was saved on another screen after your last entries here, so the saved bill is shown."
+      );
+    }
+  }, [wasDropped]);
+
+  const isAllSaved =
+    entriesKey === savedKey || createdInvoice !== null || currentPatientId !== patientId;
+  const savedDraftId = savedDraft?.id;
+  const savedDraftAt = savedDraft?.updatedAt;
+  React.useEffect(() => {
+    if (!onEdited || !isLinked) return;
+    onEdited(
+      isAllSaved
+        ? null
+        : {
+            ...(JSON.parse(entriesKey) as Omit<UnsavedBill, "draft">),
+            draft: savedDraftId && savedDraftAt ? { id: savedDraftId, updatedAt: savedDraftAt } : null,
+          }
+    );
+  }, [onEdited, isLinked, isAllSaved, entriesKey, savedDraftId, savedDraftAt]);
 
   const previewBillNo = createdInvoice?.invoiceNumber
     ? createdInvoice.invoiceNumber
+    : savedDraft && (!selectedEntity || savedDraft.billingEntityId === selectedEntity.id)
+    ? savedDraft.invoiceNumber
     : selectedEntity
     ? `${selectedEntity.invoicePrefix}-${new Date().getFullYear()}-${String(
         Math.max(1, selectedEntity.nextInvoiceSeq ?? 1)
@@ -900,19 +1067,96 @@ export function InvoiceBuilder({
     setItems((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleCreateInvoice = async () => {
-    if (items.length === 0) return;
-    setSubmitError(null);
-
-    const isUuid =
-      currentPatientId &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentPatientId);
-
-    if (!isUuid) {
-      setSubmitError("Please select a registered patient before generating an invoice.");
-      setShowPatientSearch(true);
-      return;
+  /** Sends the bill on screen. A saved draft is updated in place, never duplicated. */
+  const submitBill = async (settlement: {
+    issueImmediately: boolean;
+    payment: {
+      amount: number;
+      paymentMode: PaymentMode;
+      transactionReference: string | null;
+      isAdvance: boolean;
+    } | null;
+  }) => {
+    const res = await fetch(savedDraft ? `/api/crm/invoices/${savedDraft.id}` : "/api/crm/invoices", {
+      method: savedDraft ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        patientId: currentPatientId,
+        // The visit belongs to the patient the form was opened for
+        appointmentId: currentPatientId === patientId ? appointmentId || null : null,
+        ...(savedDraft
+          ? { expectedUpdatedAt: savedDraft.updatedAt }
+          : { branchId: activeBranchId || null }),
+        billingEntityId: selectedEntity?.id || null,
+        allowGstOverride: Boolean(
+          selectedEntity && !selectedEntity.isGstEnabled && gstMode !== "exempt"
+        ),
+        invoiceType: "opd",
+        invoiceDate,
+        gstMode,
+        placeOfSupply,
+        items: computedLines.map((row) => ({
+          description: row.description,
+          category: row.category,
+          quantity: row.quantity,
+          unitPrice: row.unitPrice,
+          gstRate: gstMode === "exempt" ? 0 : row.gstRate,
+          discount: row.discount,
+        })),
+        notes: `Payment Option: ${paymentOption.toUpperCase()} · Mode: ${paymentMode.toUpperCase()}`,
+        ...settlement,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.invoice?.id) {
+      throw new Error(
+        data?.error || (settlement.issueImmediately ? "Failed to generate invoice." : "The draft could not be saved.")
+      );
     }
+    return data;
+  };
+
+  const hasRegisteredPatient = () => {
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentPatientId)) {
+      return true;
+    }
+    setSubmitError("Please select a registered patient first.");
+    setShowPatientSearch(true);
+    return false;
+  };
+
+  const handleSaveDraft = async () => {
+    if (items.length === 0 || isBusy) return;
+    setSubmitError(null);
+    setSuccessToast("");
+    if (!hasRegisteredPatient()) return;
+
+    setIsSavingDraft(true);
+    try {
+      const data = await submitBill({ issueImmediately: false, payment: null });
+      const saved = {
+        id: String(data.invoice.id),
+        invoiceNumber: String(data.invoice.invoiceNumber),
+        updatedAt: String(data.invoice.updatedAt),
+        billingEntityId: data.invoice.billingEntityId ?? null,
+      };
+      setSavedDraft(saved);
+      setSavedKey(entriesKey);
+      announceFormsChanged();
+      setSuccessToast(`Draft ${saved.invoiceNumber} saved. It is not issued yet.`);
+      onDraftSaved?.(saved);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "The draft could not be saved.");
+    } finally {
+      setIsSavingDraft(false);
+    }
+  };
+
+  const handleCreateInvoice = async () => {
+    if (items.length === 0 || isBusy || !canIssue || createdInvoice) return;
+    setSubmitError(null);
+    setSuccessToast("");
+    if (!hasRegisteredPatient()) return;
 
     if (paymentOption === "partial" && paidNowAmount <= 0) {
       setSubmitError("Enter a partial payment amount greater than ₹0, or select Unpaid / Full Payment.");
@@ -924,46 +1168,18 @@ export function InvoiceBuilder({
 
     try {
       // Single atomic fast-path request: Create + Issue + Record Payment
-      const res = await fetch("/api/crm/invoices", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          patientId: currentPatientId,
-          appointmentId: appointmentId || null,
-          branchId: activeBranchId || null,
-          billingEntityId: selectedEntity?.id || null,
-          allowGstOverride: Boolean(
-            selectedEntity && !selectedEntity.isGstEnabled && gstMode !== "exempt"
-          ),
-          invoiceType: "opd",
-          invoiceDate,
-          gstMode,
-          placeOfSupply,
-          items: computedLines.map((row) => ({
-            description: row.description,
-            category: row.category,
-            quantity: row.quantity,
-            unitPrice: row.unitPrice,
-            gstRate: gstMode === "exempt" ? 0 : row.gstRate,
-            discount: row.discount,
-          })),
-          notes: `Payment Option: ${paymentOption.toUpperCase()} · Mode: ${paymentMode.toUpperCase()}`,
-          issueImmediately: true,
-          payment:
-            paidNowAmount > 0
-              ? {
-                  amount: paidNowAmount,
-                  paymentMode,
-                  transactionReference: transactionRef.trim() || null,
-                  isAdvance: paymentOption === "partial",
-                }
-              : null,
-        }),
+      const data = await submitBill({
+        issueImmediately: true,
+        payment:
+          paidNowAmount > 0
+            ? {
+                amount: paidNowAmount,
+                paymentMode,
+                transactionReference: transactionRef.trim() || null,
+                isAdvance: paymentOption === "partial",
+              }
+            : null,
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.invoice?.id) {
-        throw new Error(data?.error || "Failed to generate invoice.");
-      }
 
       const invoiceId: string = data.invoice.id;
 
@@ -1002,8 +1218,9 @@ export function InvoiceBuilder({
         createdAt: new Date().toISOString(),
       };
 
-      clinicalStore.addInvoice(localInvoice);
       setCreatedInvoice(localInvoice);
+      onEdited?.(null);
+      announceFormsChanged();
       setSuccessToast(`Invoice ${localInvoice.invoiceNumber} generated successfully!`);
       onInvoiceCreated?.(localInvoice);
 
@@ -1042,7 +1259,7 @@ export function InvoiceBuilder({
       }
 
       // Navigate directly to the dedicated Invoice View & Clinic Printout page
-      router.push(`/billing/invoices/${invoiceId}`);
+      if (!embedded) router.push(`/billing/invoices/${invoiceId}`);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Failed to generate invoice.");
     } finally {
@@ -1069,6 +1286,7 @@ export function InvoiceBuilder({
   }, [newItem.quantity, newItem.unitPrice, newItem.discount, newItem.gstRate, gstMode]);
 
   React.useEffect(() => {
+    if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isTyping =
@@ -1080,13 +1298,11 @@ export function InvoiceBuilder({
 
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
-        if (items.length > 0 && !isSubmitting) {
-          void handleCreateInvoice();
-        }
+        void handleCreateInvoice();
         return;
       }
 
-      if (e.altKey && e.key.toLowerCase() === "p") {
+      if (!embedded && e.altKey && e.key.toLowerCase() === "p") {
         e.preventDefault();
         setShowPatientSearch(true);
         window.setTimeout(() => patientSearchRef.current?.focus(), 0);
@@ -1099,7 +1315,7 @@ export function InvoiceBuilder({
         return;
       }
 
-      if (!isTyping && e.key === "/") {
+      if (!embedded && !isTyping && e.key === "/") {
         e.preventDefault();
         setShowPatientSearch(true);
         window.setTimeout(() => patientSearchRef.current?.focus(), 0);
@@ -1114,6 +1330,32 @@ export function InvoiceBuilder({
 
   const entryInputBase =
     "h-10 w-full border-0 bg-white/80 px-2.5 text-xs text-slate-900 placeholder:text-slate-400 transition-colors duration-100 hover:bg-white focus:bg-blue-50/25 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#2563EB] disabled:cursor-not-allowed disabled:bg-slate-100/70 disabled:text-slate-400";
+
+  if (embedded && createdInvoice) {
+    return (
+      <div className="flex flex-col items-center gap-3 rounded-xl border border-emerald-200 bg-white px-4 py-10 text-center shadow-2xs">
+        <CheckCircle className="h-9 w-9 text-emerald-600" />
+        <div>
+          <p className="text-sm font-semibold text-slate-900">
+            Bill {createdInvoice.invoiceNumber} issued for {createdInvoice.patientName}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-600 tabular-nums">
+            {formatCurrencyINR(createdInvoice.grandTotal)} total ·{" "}
+            {formatCurrencyINR(createdInvoice.amountPaid)} paid ·{" "}
+            {formatCurrencyINR(createdInvoice.balanceDue)} due
+          </p>
+        </div>
+        <a
+          href={`/billing/invoices/${createdInvoice.id}`}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          <Printer className="h-3.5 w-3.5" /> View &amp; Print Bill
+        </a>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -1135,7 +1377,8 @@ export function InvoiceBuilder({
                     Press <kbd className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[9px] text-slate-500">/</kbd>
                   </span>
                 )}
-                {currentPatientName && (
+                {/* As a tab, the bill belongs to the patient whose forms are open. */}
+                {currentPatientName && !embedded && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1304,7 +1547,7 @@ export function InvoiceBuilder({
               <div className="flex flex-wrap items-center gap-1.5">
                 {previewBillNo && (
                   <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
-                    Bill No: {previewBillNo}
+                    {savedDraft && !createdInvoice ? "Draft" : "Bill No"}: {previewBillNo}
                   </span>
                 )}
                 <span
@@ -2305,7 +2548,8 @@ export function InvoiceBuilder({
             <Button
               type="button"
               onClick={handleCreateInvoice}
-              disabled={items.length === 0 || isSubmitting}
+              disabled={items.length === 0 || isBusy || !canIssue}
+              title={canIssue ? undefined : "Issue Bills is not ticked in your Staff Access"}
               className="h-10 w-full gap-2 rounded-lg bg-[#2563EB] text-xs font-semibold shadow-xs hover:bg-blue-700"
             >
               {isSubmitting ? (
@@ -2321,14 +2565,36 @@ export function InvoiceBuilder({
               )}
             </Button>
 
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setTemplatePrintOpen(true)}
-              className="h-9 w-full gap-1.5 rounded-lg border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <Printer className="h-3.5 w-3.5" /> Preview Print Template
-            </Button>
+            {!canIssue && (
+              <p className="text-[11px] text-slate-500">
+                Save this as a draft. Someone with &quot;Issue Bills&quot; in Staff Access can issue it.
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleSaveDraft}
+                disabled={items.length === 0 || isBusy}
+                className="h-9 w-full gap-1.5 rounded-lg border-blue-200 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+              >
+                {isSavingDraft ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                {savedDraft ? "Update Draft" : "Save Draft"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setTemplatePrintOpen(true)}
+                className="h-9 w-full gap-1.5 rounded-lg border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Printer className="h-3.5 w-3.5" /> Preview Print
+              </Button>
+            </div>
           </div>
         </div>
       </div>

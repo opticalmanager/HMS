@@ -11,18 +11,19 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { FileText, Printer, ShieldAlert, Heart, Stethoscope, Pill, CheckCircle2 } from "lucide-react";
-import type { Patient, Appointment, VitalRecord, DiagnosisEntry, PrescriptionItem, PatientAllergy } from "@/types/hms";
+import { FileText, Printer, ShieldAlert, Stethoscope, Pill, CheckCircle2 } from "lucide-react";
+import type { Patient, Appointment, DiagnosisEntry, PrescriptionItem } from "@/types/hms";
+import type { ClinicLetterhead } from "@/hooks/useClinicLetterhead";
 
 interface ComprehensivePatientReportModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   patient: Patient | null;
   appointment: Appointment | null;
-  vitals: VitalRecord;
   diagnoses: DiagnosisEntry[];
   prescriptions: PrescriptionItem[];
-  allergies: PatientAllergy[];
+  allergies: string[];
+  letterhead: ClinicLetterhead;
 }
 
 export function ComprehensivePatientReportModal({
@@ -30,10 +31,10 @@ export function ComprehensivePatientReportModal({
   onOpenChange,
   patient,
   appointment,
-  vitals,
   diagnoses,
   prescriptions,
   allergies,
+  letterhead,
 }: ComprehensivePatientReportModalProps) {
   const handlePrint = () => {
     window.print();
@@ -76,10 +77,12 @@ export function ComprehensivePatientReportModal({
           <div className="border-b-2 border-slate-800 pb-3 flex items-start justify-between">
             <div>
               <h2 className="text-base font-black text-slate-900 tracking-tight">
-                VISUAL EYEZ EYE CARE & MULTISPECIALTY HOSPITAL
+                {letterhead.name}
               </h2>
               <p className="text-[11px] text-slate-600">
-                Lajpat Nagar Center, New Delhi - 110024 • Ph: +91 9871900034 • Reg No: DL/HOSP/2026/8841
+                {[letterhead.address, letterhead.phone && `Ph: ${letterhead.phone}`, letterhead.email]
+                  .filter(Boolean)
+                  .join(" • ")}
               </p>
             </div>
             <div className="text-right">
@@ -104,7 +107,9 @@ export function ComprehensivePatientReportModal({
             <div>
               <span className="text-slate-500 block">Age / Gender:</span>
               <span className="font-semibold text-slate-900">
-                {patient.age} Yrs • {patient.gender.toUpperCase()}
+                {[patient.age ? `${patient.age} Yrs` : "", patient.gender?.toUpperCase()]
+                  .filter(Boolean)
+                  .join(" • ") || "—"}
               </span>
             </div>
             <div>
@@ -130,58 +135,11 @@ export function ComprehensivePatientReportModal({
                   Adverse Reaction / Allergy Warning:
                 </span>
                 <span className="ml-1.5 text-xs font-medium">
-                  {allergies.map((a) => `${a.allergen} (${a.severity.toUpperCase()})`).join(", ")}
+                  {allergies.join(", ")}
                 </span>
               </div>
             </div>
           )}
-
-          {/* Clinical Vitals Section */}
-          <div>
-            <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-              <Heart className="h-3.5 w-3.5 text-rose-500" /> Recorded Vital Signs
-            </h3>
-            <div className="grid grid-cols-6 gap-2 text-center">
-              <div className="p-2 border border-slate-200 rounded-md bg-slate-50/50">
-                <span className="text-[10px] text-slate-500 block">BP (mmHg)</span>
-                <span className="font-mono font-bold text-xs text-slate-900">
-                  {vitals.systolicBp}/{vitals.diastolicBp}
-                </span>
-              </div>
-              <div className="p-2 border border-slate-200 rounded-md bg-slate-50/50">
-                <span className="text-[10px] text-slate-500 block">Pulse (BPM)</span>
-                <span className="font-mono font-bold text-xs text-slate-900">
-                  {vitals.pulseRate}
-                </span>
-              </div>
-              <div className="p-2 border border-slate-200 rounded-md bg-slate-50/50">
-                <span className="text-[10px] text-slate-500 block">SpO2 (%)</span>
-                <span className="font-mono font-bold text-xs text-slate-900">
-                  {vitals.spo2}%
-                </span>
-              </div>
-              <div className="p-2 border border-slate-200 rounded-md bg-slate-50/50">
-                <span className="text-[10px] text-slate-500 block">Temp (°F)</span>
-                <span className="font-mono font-bold text-xs text-slate-900">
-                  {vitals.temperature}°F
-                </span>
-              </div>
-              <div className="p-2 border border-slate-200 rounded-md bg-slate-50/50">
-                <span className="text-[10px] text-slate-500 block">Height / Wt</span>
-                <span className="font-mono font-bold text-xs text-slate-900">
-                  {vitals.heightCm}cm / {vitals.weightKg}kg
-                </span>
-              </div>
-              <div className="p-2 border border-slate-200 rounded-md bg-slate-50/50">
-                <span className="text-[10px] text-slate-500 block">BMI</span>
-                <span className="font-mono font-bold text-xs text-emerald-700">
-                  {vitals.heightCm && vitals.weightKg
-                    ? (vitals.weightKg / Math.pow(vitals.heightCm / 100, 2)).toFixed(1)
-                    : "22.4"}
-                </span>
-              </div>
-            </div>
-          </div>
 
           {/* Diagnoses (ICD-10) */}
           <div>
@@ -238,15 +196,14 @@ export function ComprehensivePatientReportModal({
                     <TableHead>Medicine Name</TableHead>
                     <TableHead className="w-24">Dosage</TableHead>
                     <TableHead className="w-24 text-center">Frequency</TableHead>
-                    <TableHead className="w-28">Timing</TableHead>
                     <TableHead className="w-20 text-center">Days</TableHead>
-                    <TableHead className="w-20 text-center">Qty</TableHead>
+                    <TableHead>Instructions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {prescriptions.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-4 text-slate-400">
+                      <TableCell colSpan={5} className="text-center py-4 text-slate-400">
                         No medications prescribed in this session.
                       </TableCell>
                     </TableRow>
@@ -260,15 +217,10 @@ export function ComprehensivePatientReportModal({
                         <TableCell className="text-center font-mono font-bold text-blue-700">
                           {rx.frequency}
                         </TableCell>
-                        <TableCell className="text-slate-600 capitalize">
-                          {rx.timing.replace("_", " ")}
-                        </TableCell>
                         <TableCell className="text-center text-slate-700">
-                          {rx.durationDays}d
+                          {rx.durationDays || "—"}
                         </TableCell>
-                        <TableCell className="text-center font-semibold text-slate-900">
-                          {rx.quantity}
-                        </TableCell>
+                        <TableCell className="text-slate-700">{rx.instructions || "—"}</TableCell>
                       </TableRow>
                     ))
                   )}
@@ -279,18 +231,13 @@ export function ComprehensivePatientReportModal({
 
           {/* Doctor Signature & Seal Footer */}
           <div className="pt-8 border-t border-slate-200 flex items-end justify-between">
-            <div className="text-[10px] text-slate-400 space-y-0.5">
-              <div>Generated electronically via Visual Eyez EMR System</div>
-              <div>Digitally signed and cryptographically verified under IT Act 2000</div>
+            <div className="text-[10px] text-slate-500">
+              Printed on {new Date().toLocaleString("en-IN")}
             </div>
             <div className="text-right">
               <div className="font-serif italic font-bold text-sm text-slate-900">
                 {appointment.doctorName}
               </div>
-              <div className="text-[11px] text-slate-600 font-medium">
-                MBBS, MD • Registered Medical Practitioner
-              </div>
-              <div className="text-[10px] text-slate-400">Reg: MCI-2015-88492</div>
             </div>
           </div>
         </div>

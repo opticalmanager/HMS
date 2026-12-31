@@ -83,7 +83,8 @@ export const doctorRole = ac.newRole({
   waitlist: ["read"],
   schedule: ["read", "manage_own"],
   prescription: ["read", "draft", "approve"],
-  billing: ["read", "draft"],
+  // Issuing also needs the `canIssueInvoices` toggle, which is off by default for doctors.
+  billing: ["read", "draft", "issue"],
   knowledge: ["read"],
 });
 

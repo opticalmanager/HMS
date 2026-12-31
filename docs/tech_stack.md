@@ -11,7 +11,7 @@
 | **Drizzle Kit** | `^0.31.1` | Schema Migration CLI | Declarative schema synchronization against Neon/PostgreSQL (`DATABASE_URL`). |
 | **PostgreSQL (`postgres`)** | `^3.4.5` | Relational Database + `pg_trgm` | ACID-compliant transactional database (Neon serverless Postgres / VPS Postgres) with GIN trigram indexes for medicine & tariff matching. |
 | **Better Auth** | `^1.x` | Multi-Tenant Auth & RBAC | `organization` plugin (`1 organization = 1 clinic`), `apiKey` plugin (Doctor Agent bearer tokens), `nextCookies()`, and `createAccessControl`. |
-| **Google GenAI SDK (`@google/genai`)** | Latest | Doctor AI Copilot | Multimodal audio dictation + structured clinical extraction (`TIER_REASONING`) and fast chat/tool loops (`TIER_FAST`) via `modules/ai/`. |
+| **Google GenAI SDK (`@google/genai`)** | Latest | Doctor AI Copilot | Multimodal audio dictation + structured clinical extraction (`TIER_REASONING`) and fast chat/tool loops (`TIER_FAST`) via `modules/ai/`. Optional env: `AI_MODEL_BACKUP` (used when the fast model is busy, default `gemini-3.1-flash-lite`) and `AI_MODEL_LIVE_SPEECH` (live dictation, default `gemini-transcribe-live-1`). |
 | **Zod** | Latest | Schema & Input Validation | Runtime request validation across every API route and structured LLM output schema. |
 | **Tailwind CSS** | `^4.0.0` | Styling & Design System | High-density clinical utility styling with zero-runtime overhead. |
 | **Lucide React** | `^0.487.0` | Clinical & System Icons | Consistent lightweight vector icon suite across navigation, copilot, printouts, and settings. |

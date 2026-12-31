@@ -7,6 +7,7 @@ import { auth } from "./auth";
 import { clinicRoles, type ClinicRole } from "./auth-permissions";
 import { getOrSetCache, invalidateCachePrefix } from "./server-cache";
 import {
+  STAFF_CONTROL_CATALOG,
   resolveEffectiveAllowedPages,
   resolvePageKeysForApiPath,
 } from "./staff-access";
@@ -443,8 +444,9 @@ export async function assertControl(
   if (role === "owner") return;
   const access = await getStaffAccessContext(clinicId, userId, role);
   if (access.controls?.[controlKey] !== true) {
+    const label = STAFF_CONTROL_CATALOG.find((c) => c.key === controlKey)?.label ?? controlKey;
     throw new ForbiddenError(
-      `Access forbidden: the '${controlKey}' operational control is disabled for your account`
+      `"${label}" is turned off in your Staff Access settings. Ask the clinic owner to turn it on.`
     );
   }
 }
@@ -548,6 +550,43 @@ export async function requireApiAccess(
   }
 
   return { ...session, scope };
+}
+
+export interface OpdAccessResult extends ApiAccessResult {
+  /** Branches this person may touch, or null when the route's own branch rules are enough. */
+  branchLimit: string[] | null;
+  /** False for people who may prepare drafts but not change a finalized record. */
+  canApprove: boolean;
+}
+
+/**
+ * Guard for OPD records and draft prescriptions. The person's own "OPD" page in Staff Access
+ * is enough to open them and to save drafts, whatever their designation. Without that page
+ * the role matrix decides, as everywhere else. Approving and finalizing never use this guard.
+ */
+export async function requireOpdAccess(
+  action: "read" | "draft",
+  options: ApiAccessOptions
+): Promise<OpdAccessResult> {
+  const session = await requireApiAccess(options);
+  const { clinicId, user, role, scope } = session;
+  const permission: PermissionCheck = { prescription: [action] };
+  const coveredByRole = roleHasPermission(role, permission);
+  if (!coveredByRole) await assertPageAccess(clinicId, user.id, role, "opd");
+  return {
+    ...session,
+    branchLimit: !coveredByRole && scope.isRestricted ? scope.allowedBranchIds : null,
+    canApprove: roleHasPermission(role, { prescription: ["approve"] }),
+  };
+}
+
+/** Rejects a record outside `branchLimit`. A record without a branch is rejected too. */
+export function assertInBranchLimit(
+  branchLimit: string[] | null,
+  branchId: string | null | undefined
+): void {
+  if (!branchLimit) return;
+  assertBranchInScope({ isRestricted: true, allowedBranchIds: branchLimit }, branchId);
 }
 
 /**

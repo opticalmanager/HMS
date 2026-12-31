@@ -9,11 +9,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import type { ReportColumn } from "@/services/reports.service";
+import type { ReportColumn, ReportRow } from "@/lib/reports-catalog";
 
 interface ReportsDataTableProps {
   columns: ReportColumn[];
-  rows: Array<Record<string, any>>;
+  rows: ReportRow[];
   totals?: Record<string, string | number>;
   emptyMessage?: string;
 }
@@ -89,13 +89,7 @@ export function ReportsDataTable({
     const upper = String(val).toUpperCase();
     if (
       upper === "PAID" ||
-      upper === "COMPLETED" ||
-      upper === "VERIFIED" ||
-      upper === "LINKED" ||
-      upper === "OPTIMAL" ||
-      upper === "SUCCESS" ||
-      upper === "STRONG" ||
-      upper === "HEALTHY"
+      upper === "COMPLETED"
     ) {
       return (
         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#e8f5e9] text-[#2e7d32] border border-[#c8e6c9]">
@@ -104,11 +98,8 @@ export function ReportsDataTable({
       );
     }
     if (
-      upper === "DUE" ||
       upper === "UNPAID" ||
-      upper === "PENDING" ||
-      upper.includes("CRITICAL") ||
-      upper === "FAILED"
+      upper === "EXPIRED"
     ) {
       return (
         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#ffebee] text-[#c2185b] border border-[#ffcdd2]">
@@ -118,9 +109,8 @@ export function ReportsDataTable({
     }
     if (
       upper === "PARTIAL" ||
-      upper === "PARTIALLY_PAID" ||
-      upper.includes("WARNING") ||
-      upper.includes("ATTENTION")
+      upper === "EXPIRES SOON" ||
+      upper === "LOW STOCK"
     ) {
       return (
         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
@@ -128,7 +118,7 @@ export function ReportsDataTable({
         </span>
       );
     }
-    if (upper === "CANCELLED" || upper === "REFUNDED" || upper === "OMITTED") {
+    if (upper === "CANCELLED") {
       return (
         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
           {upper}
@@ -211,9 +201,7 @@ export function ReportsDataTable({
 
                     const rawVal = row[col.key];
                     const isStatusColumn =
-                      col.key.toLowerCase().includes("status") ||
-                      col.key.toLowerCase().includes("sla") ||
-                      col.key.toLowerCase().includes("risk");
+                      col.key.toLowerCase().includes("status");
 
                     return (
                       <TableCell
@@ -263,7 +251,7 @@ export function ReportsDataTable({
                         style={stickyStyle}
                         className={`py-2.5 px-3 text-xs font-black uppercase text-slate-900 ${stickyClass}`}
                       >
-                        Grand Total
+                        Total
                       </TableCell>
                     );
                   }

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
+import { assertInBranchLimit, handleAuthError, requireOpdAccess } from "@/lib/auth-guard";
 import {
   PrescriptionDomainService,
   AlreadyApprovedError,
@@ -32,9 +32,10 @@ const patchPrescriptionSchema = z.object({
         genericName: z.string().nullable().optional(),
         medicineMasterId: z.string().nullable().optional(),
         strength: z.string().nullable().optional(),
-        dosage: z.string().min(1),
-        frequency: z.string().min(1),
-        durationDays: z.number().int().min(1).max(365),
+        // A draft may still miss these. The screen asks for them before approving.
+        dosage: z.string(),
+        frequency: z.string(),
+        durationDays: z.number().int().min(0).max(3650),
         instructions: z.string().optional(),
         confidence: z.number().optional(),
         matchScore: z.number().optional(),
@@ -49,10 +50,11 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId } = await requireApiAccess(
-      { prescription: ["read"] },
-      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
-    );
+    const { clinicId, branchLimit } = await requireOpdAccess("read", {
+      headers: request.headers,
+      redirectIfUnauthorized: false,
+      pathname: request.nextUrl.pathname,
+    });
 
     const { id } = await context.params;
     const prescription = await PrescriptionDomainService.getPrescriptionById(
@@ -65,6 +67,8 @@ export async function GET(
         { status: 404 }
       );
     }
+
+    assertInBranchLimit(branchLimit, prescription.branchId);
 
     return NextResponse.json({
       success: true,
@@ -80,10 +84,11 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId } = await requireApiAccess(
-      { prescription: ["draft"] },
-      { headers: request.headers, redirectIfUnauthorized: false, pathname: request.nextUrl.pathname }
-    );
+    const { clinicId, branchLimit } = await requireOpdAccess("draft", {
+      headers: request.headers,
+      redirectIfUnauthorized: false,
+      pathname: request.nextUrl.pathname,
+    });
 
     const { id } = await context.params;
     const body = await request.json().catch(() => null);
@@ -96,6 +101,11 @@ export async function PATCH(
         },
         { status: 400 }
       );
+    }
+
+    if (branchLimit) {
+      const existing = await PrescriptionDomainService.getPrescriptionById(clinicId, id);
+      assertInBranchLimit(branchLimit, existing?.branchId);
     }
 
     const updated = await PrescriptionDomainService.updateDraftPrescription(

@@ -475,6 +475,44 @@ export function CompactTextarea({
   );
 }
 
+export function CompactCheckbox({
+  label,
+  checked,
+  onChange,
+  disabled,
+  fieldPath,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+  fieldPath?: string;
+}) {
+  const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
+  return (
+    <label
+      data-eva-field={fieldPath}
+      data-eva-highlighted={isHighlighted ? "true" : undefined}
+      className={cn(
+        "inline-flex items-center gap-2 rounded-md text-xs font-semibold text-slate-700 cursor-pointer",
+        isHighlighted && "ring-2 ring-indigo-400/40 bg-indigo-50/40"
+      )}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => {
+          clear();
+          onChange(e.target.checked);
+        }}
+        disabled={disabled}
+        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+      />
+      <span>{label}</span>
+    </label>
+  );
+}
+
 export function SegmentedChoice({
   value,
   onChange,
@@ -591,32 +629,6 @@ export function RemoveRowButton({
     </button>
   );
 }
-
-export const VA_OPTIONS = [
-  "6/6",
-  "6/6p",
-  "6/9",
-  "6/9p",
-  "6/12",
-  "6/18",
-  "6/24",
-  "6/36",
-  "6/60",
-  "CF 3m",
-  "CF 1m",
-  "HM+",
-  "PL+",
-  "N6",
-  "N8",
-  "N10",
-  "N12",
-  "N18",
-  "N24",
-  "N36",
-] as const;
-
-export const NEAR_VA_OPTIONS = ["N5", "N6", "N8", "N10", "N12", "N18", "N24", "N36"] as const;
-
 export const SPH_SUGGESTIONS = [
   "Plano",
   "0.00",

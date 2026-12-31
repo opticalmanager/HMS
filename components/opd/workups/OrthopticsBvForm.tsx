@@ -11,23 +11,24 @@ import {
   EyeColumnHeader,
   AddRowButton,
   RemoveRowButton,
-  VA_OPTIONS,
-  NEAR_VA_OPTIONS,
   SPH_SUGGESTIONS,
   CYL_SUGGESTIONS,
   AXIS_SUGGESTIONS,
 } from "./ClinicalFormPrimitives";
+import {
+  NEAR_VA_OPTIONS,
+  NPA_METHOD_OPTIONS,
+  NPC_TARGET_OPTIONS,
+  PRISM_BAR_OPTIONS,
+  RETINOSCOPY_METHOD_OPTIONS,
+  VA_OPTIONS,
+} from "@/lib/opd/workup-options";
 
 interface OrthopticsBvFormProps {
   data: OrthopticsBvData;
   onChange: (next: OrthopticsBvData) => void;
   readOnly?: boolean;
 }
-
-const RETINOSCOPY_METHOD_OPTIONS = ["Dry", "Wet / Cycloplegic", "Dynamic", "Mohindra", "MEM"];
-const NPA_METHOD_OPTIONS = ["RAF Rule", "Push-Up", "Push-Down", "Minus Lens"];
-const NPC_TARGET_OPTIONS = ["Accommodative Target", "Penlight", "Penlight + Red/Green"];
-const PRISM_BAR_OPTIONS = ["Horizontal Prism Bar", "Vertical Prism Bar", "Rotary Prism"];
 
 export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormProps) {
   const addRetinoscopy = () => {
@@ -111,6 +112,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               <div>
                 <FieldLabel>Both</FieldLabel>
                 <CompactSelect
+                  fieldPath="distanceBcva.both"
                   value={data.distanceBcva.both}
                   onChange={(v) => onChange({ ...data, distanceBcva: { ...data.distanceBcva, both: v } })}
                   options={VA_OPTIONS}
@@ -126,6 +128,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               <div>
                 <FieldLabel>Right</FieldLabel>
                 <CompactSelect
+                  fieldPath="nearBcva.right"
                   value={data.nearBcva.right}
                   onChange={(v) => onChange({ ...data, nearBcva: { ...data.nearBcva, right: v } })}
                   options={NEAR_VA_OPTIONS}
@@ -135,6 +138,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               <div>
                 <FieldLabel>Left</FieldLabel>
                 <CompactSelect
+                  fieldPath="nearBcva.left"
                   value={data.nearBcva.left}
                   onChange={(v) => onChange({ ...data, nearBcva: { ...data.nearBcva, left: v } })}
                   options={NEAR_VA_OPTIONS}
@@ -144,6 +148,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               <div>
                 <FieldLabel>Both</FieldLabel>
                 <CompactSelect
+                  fieldPath="nearBcva.both"
                   value={data.nearBcva.both}
                   onChange={(v) => onChange({ ...data, nearBcva: { ...data.nearBcva, both: v } })}
                   options={NEAR_VA_OPTIONS}
@@ -188,6 +193,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                         <div className="flex flex-col items-center gap-1.5 bg-slate-50/70 rounded-lg p-2.5 border border-slate-300/80/70">
                           <CompactInput
+                            fieldPath={`retinoscopyEntries.${idx}.${eyeKey}.top`}
                             value={eyeData.top}
                             onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "top", v)}
                             placeholder="Vert"
@@ -196,6 +202,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                           />
                           <div className="flex items-center gap-1.5 w-full justify-center">
                             <CompactInput
+                              fieldPath={`retinoscopyEntries.${idx}.${eyeKey}.left`}
                               value={eyeData.left}
                               onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "left", v)}
                               placeholder="Horiz L"
@@ -204,6 +211,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                             />
                             <span className="text-slate-400 font-bold text-sm">+</span>
                             <CompactInput
+                              fieldPath={`retinoscopyEntries.${idx}.${eyeKey}.right`}
                               value={eyeData.right}
                               onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "right", v)}
                               placeholder="Horiz R"
@@ -212,6 +220,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                             />
                           </div>
                           <CompactInput
+                            fieldPath={`retinoscopyEntries.${idx}.${eyeKey}.bottom`}
                             value={eyeData.bottom}
                             onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "bottom", v)}
                             placeholder="Axis °"
@@ -223,6 +232,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                         <div>
                           <FieldLabel>Retinoscopy Method</FieldLabel>
                           <CompactSelect
+                            fieldPath={`retinoscopyEntries.${idx}.${eyeKey}.method`}
                             value={eyeData.method}
                             onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "method", v)}
                             options={RETINOSCOPY_METHOD_OPTIONS}
@@ -236,6 +246,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                         <div>
                           <FieldLabel>Sph</FieldLabel>
                           <CompactSelect
+                            fieldPath={`retinoscopyEntries.${idx}.${eyeKey}.sph`}
                             value={eyeData.sph}
                             onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "sph", v)}
                             options={SPH_SUGGESTIONS}
@@ -246,6 +257,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                         <div>
                           <FieldLabel>Cyl</FieldLabel>
                           <CompactSelect
+                            fieldPath={`retinoscopyEntries.${idx}.${eyeKey}.cyl`}
                             value={eyeData.cyl}
                             onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "cyl", v)}
                             options={CYL_SUGGESTIONS}
@@ -256,6 +268,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                         <div>
                           <FieldLabel>Axis</FieldLabel>
                           <CompactSelect
+                            fieldPath={`retinoscopyEntries.${idx}.${eyeKey}.axis`}
                             value={eyeData.axis}
                             onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "axis", v)}
                             options={AXIS_SUGGESTIONS}
@@ -268,6 +281,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                       <div>
                         <FieldLabel>Notes</FieldLabel>
                         <CompactInput
+                          fieldPath={`retinoscopyEntries.${idx}.${eyeKey}.notes`}
                           value={eyeData.notes}
                           onChange={(v) => updateRetinoscopyEye(idx, eyeKey, "notes", v)}
                           placeholder="Reflex quality, scissor reflex, etc."
@@ -291,6 +305,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               <div>
                 <FieldLabel>NPA Method</FieldLabel>
                 <CompactSelect
+                  fieldPath="npa.method"
                   value={data.npa.method}
                   onChange={(v) => onChange({ ...data, npa: { ...data.npa, method: v } })}
                   options={NPA_METHOD_OPTIONS}
@@ -300,6 +315,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               <div>
                 <FieldLabel>OD</FieldLabel>
                 <CompactInput
+                  fieldPath="npa.odCm"
                   value={data.npa.odCm}
                   onChange={(v) => onChange({ ...data, npa: { ...data.npa, odCm: v } })}
                   unit="cm"
@@ -309,6 +325,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               <div>
                 <FieldLabel>OS</FieldLabel>
                 <CompactInput
+                  fieldPath="npa.osCm"
                   value={data.npa.osCm}
                   onChange={(v) => onChange({ ...data, npa: { ...data.npa, osCm: v } })}
                   unit="cm"
@@ -318,6 +335,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
               <div>
                 <FieldLabel>OU</FieldLabel>
                 <CompactInput
+                  fieldPath="npa.ouCm"
                   value={data.npa.ouCm}
                   onChange={(v) => onChange({ ...data, npa: { ...data.npa, ouCm: v } })}
                   unit="cm"
@@ -331,6 +349,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <FieldLabel className="text-slate-800">NPC (Break / Recovery)</FieldLabel>
             <div className="grid grid-cols-2 gap-2">
               <CompactInput
+                fieldPath="npc.ouCm1"
                 value={data.npc.ouCm1}
                 onChange={(v) => onChange({ ...data, npc: { ...data.npc, ouCm1: v } })}
                 prefix="OU"
@@ -338,12 +357,14 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 disabled={readOnly}
               />
               <CompactSelect
+                fieldPath="npc.target1"
                 value={data.npc.target1}
                 onChange={(v) => onChange({ ...data, npc: { ...data.npc, target1: v } })}
                 options={NPC_TARGET_OPTIONS}
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="npc.ouCm2"
                 value={data.npc.ouCm2}
                 onChange={(v) => onChange({ ...data, npc: { ...data.npc, ouCm2: v } })}
                 prefix="OU"
@@ -351,6 +372,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 disabled={readOnly}
               />
               <CompactSelect
+                fieldPath="npc.target2"
                 value={data.npc.target2}
                 onChange={(v) => onChange({ ...data, npc: { ...data.npc, target2: v } })}
                 options={NPC_TARGET_OPTIONS}
@@ -368,6 +390,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div>
               <FieldLabel>OD</FieldLabel>
               <CompactInput
+                fieldPath="accommodativeFacility.odCpm"
                 value={data.accommodativeFacility.odCpm}
                 onChange={(v) =>
                   onChange({ ...data, accommodativeFacility: { ...data.accommodativeFacility, odCpm: v } })
@@ -379,6 +402,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div>
               <FieldLabel>OS</FieldLabel>
               <CompactInput
+                fieldPath="accommodativeFacility.osCpm"
                 value={data.accommodativeFacility.osCpm}
                 onChange={(v) =>
                   onChange({ ...data, accommodativeFacility: { ...data.accommodativeFacility, osCpm: v } })
@@ -390,6 +414,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div>
               <FieldLabel>OU</FieldLabel>
               <CompactInput
+                fieldPath="accommodativeFacility.ouCpm"
                 value={data.accommodativeFacility.ouCpm}
                 onChange={(v) =>
                   onChange({ ...data, accommodativeFacility: { ...data.accommodativeFacility, ouCpm: v } })
@@ -401,6 +426,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div>
               <FieldLabel>Accommodative Flipper Used</FieldLabel>
               <CompactInput
+                fieldPath="accommodativeFacility.flipperUsedD"
                 value={data.accommodativeFacility.flipperUsedD}
                 onChange={(v) =>
                   onChange({
@@ -421,6 +447,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div>
               <FieldLabel>OU</FieldLabel>
               <CompactInput
+                fieldPath="vergenceFacility.ouCpm"
                 value={data.vergenceFacility.ouCpm}
                 onChange={(v) =>
                   onChange({ ...data, vergenceFacility: { ...data.vergenceFacility, ouCpm: v } })
@@ -432,6 +459,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div>
               <FieldLabel>Vergence Flipper Used</FieldLabel>
               <CompactInput
+                fieldPath="vergenceFacility.flipperUsedPrism"
                 value={data.vergenceFacility.flipperUsedPrism}
                 onChange={(v) =>
                   onChange({
@@ -452,6 +480,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
         <div className="max-w-xs">
           <FieldLabel>With Prism Bar</FieldLabel>
           <CompactSelect
+            fieldPath="fusionVergenceRange.withPrismBar"
             value={data.fusionVergenceRange.withPrismBar}
             onChange={(v) =>
               onChange({ ...data, fusionVergenceRange: { ...data.fusionVergenceRange, withPrismBar: v } })
@@ -476,6 +505,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 <td className="px-3 py-2 font-bold text-slate-800">NFV</td>
                 <td className="px-3 py-2">
                   <CompactInput
+                    fieldPath="fusionVergenceRange.nfvBlur"
                     value={data.fusionVergenceRange.nfvBlur}
                     onChange={(v) =>
                       onChange({ ...data, fusionVergenceRange: { ...data.fusionVergenceRange, nfvBlur: v } })
@@ -486,6 +516,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 </td>
                 <td className="px-3 py-2">
                   <CompactInput
+                    fieldPath="fusionVergenceRange.nfvBreak"
                     value={data.fusionVergenceRange.nfvBreak}
                     onChange={(v) =>
                       onChange({ ...data, fusionVergenceRange: { ...data.fusionVergenceRange, nfvBreak: v } })
@@ -496,6 +527,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 </td>
                 <td className="px-3 py-2">
                   <CompactInput
+                    fieldPath="fusionVergenceRange.nfvRecovery"
                     value={data.fusionVergenceRange.nfvRecovery}
                     onChange={(v) =>
                       onChange({
@@ -512,6 +544,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 <td className="px-3 py-2 font-bold text-slate-800">PFV</td>
                 <td className="px-3 py-2">
                   <CompactInput
+                    fieldPath="fusionVergenceRange.pfvBlur"
                     value={data.fusionVergenceRange.pfvBlur}
                     onChange={(v) =>
                       onChange({ ...data, fusionVergenceRange: { ...data.fusionVergenceRange, pfvBlur: v } })
@@ -522,6 +555,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 </td>
                 <td className="px-3 py-2">
                   <CompactInput
+                    fieldPath="fusionVergenceRange.pfvBreak"
                     value={data.fusionVergenceRange.pfvBreak}
                     onChange={(v) =>
                       onChange({ ...data, fusionVergenceRange: { ...data.fusionVergenceRange, pfvBreak: v } })
@@ -532,6 +566,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 </td>
                 <td className="px-3 py-2">
                   <CompactInput
+                    fieldPath="fusionVergenceRange.pfvRecovery"
                     value={data.fusionVergenceRange.pfvRecovery}
                     onChange={(v) =>
                       onChange({
@@ -555,6 +590,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-semibold text-slate-600">Working distance</span>
               <CompactInput
+                fieldPath="vts.workingDistanceInches"
                 value={data.vts.workingDistanceInches}
                 onChange={(v) => onChange({ ...data, vts: { ...data.vts, workingDistanceInches: v } })}
                 unit="in"
@@ -571,6 +607,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 <div>
                   <FieldLabel>Break</FieldLabel>
                   <CompactInput
+                    fieldPath="vts.biBreak"
                     value={data.vts.biBreak}
                     onChange={(v) => onChange({ ...data, vts: { ...data.vts, biBreak: v } })}
                     unit="Δ"
@@ -580,6 +617,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 <div>
                   <FieldLabel>Recovery</FieldLabel>
                   <CompactInput
+                    fieldPath="vts.biRecovery"
                     value={data.vts.biRecovery}
                     onChange={(v) => onChange({ ...data, vts: { ...data.vts, biRecovery: v } })}
                     unit="Δ"
@@ -595,6 +633,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 <div>
                   <FieldLabel>Break</FieldLabel>
                   <CompactInput
+                    fieldPath="vts.boBreak"
                     value={data.vts.boBreak}
                     onChange={(v) => onChange({ ...data, vts: { ...data.vts, boBreak: v } })}
                     unit="Δ"
@@ -604,6 +643,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 <div>
                   <FieldLabel>Recovery</FieldLabel>
                   <CompactInput
+                    fieldPath="vts.boRecovery"
                     value={data.vts.boRecovery}
                     onChange={(v) => onChange({ ...data, vts: { ...data.vts, boRecovery: v } })}
                     unit="Δ"
@@ -617,6 +657,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
           <div>
             <FieldLabel>VTS Notes</FieldLabel>
             <CompactTextarea
+              fieldPath="vts.notes"
               value={data.vts.notes}
               onChange={(v) => onChange({ ...data, vts: { ...data.vts, notes: v } })}
               disabled={readOnly}
@@ -633,6 +674,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div>
               <FieldLabel>NRA (+)</FieldLabel>
               <CompactInput
+                fieldPath="nra"
                 value={data.nra}
                 onChange={(v) => onChange({ ...data, nra: v })}
                 prefix="+"
@@ -642,6 +684,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div>
               <FieldLabel>PRA (-)</FieldLabel>
               <CompactInput
+                fieldPath="pra"
                 value={data.pra}
                 onChange={(v) => onChange({ ...data, pra: v })}
                 prefix="-"
@@ -654,6 +697,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div className="space-y-2">
               <FieldLabel className="text-slate-800">Spherical Adds — OD</FieldLabel>
               <CompactInput
+                fieldPath="sphericalAdds.odPlus"
                 value={data.sphericalAdds.odPlus}
                 onChange={(v) =>
                   onChange({ ...data, sphericalAdds: { ...data.sphericalAdds, odPlus: v } })
@@ -662,6 +706,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="sphericalAdds.odMinus"
                 value={data.sphericalAdds.odMinus}
                 onChange={(v) =>
                   onChange({ ...data, sphericalAdds: { ...data.sphericalAdds, odMinus: v } })
@@ -673,6 +718,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
             <div className="space-y-2">
               <FieldLabel className="text-slate-800">Spherical Adds — OS</FieldLabel>
               <CompactInput
+                fieldPath="sphericalAdds.osPlus"
                 value={data.sphericalAdds.osPlus}
                 onChange={(v) =>
                   onChange({ ...data, sphericalAdds: { ...data.sphericalAdds, osPlus: v } })
@@ -681,6 +727,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="sphericalAdds.osMinus"
                 value={data.sphericalAdds.osMinus}
                 onChange={(v) =>
                   onChange({ ...data, sphericalAdds: { ...data.sphericalAdds, osMinus: v } })
@@ -696,6 +743,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
           <div>
             <FieldLabel>Other Investigations</FieldLabel>
             <CompactTextarea
+              fieldPath="otherInvestigations"
               value={data.otherInvestigations}
               onChange={(v) => onChange({ ...data, otherInvestigations: v })}
               disabled={readOnly}
@@ -705,6 +753,7 @@ export function OrthopticsBvForm({ data, onChange, readOnly }: OrthopticsBvFormP
           <div>
             <FieldLabel>Other Comments</FieldLabel>
             <CompactTextarea
+              fieldPath="otherComments"
               value={data.otherComments}
               onChange={(v) => onChange({ ...data, otherComments: v })}
               disabled={readOnly}

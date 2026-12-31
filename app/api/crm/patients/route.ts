@@ -307,7 +307,8 @@ export async function GET(request: NextRequest) {
           .select({
             patientId: invoices.patientId,
             invoiceCount: sql<number>`count(*)::int`,
-            outstandingBalance: sql<string>`COALESCE(sum(${invoices.balanceDue}), 0)::text`,
+            // A draft bill is not owed yet
+            outstandingBalance: sql<string>`COALESCE(sum(${invoices.balanceDue}) FILTER (WHERE ${invoices.status} <> 'DRAFT'), 0)::text`,
           })
           .from(invoices)
           .where(and(...invConds))

@@ -11,7 +11,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { clinicalStore } from "@/services/clinical-store";
 import { formatCurrencyINR } from "@/utils/formatting";
 import { formatSessionLabel } from "@/utils/appointment-time";
 import { getAppointmentStatusMeta } from "@/utils/appointment-status";
@@ -168,7 +167,6 @@ export function AppointmentDetailsPopover({
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Failed to update appointment status");
       }
-      clinicalStore.updateAppointmentStatus(appointment.id, status);
       if (status === "arrived" && appointment.patientIsFrequentRescheduler) {
         toast.warning(
           `Checked in. Note: Patient has Frequent Reschedule tag (${appointment.patientRescheduleCount90d ?? 3}x in 90d).`
@@ -207,7 +205,6 @@ export function AppointmentDetailsPopover({
       } else if (data.appointment?.rescheduleApprovalStatus === "PENDING") {
         toast.info("Therapy/Rehab reschedule queued for treating practitioner approval.");
       } else {
-        clinicalStore.rescheduleAppointment(appointment.id, newDate, newSlot);
         toast.success("Appointment rescheduled & old slot released to waitlist.");
       }
 
@@ -295,7 +292,6 @@ export function AppointmentDetailsPopover({
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Failed to complete consultation");
       }
-      clinicalStore.updateAppointmentStatus(appointment.id, "completed");
       if (onApprovalChanged) onApprovalChanged();
       toast.success(
         data.followUpAppointment
@@ -328,7 +324,6 @@ export function AppointmentDetailsPopover({
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Failed to cancel appointment");
       }
-      clinicalStore.cancelAppointment(appointment.id, "Cancelled from calendar popover");
       toast.success("Appointment cancelled & freed slot cascaded to waitlist.");
       if (onApprovalChanged) onApprovalChanged();
       onOpenChange(false);

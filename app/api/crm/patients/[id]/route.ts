@@ -21,6 +21,7 @@ const updatePatientSchema = z.object({
   email: z.string().email().optional(),
   address: z.string().nullable().optional(),
   permanentAddress: z.string().nullable().optional(),
+  city: z.string().trim().max(120).optional(),
   bloodGroup: z.enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]).optional(),
   allergies: z.array(z.string()).optional(),
   chronicConditions: z.array(z.string()).optional(),

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Lock,
+  Pill,
   Plus,
   Receipt,
   X,
@@ -16,6 +17,8 @@ import {
   type OpdWorkupReason,
 } from "@/lib/validations/opd-workup";
 
+export type OpdExtraTab = "rx" | "bill";
+
 interface OpdReasonSelectorProps {
   selectedReason: OpdWorkupReason;
   addedPages: OpdWorkupReason[];
@@ -26,8 +29,15 @@ interface OpdReasonSelectorProps {
   dirtyReasons?: OpdWorkupReason[];
   statusByReason?: Partial<Record<OpdWorkupReason, "DRAFT" | "FINALIZED">>;
   appointmentTypeName?: string | null;
+  onOpenPrescriptionModal?: () => void;
   onOpenBillingModal?: () => void;
+  rxCount?: number;
   billCount?: number;
+  /**
+   * Set where the prescription and the bill are tabs next to the forms, instead of buttons
+   * that open their own page. Null while one of the forms is shown.
+   */
+  openTab?: OpdExtraTab | null;
 }
 
 export function OpdReasonSelector({
@@ -40,9 +50,31 @@ export function OpdReasonSelector({
   dirtyReasons = [],
   statusByReason = {},
   appointmentTypeName,
+  onOpenPrescriptionModal,
   onOpenBillingModal,
+  rxCount = 0,
   billCount = 0,
+  openTab,
 }: OpdReasonSelectorProps) {
+  const extraTabs =
+    openTab === undefined
+      ? []
+      : [
+          {
+            key: "rx" as const,
+            label: "Prescription",
+            icon: Pill,
+            count: rxCount,
+            open: onOpenPrescriptionModal,
+          },
+          {
+            key: "bill" as const,
+            label: "Bill",
+            icon: Receipt,
+            count: billCount,
+            open: onOpenBillingModal,
+          },
+        ].filter((tab) => tab.open);
   const [addMenuOpen, setAddMenuOpen] = React.useState(false);
   const addMenuRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -73,15 +105,14 @@ export function OpdReasonSelector({
 
   const handleTablistKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-    if (addedPages.length === 0) return;
-    e.preventDefault();
-    const idx = addedPages.indexOf(selectedReason);
+    const tabs = [
+      ...addedPages.map((reason) => ({ key: reason, open: () => onSelectReason(reason) })),
+      ...extraTabs,
+    ];
+    const idx = tabs.findIndex((tab) => tab.key === (openTab ?? selectedReason));
     if (idx === -1) return;
-    const nextIdx =
-      e.key === "ArrowRight"
-        ? (idx + 1) % addedPages.length
-        : (idx - 1 + addedPages.length) % addedPages.length;
-    onSelectReason(addedPages[nextIdx]);
+    e.preventDefault();
+    tabs[(idx + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length].open?.();
   };
 
   return (
@@ -97,15 +128,14 @@ export function OpdReasonSelector({
         >
           {addedPages.map((reason) => {
             const tabMeta = OPD_WORKUP_META[reason];
-            const isActive = reason === selectedReason;
+            const isActive = !openTab && reason === selectedReason;
             const isTabSaved = savedSet.has(reason);
             const isTabDirty = dirtySet.has(reason);
             const isTabFinalized = statusByReason[reason] === "FINALIZED";
             const canClose =
               Boolean(onRemovePage) &&
               addedPages.length > 1 &&
-              !isTabFinalized &&
-              !isTabSaved;
+              !isTabFinalized;
 
             return (
               <div
@@ -120,7 +150,7 @@ export function OpdReasonSelector({
                     onSelectReason(reason);
                   }
                 }}
-                className={`group inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer shrink-0 select-none ${
+                className={`group inline-flex items-center gap-1.5 h-7 pointer-coarse:h-11 px-2.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer shrink-0 select-none ${
                   isActive
                     ? "bg-blue-600 text-white border-blue-600 shadow-xs"
                     : "bg-slate-50/90 text-slate-700 border-slate-200 hover:bg-white hover:border-slate-300 hover:text-slate-900"
@@ -129,7 +159,7 @@ export function OpdReasonSelector({
                   isTabFinalized
                     ? " (Finalized)"
                     : isTabDirty
-                    ? " (Unsaved changes preserved)"
+                    ? " (Not saved yet)"
                     : isTabSaved
                     ? " (Saved)"
                     : ""
@@ -184,6 +214,24 @@ export function OpdReasonSelector({
               </div>
             );
           })}
+          {extraTabs.map(({ key, label, icon: Icon, count, open }) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={openTab === key}
+              onClick={open}
+              className={`inline-flex items-center gap-1.5 h-7 pointer-coarse:h-11 px-2.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer shrink-0 select-none ${
+                openTab === key
+                  ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                  : "bg-slate-50/90 text-slate-700 border-slate-200 hover:bg-white hover:border-slate-300 hover:text-slate-900"
+              }`}
+              title={count > 0 ? `${label} (${count} saved for this patient)` : label}
+            >
+              <Icon className="h-3 w-3 shrink-0" />
+              {label}
+            </button>
+          ))}
         </div>
 
         {/* + Add Medical Sheet Popover (outside the scroll container so the menu is never clipped) */}
@@ -324,7 +372,7 @@ export function OpdReasonSelector({
 
         {/* Right: Quick Bills */}
         <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-          {onOpenBillingModal && (
+          {openTab === undefined && onOpenBillingModal && (
             <Button
               type="button"
               variant="outline"

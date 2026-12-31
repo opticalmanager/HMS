@@ -1,14 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { eq, and, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
-import { doctors } from "@/db/schema/doctors";
-import { patients } from "@/db/schema/patients";
 import { appointments } from "@/db/schema/appointments";
 import { member } from "@/db/schema/auth";
 import { staffProfiles } from "@/db/schema/staff";
 import { staffNotifications } from "@/db/schema/notifications";
 import { publishStaffNotification } from "@/lib/realtime/notification-bus";
-import { normalizePhoneE164 } from "@/lib/phone";
 import {
   requireApiAccess,
   handleAuthError,
@@ -17,10 +14,12 @@ import {
   getEffectiveBranchScope,
   assertBranchInScope,
 } from "@/lib/auth-guard";
-import { ScheduleService } from "@/services/domain/schedule-service";
-import { AppointmentDomainService } from "@/services/domain/appointment-service";
-import { PatientDomainService } from "@/services/domain/patient-service";
-import { EnquiryService } from "@/services/domain/enquiry-service";
+import {
+  AppointmentDomainService,
+  SchedulingRuleError,
+  SlotBlockedError,
+  SlotConflictError,
+} from "@/services/domain/appointment-service";
 import { canUseEvaTool } from "@/modules/ai/copilot/access-policy";
 import { confirmActionSchema } from "@/modules/ai/copilot/confirm-contract";
 
@@ -60,142 +59,6 @@ export async function POST(request: NextRequest) {
       throw new ForbiddenError(accessCheck.reason || "Action not permitted by your Staff Access settings.");
     }
 
-    if (parsed.data.action === "CONFIRM_BLOCK_SLOT") {
-      // Doctor ownership check when doctor role blocks own slot
-      if (role === "doctor") {
-        const [doctorProfile] = await db
-          .select({ id: doctors.id, userId: doctors.userId })
-          .from(doctors)
-          .where(
-            and(
-              eq(doctors.organizationId, clinicId),
-              eq(doctors.id, parsed.data.doctorId)
-            )
-          )
-          .limit(1);
-
-        if (!doctorProfile || doctorProfile.userId !== user.id) {
-          throw new ForbiddenError("Doctor ownership mismatch: You can only block slots for your own doctor profile.");
-        }
-      }
-
-      // Step 2 of 2-Step Destructive Action: dryRun = false
-      const result = await ScheduleService.blockDoctorSlot(clinicId, {
-        doctorId: parsed.data.doctorId,
-        startAt: new Date(parsed.data.startAt),
-        endAt: new Date(parsed.data.endAt),
-        reason: parsed.data.reason || "Doctor schedule blocked via Copilot",
-        createdByUserId: user.id,
-        createdVia: "WEB",
-        notifyAffectedPatients: parsed.data.notifyAffectedPatients ?? true,
-        dryRun: false,
-      });
-
-      return NextResponse.json({
-        success: true,
-        action: "CONFIRM_BLOCK_SLOT",
-        result,
-      });
-    }
-
-    if (parsed.data.action === "CONFIRM_BOOK_FOLLOWUP") {
-      if (branchScope.isRestricted) {
-        assertBranchInScope(branchScope, parsed.data.branchId ?? null);
-      }
-
-      const appointment = await AppointmentDomainService.createAppointment(clinicId, {
-        patientId: parsed.data.patientId,
-        doctorId: parsed.data.doctorId,
-        branchId: parsed.data.branchId || undefined,
-        department: parsed.data.department,
-        appointmentDate: parsed.data.appointmentDate,
-        timeSlot: parsed.data.timeSlot,
-        chiefComplaints: parsed.data.chiefComplaints || "Follow-up consultation",
-        source: "WEB",
-      });
-
-      return NextResponse.json({
-        success: true,
-        action: "CONFIRM_BOOK_FOLLOWUP",
-        appointment,
-      });
-    }
-
-    if (parsed.data.action === "CONFIRM_REGISTER_PATIENT") {
-      if (branchScope.isRestricted) {
-        assertBranchInScope(branchScope, parsed.data.branchId ?? null);
-      }
-
-      const created = await PatientDomainService.intakePatient(
-        clinicId,
-        {
-          fullName: parsed.data.fullName,
-          phone: parsed.data.phone,
-          gender: parsed.data.gender,
-          age: parsed.data.age ?? null,
-          city: parsed.data.city ?? null,
-          allergies: parsed.data.allergies,
-          chronicConditions: parsed.data.chronicConditions,
-          branchId: parsed.data.branchId ?? null,
-          source: "AI_COPILOT",
-        },
-        { userId: user.id, role, userEmail: user.email }
-      );
-
-      return NextResponse.json({
-        success: true,
-        action: "CONFIRM_REGISTER_PATIENT",
-        patient: created.patient,
-        isExisting: created.isExisting,
-      });
-    }
-
-    if (parsed.data.action === "CONFIRM_UPDATE_PATIENT") {
-      if (
-        role !== "owner" &&
-        staffAccess.canAccessAllClinicPatients === false &&
-        branchScope.isRestricted
-      ) {
-        const [patScope] = await db
-          .select({ branchId: patients.branchId })
-          .from(patients)
-          .where(and(eq(patients.organizationId, clinicId), eq(patients.id, parsed.data.patientId)))
-          .limit(1);
-        if (!patScope) {
-          return NextResponse.json({ success: false, error: "Patient not found" }, { status: 404 });
-        }
-        assertBranchInScope(branchScope, patScope.branchId);
-      }
-
-      const updateFields: Record<string, unknown> = { updatedAt: new Date() };
-      const u = parsed.data.updates;
-      if (u.phone) {
-        updateFields.phone = u.phone;
-        const e164 = normalizePhoneE164(u.phone);
-        if (e164) updateFields.phoneE164 = e164;
-      }
-      if (u.city !== undefined) updateFields.city = u.city;
-      if (u.address !== undefined) updateFields.address = u.address;
-      if (u.allergies !== undefined) updateFields.allergies = u.allergies;
-      if (u.chronicConditions !== undefined) updateFields.chronicConditions = u.chronicConditions;
-
-      const [updated] = await db
-        .update(patients)
-        .set(updateFields)
-        .where(and(eq(patients.organizationId, clinicId), eq(patients.id, parsed.data.patientId)))
-        .returning();
-
-      if (!updated) {
-        return NextResponse.json({ success: false, error: "Patient not found" }, { status: 404 });
-      }
-
-      return NextResponse.json({
-        success: true,
-        action: "CONFIRM_UPDATE_PATIENT",
-        patient: updated,
-      });
-    }
-
     if (parsed.data.action === "CONFIRM_APPOINTMENT_STATUS") {
       if (branchScope.isRestricted) {
         const [apptScope] = await db
@@ -214,56 +77,40 @@ export async function POST(request: NextRequest) {
         assertBranchInScope(branchScope, apptScope.branchId);
       }
 
-      const now = new Date();
-      const [updated] = await db
-        .update(appointments)
-        .set({
-          status: parsed.data.nextStatus,
-          ...(parsed.data.nextStatus === "cancelled" && parsed.data.reason
-            ? { cancellationReason: parsed.data.reason }
-            : {}),
-          ...(parsed.data.nextStatus === "arrived" ? { checkedInAt: now } : {}),
-          ...(parsed.data.nextStatus === "completed" ? { completedAt: now } : {}),
-          updatedAt: now,
-        })
-        .where(and(eq(appointments.organizationId, clinicId), eq(appointments.id, parsed.data.appointmentId)))
-        .returning();
-
-      if (!updated) {
-        return NextResponse.json({ success: false, error: "Appointment not found" }, { status: 404 });
+      // The same service as the Appointments page, so its rules, messages and waitlist
+      // steps also apply here.
+      const change = parsed.data;
+      try {
+        const updated = await AppointmentDomainService.updateAppointment(
+          clinicId,
+          change.appointmentId,
+          {
+            status: change.nextStatus,
+            ...(change.nextStatus === "cancelled" && change.reason
+              ? { cancellationReason: change.reason }
+              : {}),
+          },
+          { userId: user.id, role, userEmail: user.email }
+        );
+        if (!updated) {
+          return NextResponse.json({ success: false, error: "Appointment not found" }, { status: 404 });
+        }
+        return NextResponse.json({ success: true, action: change.action, appointment: updated });
+      } catch (err) {
+        if (err instanceof SlotConflictError || err instanceof SlotBlockedError) {
+          return NextResponse.json(
+            { success: false, error: err.message, code: err.code, suggestedSlots: err.suggestedSlots },
+            { status: 409 }
+          );
+        }
+        if (err instanceof SchedulingRuleError) {
+          return NextResponse.json(
+            { success: false, error: err.message, code: err.code },
+            { status: err.status }
+          );
+        }
+        throw err;
       }
-
-      return NextResponse.json({
-        success: true,
-        action: "CONFIRM_APPOINTMENT_STATUS",
-        appointment: updated,
-      });
-    }
-
-    if (parsed.data.action === "CONFIRM_CREATE_ENQUIRY") {
-      if (branchScope.isRestricted) {
-        assertBranchInScope(branchScope, parsed.data.branchId ?? null);
-      }
-
-      const ticket = await EnquiryService.createEnquiryTicket(
-        clinicId,
-        {
-          branchId: parsed.data.branchId ?? null,
-          channel: parsed.data.channel,
-          patientName: parsed.data.patientName,
-          phone: parsed.data.phone,
-          chiefComplaint: parsed.data.chiefComplaint ?? null,
-          preferredDate: parsed.data.preferredDate ?? null,
-          notes: parsed.data.notes ?? null,
-        },
-        { userId: user.id, role, userEmail: user.email }
-      );
-
-      return NextResponse.json({
-        success: true,
-        action: "CONFIRM_CREATE_ENQUIRY",
-        ticket,
-      });
     }
 
     if (parsed.data.action === "CONFIRM_NOTIFY_STAFF") {

@@ -10,7 +10,6 @@ import {
   CompactTextarea,
   AddRowButton,
   RemoveRowButton,
-  VA_OPTIONS,
   SPH_SUGGESTIONS,
   CYL_SUGGESTIONS,
   AXIS_SUGGESTIONS,
@@ -18,26 +17,22 @@ import {
   PRISM_SUGGESTIONS,
   BASE_SUGGESTIONS,
 } from "./ClinicalFormPrimitives";
+import {
+  ANTI_MYOPIA_STRATEGIES,
+  PARENT_MYOPIA_OPTIONS,
+  SIBLING_MYOPIA_OPTIONS,
+  THORINGTON_OPTIONS,
+  TIME_UNIT_OPTIONS,
+  VA_OPTIONS,
+  VIEWING_DISTANCE_OPTIONS,
+  YES_NO_NA,
+} from "@/lib/opd/workup-options";
 
 interface MyopiaCaseSheetFormProps {
   data: MyopiaCaseSheetData;
   onChange: (next: MyopiaCaseSheetData) => void;
   readOnly?: boolean;
 }
-
-const ANTI_MYOPIA_STRATEGIES = [
-  "None",
-  "Low-Dose Atropine (0.01% / 0.05%)",
-  "DIMS / Defocus Spectacle Lenses (Miyosmart / Stellest)",
-  "Orthokeratology (Ortho-K)",
-  "Multifocal Soft Contact Lenses",
-  "Combination Therapy",
-];
-const YES_NO_NA = ["Yes", "No", "Occasional"];
-const PARENT_MYOPIA_OPTIONS = ["None", "Mother Only", "Father Only", "Both Parents", "Unknown"];
-const TIME_UNIT_OPTIONS = ["Hours", "Minutes"];
-const VIEWING_DISTANCE_OPTIONS = ["< 20 cm (Very Close)", "20 - 30 cm", "30 - 40 cm (Normal)", "> 40 cm"];
-const THORINGTON_OPTIONS = ["Orthophoria", "Esophoria", "Exophoria", "Lead", "Lag", "Not Tested"];
 
 export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseSheetFormProps) {
   const addHistoricalPower = () => {
@@ -115,6 +110,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Using Spectacles Since</FieldLabel>
             <CompactInput
+              fieldPath="usingSpectaclesSinceYears"
               value={data.usingSpectaclesSinceYears}
               onChange={(v) => onChange({ ...data, usingSpectaclesSinceYears: v })}
               unit="yrs"
@@ -124,6 +120,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Using Contact Lens</FieldLabel>
             <CompactInput
+              fieldPath="usingContactLensYears"
               value={data.usingContactLensYears}
               onChange={(v) => onChange({ ...data, usingContactLensYears: v })}
               unit="yrs"
@@ -148,6 +145,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
         <div className="flex items-center gap-2 mb-1">
           <FieldLabel className="mb-0">Current Power Date:</FieldLabel>
           <CompactInput
+            fieldPath="currentSpectaclePower.date"
             type="date"
             value={data.currentSpectaclePower.date}
             onChange={(v) =>
@@ -192,14 +190,14 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
                 return (
                   <tr key={eyeKey}>
                     <td className="px-2.5 py-2 font-bold text-slate-800">{label}</td>
-                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.sph} onChange={(v) => updateEye("sph", v)} options={SPH_SUGGESTIONS} placeholder="Sph" disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.cyl} onChange={(v) => updateEye("cyl", v)} options={CYL_SUGGESTIONS} placeholder="Cyl" disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.axis} onChange={(v) => updateEye("axis", v)} options={AXIS_SUGGESTIONS} placeholder="Axis" disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.prism} onChange={(v) => updateEye("prism", v)} options={PRISM_SUGGESTIONS} placeholder="Prism" disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.base} onChange={(v) => updateEye("base", v)} options={BASE_SUGGESTIONS} placeholder="Base" disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.bcva} onChange={(v) => updateEye("bcva", v)} options={VA_OPTIONS} placeholder="BCVA" disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactSelect compact value={row.addNear} onChange={(v) => updateEye("addNear", v)} options={ADD_SUGGESTIONS} placeholder="Add" disabled={readOnly} /></td>
-                    <td className="px-1.5 py-1.5"><CompactInput value={row.remarks} onChange={(v) => updateEye("remarks", v)} disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact fieldPath={`currentSpectaclePower.${eyeKey}.sph`} value={row.sph} onChange={(v) => updateEye("sph", v)} options={SPH_SUGGESTIONS} placeholder="Sph" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact fieldPath={`currentSpectaclePower.${eyeKey}.cyl`} value={row.cyl} onChange={(v) => updateEye("cyl", v)} options={CYL_SUGGESTIONS} placeholder="Cyl" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact fieldPath={`currentSpectaclePower.${eyeKey}.axis`} value={row.axis} onChange={(v) => updateEye("axis", v)} options={AXIS_SUGGESTIONS} placeholder="Axis" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact fieldPath={`currentSpectaclePower.${eyeKey}.prism`} value={row.prism} onChange={(v) => updateEye("prism", v)} options={PRISM_SUGGESTIONS} placeholder="Prism" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact fieldPath={`currentSpectaclePower.${eyeKey}.base`} value={row.base} onChange={(v) => updateEye("base", v)} options={BASE_SUGGESTIONS} placeholder="Base" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact fieldPath={`currentSpectaclePower.${eyeKey}.bcva`} value={row.bcva} onChange={(v) => updateEye("bcva", v)} options={VA_OPTIONS} placeholder="BCVA" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactSelect compact fieldPath={`currentSpectaclePower.${eyeKey}.addNear`} value={row.addNear} onChange={(v) => updateEye("addNear", v)} options={ADD_SUGGESTIONS} placeholder="Add" disabled={readOnly} /></td>
+                    <td className="px-1.5 py-1.5"><CompactInput fieldPath={`currentSpectaclePower.${eyeKey}.remarks`} value={row.remarks} onChange={(v) => updateEye("remarks", v)} disabled={readOnly} /></td>
                   </tr>
                 );
               })}
@@ -220,6 +218,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
                 </span>
                 <div className="flex items-center gap-2">
                   <CompactInput
+                    fieldPath={`historicalSpectaclePowers.${idx}.date`}
                     type="date"
                     value={hist.date}
                     onChange={(v) => {
@@ -241,17 +240,17 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
                 <div className="grid grid-cols-4 gap-1.5 items-center">
                   <span className="text-[11px] font-semibold text-blue-700 col-span-4">Right Eye (OD)</span>
-                  <CompactSelect compact placeholder="Sph" value={hist.rightSph} options={SPH_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightSph: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
-                  <CompactSelect compact placeholder="Cyl" value={hist.rightCyl} options={CYL_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightCyl: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
-                  <CompactSelect compact placeholder="Axis" value={hist.rightAxis} options={AXIS_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightAxis: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
-                  <CompactInput placeholder="Remarks" value={hist.rightRemarks} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightRemarks: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`historicalSpectaclePowers.${idx}.rightSph`} placeholder="Sph" value={hist.rightSph} options={SPH_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightSph: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`historicalSpectaclePowers.${idx}.rightCyl`} placeholder="Cyl" value={hist.rightCyl} options={CYL_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightCyl: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`historicalSpectaclePowers.${idx}.rightAxis`} placeholder="Axis" value={hist.rightAxis} options={AXIS_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightAxis: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactInput fieldPath={`historicalSpectaclePowers.${idx}.rightRemarks`} placeholder="Remarks" value={hist.rightRemarks} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, rightRemarks: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
                 </div>
                 <div className="grid grid-cols-4 gap-1.5 items-center">
                   <span className="text-[11px] font-semibold text-indigo-700 col-span-4">Left Eye (OS)</span>
-                  <CompactSelect compact placeholder="Sph" value={hist.leftSph} options={SPH_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftSph: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
-                  <CompactSelect compact placeholder="Cyl" value={hist.leftCyl} options={CYL_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftCyl: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
-                  <CompactSelect compact placeholder="Axis" value={hist.leftAxis} options={AXIS_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftAxis: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
-                  <CompactInput placeholder="Remarks" value={hist.leftRemarks} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftRemarks: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`historicalSpectaclePowers.${idx}.leftSph`} placeholder="Sph" value={hist.leftSph} options={SPH_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftSph: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`historicalSpectaclePowers.${idx}.leftCyl`} placeholder="Cyl" value={hist.leftCyl} options={CYL_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftCyl: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactSelect compact fieldPath={`historicalSpectaclePowers.${idx}.leftAxis`} placeholder="Axis" value={hist.leftAxis} options={AXIS_SUGGESTIONS} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftAxis: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
+                  <CompactInput fieldPath={`historicalSpectaclePowers.${idx}.leftRemarks`} placeholder="Remarks" value={hist.leftRemarks} onChange={(v) => { const n = [...data.historicalSpectaclePowers]; n[idx] = { ...hist, leftRemarks: v }; onChange({ ...data, historicalSpectaclePowers: n }); }} disabled={readOnly} />
                 </div>
               </div>
             </div>
@@ -262,6 +261,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Using any anti-myopia strategy</FieldLabel>
             <CompactSelect
+              fieldPath="antiMyopiaStrategy"
               value={data.antiMyopiaStrategy}
               onChange={(v) => onChange({ ...data, antiMyopiaStrategy: v })}
               options={ANTI_MYOPIA_STRATEGIES}
@@ -271,6 +271,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Comments</FieldLabel>
             <CompactInput
+              fieldPath="antiMyopiaComments"
               value={data.antiMyopiaComments}
               onChange={(v) => onChange({ ...data, antiMyopiaComments: v })}
               placeholder="Compliance, tolerance, start date..."
@@ -287,6 +288,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             <FieldLabel>Number of myopic parents</FieldLabel>
             <div className="grid grid-cols-2 gap-2">
               <CompactInput
+                fieldPath="familyHistory.myopicParentsCount"
                 placeholder="Count (0, 1, 2)"
                 value={data.familyHistory.myopicParentsCount}
                 onChange={(v) =>
@@ -298,6 +300,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
                 disabled={readOnly}
               />
               <CompactSelect
+                fieldPath="familyHistory.myopicParentsType"
                 value={data.familyHistory.myopicParentsType}
                 onChange={(v) =>
                   onChange({
@@ -310,6 +313,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
               />
             </div>
             <CompactInput
+              fieldPath="familyHistory.myopicParentsNotes"
               placeholder="Parent refractive power / high myopia notes"
               value={data.familyHistory.myopicParentsNotes}
               onChange={(v) =>
@@ -326,6 +330,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             <FieldLabel>Number of Myopic siblings / cousins</FieldLabel>
             <div className="grid grid-cols-2 gap-2">
               <CompactInput
+                fieldPath="familyHistory.myopicSiblingsCount"
                 placeholder="Count"
                 value={data.familyHistory.myopicSiblingsCount}
                 onChange={(v) =>
@@ -337,6 +342,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
                 disabled={readOnly}
               />
               <CompactSelect
+                fieldPath="familyHistory.myopicSiblingsType"
                 value={data.familyHistory.myopicSiblingsType}
                 onChange={(v) =>
                   onChange({
@@ -344,11 +350,12 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
                     familyHistory: { ...data.familyHistory, myopicSiblingsType: v },
                   })
                 }
-                options={["Siblings", "Cousins", "Both", "None"]}
+                options={SIBLING_MYOPIA_OPTIONS}
                 disabled={readOnly}
               />
             </div>
             <CompactInput
+              fieldPath="familyHistory.myopicSiblingsNotes"
               placeholder="Siblings / cousins details"
               value={data.familyHistory.myopicSiblingsNotes}
               onChange={(v) =>
@@ -371,18 +378,21 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             <FieldLabel className="text-slate-800">Time Spent Outdoors</FieldLabel>
             <div className="grid grid-cols-3 gap-2 items-center">
               <CompactInput
+                fieldPath="lifestyle.outdoorWeekdaysValue"
                 placeholder="Weekdays"
                 value={data.lifestyle.outdoorWeekdaysValue}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, outdoorWeekdaysValue: v } })}
                 disabled={readOnly}
               />
               <CompactSelect
+                fieldPath="lifestyle.outdoorWeekdaysUnit"
                 value={data.lifestyle.outdoorWeekdaysUnit}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, outdoorWeekdaysUnit: v } })}
                 options={TIME_UNIT_OPTIONS}
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="lifestyle.outdoorWeekdaysNotes"
                 placeholder="Notes (weekdays)"
                 value={data.lifestyle.outdoorWeekdaysNotes}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, outdoorWeekdaysNotes: v } })}
@@ -391,18 +401,21 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             </div>
             <div className="grid grid-cols-3 gap-2 items-center">
               <CompactInput
+                fieldPath="lifestyle.outdoorWeekendsValue"
                 placeholder="Weekends"
                 value={data.lifestyle.outdoorWeekendsValue}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, outdoorWeekendsValue: v } })}
                 disabled={readOnly}
               />
               <CompactSelect
+                fieldPath="lifestyle.outdoorWeekendsUnit"
                 value={data.lifestyle.outdoorWeekendsUnit}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, outdoorWeekendsUnit: v } })}
                 options={TIME_UNIT_OPTIONS}
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="lifestyle.outdoorWeekendsNotes"
                 placeholder="Notes (weekends)"
                 value={data.lifestyle.outdoorWeekendsNotes}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, outdoorWeekendsNotes: v } })}
@@ -416,18 +429,21 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             <FieldLabel className="text-slate-800">Total Near Work</FieldLabel>
             <div className="grid grid-cols-3 gap-2 items-center">
               <CompactInput
+                fieldPath="lifestyle.nearWorkWeekdaysValue"
                 placeholder="Weekdays"
                 value={data.lifestyle.nearWorkWeekdaysValue}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, nearWorkWeekdaysValue: v } })}
                 disabled={readOnly}
               />
               <CompactSelect
+                fieldPath="lifestyle.nearWorkWeekdaysUnit"
                 value={data.lifestyle.nearWorkWeekdaysUnit}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, nearWorkWeekdaysUnit: v } })}
                 options={TIME_UNIT_OPTIONS}
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="lifestyle.nearWorkWeekdaysNotes"
                 placeholder="Notes (weekdays)"
                 value={data.lifestyle.nearWorkWeekdaysNotes}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, nearWorkWeekdaysNotes: v } })}
@@ -436,18 +452,21 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             </div>
             <div className="grid grid-cols-3 gap-2 items-center">
               <CompactInput
+                fieldPath="lifestyle.nearWorkWeekendsValue"
                 placeholder="Weekends"
                 value={data.lifestyle.nearWorkWeekendsValue}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, nearWorkWeekendsValue: v } })}
                 disabled={readOnly}
               />
               <CompactSelect
+                fieldPath="lifestyle.nearWorkWeekendsUnit"
                 value={data.lifestyle.nearWorkWeekendsUnit}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, nearWorkWeekendsUnit: v } })}
                 options={TIME_UNIT_OPTIONS}
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="lifestyle.nearWorkWeekendsNotes"
                 placeholder="Notes (weekends)"
                 value={data.lifestyle.nearWorkWeekendsNotes}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, nearWorkWeekendsNotes: v } })}
@@ -462,12 +481,14 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             <FieldLabel>Viewing Distance</FieldLabel>
             <div className="flex gap-1.5">
               <CompactSelect
+                fieldPath="lifestyle.viewingDistanceType"
                 value={data.lifestyle.viewingDistanceType}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, viewingDistanceType: v } })}
                 options={VIEWING_DISTANCE_OPTIONS}
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="lifestyle.viewingDistanceCm"
                 value={data.lifestyle.viewingDistanceCm}
                 onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, viewingDistanceCm: v } })}
                 unit="cm"
@@ -479,6 +500,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Hobby of Reading</FieldLabel>
             <CompactSelect
+              fieldPath="lifestyle.hobbyOfReading"
               value={data.lifestyle.hobbyOfReading}
               onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, hobbyOfReading: v } })}
               options={YES_NO_NA}
@@ -488,6 +510,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Reads/writes before going to bed?</FieldLabel>
             <CompactSelect
+              fieldPath="lifestyle.readsWritesBeforeBed"
               value={data.lifestyle.readsWritesBeforeBed}
               onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, readsWritesBeforeBed: v } })}
               options={YES_NO_NA}
@@ -497,6 +520,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Uses smartphone before sleeping?</FieldLabel>
             <CompactSelect
+              fieldPath="lifestyle.usesSmartphoneBeforeSleep"
               value={data.lifestyle.usesSmartphoneBeforeSleep}
               onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, usesSmartphoneBeforeSleep: v } })}
               options={YES_NO_NA}
@@ -509,6 +533,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div className="md:col-span-2">
             <FieldLabel>Sleep Quality</FieldLabel>
             <CompactInput
+              fieldPath="lifestyle.sleepQuality"
               value={data.lifestyle.sleepQuality}
               onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, sleepQuality: v } })}
               placeholder="Hours of sleep, interruptions, bedtime..."
@@ -518,6 +543,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Is bed light &apos;ON&apos; while sleeping?</FieldLabel>
             <CompactSelect
+              fieldPath="lifestyle.bedLightOnWhileSleeping"
               value={data.lifestyle.bedLightOnWhileSleeping}
               onChange={(v) => onChange({ ...data, lifestyle: { ...data.lifestyle, bedLightOnWhileSleeping: v } })}
               options={YES_NO_NA}
@@ -538,6 +564,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
               <div className="sm:col-span-2">
                 <FieldLabel>Right Eye (mm)</FieldLabel>
                 <CompactInput
+                  fieldPath={`axialLengthEntries.${idx}.rightEye`}
                   value={row.rightEye}
                   onChange={(v) => { const n = [...data.axialLengthEntries]; n[idx] = { ...row, rightEye: v }; onChange({ ...data, axialLengthEntries: n }); }}
                   unit="mm"
@@ -547,6 +574,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
               <div className="sm:col-span-2">
                 <FieldLabel>Left Eye (mm)</FieldLabel>
                 <CompactInput
+                  fieldPath={`axialLengthEntries.${idx}.leftEye`}
                   value={row.leftEye}
                   onChange={(v) => { const n = [...data.axialLengthEntries]; n[idx] = { ...row, leftEye: v }; onChange({ ...data, axialLengthEntries: n }); }}
                   unit="mm"
@@ -556,6 +584,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
               <div className="sm:col-span-3">
                 <FieldLabel>Date</FieldLabel>
                 <CompactInput
+                  fieldPath={`axialLengthEntries.${idx}.date`}
                   type="date"
                   value={row.date}
                   onChange={(v) => { const n = [...data.axialLengthEntries]; n[idx] = { ...row, date: v }; onChange({ ...data, axialLengthEntries: n }); }}
@@ -565,6 +594,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
               <div className="sm:col-span-4">
                 <FieldLabel>Comments</FieldLabel>
                 <CompactInput
+                  fieldPath={`axialLengthEntries.${idx}.comments`}
                   value={row.comments}
                   onChange={(v) => { const n = [...data.axialLengthEntries]; n[idx] = { ...row, comments: v }; onChange({ ...data, axialLengthEntries: n }); }}
                   disabled={readOnly}
@@ -584,6 +614,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             <FieldLabel>Temporal Meridian — Right Eye / Left Eye</FieldLabel>
             <div className="grid grid-cols-2 gap-2">
               <CompactInput
+                fieldPath="relativePeripheralRefraction.temporalRight"
                 placeholder="Right Eye"
                 value={data.relativePeripheralRefraction.temporalRight}
                 onChange={(v) =>
@@ -595,6 +626,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="relativePeripheralRefraction.temporalLeft"
                 placeholder="Left Eye"
                 value={data.relativePeripheralRefraction.temporalLeft}
                 onChange={(v) =>
@@ -611,6 +643,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             <FieldLabel>Nasal Meridian — Right Eye / Left Eye</FieldLabel>
             <div className="grid grid-cols-2 gap-2">
               <CompactInput
+                fieldPath="relativePeripheralRefraction.nasalRight"
                 placeholder="Right Eye"
                 value={data.relativePeripheralRefraction.nasalRight}
                 onChange={(v) =>
@@ -622,6 +655,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="relativePeripheralRefraction.nasalLeft"
                 placeholder="Left Eye"
                 value={data.relativePeripheralRefraction.nasalLeft}
                 onChange={(v) =>
@@ -644,12 +678,14 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
             <FieldLabel>Lead/Lag of Accommodation (D)</FieldLabel>
             <div className="grid grid-cols-2 gap-1.5">
               <CompactSelect
+                fieldPath="others.leadLagType"
                 value={data.others.leadLagType}
                 onChange={(v) => onChange({ ...data, others: { ...data.others, leadLagType: v } })}
                 options={THORINGTON_OPTIONS}
                 disabled={readOnly}
               />
               <CompactInput
+                fieldPath="others.leadLagValue"
                 placeholder="+/- D"
                 value={data.others.leadLagValue}
                 onChange={(v) => onChange({ ...data, others: { ...data.others, leadLagValue: v } })}
@@ -658,6 +694,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
               />
             </div>
             <CompactInput
+              fieldPath="others.leadLagNotes"
               className="mt-1.5"
               placeholder="Notes"
               value={data.others.leadLagNotes}
@@ -669,12 +706,14 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Phoria status Distance (PD)</FieldLabel>
             <CompactSelect
+              fieldPath="others.phoriaDistanceType"
               value={data.others.phoriaDistanceType}
               onChange={(v) => onChange({ ...data, others: { ...data.others, phoriaDistanceType: v } })}
               options={THORINGTON_OPTIONS}
               disabled={readOnly}
             />
             <CompactInput
+              fieldPath="others.phoriaDistanceNotes"
               className="mt-1.5"
               placeholder="Notes"
               value={data.others.phoriaDistanceNotes}
@@ -686,12 +725,14 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
           <div>
             <FieldLabel>Phoria status Near (PD)</FieldLabel>
             <CompactSelect
+              fieldPath="others.phoriaNearType"
               value={data.others.phoriaNearType}
               onChange={(v) => onChange({ ...data, others: { ...data.others, phoriaNearType: v } })}
               options={THORINGTON_OPTIONS}
               disabled={readOnly}
             />
             <CompactInput
+              fieldPath="others.phoriaNearNotes"
               className="mt-1.5"
               placeholder="Notes"
               value={data.others.phoriaNearNotes}
@@ -704,6 +745,7 @@ export function MyopiaCaseSheetForm({ data, onChange, readOnly }: MyopiaCaseShee
         <div>
           <FieldLabel>Miscellaneous</FieldLabel>
           <CompactTextarea
+            fieldPath="others.miscellaneous"
             value={data.others.miscellaneous}
             onChange={(v) => onChange({ ...data, others: { ...data.others, miscellaneous: v } })}
             disabled={readOnly}

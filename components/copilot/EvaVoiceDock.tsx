@@ -1,11 +1,13 @@
 "use client";
 
 import * as React from "react";
+import { usePathname } from "next/navigation";
 import {
   Mic,
   Square,
   X,
   ArrowUp,
+  SquarePen,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -16,25 +18,26 @@ import {
   GripHorizontal,
 } from "lucide-react";
 import { EvaAvatar, type EvaAvatarState } from "./EvaAvatar";
-import { useEvaBridgeActions } from "./EvaAssistantProvider";
+import { EvaWaveform } from "./EvaWaveform";
+import { useEvaCommand } from "./EvaCommandProvider";
 import {
   evaStoreActions,
+  withSavedForms,
+  useEvaConversation,
   useEvaMode,
+  useEvaOpenForm,
   useEvaPageContext,
   useEvaVoiceStatus,
   useEvaPendingClarification,
-  useEvaRecentVoiceTurns,
-  type EvaPendingClarification,
 } from "@/lib/eva/eva-store";
-import { useEvaAudioRecorder } from "@/hooks/useEvaAudioRecorder";
+import { evaConversations } from "@/lib/eva/conversations";
+import { isEvaPagePath } from "@/lib/eva/eva-page-path";
 import { getEvaStarterPrompts } from "@/lib/eva/starter-prompts";
+import { EvaFormCards } from "./EvaFormCard";
 import { EvaQuestionCard } from "./EvaQuestionCard";
+import { useIsDialogOpen } from "./EvaLayer";
 import type { EvaAccessSnapshot } from "@/modules/ai/copilot/access-policy";
-import type { VoiceCommandStreamEvent } from "@/modules/ai/copilot/voice-planner";
 import { cn } from "@/lib/utils";
-
-const BAR_COUNT = 24;
-const AUTO_SEND_STORAGE_KEY = "eva_voice_auto_send_v1";
 
 /**
  * EvaVoiceDock
@@ -48,55 +51,56 @@ export function EvaVoiceDock({
 } = {}) {
   const mode = useEvaMode();
   const pageContext = useEvaPageContext();
+  const { visit, messages } = useEvaConversation();
+  /** The patient on the page, or else the one the conversation is about. */
+  const patientName = pageContext.activePatientName || visit?.patientName;
   const phase = useEvaVoiceStatus();
   const pendingClarification = useEvaPendingClarification();
-  const recentVoiceTurns = useEvaRecentVoiceTurns();
+  const { setMode, setVoiceStatus: setPhase, setPendingClarification } =
+    evaStoreActions;
+  const command = useEvaCommand();
   const {
-    setMode,
-    setMessages,
-    setVoiceStatus,
-    setLastError,
-    setPendingClarification,
-    appendVoiceTurn,
-  } = evaStoreActions;
-  const { executePageAction } = useEvaBridgeActions();
-  const isOpen = mode === "dictate";
+    transcript,
+    statusText,
+    setStatusText,
+    appliedChips,
+    appliedForms,
+    isListening,
+    isBusy,
+    seconds,
+    autoSendOnPause,
+    toggleAutoSendOnPause,
+    startListening,
+    runText,
+    stop: stopHardware,
+  } = command;
+  const onEvaPage = isEvaPagePath(usePathname());
+  const transcriptRef = React.useRef<HTMLParagraphElement | null>(null);
 
-  const setPhase = setVoiceStatus;
-  const [transcript, setTranscript] = React.useState("");
-  const [statusText, setStatusText] = React.useState("");
-  const [appliedChips, setAppliedChips] = React.useState<string[]>([]);
   const [typedCmd, setTypedCmd] = React.useState("");
-  const [minimized, setMinimized] = React.useState(false);
-  const [autoSendOnPause, setAutoSendOnPause] = React.useState(false);
+  /** "auto" makes room for a pop-up. Eva grows again when she needs an answer. */
+  const [minimized, setMinimized] = React.useState<false | "auto" | "person">(false);
+  const [popupKey, setPopupKey] = React.useState<string | null>(null);
   const [showFullTranscript, setShowFullTranscript] = React.useState(false);
   const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);
-  const abortRef = React.useRef<AbortController | null>(null);
+  const isDialogOpen = useIsDialogOpen();
+  const [isHiddenOnEvaPage, setIsHiddenOnEvaPage] = React.useState(false);
+  // EVA's own page has its own box to speak in. A pop-up covers that box, so the dock takes over.
+  const isOverEvaPage = onEvaPage && isDialogOpen;
+  const isOpen = onEvaPage ? isOverEvaPage && !isHiddenOnEvaPage : mode === "dictate";
+  if (isHiddenOnEvaPage && !isOverEvaPage) setIsHiddenOnEvaPage(false);
+  const openForm = useEvaOpenForm();
+  const nextPopupKey = openForm?.id ?? (isOverEvaPage ? "popup" : null);
+  if (nextPopupKey !== popupKey) {
+    setPopupKey(nextPopupKey);
+    if (nextPopupKey) setMinimized((was) => was || "auto");
+    else if (minimized === "auto") setMinimized(false);
+  }
+  const needsAnswer = Boolean(pendingClarification) || phase === "error";
+  const isSmall = minimized === "person" || (minimized === "auto" && !needsAnswer);
   const dockRef = React.useRef<HTMLDivElement>(null);
 
-  React.useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(AUTO_SEND_STORAGE_KEY);
-      if (saved === "1") {
-        queueMicrotask(() => setAutoSendOnPause(true));
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-
-  const toggleAutoSendOnPause = React.useCallback(() => {
-    setAutoSendOnPause((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(AUTO_SEND_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  }, []);
   const dragStateRef = React.useRef<{
     pointerId: number;
     startX: number;
@@ -160,412 +164,11 @@ export function EvaVoiceDock({
     setIsDragging(false);
   };
 
-  const barRefs = React.useRef<(HTMLSpanElement | null)[]>([]);
-  const rafRef = React.useRef<number | null>(null);
-  const smoothedRef = React.useRef<number[]>(Array(BAR_COUNT).fill(0.14));
-
-  const stopWaveformLoop = React.useCallback(() => {
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-  }, []);
-
-  const consumeVoiceCommandStream = React.useCallback(
-    async (
-      body: FormData | string,
-      headers: Record<string, string>,
-      fallbackTranscript?: string
-    ) => {
-      if (abortRef.current) {
-        abortRef.current.abort();
-      }
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      setAppliedChips([]);
-      setPhase("transcribing");
-      setStatusText(
-        body instanceof FormData ? "Understanding voice command…" : "Planning command…"
-      );
-      if (fallbackTranscript) {
-        setTranscript(fallbackTranscript);
-      }
-
-      const chips: string[] = [];
-      const actionErrors: string[] = [];
-      const cards: Array<{ cardType: string; payload: Record<string, unknown> }> = [];
-      let latestTranscript = fallbackTranscript || "";
-      let summaryText = "";
-      let sawPageAction = false;
-      const clarificationRef: { current: EvaPendingClarification | null } = { current: null };
-
-      try {
-        const res = await fetch("/api/crm/copilot/voice-command", {
-          method: "POST",
-          headers,
-          body,
-          signal: controller.signal,
-        });
-
-        if (!res.ok || !res.body) {
-          const errJson = await res.json().catch(() => ({}));
-          throw new Error(errJson?.error || "Could not run voice command");
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        const handleEvent = async (ev: VoiceCommandStreamEvent) => {
-          if (ev.type === "status") {
-            setStatusText(ev.label);
-            if (ev.stage === "executing" || ev.stage === "upgrading_context") {
-              setPhase("executing");
-            }
-          } else if (ev.type === "transcript") {
-            latestTranscript = ev.transcript;
-            setTranscript(ev.transcript);
-          } else if (ev.type === "page_action") {
-            sawPageAction = true;
-            const label = await executePageAction(ev.action);
-            if (label?.startsWith("LOCKED:")) {
-              actionErrors.push(label.slice(7).trim());
-            } else if (label) {
-              chips.push(label);
-              setAppliedChips([...chips]);
-            }
-          } else if (ev.type === "action_card") {
-            cards.push(ev.card);
-          } else if (ev.type === "clarification") {
-            clarificationRef.current = ev.clarification;
-            setPendingClarification(ev.clarification);
-          } else if (ev.type === "error") {
-            actionErrors.push(ev.message);
-          } else if (ev.type === "done") {
-            summaryText = ev.summary || "";
-            if (Array.isArray(ev.errors) && ev.errors.length > 0) {
-              actionErrors.push(...ev.errors);
-            }
-          }
-        };
-
-        const processLine = async (rawLine: string) => {
-          const trimmed = rawLine.trim();
-          if (!trimmed) return;
-          try {
-            const ev = JSON.parse(trimmed) as VoiceCommandStreamEvent;
-            await handleEvent(ev);
-          } catch {
-            // ignore partial/malformed chunk
-          }
-        };
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() || "";
-          for (const line of lines) {
-            await processLine(line);
-          }
-        }
-        if (buffer.trim()) {
-          await processLine(buffer);
-        }
-
-        if (latestTranscript) {
-          appendVoiceTurn({ role: "user", text: latestTranscript });
-        }
-        const assistantNote =
-          clarificationRef.current?.question || summaryText || "";
-        if (assistantNote) {
-          appendVoiceTurn({ role: "assistant", text: assistantNote });
-        }
-
-        if (cards.length > 0) {
-          setPendingClarification(null);
-          setAppliedChips(chips);
-          setStatusText(summaryText || "Please confirm this action:");
-          // Must settle the phase before handing off to chat — otherwise the dock
-          // reopens stuck in "transcribing" and the auto-start mic never fires again.
-          setPhase("done");
-          setMessages((prev) => [
-            ...prev,
-            { id: `u-${Date.now()}`, role: "user", content: latestTranscript || "Voice command" },
-            {
-              id: `a-${Date.now()}`,
-              role: "assistant",
-              content: summaryText || "Please confirm this action:",
-              actionCards: cards.map((c, i) => ({
-                id: `card-${Date.now()}-${i}`,
-                cardType: c.cardType,
-                payload: c.payload,
-                status: "pending" as const,
-              })),
-            },
-          ]);
-          setMode("chat");
-          return;
-        }
-
-        if (clarificationRef.current) {
-          setAppliedChips(chips);
-          setStatusText(clarificationRef.current.question);
-          setPhase("needs_input");
-          return;
-        }
-
-        setPendingClarification(null);
-        setAppliedChips(chips);
-        if (actionErrors.length > 0 && chips.length === 0) {
-          setStatusText(actionErrors[0]);
-          setPhase("error");
-        } else if (chips.length > 0) {
-          const cleanSummary =
-            summaryText && summaryText !== "Done."
-              ? summaryText
-              : chips.join(" · ");
-          setStatusText(
-            actionErrors.length > 0
-              ? `${cleanSummary} · ${actionErrors.length} step(s) skipped: ${actionErrors[0]}`
-              : cleanSummary
-          );
-          setPhase("done");
-        } else if (sawPageAction) {
-          setStatusText(
-            actionErrors[0] ||
-              "Open a patient workup on OPD so Eva AI can apply those form updates."
-          );
-          setPhase("error");
-        } else if (!latestTranscript) {
-          setStatusText("No speech detected. Try again or type a command.");
-          setPhase("error");
-        } else if (summaryText && summaryText !== "Done.") {
-          setStatusText(summaryText);
-          setPhase("done");
-        } else {
-          setStatusText(
-            "No form changes were matched. Please try phrasing it clearly."
-          );
-          setPhase("error");
-        }
-      } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") {
-          return;
-        }
-        const msg = err instanceof Error ? err.message : "Command failed.";
-        setLastError(msg);
-        setPhase("error");
-        setStatusText(msg);
-      } finally {
-        if (abortRef.current === controller) {
-          abortRef.current = null;
-        }
-      }
-    },
-    [
-      appendVoiceTurn,
-      executePageAction,
-      setLastError,
-      setMessages,
-      setMode,
-      setPendingClarification,
-      setPhase,
-    ]
-  );
-
-  const runCommandText = React.useCallback(
-    async (text: string) => {
-      const cleaned = text.trim();
-      if (!cleaned) {
-        setPhase("error");
-        setStatusText("No speech detected. Try again or type a command.");
-        return;
-      }
-      const pendingIntent = pendingClarification
-        ? {
-            tool: pendingClarification.pendingIntentTool,
-            argsJson: pendingClarification.pendingIntentArgsJson,
-            question: pendingClarification.question,
-          }
-        : undefined;
-      await consumeVoiceCommandStream(
-        JSON.stringify({
-          text: cleaned,
-          pageContext,
-          recentTurns: recentVoiceTurns,
-          ...(pendingIntent ? { pendingIntent } : {}),
-        }),
-        { "Content-Type": "application/json" },
-        cleaned
-      );
-    },
-    [consumeVoiceCommandStream, pageContext, pendingClarification, recentVoiceTurns, setPhase]
-  );
-
-  const sendAudioSinglePass = React.useCallback(
-    async (blob: Blob) => {
-      const fd = new FormData();
-      fd.append("audio", blob, "eva-voice.webm");
-      fd.append("pageContext", JSON.stringify(pageContext));
-      if (recentVoiceTurns.length > 0) {
-        fd.append("recentTurns", JSON.stringify(recentVoiceTurns));
-      }
-      if (pendingClarification) {
-        fd.append(
-          "pendingIntent",
-          JSON.stringify({
-            tool: pendingClarification.pendingIntentTool,
-            argsJson: pendingClarification.pendingIntentArgsJson,
-            question: pendingClarification.question,
-          })
-        );
-      }
-      await consumeVoiceCommandStream(fd, {});
-    },
-    [consumeVoiceCommandStream, pageContext, pendingClarification, recentVoiceTurns]
-  );
-
-  const recorder = useEvaAudioRecorder({
-    timesliceMs: 250,
-    minBlobBytes: 400,
-    fftSize: 128,
-    smoothingTimeConstant: 0.78,
-    autoStopOnSilence: autoSendOnPause,
-    silenceMs: 2500,
-    minSpeechMs: 600,
-    onAudioCaptured: (blob) => {
-      stopWaveformLoop();
-      void sendAudioSinglePass(blob);
-    },
-    onTooShort: () => {
-      stopWaveformLoop();
-      setPhase("idle");
-      setStatusText("Tap mic to speak or type a command below.");
-    },
-    onError: (msg) => {
-      stopWaveformLoop();
-      setLastError(msg);
-      setPhase("error");
-      setStatusText(
-        msg.toLowerCase().includes("denied")
-          ? "Microphone permission denied. Type your command below."
-          : msg
-      );
-    },
-  });
-
-  const {
-    isRecording,
-    seconds,
-    analyserRef,
-    isRecordingRef,
-    cleanup: cleanupRecorder,
-    startRecording: startRecorder,
-  } = recorder;
-
-  const stopHardware = React.useCallback(() => {
-    stopWaveformLoop();
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
-    }
-    cleanupRecorder();
-  }, [stopWaveformLoop, cleanupRecorder]);
-
+  // The newest words stay in view while they arrive.
   React.useEffect(() => {
-    if (!isOpen) {
-      stopHardware();
-      return;
-    }
-    return () => stopHardware();
-  }, [isOpen, stopHardware]);
-
-  // Zero-rerender 24-bar symmetrical waveform driven directly via DOM scaleY transforms
-  React.useEffect(() => {
-    if (!isRecording || !isOpen) {
-      stopWaveformLoop();
-      return;
-    }
-
-    const half = BAR_COUNT / 2;
-    let dataArr: Uint8Array<ArrayBuffer> | null = null;
-    let timeArr: Uint8Array<ArrayBuffer> | null = null;
-
-    const tick = (now: number) => {
-      if (!isRecordingRef.current) return;
-      const analyser = analyserRef.current;
-      let rmsBoost = 0;
-      if (analyser) {
-        if (!dataArr || dataArr.length !== analyser.frequencyBinCount) {
-          dataArr = new Uint8Array(analyser.frequencyBinCount);
-        }
-        if (!timeArr || timeArr.length !== analyser.fftSize) {
-          timeArr = new Uint8Array(analyser.fftSize);
-        }
-        analyser.getByteFrequencyData(dataArr);
-        analyser.getByteTimeDomainData(timeArr);
-        let sumSq = 0;
-        for (let j = 0; j < timeArr.length; j++) {
-          const n = (timeArr[j] - 128) / 128;
-          sumSq += n * n;
-        }
-        rmsBoost = Math.min(1, Math.sqrt(sumSq / timeArr.length) * 3.8);
-      }
-
-      const idleRipple = 0.06 + Math.sin(now * 0.006) * 0.05;
-      for (let i = 0; i < half; i++) {
-        const freqIdx = dataArr
-          ? Math.min(dataArr.length - 1, Math.floor((i / half) * 18) + 1)
-          : 0;
-        const freqVal = dataArr ? (dataArr[freqIdx] || 0) / 255 : 0;
-        const raw = Math.max(freqVal, rmsBoost * 0.9);
-        const envelope = 0.5 + 0.5 * Math.cos((i / half) * (Math.PI / 2));
-        const target = Math.max(
-          0.16,
-          Math.min(1, raw * 1.65 * envelope + Math.abs(idleRipple))
-        );
-        const leftIdx = half - 1 - i;
-        const rightIdx = half + i;
-
-        const prevL = smoothedRef.current[leftIdx] ?? 0.16;
-        const prevR = smoothedRef.current[rightIdx] ?? 0.16;
-        const nextL = prevL + (target - prevL) * (target > prevL ? 0.52 : 0.2);
-        const nextR = prevR + (target - prevR) * (target > prevR ? 0.52 : 0.2);
-        smoothedRef.current[leftIdx] = nextL;
-        smoothedRef.current[rightIdx] = nextR;
-
-        const leftEl = barRefs.current[leftIdx];
-        const rightEl = barRefs.current[rightIdx];
-        if (leftEl) leftEl.style.transform = `scaleY(${nextL.toFixed(3)})`;
-        if (rightEl) rightEl.style.transform = `scaleY(${nextR.toFixed(3)})`;
-      }
-
-      rafRef.current = window.requestAnimationFrame(tick);
-    };
-
-    rafRef.current = window.requestAnimationFrame(tick);
-    return () => stopWaveformLoop();
-  }, [isRecording, isOpen, analyserRef, isRecordingRef, stopWaveformLoop]);
-
-  const startListening = React.useCallback(async () => {
-    setTranscript("");
-    setAppliedChips([]);
-    setLastError(null);
-    smoothedRef.current = Array(BAR_COUNT).fill(0.16);
-    for (let i = 0; i < BAR_COUNT; i++) {
-      const el = barRefs.current[i];
-      if (el) el.style.transform = "scaleY(0.16)";
-    }
-    setStatusText("Opening microphone...");
-    const ok = await startRecorder();
-    if (ok) {
-      setPhase("listening");
-      setStatusText("Listening... speak naturally (Hindi, English or shorthand)");
-    }
-  }, [startRecorder, setLastError, setPhase]);
+    const el = transcriptRef.current;
+    if (el && phase === "listening") el.scrollTop = el.scrollHeight;
+  }, [transcript, phase]);
 
   // Auto-start listening exactly once per dock open. Without the guard, a
   // too-short recording resets phase to "idle" and immediately re-opens the mic
@@ -576,18 +179,19 @@ export function EvaVoiceDock({
       autoStartedRef.current = false;
       return;
     }
-    if (autoStartedRef.current || phase !== "idle") return;
-    autoStartedRef.current = true;
+    if (onEvaPage) return;
+    // The dock can open on a command that is still running, and must not listen over it.
+    if (phase !== "idle") autoStartedRef.current = true;
+    if (autoStartedRef.current) return;
     const t = window.setTimeout(() => {
+      autoStartedRef.current = true;
       void startListening();
     }, 120);
     return () => window.clearTimeout(t);
-  }, [isOpen, phase, startListening]);
+  }, [isOpen, onEvaPage, phase, startListening]);
 
   if (!isOpen) return null;
 
-  const isListening = phase === "listening";
-  const isBusy = phase === "transcribing" || phase === "executing";
   const isActiveHalo = isListening || isBusy;
 
   const avatarState: EvaAvatarState = isListening
@@ -598,23 +202,16 @@ export function EvaVoiceDock({
     ? "success"
     : "idle";
 
-  const handleStopAndRun = () => {
-    stopWaveformLoop();
-    recorder.stopRecording();
-  };
-
   const handleClose = () => {
-    stopHardware();
-    setPhase("idle");
-    setTranscript("");
-    setAppliedChips([]);
+    command.reset();
     setMinimized(false);
     setDragPos(null);
-    setMode("closed");
+    if (onEvaPage) setIsHiddenOnEvaPage(true);
+    else setMode("closed");
   };
 
   const toggleMinimized = () => {
-    setMinimized((prev) => !prev);
+    setMinimized(isSmall ? false : "person");
     // Re-clamp on the next frame once the dock resizes between pill and expanded card
     window.requestAnimationFrame(() => {
       setDragPos((p) => (p ? clampDockPos(p.x, p.y) : null));
@@ -629,25 +226,13 @@ export function EvaVoiceDock({
     : undefined;
 
   const isOpdPage = pageContext.pathname.startsWith("/opd");
-  const bottomOffsetClass = isOpdPage ? "bottom-16" : "bottom-4";
+  // Pop-ups keep their buttons at the bottom right, so Eva moves to the left corner.
+  const dockPlaceClass = isDialogOpen
+    ? "bottom-3 left-3"
+    : `${isOpdPage ? "bottom-16" : "bottom-4"} left-1/2 -translate-x-1/2`;
 
   const handleContinueInChat = () => {
     stopHardware();
-    const summaryLine = pendingClarification?.question || statusText || "";
-    const trimmedTranscript = transcript.trim();
-    if (trimmedTranscript || summaryLine) {
-      setMessages((prev) => {
-        const last = prev[prev.length - 1];
-        const next = [...prev];
-        if (trimmedTranscript && last?.content !== trimmedTranscript) {
-          next.push({ id: `u-vo-${Date.now()}`, role: "user", content: trimmedTranscript });
-        }
-        if (summaryLine && (next[next.length - 1]?.role !== "assistant" || next[next.length - 1]?.content !== summaryLine)) {
-          next.push({ id: `a-vo-${Date.now() + 1}`, role: "assistant", content: summaryLine });
-        }
-        return next;
-      });
-    }
     setMode("chat");
   };
 
@@ -657,7 +242,7 @@ export function EvaVoiceDock({
     access,
   });
 
-  if (minimized) {
+  if (isSmall) {
     return (
       <div
         ref={dockRef}
@@ -672,7 +257,7 @@ export function EvaVoiceDock({
         onPointerCancel={handleDragPointerUp}
         className={cn(
           "fixed z-50 print:hidden touch-none select-none",
-          !dragPos && `${bottomOffsetClass} left-1/2 -translate-x-1/2`,
+          !dragPos && dockPlaceClass,
           isDragging ? "cursor-grabbing scale-[1.03]" : "cursor-grab transition-shadow duration-200"
         )}
       >
@@ -728,7 +313,7 @@ export function EvaVoiceDock({
             {isListening ? (
               <button
                 type="button"
-                onClick={handleStopAndRun}
+                onClick={() => void command.stopAndRun()}
                 title="Stop & Run"
                 aria-label="Stop & Run"
                 className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
@@ -738,7 +323,11 @@ export function EvaVoiceDock({
             ) : (
               <button
                 type="button"
-                onClick={() => void startListening()}
+                onClick={() => {
+                  // The words are only shown while she is open.
+                  if (minimized === "auto") setMinimized(false);
+                  void startListening();
+                }}
                 disabled={isBusy}
                 title="Listen again"
                 aria-label="Listen again"
@@ -781,8 +370,9 @@ export function EvaVoiceDock({
       aria-label="Eva AI Voice Assistant"
       style={positionStyle}
       className={cn(
-        "fixed z-50 w-[min(650px,calc(100vw-24px))] print:hidden",
-        !dragPos && `${bottomOffsetClass} left-1/2 -translate-x-1/2 animate-in fade-in slide-in-from-bottom-5 duration-300`,
+        "fixed z-50 print:hidden",
+        isDialogOpen ? "w-[min(360px,calc(100vw-24px))]" : "w-[min(650px,calc(100vw-24px))]",
+        !dragPos && `${dockPlaceClass} animate-in fade-in slide-in-from-bottom-5 duration-300`,
         isDragging && "scale-[1.01] select-none"
       )}
     >
@@ -842,16 +432,16 @@ export function EvaVoiceDock({
             <div className="flex-1 min-w-0">
               {/* Meta Header */}
               <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 text-[13px] font-bold tracking-tight text-slate-900">
+                <span className="inline-flex items-center gap-1 text-[13px] font-bold tracking-tight text-slate-900 whitespace-nowrap">
                   <GripHorizontal className="h-3.5 w-3.5 text-slate-300 shrink-0" />
                   Eva AI
                   <Sparkles className="h-3 w-3 text-[#2563EB]" />
                 </span>
-                {(pageContext.pageLabel || pageContext.activePatientName) && (
+                {!isDialogOpen && (pageContext.pageLabel || patientName) && (
                   <span className="inline-flex items-center rounded-full border border-sky-200/80 bg-sky-50/90 px-2 py-0.5 text-[10px] font-semibold text-sky-700 truncate max-w-[230px]">
-                    {isOpdPage && pageContext.activePatientName
-                      ? `${pageContext.activePatientName}${
-                          pageContext.activeWorkupReason
+                    {patientName
+                      ? `${patientName}${
+                          isOpdPage && pageContext.activeWorkupReason
                             ? ` · ${pageContext.activeWorkupReason.replace(/_/g, " ")}`
                             : ""
                         }`
@@ -888,18 +478,7 @@ export function EvaVoiceDock({
 
               {/* GPU-accelerated Symmetrical Live Waveform (0 React re-renders/frame) */}
               {isListening ? (
-                <div className="relative mt-2 flex h-8 items-center justify-center gap-[3px] rounded-xl bg-slate-50 px-3 ring-1 ring-inset ring-sky-200/70">
-                  {Array.from({ length: BAR_COUNT }).map((_, i) => (
-                    <span
-                      key={i}
-                      ref={(el) => {
-                        barRefs.current[i] = el;
-                      }}
-                      className="h-6 w-[3px] origin-center rounded-full bg-gradient-to-t from-[#2563EB] via-sky-400 to-indigo-500 will-change-transform"
-                      style={{ transform: "scaleY(0.14)" }}
-                    />
-                  ))}
-                </div>
+                <EvaWaveform className="mt-2" />
               ) : isBusy ? (
                 <div className="mt-2 flex h-8 items-center gap-2.5 rounded-xl bg-gradient-to-r from-sky-50/70 via-indigo-50/70 to-violet-50/70 px-3 ring-1 ring-inset ring-indigo-200/50">
                   <div className="flex items-center gap-[3px]">
@@ -916,20 +495,21 @@ export function EvaVoiceDock({
                   </span>
                 </div>
               ) : (
-                <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-slate-600 truncate">
+                <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-slate-600">
                   {phase === "done" && (
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                   )}
                   {phase === "error" && (
                     <AlertCircle className="h-3.5 w-3.5 text-rose-500 shrink-0" />
                   )}
-                  <span className="truncate">{statusText}</span>
+                  <span className="min-w-0 max-h-32 overflow-y-auto whitespace-pre-line [overflow-wrap:anywhere]">
+                    {statusText}
+                  </span>
                   {phase === "error" && transcript.trim() && (
                     <button
                       type="button"
                       onClick={() => {
-                        stopHardware();
-                        void runCommandText(transcript);
+                        runText(transcript);
                       }}
                       className="ml-1 shrink-0 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                     >
@@ -945,7 +525,7 @@ export function EvaVoiceDock({
               {isListening ? (
                 <button
                   type="button"
-                  onClick={handleStopAndRun}
+                  onClick={() => void command.stopAndRun()}
                   className="inline-flex h-10 items-center gap-1.5 rounded-full bg-gradient-to-r from-rose-600 to-rose-500 px-3.5 text-xs font-semibold text-white shadow-[0_6px_20px_-4px_rgba(225,29,72,0.55)] transition-all hover:scale-[1.02] hover:from-rose-700 hover:to-rose-600 active:scale-[0.98] cursor-pointer"
                 >
                   <Square className="h-3 w-3 fill-current" />
@@ -968,16 +548,35 @@ export function EvaVoiceDock({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={handleContinueInChat}
-                title="Continue in Eva AI Chat"
-                aria-label="Continue in Eva AI Chat"
-                className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
-              >
-                <MessageSquare className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Chat</span>
-              </button>
+              {!onEvaPage && (
+                <button
+                  type="button"
+                  onClick={handleContinueInChat}
+                  title="Continue in Eva AI Chat"
+                  aria-label="Continue in Eva AI Chat"
+                  className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-200/90 bg-white px-2.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] cursor-pointer"
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  <span className={isDialogOpen ? "sr-only" : "hidden sm:inline"}>Chat</span>
+                </button>
+              )}
+
+              {(messages.length > 0 || visit) && !isDialogOpen && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    command.reset();
+                    evaConversations.startNew();
+                    setStatusText("New conversation. Tap mic to speak or type a command below.");
+                  }}
+                  disabled={isBusy || isListening}
+                  title="New conversation. This one stays in your list."
+                  aria-label="New conversation"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-[#2563EB] disabled:opacity-50 cursor-pointer"
+                >
+                  <SquarePen className="h-4 w-4" />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1006,8 +605,7 @@ export function EvaVoiceDock({
               clarification={pendingClarification}
               disabled={isBusy}
               onSubmitAnswer={(answer) => {
-                stopHardware();
-                void runCommandText(answer);
+                runText(answer);
               }}
               onDismiss={() => {
                 setPendingClarification(null);
@@ -1018,20 +616,28 @@ export function EvaVoiceDock({
           )}
 
           {/* Compact User Transcript Strip + Completed Checklist */}
-          {(transcript || appliedChips.length > 0) && (
+          {(transcript || appliedChips.length > 0 || appliedForms.length > 0) && (
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 text-xs space-y-1.5 animate-in fade-in duration-200">
               {transcript && (
                 <div className="space-y-0.5">
                   <p
+                    ref={transcriptRef}
+                    aria-live={isListening ? "polite" : undefined}
                     className={cn(
                       "text-slate-700 leading-snug",
-                      !showFullTranscript && "line-clamp-2"
+                      isListening
+                        ? "max-h-24 overflow-y-auto"
+                        : showFullTranscript
+                        ? "max-h-40 overflow-y-auto"
+                        : "line-clamp-2"
                     )}
                   >
-                    <span className="font-semibold text-slate-500 mr-1">You said:</span>
+                    <span className="font-semibold text-slate-500 mr-1">
+                      {isListening ? "Hearing:" : "You said:"}
+                    </span>
                     {transcript}
                   </p>
-                  {transcript.length > 120 && (
+                  {!isListening && transcript.length > 120 && (
                     <button
                       type="button"
                       onClick={() => setShowFullTranscript((v) => !v)}
@@ -1055,19 +661,19 @@ export function EvaVoiceDock({
                   ))}
                 </ul>
               )}
+              <EvaFormCards forms={withSavedForms(appliedForms)} className="max-h-44 overflow-y-auto" />
             </div>
           )}
 
           {/* Role- & Page-Aware Quick Command Chips */}
-          {!isListening && !isBusy && quickChips.length > 0 && (
+          {!isListening && !isBusy && !isDialogOpen && quickChips.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               {quickChips.map((chip) => (
                 <button
                   key={chip.label}
                   type="button"
                   onClick={() => {
-                    stopHardware();
-                    void runCommandText(chip.prompt);
+                    runText(chip.prompt);
                   }}
                   className="inline-flex items-center gap-1 rounded-full border border-sky-200/80 bg-sky-50/70 px-2.5 py-0.5 text-[10.5px] font-medium text-sky-800 transition-colors hover:border-sky-300 hover:bg-sky-100 cursor-pointer"
                 >
@@ -1085,8 +691,7 @@ export function EvaVoiceDock({
               if (!typedCmd.trim() || isBusy) return;
               const v = typedCmd.trim();
               setTypedCmd("");
-              stopHardware();
-              void runCommandText(v);
+              runText(v);
             }}
             className="relative flex items-center gap-2 rounded-full border border-slate-200/90 bg-slate-50/80 pl-3.5 pr-1.5 py-1 transition-all focus-within:border-sky-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-sky-500/12"
           >

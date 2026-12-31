@@ -10,6 +10,7 @@ import {
   Clock,
   AlertCircle,
   Wallet,
+  PencilLine,
   Plus,
   User,
   RefreshCw,
@@ -249,6 +250,7 @@ export default function InvoiceDetailPage() {
   const grandTotal = Number(invoice.grandTotal || 0);
   const amountPaid = Number(invoice.amountPaid || 0);
   const balanceDue = Number(invoice.balanceDue || 0);
+  const isDraft = invoice.status === "DRAFT";
   const isPaid = invoice.paymentStatus === "paid" || balanceDue <= 0;
 
   const printData: Partial<MockPrintData> = {
@@ -380,7 +382,8 @@ export default function InvoiceDetailPage() {
             type="button"
             size="sm"
             variant="outline"
-            disabled={sendingWa || !patient}
+            disabled={sendingWa || !patient || isDraft}
+            title={isDraft ? "Issue the bill before sending it" : undefined}
             onClick={async () => {
               if (!invoice || !patient) return;
               const phone = (patient.phoneE164 || patient.phone || "").trim();
@@ -425,6 +428,8 @@ export default function InvoiceDetailPage() {
           <Button
             type="button"
             size="sm"
+            disabled={isDraft}
+            title={isDraft ? "Issue the bill before printing it" : undefined}
             onClick={() => window.print()}
             className="h-8 bg-blue-600 hover:bg-blue-700 text-xs font-semibold gap-1.5"
           >
@@ -532,7 +537,21 @@ export default function InvoiceDetailPage() {
 
         {/* Collect Balance / Mark Fully Paid Card */}
         <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between space-y-3">
-          {isPaid ? (
+          {isDraft ? (
+            <div className="flex h-full flex-col items-center justify-center space-y-2.5 py-4 text-center">
+              <p className="text-sm font-bold text-slate-900">This bill is still a draft</p>
+              <p className="text-xs text-slate-500">
+                Payment can be collected after the bill is issued.
+              </p>
+              <Link
+                href={`/billing?draft=${invoice.id}`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                <PencilLine className="h-3.5 w-3.5" />
+                Continue Draft
+              </Link>
+            </div>
+          ) : isPaid ? (
             <div className="flex flex-col items-center justify-center h-full py-4 text-center space-y-1.5">
               <CheckCircle2 className="h-8 w-8 text-emerald-600" />
               <p className="text-sm font-bold text-slate-900">Invoice Fully Settled</p>

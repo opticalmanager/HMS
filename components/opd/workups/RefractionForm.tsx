@@ -32,8 +32,29 @@ import {
   FieldLabel,
   RemoveRowButton,
 } from "./ClinicalFormPrimitives";
-import { useOpdFieldHighlight } from "./OpdAiHighlightContext";
+import { useOpdHighlightPrefix } from "./OpdAiHighlightContext";
 import { cn } from "@/lib/utils";
+import {
+  BASE_ORIENTATIONS,
+  COLOR_VISION_OPTIONS,
+  DIAGNOSIS_OPTIONS,
+  FRAME_MATERIAL_OPTIONS,
+  LENS_COATING_OPTIONS,
+  LENS_MATERIAL_OPTIONS,
+  LENS_TINT_OPTIONS,
+  LENS_TYPE_OPTIONS,
+  MODE_OF_WEAR_OPTIONS,
+  NEAR_OPTIONS,
+  NEAR_VISION_SUGGESTIONS,
+  PGP_LENS_TYPES,
+  PIN_HOLE_OPTIONS,
+  RETINO_METHODS,
+  SNELLEN_BCVA,
+  SNELLEN_FULL,
+  SPECIALITY_LENS_OPTIONS,
+  SPECIAL_INSTRUCTION_OPTIONS,
+  TAC_OPTIONS,
+} from "@/lib/opd/workup-options";
 
 function createNextRowId(prefix: string, existingIds: string[]): string {
   const used = new Set(existingIds);
@@ -52,81 +73,6 @@ interface RefractionFormProps {
   isSaving?: boolean;
 }
 
-const SNELLEN_FULL = [
-  "6/3",
-  "6/4",
-  "6/5",
-  "6/6",
-  "6/6p",
-  "6/9",
-  "6/9p",
-  "6/12",
-  "6/12p",
-  "6/18",
-  "6/18p",
-  "6/24",
-  "6/24p",
-  "6/36",
-  "6/36p",
-  "6/60",
-  "CF",
-  "HM",
-  "PL",
-  "No PL",
-] as const;
-
-const SNELLEN_BCVA = [
-  "6/3",
-  "6/4",
-  "6/5",
-  "6/6",
-  "6/6p",
-  "6/9",
-  "6/9p",
-  "6/12",
-  "6/12p",
-  "6/18",
-  "6/18p",
-  "6/24",
-  "6/24p",
-  "6/36",
-  "6/36p",
-  "6/60",
-] as const;
-
-const PIN_HOLE_OPTIONS = ["NI", ...SNELLEN_BCVA] as const;
-
-const NEAR_OPTIONS = [
-  "N5",
-  "N6",
-  "N8",
-  "N10",
-  "N12",
-  "N14",
-  "N18",
-  "N24",
-  "N36",
-  "N 05",
-  "N 06",
-  "N 08",
-  "N 10",
-  "N 12",
-  "Defer",
-] as const;
-
-const NEAR_VISION_SUGGESTIONS = [
-  "N6 in RE",
-  "N6 in LE",
-  "N6 in BE",
-  "N8 in RE",
-  "N8 in LE",
-  "Snellen",
-  "Jaeger",
-  "LogMAR",
-] as const;
-
-const COLOR_VISION_OPTIONS = ["Normal", "Defective", "Not Done"] as const;
-const TAC_OPTIONS = ["Normal", "Abnormal", "Not Done"] as const;
 const STEREOPSIS_SUGGESTIONS = [
   "20 sec",
   "40 sec",
@@ -259,94 +205,6 @@ const RETINO_NOTES_SUGGESTIONS = [
   "Scissor reflex",
   "Patient cooperative",
 ] as const;
-const PGP_LENS_TYPES = [
-  "Single Vision - Distance",
-  "Single Vision - Near",
-  "Bifocal",
-  "Progressive",
-] as const;
-const RETINO_METHODS = [
-  "Dry",
-  "Atropine",
-  "Homatropine",
-  "Tropicamide",
-  "Cyclopentolate",
-  "AR",
-] as const;
-const BASE_ORIENTATIONS = [
-  "Base Up",
-  "Base Down",
-  "Base In",
-  "Base Out",
-] as const;
-
-const LENS_MATERIAL_OPTIONS = [
-  "CR-39",
-  "Polycarbonate",
-  "High Index 1.67",
-  "High Index 1.74",
-  "Trivex",
-  "Glass",
-] as const;
-const LENS_TYPE_OPTIONS = [
-  "Single Vision",
-  "Bifocal",
-  "Kryptok",
-  "D-Bifocal",
-  "Progressive",
-  "Executive",
-] as const;
-const LENS_TINT_OPTIONS = [
-  "Clear",
-  "Photochromic",
-  "Grey",
-  "Brown",
-  "Green",
-  "Blue Block",
-] as const;
-const LENS_COATING_OPTIONS = [
-  "Hard Coat",
-  "Anti-Reflective (ARC)",
-  "Blue Cut",
-  "Hydrophobic",
-  "UV 400",
-] as const;
-const MODE_OF_WEAR_OPTIONS = [
-  "Constant",
-  "Distance Only",
-  "Near / Reading Only",
-  "Computer / Task",
-] as const;
-const FRAME_MATERIAL_OPTIONS = [
-  "Full Rim Plastic / Acetate",
-  "Full Rim Metal",
-  "Supra / Semi-Rimless",
-  "Rimless",
-  "Titanium",
-] as const;
-const SPECIALITY_LENS_OPTIONS = [
-  "None",
-  "Myopia Control (DIMS/HAL)",
-  "Prism Lens",
-  "Low Vision Aid",
-  "Sports Protective",
-] as const;
-const SPECIAL_INSTRUCTION_OPTIONS = [
-  "None",
-  "High Index Recommended",
-  "Edge Polish",
-  "Aspheric Design",
-  "Check Vertex Distance",
-] as const;
-
-const DIAGNOSIS_OPTIONS = [
-  "Emmetropia",
-  "Simple Myopia",
-  "Compound Myopic Astigmatism",
-  "Hypermetropia",
-  "Presbyopia",
-] as const;
-
 function SectionCard({
   title,
   action,
@@ -379,6 +237,26 @@ function SectionCard({
   );
 }
 
+const INTERMEDIATE_FIELDS = [
+  { key: "ivReAdd", label: "RE Add" },
+  { key: "ivLeAdd", label: "LE Add" },
+  { key: "ivWorkingDistanceCm", label: "Working Distance (cm)" },
+  { key: "ivNotes", label: "Notes" },
+] as const;
+
+const FILLED_BUTTON_CLASS = "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40";
+
+const OPTICAL_SPEC_FIELDS = [
+  "lensMaterial",
+  "lensType",
+  "lensTint",
+  "lensSurfaceCoating",
+  "modeOfWear",
+  "frameMaterial",
+  "specialityLens",
+  "specialInstruction",
+  "refractionDiagnosis",
+] as const;
 function PillSelect({
   value,
   onChange,
@@ -448,6 +326,14 @@ export function RefractionForm({
   const [retinoCrossOpen, setRetinoCrossOpen] = React.useState(false);
   const [opticalSpecsOpen, setOpticalSpecsOpen] = React.useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
+  const showIntermediate =
+    formData.intermediateVisionOpen ||
+    INTERMEDIATE_FIELDS.some((f) => formData[f.key].trim() !== "");
+
+  // These fields sit behind a button, so the button is marked when Eva fills one of them.
+  const ishiharaFilled = useOpdHighlightPrefix(["ishiharaRe", "ishiharaLe"]);
+  const retinoCrossFilled = useOpdHighlightPrefix(["retinoscopyBlocks"]);
+  const opticalSpecsFilled = useOpdHighlightPrefix(OPTICAL_SPEC_FIELDS);
 
   const updateVaEye = (
     eye: "vaRe" | "vaLe",
@@ -789,7 +675,10 @@ export function RefractionForm({
             variant="outline"
             size="sm"
             onClick={() => setIshiharaOpen(true)}
-            className="h-8 text-xs gap-1.5 border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer rounded-lg shadow-2xs"
+            className={cn(
+              "h-8 text-xs gap-1.5 border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-semibold cursor-pointer rounded-lg shadow-2xs",
+              ishiharaFilled && FILLED_BUTTON_CLASS
+            )}
           >
             <Eye className="h-3.5 w-3.5 text-blue-600" />
             Ishihara Test
@@ -1091,7 +980,10 @@ export function RefractionForm({
                 variant="outline"
                 size="sm"
                 onClick={() => setRetinoCrossOpen(true)}
-                className="h-6 px-2 text-[10.5px] gap-1 border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                className={cn(
+                  "h-6 px-2 text-[10.5px] gap-1 border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer",
+                  retinoCrossFilled && FILLED_BUTTON_CLASS
+                )}
                 title="Open optical cross meridians & retinoscopy method"
               >
                 <Grid2x2 className="h-3 w-3 text-blue-600" />
@@ -1258,7 +1150,10 @@ export function RefractionForm({
                   variant="outline"
                   size="sm"
                   onClick={() => setOpticalSpecsOpen(true)}
-                  className="h-6 px-2 text-[10.5px] gap-1 border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  className={cn(
+                    "h-6 px-2 text-[10.5px] gap-1 border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer",
+                    opticalSpecsFilled && FILLED_BUTTON_CLASS
+                  )}
                   title="Configure lens material, tint, coatings & diagnosis"
                 >
                   <SlidersHorizontal className="h-3 w-3 text-blue-600" />
@@ -1281,6 +1176,27 @@ export function RefractionForm({
           </SectionCard>
         </div>
       </div>
+
+      {/* Intermediate vision only takes space on the form when it was recorded. */}
+      {showIntermediate && (
+        <SectionCard title="Intermediate Vision">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {INTERMEDIATE_FIELDS.map((field) => (
+              <div key={field.key}>
+                <FieldLabel>{field.label}</FieldLabel>
+                <CompactInput
+                  fieldPath={field.key}
+                  value={formData[field.key]}
+                  disabled={readOnly}
+                  onChange={(v) =>
+                    onChange({ ...formData, intermediateVisionOpen: true, [field.key]: v })
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        </SectionCard>
+      )}
 
       {/* Bottom Action Bar (Cancel + Save Record, matching screenshot) */}
       {!readOnly && (
@@ -1421,6 +1337,7 @@ export function RefractionForm({
 
                             <input
                               type="text"
+                              data-eva-field={`retinoscopyBlocks.${idx}.${eye}.vPower`}
                               value={val.vPower}
                               disabled={readOnly}
                               placeholder="Power"
@@ -1432,6 +1349,7 @@ export function RefractionForm({
                             />
                             <input
                               type="text"
+                              data-eva-field={`retinoscopyBlocks.${idx}.${eye}.hPower`}
                               value={val.hPower}
                               disabled={readOnly}
                               placeholder="Power"
@@ -1444,6 +1362,7 @@ export function RefractionForm({
                             <span className="absolute top-0 left-1/2 translate-x-2 inline-flex items-center gap-0.5 z-10">
                               <input
                                 type="text"
+                                data-eva-field={`retinoscopyBlocks.${idx}.${eye}.vAxis`}
                                 value={val.vAxis}
                                 disabled={readOnly}
                                 placeholder="90"
@@ -1458,6 +1377,7 @@ export function RefractionForm({
                             <span className="absolute top-[52%] -right-1 -translate-y-1/2 inline-flex items-center gap-0.5 z-10">
                               <input
                                 type="text"
+                                data-eva-field={`retinoscopyBlocks.${idx}.${eye}.hAxis`}
                                 value={val.hAxis}
                                 disabled={readOnly}
                                 placeholder="180"
@@ -1474,6 +1394,7 @@ export function RefractionForm({
                           <div className="min-w-[124px]">
                             <FieldLabel>Method</FieldLabel>
                             <CompactSelect
+                              fieldPath={`retinoscopyBlocks.${idx}.${eye}.method`}
                               value={val.method}
                               disabled={readOnly}
                               onChange={(v) => updateRetinoEye(idx, eye, { method: v })}
@@ -1483,6 +1404,7 @@ export function RefractionForm({
                         </div>
 
                         <CompactSelect
+                          fieldPath={`retinoscopyBlocks.${idx}.${eye}.notes`}
                           value={val.notes}
                           disabled={readOnly}
                           placeholder="Retinoscopy notes..."

@@ -6,7 +6,7 @@ This project is a **multi-tenant Clinic CRM & AI Automation platform** built on 
 
 Every clinic operates as an isolated **Organization (Tenant)** with multiple staff roles (`owner`, `admin`, `doctor`, `receptionist`). The CRM acts as the **Single Source of Truth (SSOT)** for three AI-powered interaction surfaces:
 
-1. **In-CRM Doctor Copilot (Web Panel):** Doctors chat with clinic/patient context or dictate visit summaries via voice (English/Hinglish). The AI extracts structured prescriptions and bills into a **Human-in-the-Loop (HITL) Draft Card** for 1-click doctor approval.
+1. **In-CRM Doctor Copilot (Web Panel):** Doctors chat with clinic/patient context or dictate visit summaries via voice (English/Hinglish). EVA fills the clinic's own forms, prescription and bill as drafts, and a person checks, saves and approves them.
 2. **WhatsApp AI Assistant (via External Broadcast Manager + WABA):** A single clinic WhatsApp Business number serves both staff and patients using **phone-number-resolved RBAC**. Doctors can query schedules, check appointment statuses, and lock/block slots; patients can query clinic info (RAG) and book/check their own appointments.
 3. **Voice Calling Agent (Future — Self-Hosted Open-Source Dograh):** Answers inbound patient calls, fetches caller context before speaking, checks live doctor availability, books appointments via MCP tools, and logs transcripts post-call.
 
@@ -180,24 +180,14 @@ Because Web, WhatsApp, and Dograh can attempt to book the exact same doctor slot
 
 ## 6. Channel 1: In-CRM Doctor Dictation & Copilot (Smart HITL Flow)
 
-The Doctor Copilot lives **inside the Next.js CRM (`src/modules/ai/copilot/`)** to reuse authenticated sessions, ORM types, and stream structured drafts directly to the UI.
+The Doctor Copilot lives **inside the Next.js CRM (`src/modules/ai/copilot/`)** to reuse authenticated sessions and ORM types.
 
-### End-to-End Voice Dictation Pipeline
-1. **Audio Capture:** Doctor clicks Record inside a patient visit screen (`MediaRecorder` WebM/Opus, chunked/capped for low latency).
-2. **Transcription (STT):** Audio goes to an Indian-accent / Hinglish-capable STT model (e.g., Deepgram Nova-3, Sarvam AI, or Whisper/Gemini Audio) with medical vocabulary biasing.
-3. **Structured Extraction (LLM + Zod):** System prompt forces strict JSON output matching `VisitExtractionSchema`:
-   - `chiefComplaint`, `symptoms[]`, `diagnosis`
-   - `medicines[]`: `{ spokenName, dosage, frequency, durationDays, instructions, confidence }`
-   - `billableItems[]`: `{ spokenServiceName, quantity, customAmountIfStated, confidence }`
-   - `followUpDays`, `missingInfoWarnings[]`
-4. **Deterministic Grounding (Zero Hallucinated Prices/Drugs):**
-   - Backend runs PostgreSQL `pg_trgm` fuzzy matching for every extracted medicine against `medicine_master` and every billable item against `service_tariffs` (strictly filtered by `clinic_id`).
-   - Official prices always come from `service_tariffs` unless the doctor explicitly stated a custom override.
-   - Any item with similarity below threshold (e.g., less than 0.45) or low LLM confidence is flagged `needsReview: true`.
-5. **Human-in-the-Loop (HITL) Draft Card:**
-   - System saves `prescriptions` (`status: 'DRAFT'`) and `invoices` (`status: 'DRAFT'`).
-   - UI renders an editable card highlighting flagged fields in amber.
-   - Doctor reviews in 3 seconds and clicks **Approve & Send** -> transitions status to `APPROVED` / `ISSUED`, generates PDF, and enqueues a `prescription.approved` outbox event to Broadcast Manager.
+### From speech to a filled form
+1. **Live words:** `EvaCommandProvider` streams the microphone to a live transcription model, so words appear while speaking.
+2. **Plan (`voice-runner.ts`, `voice-planner.ts`):** the text, the open page and the person's allowed tools go to the model, which answers with typed tool calls. Each call is validated with Zod and checked against Staff Access.
+3. **Checked on the server:** patients, doctors, medicines and prices are looked up with the clinic's own records. A patient nobody named is never chosen.
+4. **Built-in forms:** the screen runs the actions in order (`EvaAssistantProvider.createActionRun`) and fills the same forms that staff use by hand. Missing values stay empty.
+5. **A person decides:** saving, finalizing, approving and issuing are always a click in the form, through the form's own endpoint.
 
 ---
 

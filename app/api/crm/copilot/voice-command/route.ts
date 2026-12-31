@@ -7,34 +7,21 @@ import {
   getEffectiveBranchScope,
   getStaffAccessContext,
 } from "@/lib/auth-guard";
+import { describeEvaError } from "@/lib/eva/errors";
 import { validateAiInput } from "@/modules/ai/guardrails";
 import { defaultLlmClient } from "@/modules/ai/llm-client";
 import { recordAiAudit } from "@/modules/ai/telemetry";
 import { env } from "@/lib/env";
-import {
-  executeCopilotTool,
-  getAuthorizedToolPromptList,
-  type EvaPageContext,
-} from "@/modules/ai/copilot/tool-registry";
-import { validateCopilotToolArgs } from "@/modules/ai/copilot/tool-schemas";
-import {
-  defaultChatOrchestrator,
-  selectVoiceContextTier,
-  type ContextTier,
-} from "@/modules/ai/copilot/chat-orchestrator";
+import type { EvaPageContext } from "@/modules/ai/copilot/tool-registry";
+import type { ContextTier } from "@/modules/ai/copilot/chat-orchestrator";
 import {
   evaPageContextSchema,
   recentTurnSchema,
   pendingIntentSchema,
-  voicePlanSchema,
-  safeParseToolArgsJson,
-  buildVoicePlannerSystemPrompt,
-  coercePatchOpdWorkupArgs,
-  resolveClarificationQuestion,
-  type EvaPendingClarification,
+  withConversationPatient,
   type VoiceCommandStreamEvent,
-  type VoicePlan,
 } from "@/modules/ai/copilot/voice-planner";
+import { runVoiceCommand } from "@/modules/ai/copilot/voice-runner";
 
 export const maxDuration = 120;
 
@@ -47,14 +34,16 @@ const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_VOICE_TRANSCRIPT_CHARS = 12000;
 
 const verbatimSttSchema = z.object({
-  transcript: z.string().default(""),
+  // Required on purpose: a default would mark the field optional for the model.
+  transcript: z.string(),
 });
 
 const jsonBodySchema = z.object({
-  text: z.string().trim().min(1, "Command cannot be empty").max(3000),
+  text: z.string().trim().min(1, "Command cannot be empty").max(MAX_VOICE_TRANSCRIPT_CHARS),
   pageContext: evaPageContextSchema.optional().nullable(),
-  recentTurns: z.array(recentTurnSchema).max(4).optional(),
+  recentTurns: z.array(recentTurnSchema).max(8).optional(),
   pendingIntent: pendingIntentSchema.optional().nullable(),
+  step: z.number().int().min(0).max(10).optional(),
 });
 
 /**
@@ -62,54 +51,6 @@ const jsonBodySchema = z.object({
  * Single-pass multimodal voice/text command planner with NDJSON streaming.
  * Replaces the legacy 2-hop `/transcribe` -> `/page-command` pipeline.
  */
-const normalizePlan = (raw: z.input<typeof voicePlanSchema>): VoicePlan => {
-  const rawClarification = raw.clarification;
-  const questions = Array.isArray(rawClarification?.questions)
-    ? rawClarification.questions
-        .filter((q) => q.prompt?.trim())
-        .slice(0, 3)
-        .map((q, idx) => ({
-          id: q.id || `q-${idx + 1}`,
-          prompt: q.prompt.trim(),
-          selectionType: q.selectionType === "multiple" ? ("multiple" as const) : ("single" as const),
-          options: Array.isArray(q.options)
-            ? q.options.filter((o) => o.label && o.value).slice(0, 6)
-            : [],
-        }))
-    : [];
-
-  const builtClarification: EvaPendingClarification | null =
-    rawClarification && (rawClarification.question?.trim() || questions.length > 0)
-      ? {
-          question: (rawClarification.question ?? "").trim(),
-          missingFields: Array.isArray(rawClarification.missingFields)
-            ? rawClarification.missingFields.filter(Boolean)
-            : [],
-          quickReplies: Array.isArray(rawClarification.quickReplies)
-            ? rawClarification.quickReplies
-                .filter((qr) => qr.label && qr.value)
-                .slice(0, 5)
-            : [],
-          questions,
-          pendingIntentTool: rawClarification.pendingIntentTool ?? "",
-          pendingIntentArgsJson: rawClarification.pendingIntentArgsJson ?? "{}",
-        }
-      : null;
-
-  return {
-    transcript: raw.transcript ?? "",
-    summary: raw.summary ?? "",
-    commands: (raw.commands ?? []).map((c) => ({
-      tool: c.tool,
-      argsJson: c.argsJson ?? "{}",
-    })),
-    needsFullContextRetry: raw.needsFullContextRetry ?? false,
-    // Guarantees a clarification is never dropped just because the model only
-    // populated the structured `questions[]` array.
-    clarification: resolveClarificationQuestion(builtClarification),
-  };
-};
-
 export async function POST(request: NextRequest) {
   const startedAt = Date.now();
   const traceId = crypto.randomUUID();
@@ -135,6 +76,7 @@ export async function POST(request: NextRequest) {
     let audioBase64: string | null = null;
     let audioMimeType = "audio/webm";
     let commandText = "";
+    let step = 0;
     let pageCtx: EvaPageContext | null = null;
     let recentTurns: Array<{ role: "user" | "assistant"; text: string }> = [];
     let pendingIntent: { tool: string; argsJson: string; question?: string } | null = null;
@@ -163,7 +105,7 @@ export async function POST(request: NextRequest) {
       if (typeof rawPageCtx === "string" && rawPageCtx.trim()) {
         try {
           const checkedCtx = evaPageContextSchema.safeParse(JSON.parse(rawPageCtx));
-          if (checkedCtx.success) pageCtx = checkedCtx.data;
+          if (checkedCtx.success) pageCtx = withConversationPatient(checkedCtx.data);
         } catch {
           // ignore malformed optional pageContext JSON
         }
@@ -171,7 +113,7 @@ export async function POST(request: NextRequest) {
       const rawTurns = formData.get("recentTurns");
       if (typeof rawTurns === "string" && rawTurns.trim()) {
         try {
-          const checkedTurns = z.array(recentTurnSchema).max(4).safeParse(JSON.parse(rawTurns));
+          const checkedTurns = z.array(recentTurnSchema).max(8).safeParse(JSON.parse(rawTurns));
           if (checkedTurns.success) recentTurns = checkedTurns.data;
         } catch {
           // ignore malformed optional recentTurns JSON
@@ -204,7 +146,11 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
-      const guardrailCheck = validateAiInput(parsed.data.text, "WEB_COPILOT");
+      const guardrailCheck = validateAiInput(
+        parsed.data.text,
+        "WEB_COPILOT",
+        MAX_VOICE_TRANSCRIPT_CHARS
+      );
       if (!guardrailCheck.allowed) {
         return NextResponse.json(
           {
@@ -216,7 +162,8 @@ export async function POST(request: NextRequest) {
         );
       }
       commandText = parsed.data.text;
-      pageCtx = parsed.data.pageContext ?? null;
+      step = parsed.data.step ?? 0;
+      pageCtx = withConversationPatient(parsed.data.pageContext ?? null);
       recentTurns = parsed.data.recentTurns ?? [];
       pendingIntent = parsed.data.pendingIntent
         ? {
@@ -228,12 +175,6 @@ export async function POST(request: NextRequest) {
     }
 
     const evaAccess = { role, ...staffAccess };
-    const authorizedTools = getAuthorizedToolPromptList(evaAccess);
-    const allowedBranchIds = branchScope.isRestricted ? branchScope.allowedBranchIds : undefined;
-    const initialTier: ContextTier = selectVoiceContextTier(
-      pageCtx,
-      inputMode === "text" ? commandText : null
-    );
 
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
@@ -246,27 +187,15 @@ export async function POST(request: NextRequest) {
           }
         };
 
-        let activeTier: ContextTier = initialTier;
+        let activeTier: ContextTier = "fast";
         let llmMs = 0;
         let toolExecMs = 0;
-        const toolErrors: string[] = [];
 
         try {
           send({
             type: "status",
             stage: "understanding",
-            label: inputMode === "audio" ? "Understanding voice command…" : "Planning command…",
-          });
-
-          let ctx = await defaultChatOrchestrator.buildContext({
-            organizationId: clinicId,
-            branchId: pageCtx?.activeBranchId ?? null,
-            allowedBranchIds,
-            actorUserId: user.id,
-            patientId: pageCtx?.activePatientId ?? null,
-            appointmentId: pageCtx?.activeAppointmentId ?? null,
-            tier: activeTier,
-            skipPatientLookup: activeTier === "fast" && Boolean(pageCtx?.activePatientName),
+            label: "Understanding…",
           });
 
           let transcript = commandText.trim();
@@ -290,9 +219,9 @@ export async function POST(request: NextRequest) {
                 task: "voice_turn",
                 audioBase64,
                 mimeType: audioMimeType,
-                // Verbatim clinical dictation must NOT run on the flash-lite fast tier:
-                // SPH/CYL/AXIS/BCVA values, drug names and dosages need the reasoning model.
-                modelOverride: env.AI_MODEL_REASONING,
+                // Used when live dictation is not possible. The model that thinks first took up
+                // to 30 seconds for the same words.
+                modelOverride: env.AI_MODEL_FAST,
                 systemPrompt:
                   "You are a verbatim clinical speech-to-text transcriber for an eye clinic CRM. " +
                   "Transcribe EXACTLY what the speaker said into plain English/Roman-Hindi text without summarizing, explaining, reasoning, or inventing anything. " +
@@ -301,7 +230,7 @@ export async function POST(request: NextRequest) {
                 userPrompt: "Transcribe this audio verbatim into JSON.",
                 temperature: 0,
                 maxOutputTokens: 2048,
-                timeoutMs: 45000,
+                timeoutMs: 25000,
               },
               verbatimSttSchema
             );
@@ -341,172 +270,27 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // Step 2: Structured Planner from clean transcript text
-          send({
-            type: "status",
-            stage: "understanding",
-            label: "Planning actions…",
-          });
-          const plannerSystemPrompt = buildVoicePlannerSystemPrompt({
-            role,
-            allowedPages: staffAccess.allowedPages,
-            ctx,
-            pageCtx,
-            authorizedTools,
-            includeTranscriptionRules: false,
-            tier: activeTier,
-            recentTurns,
-            pendingIntent,
-          });
-          const isLongDictation = transcript.length > 350;
-          const plannerModel = isLongDictation ? env.AI_MODEL_REASONING : env.AI_MODEL_FAST;
-          const structured = await defaultLlmClient.generateStructured(
+          const run = await runVoiceCommand(
             {
               organizationId: clinicId,
-              traceId,
-              channel: "WEB_COPILOT",
-              actorRole: role,
-              actorId: user.id,
-              task: "voice_turn",
-              modelOverride: plannerModel,
-              systemPrompt: plannerSystemPrompt,
-              userPrompt: transcript,
-              temperature: 0,
-              maxOutputTokens: 8192,
-              maxInputChars: MAX_VOICE_TRANSCRIPT_CHARS,
-              timeoutMs: isLongDictation ? 30000 : 15000,
-            },
-            voicePlanSchema
-          );
-          let plan: VoicePlan = {
-            ...normalizePlan(structured.data),
-            transcript,
-          };
-          llmMs += Date.now() - llmStart;
-
-          // Automatic Tier 0 -> Tier 2 upgrade when model needs queue/staff context (no 2nd audio upload!)
-          if (plan.needsFullContextRetry && activeTier === "fast" && transcript) {
-            activeTier = "full";
-            send({
-              type: "status",
-              stage: "upgrading_context",
-              label: "Checking clinic queue & staff…",
-            });
-            ctx = await defaultChatOrchestrator.buildContext({
-              organizationId: clinicId,
-              branchId: pageCtx?.activeBranchId ?? null,
-              allowedBranchIds,
-              actorUserId: user.id,
-              patientId: pageCtx?.activePatientId ?? null,
-              appointmentId: pageCtx?.activeAppointmentId ?? null,
-              tier: "full",
-            });
-            const upgradedPrompt = buildVoicePlannerSystemPrompt({
+              userId: user.id,
               role,
+              access: evaAccess,
               allowedPages: staffAccess.allowedPages,
-              ctx,
-              pageCtx,
-              authorizedTools,
-              includeTranscriptionRules: false,
-              tier: "full",
+              allowedBranchIds: branchScope.isRestricted ? branchScope.allowedBranchIds : undefined,
+              traceId,
+              text: transcript,
+              pageContext: pageCtx,
               recentTurns,
               pendingIntent,
-            });
-            const retryStart = Date.now();
-            const retryStructured = await defaultLlmClient.generateStructured(
-              {
-                organizationId: clinicId,
-                traceId,
-                channel: "WEB_COPILOT",
-                actorRole: role,
-                actorId: user.id,
-                task: "voice_turn",
-                modelOverride: transcript.length > 350 ? env.AI_MODEL_REASONING : env.AI_MODEL_FAST,
-                systemPrompt: upgradedPrompt,
-                userPrompt: transcript,
-                temperature: 0,
-                maxOutputTokens: 8192,
-                maxInputChars: MAX_VOICE_TRANSCRIPT_CHARS,
-                timeoutMs: 20000,
-              },
-              voicePlanSchema
-            );
-            llmMs += Date.now() - retryStart;
-            plan = {
-              ...normalizePlan(retryStructured.data),
-              transcript,
-            };
-          }
-
-          send({
-            type: "status",
-            stage: "executing",
-            label: pageCtx?.activeWorkupReason
-              ? `Applying to ${pageCtx.activeWorkupReason.replace(/_/g, " ")}…`
-              : "Applying command…",
-          });
-
-          const execStart = Date.now();
-          for (const cmd of plan.commands) {
-            const parsedArgs = safeParseToolArgsJson(cmd.argsJson);
-            if (!parsedArgs.ok) {
-              toolErrors.push(`Invalid args for '${cmd.tool}': ${parsedArgs.error}`);
-              continue;
-            }
-            const normalizedArgs =
-              cmd.tool === "patch_opd_workup"
-                ? coercePatchOpdWorkupArgs(parsedArgs.data)
-                : parsedArgs.data;
-            const checkedArgs = validateCopilotToolArgs(cmd.tool, normalizedArgs);
-            if (!checkedArgs.success) {
-              toolErrors.push(checkedArgs.error);
-              continue;
-            }
-
-            const execRes = await executeCopilotTool(cmd.tool, checkedArgs.data, {
-              organizationId: clinicId,
-              branchId: pageCtx?.activeBranchId ?? null,
-              allowedBranchIds,
-              actorUserId: user.id,
-              actorRole: role,
-              allowedPages: staffAccess.allowedPages,
-              staffAccess: evaAccess,
-              pageContext: pageCtx,
-              ctx,
-              patientId: pageCtx?.activePatientId ?? null,
-              appointmentId: pageCtx?.activeAppointmentId ?? null,
-            });
-
-            if (execRes.streamEvent?.type === "page_action") {
-              const action = execRes.streamEvent.action;
-              if (
-                action.type === "NAVIGATE" &&
-                pageCtx?.pathname &&
-                action.href === pageCtx.pathname
-              ) {
-                continue;
-              }
-              send({ type: "page_action", action });
-            } else if (execRes.streamEvent?.type === "action_card") {
-              send({
-                type: "action_card",
-                card: {
-                  cardType: execRes.streamEvent.cardType,
-                  payload: execRes.streamEvent.payload,
-                },
-              });
-            } else if (typeof execRes.result?.error === "string") {
-              toolErrors.push(execRes.result.error);
-            }
-          }
-          toolExecMs = Date.now() - execStart;
-
-          if (plan.clarification?.question) {
-            send({
-              type: "clarification",
-              clarification: plan.clarification,
-            });
-          }
+              step,
+              maxInputChars: MAX_VOICE_TRANSCRIPT_CHARS,
+            },
+            send
+          );
+          activeTier = run.tier;
+          llmMs += run.llmMs;
+          toolExecMs = run.toolExecMs;
 
           const totalMs = Date.now() - startedAt;
           void recordAiAudit({
@@ -528,12 +312,13 @@ export async function POST(request: NextRequest) {
 
           send({
             type: "done",
-            summary: plan.summary || (transcript ? "Done." : "No speech detected."),
-            errors: toolErrors,
+            summary: run.summary,
+            errors: run.errors,
+            ...(run.continueWith ? { continueWith: run.continueWith } : {}),
             meta: { tier: activeTier, llmMs, toolExecMs, totalMs },
           });
         } catch (err) {
-          const msg = err instanceof Error ? err.message : "Voice command failed.";
+          const msg = describeEvaError(err);
           send({ type: "error", message: msg });
           send({
             type: "done",

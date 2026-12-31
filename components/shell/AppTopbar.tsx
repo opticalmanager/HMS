@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { sendBeforeSignOut } from "@/lib/drafts/opd-drafts";
+import { clearSavedDrafts } from "@/utils/opd-workup-cache";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -16,6 +18,7 @@ import {
   Check,
 } from "lucide-react";
 import { useSession, signOut, authClient } from "@/lib/auth-client";
+import { evaConversations } from "@/lib/eva/conversations";
 import { invalidateSwrCache } from "@/lib/client-swr";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
 import { usePwaInstall, clearServiceWorkerCaches } from "@/components/pwa/PwaProvider";
@@ -143,6 +146,7 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
   const clearClientTenantState = () => {
     invalidateSwrCache();
     clearServiceWorkerCaches();
+    clearSavedDrafts();
     if (typeof window !== "undefined") {
       try {
         for (let i = window.localStorage.length - 1; i >= 0; i--) {
@@ -161,6 +165,7 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
     if (targetOrgId === activeOrgId || switchingOrgId) return;
     setSwitchingOrgId(targetOrgId);
     try {
+      await Promise.all([sendBeforeSignOut(), evaConversations.forget()]);
       await authClient.organization.setActive({ organizationId: targetOrgId });
       clearClientTenantState();
       if (typeof window !== "undefined") {
@@ -173,6 +178,7 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
   };
 
   const handleSignOut = async () => {
+    await Promise.all([sendBeforeSignOut(), evaConversations.forget()]);
     clearClientTenantState();
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("hms_last_active_user_id");

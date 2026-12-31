@@ -24,6 +24,8 @@ interface EditAppointmentModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved?: (updated: Appointment) => void;
+  /** The new date and time that Eva heard. They are not saved until Save is pressed. */
+  prefill?: { appointmentDate?: string; timeSlot?: string };
 }
 
 interface SlotOption {
@@ -38,6 +40,7 @@ export function EditAppointmentModal({
   open,
   onOpenChange,
   onSaved,
+  prefill,
 }: EditAppointmentModalProps) {
   const [fullName, setFullName] = React.useState("");
   const [phone, setPhone] = React.useState("");
@@ -58,8 +61,10 @@ export function EditAppointmentModal({
     if (appointment && open) {
       setFullName(appointment.patientName || "");
       setPhone(appointment.patientPhone || "");
-      setAppointmentDate(appointment.appointmentDate || getLocalDateStr());
-      setTimeSlot(appointment.timeSlot || "10:00");
+      setAppointmentDate(
+        prefill?.appointmentDate || appointment.appointmentDate || getLocalDateStr()
+      );
+      setTimeSlot(prefill?.timeSlot || appointment.timeSlot || "10:00");
       setPriority(appointment.priority || "normal");
       setChiefComplaints(appointment.chiefComplaints || "");
       setMentionedStaff([]);
@@ -104,14 +109,16 @@ export function EditAppointmentModal({
     };
   }, [open, appointment?.doctorId, appointment?.branchId, appointmentDate]);
 
+  const isOwnTime =
+    timeSlot === appointment?.timeSlot && appointmentDate === appointment?.appointmentDate;
   const slotOptions = React.useMemo(() => {
     const hasCurrent = slots.some((s) => s.timeSlot === timeSlot);
     if (hasCurrent || !timeSlot) return slots;
     return [
-      { timeSlot, localDisplay: `${formatSlot12h(timeSlot)} (Current)` },
+      { timeSlot, localDisplay: `${formatSlot12h(timeSlot)} (${isOwnTime ? "Current" : "not open"})` },
       ...slots,
     ];
-  }, [slots, timeSlot]);
+  }, [slots, timeSlot, isOwnTime]);
 
   if (!appointment) return null;
 

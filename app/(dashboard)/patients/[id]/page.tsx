@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
+  Paperclip,
   ArrowLeft,
   Calendar,
   FileText,
@@ -22,23 +23,16 @@ import {
   MessageSquare,
   Pencil,
   Send,
-  Loader2,
   Eye,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
 import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
 import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
 import { PatientFormsTab } from "@/components/forms/PatientFormsTab";
+import { PatientDocuments } from "@/components/patients/PatientDocuments";
+import { PatientEditDialog } from "@/components/patients/PatientEditDialog";
 import { getLocalDateStr } from "@/utils/appointment-time";
 import type { MockPrintData } from "@/components/print/PrintoutEngine";
 import type { PrintTemplateType } from "@/lib/print-defaults";
@@ -59,43 +53,20 @@ import {
   SendPatientWhatsAppModal,
   type PatientWhatsAppDocType,
 } from "@/components/patients/SendPatientWhatsAppModal";
-import type { Appointment, Patient } from "@/types/hms";
-
-interface PatientEntity {
-  id: string;
-  organizationId?: string | null;
-  branchId?: string | null;
-  uhid: string | null;
-  fullName: string;
-  gender: string | null;
-  age: number | null;
-  dateOfBirth: string | null;
-  phone: string | null;
-  phoneE164: string | null;
-  email: string | null;
-  address: string | null;
-  bloodGroup: string | null;
-  allergies: string[] | null;
-  chronicConditions: string[] | null;
-  referralSource?: string | null;
-  referringDoctorName?: string | null;
-  specialRequirements?: string | null;
-  communicationConsent?: boolean | null;
-  createdAt: string;
-  updatedAt?: string | null;
-}
+import { mapPatientRowToUi, type PatientRow } from "@/utils/patient-mapper";
+import type { Appointment } from "@/types/hms";
 
 export default function PatientDetailPage() {
   const params = useParams<{ id: string }>();
   const patientId = params?.id;
 
-  const [patient, setPatient] = useState<PatientEntity | null>(null);
+  const [patient, setPatient] = useState<PatientRow | null>(null);
   const [appointments, setAppointments] = useState<PatientAppointmentRecord[]>([]);
   const [workups, setWorkups] = useState<PatientWorkupRecord[]>([]);
   const [prescriptions, setPrescriptions] = useState<PatientPrescriptionRecord[]>([]);
   const [invoices, setInvoices] = useState<PatientInvoiceRecord[]>([]);
 
-  const [activeTab, setActiveTab] = useState<"workups" | "prescriptions" | "invoices" | "appointments" | "forms">("workups");
+  const [activeTab, setActiveTab] = useState<"workups" | "prescriptions" | "invoices" | "appointments" | "documents" | "forms">("workups");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -130,17 +101,6 @@ export default function PatientDetailPage() {
 
   // Edit Patient Profile Modal
   const [editOpen, setEditOpen] = useState(false);
-  const [editForm, setEditForm] = useState({
-    fullName: "",
-    phone: "",
-    age: "",
-    gender: "male" as "male" | "female" | "other",
-    bloodGroup: "",
-    address: "",
-    allergiesText: "",
-  });
-  const [savingEdit, setSavingEdit] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
 
   const loadPatientRecords = useCallback(async () => {
     if (!patientId) return;
@@ -166,6 +126,11 @@ export default function PatientDetailPage() {
 
   useEffect(() => {
     loadPatientRecords();
+  }, [loadPatientRecords]);
+
+  useEffect(() => {
+    window.addEventListener("hms-patients-updated", loadPatientRecords);
+    return () => window.removeEventListener("hms-patients-updated", loadPatientRecords);
   }, [loadPatientRecords]);
 
   const openDocModal = (
@@ -507,60 +472,6 @@ export default function PatientDetailPage() {
     setWaOpen(true);
   };
 
-  const openEditModal = () => {
-    if (!patient) return;
-    setEditForm({
-      fullName: patient.fullName || "",
-      phone: patient.phone || "",
-      age: patient.age ? String(patient.age) : "",
-      gender: (patient.gender as "male" | "female" | "other") || "male",
-      bloodGroup: patient.bloodGroup || "",
-      address: patient.address || "",
-      allergiesText: (patient.allergies || []).join(", "),
-    });
-    setEditError(null);
-    setEditOpen(true);
-  };
-
-  const handleSaveEdit = async () => {
-    if (!patient) return;
-    setSavingEdit(true);
-    setEditError(null);
-    try {
-      const payload: Record<string, unknown> = {
-        fullName: editForm.fullName.trim(),
-        phone: editForm.phone.trim(),
-        gender: editForm.gender,
-        address: editForm.address.trim() || undefined,
-        allergies: editForm.allergiesText
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      };
-      if (editForm.age && !isNaN(Number(editForm.age))) {
-        payload.age = Number(editForm.age);
-      }
-      if (editForm.bloodGroup) {
-        payload.bloodGroup = editForm.bloodGroup;
-      }
-      const res = await fetch(`/api/crm/patients/${patient.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to update patient profile");
-      }
-      setEditOpen(false);
-      await loadPatientRecords();
-    } catch (err) {
-      setEditError(err instanceof Error ? err.message : "Failed to save profile");
-    } finally {
-      setSavingEdit(false);
-    }
-  };
-
   if (loading) {
     return (
       <div className="space-y-4">
@@ -624,7 +535,7 @@ export default function PatientDetailPage() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={openEditModal}
+            onClick={() => setEditOpen(true)}
           >
             <Pencil className="h-3.5 w-3.5 text-slate-500" />
             Edit Profile
@@ -746,6 +657,7 @@ export default function PatientDetailPage() {
             { id: "prescriptions", label: `Prescriptions (${prescriptions.length})`, icon: Pill },
             { id: "invoices", label: `Bills & Invoices (${invoices.length})`, icon: Receipt },
             { id: "appointments", label: `Appointments (${appointments.length})`, icon: Calendar },
+            { id: "documents", label: "Documents", icon: Paperclip },
             { id: "forms", label: "Forms & Consents", icon: FileText },
           ] as const
         ).map((tab) => {
@@ -1218,6 +1130,12 @@ export default function PatientDetailPage() {
         </div>
       )}
 
+      {activeTab === "documents" && (
+        <div className="max-w-3xl rounded-xl border border-slate-200 bg-white p-4">
+          <PatientDocuments key={patient.id} patientId={patient.id} />
+        </div>
+      )}
+
       {activeTab === "forms" && (
         <PatientFormsTab
           patientId={patient.id}
@@ -1254,30 +1172,7 @@ export default function PatientDetailPage() {
       <AppointmentBookingModal
         open={bookingOpen}
         onOpenChange={setBookingOpen}
-        initialPatient={
-          {
-            id: patient.id,
-            uhid: patient.uhid || "",
-            organizationId: patient.organizationId || "",
-            branchId: patient.branchId || "",
-            fullName: patient.fullName,
-            gender: (patient.gender as Patient["gender"]) || "other",
-            dateOfBirth: patient.dateOfBirth || undefined,
-            age: patient.age ?? undefined,
-            phone: patient.phone || patient.phoneE164 || "",
-            email: patient.email || undefined,
-            address: patient.address || undefined,
-            bloodGroup: (patient.bloodGroup as Patient["bloodGroup"]) || undefined,
-            referralSource: patient.referralSource || undefined,
-            referringDoctorName: patient.referringDoctorName || undefined,
-            specialRequirements: patient.specialRequirements || undefined,
-            communicationConsent: patient.communicationConsent ?? undefined,
-            allergies: patient.allergies || undefined,
-            chronicConditions: patient.chronicConditions || undefined,
-            createdAt: patient.createdAt,
-            updatedAt: patient.updatedAt || patient.createdAt,
-          } satisfies Patient
-        }
+        initialPatient={mapPatientRowToUi(patient)}
         initialDate={getLocalDateStr()}
         onBookSuccess={() => {
           void loadPatientRecords();
@@ -1303,97 +1198,11 @@ export default function PatientDetailPage() {
         initialDocId={waInitialDocId}
       />
 
-      {/* Edit Patient Profile Modal */}
-      <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-slate-900">
-              Edit Patient Profile
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500">
-              Update demographics, contact details, and allergies for {patient.uhid}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-1 text-xs">
-            <div>
-              <label className="font-semibold text-slate-700 block mb-1">Full Name</label>
-              <Input
-                value={editForm.fullName}
-                onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
-                className="h-8 text-xs"
-              />
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Mobile</label>
-                <Input
-                  value={editForm.phone}
-                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                  className="h-8 text-xs tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Age</label>
-                <Input
-                  type="number"
-                  value={editForm.age}
-                  onChange={(e) => setEditForm({ ...editForm, age: e.target.value })}
-                  className="h-8 text-xs tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Gender</label>
-                <select
-                  value={editForm.gender}
-                  onChange={(e) => setEditForm({ ...editForm, gender: e.target.value as "male" | "female" | "other" })}
-                  className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
-                >
-                  <option value="male">Male</option>
-                  <option value="female">Female</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
-            </div>
-            <div>
-              <label className="font-semibold text-slate-700 block mb-1">Address</label>
-              <Input
-                value={editForm.address}
-                onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
-                className="h-8 text-xs"
-              />
-            </div>
-            <div>
-              <label className="font-semibold text-slate-700 block mb-1">Allergies (comma separated)</label>
-              <Input
-                value={editForm.allergiesText}
-                onChange={(e) => setEditForm({ ...editForm, allergiesText: e.target.value })}
-                placeholder="e.g. Penicillin, Sulfa"
-                className="h-8 text-xs"
-              />
-            </div>
-            {editError && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-700 font-medium">
-                {editError}
-              </div>
-            )}
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-              <Button type="button" variant="outline" size="sm" onClick={() => setEditOpen(false)} className="h-8 text-xs">
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={savingEdit}
-                onClick={handleSaveEdit}
-                className="h-8 bg-blue-600 hover:bg-blue-700 text-xs font-bold"
-              >
-                {savingEdit ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : null}
-                Save Changes
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <PatientEditDialog
+        patient={editOpen ? patient : null}
+        onClose={() => setEditOpen(false)}
+        onSaved={loadPatientRecords}
+      />
     </div>
   );
 }
