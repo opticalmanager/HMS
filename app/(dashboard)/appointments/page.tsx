@@ -81,13 +81,12 @@ const VIEW_MODES: Array<{
 ];
 
 const WORKSPACE_TABS: Array<{
-  key: "calendar" | "enquiries" | "waitlist" | "therapy";
+  key: "calendar" | "enquiries" | "therapy";
   label: string;
 }> = [
   { key: "calendar", label: "Calendar & Slot Matrix" },
   { key: "therapy", label: "Therapy" },
   { key: "enquiries", label: "Enquiries & Intake SLAs" },
-  { key: "waitlist", label: "Waitlist Auto-Cascade & Lifecycle" },
 ];
 
 export default function AppointmentsPage() {
@@ -105,7 +104,7 @@ export default function AppointmentsPage() {
   const [currentMonth, setCurrentMonth] = usePageState<number>("appointments:month", new Date().getMonth(), { daily: true }); // 0-indexed
   const [viewMode, setViewMode] = usePageState<CalendarViewType>("appointments:view", "matrix");
   const [workspaceTab, setWorkspaceTab] = usePageState<
-    "calendar" | "enquiries" | "waitlist" | "therapy"
+    "calendar" | "enquiries" | "therapy"
   >("appointments:tab", "calendar");
   const [therapySubView, setTherapySubView] = usePageState<"grid" | "plans">("appointments:therapyView", "grid");
   const [selectedDoctorId, setSelectedDoctorId] = usePageState<string>("appointments:doctor", "all");
@@ -129,7 +128,6 @@ export default function AppointmentsPage() {
 
     if (
       tabParam === "enquiries" ||
-      tabParam === "waitlist" ||
       tabParam === "calendar" ||
       tabParam === "therapy"
     ) {
@@ -451,7 +449,11 @@ export default function AppointmentsPage() {
       selectedDoctorId,
     },
     onAppointmentsControl: async (payload) => {
-      if (payload.workspaceTab) setWorkspaceTab(payload.workspaceTab);
+      if (payload.workspaceTab) {
+        setWorkspaceTab(
+          payload.workspaceTab === "waitlist" ? "calendar" : payload.workspaceTab
+        );
+      }
       if (payload.therapySubView) setTherapySubView(payload.therapySubView);
       if (payload.selectedDate) setSelectedDate(payload.selectedDate);
       if (payload.doctorId) setSelectedDoctorId(payload.doctorId);
@@ -818,7 +820,7 @@ export default function AppointmentsPage() {
         </div>
       </header>
 
-      {/* Workspace Tab Strip: Calendar | Enquiries & Intake | Waitlist | Therapy */}
+      {/* Workspace Tab Strip: Calendar | Therapy | Enquiries & Intake */}
       <div
         role="tablist"
         aria-label="Appointments workspace sections"
@@ -1014,9 +1016,9 @@ export default function AppointmentsPage() {
             />
           )}
         </div>
-      ) : workspaceTab === "enquiries" || workspaceTab === "waitlist" ? (
+      ) : workspaceTab === "enquiries" ? (
         <EnquiriesWaitlistPanel
-          mode={workspaceTab}
+          mode="enquiries"
           onBookFromEnquiry={(ticket) => {
             setSelectedPatientForBooking(null);
             setSelectedEnquiryForBooking(ticket);

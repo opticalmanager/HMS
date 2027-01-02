@@ -40,7 +40,9 @@ import {
   PrescriptionSymptoms,
   PrescriptionTests,
   PrescriptionTherapies,
+  RxSuggestionInput,
   splitCareItems,
+  SYMPTOM_SUGGESTIONS,
   type RxCare,
 } from "@/components/opd/PrescriptionCareFields";
 import {
@@ -160,6 +162,38 @@ const FREQUENCY_PRESETS = [
   "SOS",
 ];
 
+const DIAGNOSIS_SUGGESTIONS = [
+  "Myopia",
+  "Hyperopia",
+  "Astigmatism",
+  "Presbyopia",
+  "Convergence Insufficiency",
+  "Accommodative Insufficiency",
+  "Dry Eye Syndrome",
+  "Allergic Conjunctivitis",
+  "Amblyopia",
+  "Glaucoma Suspect",
+  "Cataract",
+] as const;
+
+const DOSAGE_SUGGESTIONS = [
+  "1 drop",
+  "2 drops",
+  "1 tab",
+  "1 cap",
+  "5 ml",
+  "Apply thin layer",
+] as const;
+
+const MEDICINE_INSTRUCTION_SUGGESTIONS = [
+  "After food",
+  "Before food",
+  "At bedtime",
+  "Shake well before use",
+  "Close eyes for 2 mins",
+  "5 mins apart from other drops",
+] as const;
+
 interface PrescriptionFormProps {
   patientId: string;
   appointmentId?: string;
@@ -229,7 +263,6 @@ export function PrescriptionForm({
   const [draftFrequency, setDraftFrequency] = React.useState("1-0-1");
   const [draftDuration, setDraftDuration] = React.useState(5);
   const [draftInstructions, setDraftInstructions] = React.useState("");
-  const frequencyListId = React.useId();
 
   const [printOpen, setPrintOpen] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{
@@ -794,7 +827,7 @@ export function PrescriptionForm({
         if (e.defaultPrevented || (tag !== "INPUT" && tag !== "SELECT")) return;
         handleEnterNavigation(e);
       }}
-      className="@container w-full space-y-3 animate-fade-in"
+      className="@container w-full space-y-2.5 animate-fade-in"
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 shadow-xs">
         {embedded ? (
@@ -947,10 +980,10 @@ export function PrescriptionForm({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 @5xl:grid-cols-[minmax(0,1fr)_280px]">
-        <div className="min-w-0 space-y-3">
+      <div className="grid grid-cols-1 gap-2.5 @5xl:grid-cols-[minmax(0,1fr)_270px]">
+        <div className="min-w-0 space-y-2.5">
           {/* Compact Clinical Context Header */}
-          <div className="rounded-xl border border-slate-300 bg-white p-3 text-xs shadow-xs space-y-2">
+          <div className="rounded-xl border border-slate-300 bg-white p-2.5 text-xs shadow-xs space-y-2">
             <div className="grid grid-cols-1 gap-2 @2xl:grid-cols-12">
               <label className="@2xl:col-span-3">
                 <span className="mb-1 block text-[11px] font-semibold text-slate-700">Doctor</span>
@@ -971,11 +1004,14 @@ export function PrescriptionForm({
                 <span className="mb-1 block text-[11px] font-semibold text-slate-700">
                   Chief Complaint
                 </span>
-                <Input
+                <RxSuggestionInput
                   disabled={isLocked}
                   value={chiefComplaint}
-                  onChange={(e) => setChiefComplaint(e.target.value)}
-                  placeholder="e.g. Eye strain, blurred near vision"
+                  onChange={setChiefComplaint}
+                  suggestions={SYMPTOM_SUGGESTIONS}
+                  popoverTitle="Chief Complaints"
+                  placeholder="Click or type complaint..."
+                  ariaLabel="Chief Complaint"
                   className="h-8 border-slate-300 text-xs"
                 />
               </label>
@@ -983,11 +1019,14 @@ export function PrescriptionForm({
                 <span className="mb-1 block text-[11px] font-semibold text-slate-700">
                   Diagnosis / Impression
                 </span>
-                <Input
+                <RxSuggestionInput
                   disabled={isLocked}
                   value={diagnosis}
-                  onChange={(e) => setDiagnosis(e.target.value)}
-                  placeholder="e.g. Convergence insufficiency, myopia"
+                  onChange={setDiagnosis}
+                  suggestions={DIAGNOSIS_SUGGESTIONS}
+                  popoverTitle="Clinical Diagnosis"
+                  placeholder="Click or type diagnosis..."
+                  ariaLabel="Diagnosis / Impression"
                   className="h-8 border-slate-300 text-xs"
                 />
               </label>
@@ -1101,17 +1140,22 @@ export function PrescriptionForm({
                         placeholder="Medicine name *"
                         className="col-span-2 h-8 border-slate-300 bg-white text-xs @2xl:col-span-1"
                       />
-                      <Input
+                      <RxSuggestionInput
                         value={draftDosage}
-                        onChange={(e) => setDraftDosage(e.target.value)}
+                        onChange={setDraftDosage}
+                        suggestions={DOSAGE_SUGGESTIONS}
+                        popoverTitle="Dosage"
                         placeholder="Dosage"
+                        ariaLabel="Draft dosage"
                         className="h-8 border-slate-300 bg-white text-xs"
                       />
-                      <Input
-                        list={frequencyListId}
+                      <RxSuggestionInput
                         value={draftFrequency}
-                        onChange={(e) => setDraftFrequency(e.target.value)}
+                        onChange={setDraftFrequency}
+                        suggestions={FREQUENCY_PRESETS}
+                        popoverTitle="Frequency"
                         placeholder="1-0-1"
+                        ariaLabel="Draft frequency"
                         className="h-8 border-slate-300 bg-white font-mono text-xs"
                       />
                       <Input
@@ -1123,10 +1167,13 @@ export function PrescriptionForm({
                         placeholder="Days"
                         className="h-8 border-slate-300 bg-white text-xs"
                       />
-                      <Input
+                      <RxSuggestionInput
                         value={draftInstructions}
-                        onChange={(e) => setDraftInstructions(e.target.value)}
+                        onChange={setDraftInstructions}
+                        suggestions={MEDICINE_INSTRUCTION_SUGGESTIONS}
+                        popoverTitle="Instructions"
                         placeholder="Instructions"
+                        ariaLabel="Draft instructions"
                         className="col-span-2 h-8 border-slate-300 bg-white text-xs @2xl:col-span-1"
                       />
                       <Button
@@ -1139,39 +1186,10 @@ export function PrescriptionForm({
                         Add
                       </Button>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-1">
-                      {FREQUENCY_PRESETS.map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          aria-pressed={draftFrequency === preset}
-                          onClick={() => setDraftFrequency(preset)}
-                          className={cn(
-                            "rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors cursor-pointer",
-                            draftFrequency === preset
-                              ? "border-slate-800 bg-slate-800 text-white"
-                              : "border-slate-200 bg-white text-slate-600 hover:border-slate-400"
-                          )}
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
                   </div>
                 )}
 
-                <datalist id={frequencyListId}>
-                  {FREQUENCY_PRESETS.map((preset) => (
-                    <option key={preset} value={preset} />
-                  ))}
-                </datalist>
-
-                {items.length === 0 ? (
-                  <p className="py-1.5 text-center text-[11px] text-slate-400">
-                    No medicines added (leave blank if only prescribing tests or therapies).
-                  </p>
-                ) : (
+                {items.length > 0 && (
                   <ul className="divide-y divide-slate-100">
                     {items.map((item, idx) => (
                       <li key={item.id} className="space-y-1.5 py-2 text-xs">
@@ -1198,21 +1216,24 @@ export function PrescriptionForm({
                           )}
                         </div>
                         <div className="grid grid-cols-3 gap-1.5 @2xl:grid-cols-[7.5rem_7.5rem_4.5rem_minmax(0,1fr)]">
-                          <Input
+                          <RxSuggestionInput
                             disabled={isLocked}
                             value={item.dosage}
-                            onChange={(e) => updateItem(item.id, { dosage: e.target.value })}
+                            onChange={(val) => updateItem(item.id, { dosage: val })}
+                            suggestions={DOSAGE_SUGGESTIONS}
+                            popoverTitle="Dosage"
                             placeholder="Dosage?"
-                            aria-label={`Dosage for ${item.brandName}`}
+                            ariaLabel={`Dosage for ${item.brandName}`}
                             className={cn("h-7 text-xs", !item.dosage.trim() && MISSING_RX_FIELD)}
                           />
-                          <Input
+                          <RxSuggestionInput
                             disabled={isLocked}
-                            list={frequencyListId}
                             value={item.frequency}
-                            onChange={(e) => updateItem(item.id, { frequency: e.target.value })}
+                            onChange={(val) => updateItem(item.id, { frequency: val })}
+                            suggestions={FREQUENCY_PRESETS}
+                            popoverTitle="Frequency"
                             placeholder="Frequency?"
-                            aria-label={`Frequency for ${item.brandName}`}
+                            ariaLabel={`Frequency for ${item.brandName}`}
                             className={cn("h-7 text-xs", !item.frequency.trim() && MISSING_RX_FIELD)}
                           />
                           <Input
@@ -1233,12 +1254,14 @@ export function PrescriptionForm({
                             aria-label={`Days for ${item.brandName}`}
                             className={cn("h-7 text-xs", !item.durationDays && MISSING_RX_FIELD)}
                           />
-                          <Input
+                          <RxSuggestionInput
                             disabled={isLocked}
                             value={item.instructions}
-                            onChange={(e) => updateItem(item.id, { instructions: e.target.value })}
+                            onChange={(val) => updateItem(item.id, { instructions: val })}
+                            suggestions={MEDICINE_INSTRUCTION_SUGGESTIONS}
+                            popoverTitle="Instructions"
                             placeholder="Instructions"
-                            aria-label={`Instructions for ${item.brandName}`}
+                            ariaLabel={`Instructions for ${item.brandName}`}
                             className="col-span-3 h-7 border-slate-300 text-xs @2xl:col-span-1"
                           />
                         </div>
