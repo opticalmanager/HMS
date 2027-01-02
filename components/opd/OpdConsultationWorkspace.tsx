@@ -11,9 +11,11 @@ import {
   Loader2,
   AlertCircle,
   Lock,
+  Pencil,
   Sparkles,
   ArrowRight,
   User,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -84,6 +86,7 @@ import {
 import type { SyncStatus } from "@/lib/drafts/draft-sync";
 import { opdFormSync, toFormCopy } from "@/lib/drafts/opd-drafts";
 import { useKeepFresh } from "@/hooks/useKeepFresh";
+import { useStaffAccess } from "@/hooks/useStaffAccess";
 import type { Appointment, Patient } from "@/types/hms";
 
 interface OpdConsultationWorkspaceProps {
@@ -177,9 +180,23 @@ export function OpdConsultationWorkspace({
   const [consultationIdsByReason, setConsultationIdsByReason] = React.useState<
     Partial<Record<OpdWorkupReason, string>>
   >({});
+  const { access } = useStaffAccess();
+  const canEditFinalized = Boolean(
+    access?.role === "owner" || access?.controls?.canApprovePrescriptions
+  );
   const [statusByReason, setStatusByReason] = React.useState<
     Partial<Record<OpdWorkupReason, "DRAFT" | "FINALIZED">>
   >({});
+  const [unlockedFinalizedKeys, setUnlockedFinalizedKeys] = React.useState<
+    Record<string, boolean>
+  >({});
+  const unlockedKey = (reason: OpdWorkupReason) => `${appointment.id}::${reason}`;
+  const isReasonUnlocked = (reason: OpdWorkupReason) =>
+    Boolean(unlockedFinalizedKeys[unlockedKey(reason)]);
+  const unlockedFinalizedRef = React.useRef<Record<string, boolean>>({});
+  React.useEffect(() => {
+    unlockedFinalizedRef.current = unlockedFinalizedKeys;
+  }, [unlockedFinalizedKeys]);
   const [appointmentTypeName, setAppointmentTypeName] = React.useState<string | null>(null);
   const [workupsByReason, setWorkupsByReason] =
     React.useState<Record<OpdWorkupReason, AnyOpdWorkupData>>(buildEmptyWorkupMap);
@@ -732,12 +749,19 @@ export function OpdConsultationWorkspace({
     },
     ...(onOpenPrescriptionModal ? { onOpenPrescription: () => handleOpenPrescription() } : {}),
     onSaveWorkup: async () => {
-      if (statusByReasonRef.current[selectedReasonRef.current] === "FINALIZED") {
-        return { ok: false, error: "This form is finalized, so there is nothing to save." };
+      const curReason = selectedReasonRef.current;
+      if (
+        statusByReasonRef.current[curReason] === "FINALIZED" &&
+        !unlockedFinalizedRef.current[`${appointment.id}::${curReason}`]
+      ) {
+        return {
+          ok: false,
+          error: "This form is finalized. Click Edit Finalized to unlock and save changes.",
+        };
       }
       const savedId = await handleSave();
       return savedId
-        ? { ok: true, label: "Saved OPD form as draft" }
+        ? { ok: true, label: "Saved OPD form" }
         : { ok: false, error: "The form was not saved. See the message on the form." };
     },
     getFormValues: () => summarizeWorkupValues(workupsRef.current[selectedReasonRef.current]),
@@ -747,10 +771,13 @@ export function OpdConsultationWorkspace({
           ? workupReason
           : selectedReasonRef.current;
       const formLabel = OPD_WORKUP_META[targetReason].shortLabel;
-      if (statusByReasonRef.current[targetReason] === "FINALIZED") {
+      if (
+        statusByReasonRef.current[targetReason] === "FINALIZED" &&
+        !unlockedFinalizedRef.current[`${appointment.id}::${targetReason}`]
+      ) {
         return {
           ok: false,
-          error: `${formLabel} is finalized and locked. Add a new form tab to record more findings.`,
+          error: `${formLabel} is finalized. Click Edit Finalized to amend it, or add a new form tab.`,
         };
       }
 
@@ -922,12 +949,16 @@ export function OpdConsultationWorkspace({
 
     const candidateSet = new Set<OpdWorkupReason>();
     const statusByReason = statusByReasonRef.current;
+    const unlocked = unlockedFinalizedRef.current;
     for (const reason of dirtyReasons) {
-      if (statusByReason[reason] !== "FINALIZED") {
+      if (statusByReason[reason] !== "FINALIZED" || unlocked[`${appointment.id}::${reason}`]) {
         candidateSet.add(reason);
       }
     }
-    if (statusByReason[selectedReason] !== "FINALIZED") {
+    if (
+      statusByReason[selectedReason] !== "FINALIZED" ||
+      unlocked[`${appointment.id}::${selectedReason}`]
+    ) {
       candidateSet.add(selectedReason);
     }
 
@@ -965,9 +996,23 @@ export function OpdConsultationWorkspace({
       });
       return null;
     }
+    const amendedReasons = reasonsToSave.filter(
+      (reason) =>
+        statusByReason[reason] === "FINALIZED" && unlocked[`${appointment.id}::${reason}`]
+    );
+    if (amendedReasons.length > 0) {
+      setUnlockedFinalizedKeys((prev) => {
+        const next = { ...prev };
+        for (const r of amendedReasons) delete next[`${appointment.id}::${r}`];
+        return next;
+      });
+    }
     setFeedback({
       type: "success",
-      message: `${reasonsToSave.map(labelOf).join(" & ")} saved to patient record.`,
+      message:
+        amendedReasons.length > 0
+          ? `${reasonsToSave.map(labelOf).join(" & ")} updated and saved to patient record.`
+          : `${reasonsToSave.map(labelOf).join(" & ")} saved to patient record.`,
     });
     if (mentionedStaff.length > 0) {
       void sendStaffHandoffNotifications();
@@ -1049,7 +1094,29 @@ export function OpdConsultationWorkspace({
   };
 
   const activeStatus = statusByReason[selectedReason] || "DRAFT";
-  const isReadOnly = activeStatus === "FINALIZED";
+  const isEditingFinalized = activeStatus === "FINALIZED" && isReasonUnlocked(selectedReason);
+  const isReadOnly = activeStatus === "FINALIZED" && !isEditingFinalized;
+  const handleUnlockFinalized = () => {
+    if (!canEditFinalized) return;
+    setUnlockedFinalizedKeys((prev) => ({ ...prev, [unlockedKey(selectedReason)]: true }));
+    setFeedback(null);
+  };
+  const handleCancelFinalizedEdit = () => {
+    const serverCopy = readServerForm(formKey(scopeKey, selectedReason));
+    if (serverCopy?.data) {
+      setWorkupsByReason((prev) => ({
+        ...prev,
+        [selectedReason]: serverCopy.data as AnyOpdWorkupData,
+      }));
+    }
+    setDirtyReasons((prev) => prev.filter((r) => r !== selectedReason));
+    setUnlockedFinalizedKeys((prev) => {
+      const next = { ...prev };
+      delete next[unlockedKey(selectedReason)];
+      return next;
+    });
+    setFeedback(null);
+  };
   const isActiveDirty = dirtyReasons.includes(selectedReason);
   const activeConsultationId = consultationIdsByReason[selectedReason] || null;
   const hasAnyDirty = dirtyReasons.length > 0;
@@ -1302,7 +1369,12 @@ export function OpdConsultationWorkspace({
         )}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          {isReadOnly ? (
+          {isEditingFinalized ? (
+            <Badge className="bg-amber-50 text-amber-800 border border-amber-300 text-[11px] gap-1 shrink-0">
+              <Pencil className="h-3 w-3" />
+              Editing Finalized
+            </Badge>
+          ) : isReadOnly ? (
             <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] gap-1 shrink-0">
               <Lock className="h-3 w-3" />
               Finalized
@@ -1394,7 +1466,49 @@ export function OpdConsultationWorkspace({
               <span className="hidden sm:inline">Patient Detail</span>
             </Link>
           </Button>
-          {!isReadOnly && (
+          {isReadOnly && canEditFinalized && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleUnlockFinalized}
+              className="h-8 text-xs gap-1.5 border-amber-300 bg-amber-50/70 text-amber-800 hover:bg-amber-100 cursor-pointer"
+              title="Unlock this finalized form to make an audited clinical amendment"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Edit Finalized
+            </Button>
+          )}
+          {isEditingFinalized && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCancelFinalizedEdit}
+                disabled={isSaving}
+                className="h-8 text-xs gap-1 border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleSave}
+                disabled={isSaving}
+                className="h-8 text-xs gap-1.5 bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
+              >
+                {isSaving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                Save Changes
+              </Button>
+            </>
+          )}
+          {!isReadOnly && !isEditingFinalized && (
             <>
               <Button
                 type="button"

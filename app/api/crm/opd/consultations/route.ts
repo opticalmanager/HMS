@@ -108,7 +108,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, branchLimit, canApprove } = await requireOpdAccess("draft", {
+    const { clinicId, branchLimit, canApprove, user, role } = await requireOpdAccess("draft", {
       headers: request.headers,
       redirectIfUnauthorized: false,
       pathname: request.nextUrl.pathname,
@@ -149,6 +149,7 @@ export async function POST(request: NextRequest) {
     const { autosave, ...input } = parsed.data;
     const consultation = await OpdDomainService.upsertConsultationWorkup(clinicId, input, {
       allowFinalized: canApprove && !autosave,
+      actor: { id: user.id, email: user.email, role },
     });
 
     return NextResponse.json({
