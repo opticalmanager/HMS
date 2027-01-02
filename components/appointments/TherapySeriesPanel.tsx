@@ -30,6 +30,7 @@ import {
   TherapyPlanBilling,
   billingBadge,
   type PlanBillingInfo,
+  type PlanInvoice,
 } from "@/components/appointments/TherapyPlanBilling";
 import { toast } from "sonner";
 import { readPageState, usePageState, writePageState } from "@/hooks/usePageState";
@@ -214,8 +215,8 @@ export function TherapySeriesPanel({
   const [savingEdit, setSavingEdit] = React.useState(false);
   const [consentModalOpen, setConsentModalOpen] = React.useState(false);
 
-  const loadSeries = React.useCallback(async () => {
-    setLoading(true);
+  const loadSeries = React.useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoading(true);
     try {
       const params = new URLSearchParams({ limit: "100" });
       if (activeBranchId) params.set("branchId", activeBranchId);
@@ -223,13 +224,13 @@ export function TherapySeriesPanel({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success && Array.isArray(data.series)) {
         setSeriesList(data.series);
-      } else {
+      } else if (!opts?.silent) {
         toast.error(data.error || "Failed to load therapy plans");
       }
     } catch {
-      toast.error("Network error while loading therapy plans");
+      if (!opts?.silent) toast.error("Network error while loading therapy plans");
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, [activeBranchId]);
 
@@ -251,8 +252,8 @@ export function TherapySeriesPanel({
     }
   }, [activeBranchId]);
 
-  const loadCarePlan = React.useCallback(async (carePlanId: string) => {
-    setCarePlanLoading(true);
+  const loadCarePlan = React.useCallback(async (carePlanId: string, opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setCarePlanLoading(true);
     try {
       const res = await fetch(`/api/crm/care-plans/${encodeURIComponent(carePlanId)}`);
       const data = await res.json().catch(() => ({}));
@@ -263,39 +264,44 @@ export function TherapySeriesPanel({
           appointments: data.appointments || [],
           invoice: data.invoice ?? null,
         });
-      } else {
+      } else if (!opts?.silent) {
         setCarePlanDetail(null);
       }
     } catch {
-      setCarePlanDetail(null);
+      if (!opts?.silent) setCarePlanDetail(null);
     } finally {
-      setCarePlanLoading(false);
+      if (!opts?.silent) setCarePlanLoading(false);
     }
   }, []);
 
   const loadDetail = React.useCallback(
-    async (seriesId: string) => {
-      setDetailLoading(true);
-      setCarePlanDetail((current) => (current?.carePlan.id === seriesId ? current : null));
-      try {
-        const res = await fetch(`/api/crm/appointments/series/${encodeURIComponent(seriesId)}`);
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.success) {
-          setDetail({
-            summary: data.summary,
-            appointments: (data.appointments || []).map((a: Record<string, unknown>) =>
-              mapDbAppointmentToUi(a)
-            ),
-          });
-        } else {
-          toast.error(data.error || "Failed to load therapy plan");
-        }
-      } catch {
-        toast.error("Network error while loading therapy plan");
-      } finally {
-        setDetailLoading(false);
+    async (seriesId: string, opts?: { silent?: boolean }) => {
+      if (!opts?.silent) {
+        setDetailLoading(true);
+        setCarePlanDetail((current) => (current?.carePlan.id === seriesId ? current : null));
       }
-      void loadCarePlan(seriesId);
+      // Fetch session detail and billing/care-plan detail in parallel (saves 1 full RTT)
+      const seriesTask = (async () => {
+        try {
+          const res = await fetch(`/api/crm/appointments/series/${encodeURIComponent(seriesId)}`);
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.success) {
+            setDetail({
+              summary: data.summary,
+              appointments: (data.appointments || []).map((a: Record<string, unknown>) =>
+                mapDbAppointmentToUi(a)
+              ),
+            });
+          } else if (!opts?.silent) {
+            toast.error(data.error || "Failed to load therapy plan");
+          }
+        } catch {
+          if (!opts?.silent) toast.error("Network error while loading therapy plan");
+        } finally {
+          if (!opts?.silent) setDetailLoading(false);
+        }
+      })();
+      await Promise.all([seriesTask, loadCarePlan(seriesId, opts)]);
     },
     [loadCarePlan]
   );
@@ -359,11 +365,72 @@ export function TherapySeriesPanel({
   };
 
   const refreshAll = React.useCallback(() => {
-    void loadSeries();
+    void loadSeries({ silent: true });
     void loadBilling();
-    if (selectedSeriesId) void loadDetail(selectedSeriesId);
+    if (selectedSeriesId) void loadDetail(selectedSeriesId, { silent: true });
     onAppointmentsChanged?.();
   }, [loadBilling, loadSeries, loadDetail, selectedSeriesId, onAppointmentsChanged]);
+
+  const handleBillingChanged = React.useCallback(
+    (updatedInvoice?: PlanInvoice | null) => {
+      if (updatedInvoice && selectedSeriesId) {
+        const paidNum = Number(updatedInvoice.amountPaid || 0);
+        const balNum = Number(updatedInvoice.balanceDue || 0);
+        const nextBillingStatus =
+          updatedInvoice.status === "VOID"
+            ? "VOID"
+            : updatedInvoice.status === "DRAFT"
+            ? "DRAFT"
+            : balNum <= 0.01
+            ? "PAID"
+            : paidNum > 0
+            ? "PARTIALLY_PAID"
+            : "INVOICED";
+
+        // Instant UI update using the authoritative invoice returned by the server
+        setCarePlanDetail((prev) => {
+          if (!prev || prev.carePlan.id !== selectedSeriesId) return prev;
+          return {
+            ...prev,
+            carePlan: {
+              ...prev.carePlan,
+              invoiceId: updatedInvoice.id,
+              amountPaid: String(updatedInvoice.amountPaid ?? prev.carePlan.amountPaid),
+              billingStatus: nextBillingStatus,
+            },
+            invoice: {
+              id: updatedInvoice.id,
+              invoiceNumber: updatedInvoice.invoiceNumber,
+              status: updatedInvoice.status,
+              grandTotal: String(updatedInvoice.grandTotal),
+              amountPaid: String(updatedInvoice.amountPaid),
+              balanceDue: String(updatedInvoice.balanceDue),
+              paymentStatus: nextBillingStatus,
+            },
+          };
+        });
+
+        setBillingByPlan((prev) => {
+          const existing = prev[selectedSeriesId];
+          return {
+            ...prev,
+            [selectedSeriesId]: {
+              packagePrice: existing?.packagePrice ?? String(updatedInvoice.grandTotal),
+              invoiceId: updatedInvoice.id,
+              billingStatus: nextBillingStatus,
+              invoiceBalanceDue: String(updatedInvoice.balanceDue),
+            },
+          };
+        });
+      }
+
+      // Quietly reconcile billing list & parent views in the background
+      void loadBilling();
+      if (selectedSeriesId) void loadCarePlan(selectedSeriesId, { silent: true });
+      onAppointmentsChanged?.();
+    },
+    [selectedSeriesId, loadBilling, loadCarePlan, onAppointmentsChanged]
+  );
 
   const handleCancelSeries = async () => {
     if (!selectedSeriesId) return;
@@ -615,6 +682,33 @@ export function TherapySeriesPanel({
       }
       toast.success("Therapy plan updated.");
       setEditOpen(false);
+      // Reflect edited plan fields immediately instead of waiting on full reload
+      const nextName = editPlanName.trim();
+      const nextDiagnosis = editDiagnosis.trim() || null;
+      const nextNotes = editNotes.trim() || null;
+      const nextPrice = editPackagePrice.trim() || "0";
+      setCarePlanDetail((prev) =>
+        prev && prev.carePlan.id === selectedSeriesId
+          ? {
+              ...prev,
+              carePlan: {
+                ...prev.carePlan,
+                planName: nextName,
+                diagnosis: nextDiagnosis,
+                notes: nextNotes,
+                packagePrice: nextPrice,
+              },
+            }
+          : prev
+      );
+      setBillingByPlan((prev) => {
+        const existing = prev[selectedSeriesId];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [selectedSeriesId]: { ...existing, packagePrice: nextPrice },
+        };
+      });
       refreshAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update therapy plan");
@@ -852,7 +946,7 @@ export function TherapySeriesPanel({
                   carePlanId={carePlanDetail.carePlan.id}
                   plan={carePlanDetail.carePlan}
                   invoice={carePlanDetail.invoice}
-                  onChanged={refreshAll}
+                  onChanged={handleBillingChanged}
                 />
               ) : (
                 <div className="rounded-xl border border-slate-200 p-3.5 text-[11px] text-slate-500">

@@ -67,7 +67,7 @@ interface TherapyPlanBillingProps {
   carePlanId: string;
   plan: PlanBillingInfo;
   invoice: PlanInvoice | null;
-  onChanged: () => void;
+  onChanged: (updatedInvoice?: PlanInvoice | null) => void;
 }
 
 export function TherapyPlanBilling({ carePlanId, plan, invoice, onChanged }: TherapyPlanBillingProps) {
@@ -113,7 +113,7 @@ export function TherapyPlanBilling({ carePlanId, plan, invoice, onChanged }: The
       if (!res.ok || !data.success) throw new Error(data.error || "Failed to create the bill");
       toast.success(`Bill ${data.invoice.invoiceNumber} created.`);
       openCollect(Number(data.invoice.balanceDue || 0));
-      onChanged();
+      onChanged(data.invoice as PlanInvoice);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to create the bill");
     } finally {
@@ -144,7 +144,7 @@ export function TherapyPlanBilling({ carePlanId, plan, invoice, onChanged }: The
       if (!res.ok || !data.success) throw new Error(data.error || "Failed to record the payment");
       toast.success(`${formatRupees(value)} received. Receipt ${data.payment.receiptNumber}.`);
       setCollecting(false);
-      onChanged();
+      onChanged(data.invoice as PlanInvoice);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to record the payment");
     } finally {
