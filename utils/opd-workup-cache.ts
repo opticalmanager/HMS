@@ -57,6 +57,7 @@ export interface CachedRxDraftItem {
 
 export interface CachedRxDraftTherapy {
   id: string;
+  itemType?: "therapy" | "test";
   therapyName: string;
   frequency: string;
   duration: string;

@@ -258,6 +258,7 @@ export class PrescriptionDomainService {
         itemsJson: groundedItems as any,
         therapiesJson: Array.isArray(extraction.therapies)
           ? extraction.therapies.map((t) => ({
+              ...(t.itemType ? { itemType: t.itemType } : {}),
               therapyName: t.therapyName,
               frequency: t.frequency || undefined,
               duration: t.duration || undefined,

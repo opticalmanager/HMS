@@ -262,7 +262,13 @@ export class OpdDomainService {
   static async upsertConsultationWorkup(
     clinicId: string,
     input: UpsertOpdConsultationInput,
-    { allowFinalized = true }: { allowFinalized?: boolean } = {}
+    {
+      allowFinalized = true,
+      actor,
+    }: {
+      allowFinalized?: boolean;
+      actor?: { id: string; email: string; role: string };
+    } = {}
   ): Promise<OpdConsultationEntity> {
     const validated = validateWorkupData(input.workupReason, input.workupData);
     if (!validated.success) {
@@ -400,6 +406,22 @@ export class OpdDomainService {
             )
           )
           .returning();
+
+        if (existing.status === "FINALIZED" && actor) {
+          await tx.insert(auditLogs).values({
+            organizationId: clinicId,
+            branchId: updated.branchId,
+            actorUserId: actor.id,
+            userEmail: actor.email,
+            userRole: actor.role,
+            action: "OPD_FINALIZED_AMENDED",
+            module: "opd",
+            entityType: existing.appointmentId ? "appointment" : "patient",
+            entityId: existing.appointmentId ?? existing.patientId,
+            oldData: { form: existing.workupReason, values: existing.workupDataJson },
+            newData: { form: updated.workupReason, values: updated.workupDataJson },
+          });
+        }
 
         return updated;
       }

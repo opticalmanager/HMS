@@ -17,6 +17,7 @@ const patchPrescriptionSchema = z.object({
   therapies: z
     .array(
       z.object({
+        itemType: z.enum(["therapy", "test"]).optional(),
         therapyName: z.string().min(1),
         frequency: z.string().optional(),
         duration: z.string().optional(),

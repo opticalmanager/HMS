@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useOpdFieldHighlight } from "./OpdAiHighlightContext";
-import { filterComboOptions, type ComboOption } from "./combobox-utils";
+import { filterComboOptions, normalizeComboOptions, type ComboOption } from "./combobox-utils";
 
 export function FormSection({
   title,
@@ -15,29 +15,32 @@ export function FormSection({
   action,
   children,
   className,
+  flush,
 }: {
   title: string;
   subtitle?: string;
   action?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  /** No padding, for a section that is a table from edge to edge. */
+  flush?: boolean;
 }) {
   return (
     <section
       className={cn(
-        "rounded-xl border border-slate-300/85 bg-white shadow-xs ring-1 ring-slate-900/[0.03] overflow-hidden transition-shadow hover:shadow-sm",
+        "rounded-xl border border-slate-300 bg-white shadow-xs ring-1 ring-slate-900/[0.04] overflow-hidden transition-shadow hover:shadow-sm",
         className
       )}
     >
-      <div className="px-3 py-2 bg-slate-50/95 border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="h-4 w-1 rounded-full bg-blue-600 shrink-0" />
+      <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="h-3.5 w-1 rounded-full bg-blue-600 shrink-0" />
           <div className="min-w-0">
             <h3 className="text-xs font-bold text-slate-900 tracking-tight truncate">
               {title}
             </h3>
             {subtitle && (
-              <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+              <p className="text-[10.5px] text-slate-500 leading-tight">
                 {subtitle}
               </p>
             )}
@@ -45,7 +48,7 @@ export function FormSection({
         </div>
         {action}
       </div>
-      <div className="p-3 space-y-3">{children}</div>
+      <div className={cn(!flush && "p-2.5 space-y-2.5")}>{children}</div>
     </section>
   );
 }
@@ -69,6 +72,10 @@ export function FieldLabel({
   );
 }
 
+/** In a table the cell is the box: no border of its own, and a ring inside it on focus. */
+const CELL_CLASS =
+  "rounded-none border-0 shadow-none bg-transparent hover:bg-blue-50/40 focus-within:bg-white focus-within:ring-2 focus-within:ring-inset focus-within:ring-blue-500 max-md:h-11";
+
 export function CompactInput({
   value,
   onChange,
@@ -78,7 +85,9 @@ export function CompactInput({
   disabled,
   type = "text",
   fieldPath,
+  ariaLabel,
   className,
+  cell,
 }: {
   value: string;
   onChange: (val: string) => void;
@@ -88,7 +97,10 @@ export function CompactInput({
   disabled?: boolean;
   type?: string;
   fieldPath?: string;
+  ariaLabel?: string;
   className?: string;
+  /** Fills a table cell, which draws the border. */
+  cell?: boolean;
 }) {
   const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   return (
@@ -99,7 +111,9 @@ export function CompactInput({
         "relative flex items-center rounded-md border border-slate-300/90 bg-white shadow-2xs transition-colors hover:border-slate-400 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15 overflow-hidden",
         isHighlighted &&
           "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
+        cell && CELL_CLASS,
         disabled && "bg-slate-50 border-slate-200 opacity-85",
+        cell && disabled && "bg-transparent opacity-100",
         className
       )}
     >
@@ -117,7 +131,11 @@ export function CompactInput({
         }}
         placeholder={placeholder}
         disabled={disabled}
-        className="h-8 text-xs border-0 shadow-none rounded-none bg-transparent text-slate-900 caret-slate-900 focus-visible:ring-0 focus-visible:ring-offset-0 px-2.5 tabular-nums flex-1 min-w-0"
+        aria-label={ariaLabel}
+        className={cn(
+          "h-8 text-xs border-0 shadow-none rounded-none bg-transparent text-slate-900 caret-slate-900 focus-visible:ring-0 focus-visible:ring-offset-0 px-2.5 tabular-nums flex-1 min-w-0",
+          cell && "px-1.5 max-md:h-11 disabled:opacity-100"
+        )}
       />
       {unit && (
         <span className="px-2 h-8 flex items-center bg-slate-100/90 border-l border-slate-200 text-[10px] font-semibold text-slate-600 shrink-0 select-none">
@@ -138,6 +156,8 @@ export function CompactSelect({
   ariaLabel,
   className,
   compact = false,
+  cell = false,
+  left = false,
 }: {
   value: string;
   onChange: (val: string) => void;
@@ -148,6 +168,10 @@ export function CompactSelect({
   ariaLabel?: string;
   className?: string;
   compact?: boolean;
+  /** Fills a table cell, which draws the border. */
+  cell?: boolean;
+  /** In a cell, starts the text at the left instead of the centre. */
+  left?: boolean;
 }) {
   const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -222,10 +246,11 @@ export function CompactSelect({
     setHasTyped(!showAllOptions);
     updatePos();
     setOpen(true);
-    const currentIdx = showAllOptions
-      ? filtered.findIndex((o) => o.value === value)
-      : 0;
-    setActiveIndex(currentIdx >= 0 ? currentIdx : filtered.length > 0 ? 0 : -1);
+    // Nothing is marked unless it is already the value, so Enter can never fill in a power or
+    // an axis that the doctor did not choose with the arrow keys.
+    setActiveIndex(
+      value ? normalizeComboOptions(options).findIndex((o) => o.value === value) : -1
+    );
   };
 
   const selectOption = (nextVal: string) => {
@@ -245,6 +270,9 @@ export function CompactSelect({
         disabled && "bg-slate-50 border-slate-200 opacity-85",
         isHighlighted &&
           "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
+        cell && ["group/combo", CELL_CLASS],
+        cell && disabled && "opacity-100",
+        cell && isHighlighted && "ring-inset bg-indigo-50/60",
         className
       )}
     >
@@ -281,7 +309,7 @@ export function CompactSelect({
           if (!disabled) {
             updatePos();
             setOpen(true);
-            setActiveIndex(0);
+            setActiveIndex(-1);
           }
         }}
         onKeyDown={(e) => {
@@ -325,7 +353,9 @@ export function CompactSelect({
         }}
         className={cn(
           "h-full w-full min-w-0 flex-1 bg-transparent text-xs text-slate-900 caret-slate-900 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed disabled:text-slate-500",
-          compact ? "pl-2 pr-0.5 text-center" : "pl-2.5 pr-1"
+          compact ? "pl-2 pr-0.5 text-center" : "pl-2.5 pr-1",
+          cell && "tabular-nums disabled:text-slate-800",
+          cell && (left ? "pl-2 pr-5" : "px-1 text-center")
         )}
       />
       <button
@@ -345,7 +375,9 @@ export function CompactSelect({
         }}
         className={cn(
           "h-full flex items-center justify-center text-slate-400 hover:text-slate-600 disabled:cursor-not-allowed shrink-0 cursor-pointer",
-          compact ? "px-1" : "px-1.5"
+          compact ? "px-1" : "px-1.5",
+          cell &&
+            "absolute right-0 top-0 px-0.5 opacity-0 group-hover/combo:opacity-100 disabled:hidden"
         )}
       >
         <ChevronDown
@@ -401,13 +433,12 @@ export function CompactSelect({
                     e.preventDefault();
                     e.stopPropagation();
                   }}
-                  onMouseEnter={() => setActiveIndex(idx)}
                   className={cn(
                     "w-full text-left px-2.5 py-1.5 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer",
                     isActive
                       ? "bg-blue-50 text-blue-800 font-semibold"
                       : isSelected
-                        ? "bg-slate-50 text-blue-700 font-medium"
+                        ? "bg-slate-50 text-blue-700 font-medium hover:bg-slate-100"
                         : "text-slate-700 hover:bg-slate-50"
                   )}
                 >
@@ -442,7 +473,10 @@ export function CompactTextarea({
   disabled,
   rows = 2,
   fieldPath,
+  ariaLabel,
   className,
+  autoGrow,
+  cell,
 }: {
   value: string;
   onChange: (val: string) => void;
@@ -450,7 +484,12 @@ export function CompactTextarea({
   disabled?: boolean;
   rows?: number;
   fieldPath?: string;
+  ariaLabel?: string;
   className?: string;
+  /** Starts at one line and grows with the text, so that an empty note takes no space. */
+  autoGrow?: boolean;
+  /** Fills a table cell, which draws the border. */
+  cell?: boolean;
 }) {
   const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   return (
@@ -464,9 +503,13 @@ export function CompactTextarea({
       }}
       placeholder={placeholder}
       disabled={disabled}
-      rows={rows}
+      rows={autoGrow ? 1 : rows}
+      aria-label={ariaLabel}
       className={cn(
         "w-full rounded-md border border-slate-300/90 bg-white px-2.5 py-1.5 text-xs text-slate-900 caret-slate-900 shadow-2xs placeholder:text-slate-400 transition-colors hover:border-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 disabled:bg-slate-50 disabled:border-slate-200",
+        autoGrow && "block field-sizing-content min-h-8 max-md:min-h-11 max-h-60",
+        cell &&
+          "rounded-none border-0 shadow-none bg-transparent px-2 hover:bg-blue-50/40 focus:bg-white focus:ring-inset focus:ring-blue-500 disabled:bg-transparent disabled:text-slate-800",
         isHighlighted &&
           "ring-2 ring-indigo-400/40 border-indigo-400 bg-indigo-50/40",
         className

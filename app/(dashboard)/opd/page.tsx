@@ -664,6 +664,18 @@ export default function OpdPage() {
           <OpdConsultationWorkspace
             appointment={selectedAppointment}
             patient={currentPatient}
+            onOpenPrescriptionModal={(ctx) => {
+              const qs = new URLSearchParams({
+                patientId: selectedAppointment.patientId,
+                appointmentId: selectedAppointment.id,
+                ...(selectedAppointment.doctorId
+                  ? { doctorId: selectedAppointment.doctorId }
+                  : {}),
+                ...(ctx?.chiefComplaint ? { chiefComplaint: ctx.chiefComplaint } : {}),
+                ...(ctx?.diagnosis ? { diagnosis: ctx.diagnosis } : {}),
+              });
+              router.push(`/opd/prescription?${qs.toString()}`);
+            }}
             onOpenBillingModal={() => {
               const qs = new URLSearchParams({
                 patientId: selectedAppointment.patientId,
@@ -682,6 +694,7 @@ export default function OpdPage() {
             onActiveReasonChange={handleActiveWorkupReasonChange}
             onWorkupsSnapshotChange={handleWorkupsSnapshotChange}
             onAppointmentUpdated={() => void loadOpdAppointments()}
+            rxCount={records.rxItems.length}
             billCount={records.invoices.length}
           />
         ) : (

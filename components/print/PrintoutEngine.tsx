@@ -1165,7 +1165,7 @@ export function PrintoutEngine({
             <div className="font-bold text-[9.5pt] text-slate-950">
               <EditableText
                 textKey="rxTitle"
-                value={t("rxTitle", "Rx")}
+                value={t("rxTitle", "Medicines (Rx)")}
                 editable={editable}
                 onChange={onEditableTextChange}
                 onFocusField={onFieldFocus}
@@ -1205,37 +1205,26 @@ export function PrintoutEngine({
             <h4 className="font-bold text-[9.5pt] text-slate-950">
               <EditableText
                 textKey="investigationsTitle"
-                value={t("investigationsTitle", "Investigation Test")}
+                value={t("investigationsTitle", "Tests & Investigations")}
                 editable={editable}
                 onChange={onEditableTextChange}
                 onFocusField={onFieldFocus}
               />
             </h4>
-            {custom.displayInvestigationHistoryTable && !hasCustomData ? (
-              <table className="w-full border-collapse border border-slate-400 text-[8.5pt]">
-                <thead>
-                  <tr className="bg-slate-100 border-b border-slate-400 font-bold">
-                    <th className="p-1 text-left">Test</th>
-                    <th className="p-1 text-left">Notes</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td className="p-1 font-semibold">VITAMIN B-12</td>
-                    <td className="p-1">Lorem ipsum dolor sit amet, consectetur adipiscing elit.</td>
-                  </tr>
-                </tbody>
-              </table>
+            {hasCustomData ? (
+              <ul className="list-disc pl-4 space-y-0.5 text-[8.5pt] text-slate-900">
+                {(mergedData.investigations || [])
+                  .filter(Boolean)
+                  .map((line, idx) => (
+                    <li key={idx}>{line}</li>
+                  ))}
+              </ul>
             ) : (
               <div>
                 <EditableSampleVar
                   sampleKey="investigationLine"
                   variableToken="{{investigations}}"
-                  value={
-                    hasCustomData
-                      ? investigationText
-                      : s("investigationLine", "VITAMIN B-12: Lorem ipsum dolor sit amet, consectetur adipiscing elit.")
-                  }
+                  value={s("investigationLine", "OCT Macula (OU) | Visual Field / Perimetry (OU)")}
                   editable={editable}
                   showVariables={showVariables}
                   onChange={onSampleValueChange}
@@ -1304,7 +1293,7 @@ export function PrintoutEngine({
         therapyList.length > 0 && (
           <div key="therapies" className="space-y-1">
             <div className="font-bold text-[9.5pt] text-slate-950">
-              Therapies &amp; Vision Exercises
+              Therapies &amp; Exercises
             </div>
             <table className="w-full border-collapse border border-slate-400 text-[8.5pt]">
               <thead>
