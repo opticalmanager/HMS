@@ -25,6 +25,7 @@ const grnLineSchema = z.object({
       "injection",
       "consumable",
       "equipment",
+      "software",
     ])
     .optional(),
   batchNumber: z.string().trim().min(1, "Frame/Batch code is required").max(120),

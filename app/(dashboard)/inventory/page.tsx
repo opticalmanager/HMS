@@ -46,6 +46,8 @@ function formatCategoryLabel(category: InventoryItem["category"]): string {
       return "Contact Lens";
     case "accessory":
       return "Accessory";
+    case "software":
+      return "Therapy Software";
     default:
       return category;
   }
@@ -325,6 +327,7 @@ export default function InventoryPage() {
               <option value="lens">Lenses</option>
               <option value="contact_lens">Contact Lenses</option>
               <option value="accessory">Accessories</option>
+              <option value="software">Therapy Software</option>
             </select>
 
             <div className="flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs">

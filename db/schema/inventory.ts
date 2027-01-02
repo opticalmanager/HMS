@@ -28,6 +28,7 @@ export const inventoryItems = pgTable(
         "injection",
         "consumable",
         "equipment",
+        "software",
       ],
     }).notNull(),
     manufacturer: text("manufacturer"),

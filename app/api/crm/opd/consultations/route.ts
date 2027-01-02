@@ -108,7 +108,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { clinicId, branchLimit, canApprove } = await requireOpdAccess("draft", {
+    const { clinicId, branchLimit } = await requireOpdAccess("draft", {
       headers: request.headers,
       redirectIfUnauthorized: false,
       pathname: request.nextUrl.pathname,
@@ -147,8 +147,10 @@ export async function POST(request: NextRequest) {
     }
 
     const { autosave, ...input } = parsed.data;
+    void autosave;
+    // All OPD forms remain editable after initial save / finalization
     const consultation = await OpdDomainService.upsertConsultationWorkup(clinicId, input, {
-      allowFinalized: canApprove && !autosave,
+      allowFinalized: true,
     });
 
     return NextResponse.json({

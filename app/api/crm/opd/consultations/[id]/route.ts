@@ -5,7 +5,6 @@ import { db } from "@/lib/drizzle";
 import { opdConsultations } from "@/db/schema/clinical";
 import { assertInBranchLimit, handleAuthError, requireOpdAccess } from "@/lib/auth-guard";
 import {
-  FINALIZED_MESSAGE,
   OpdDomainService,
   OpdLockedError,
   OpdNotFoundError,
@@ -48,7 +47,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { clinicId, branchLimit, canApprove } = await requireOpdAccess("draft", {
+    const { clinicId, branchLimit } = await requireOpdAccess("draft", {
       headers: request.headers,
       redirectIfUnauthorized: false,
       pathname: request.nextUrl.pathname,
@@ -97,9 +96,6 @@ export async function PATCH(
     }
 
     assertInBranchLimit(branchLimit, existing.branchId);
-    if (existing.status === "FINALIZED" && !canApprove) {
-      return NextResponse.json({ success: false, error: FINALIZED_MESSAGE }, { status: 409 });
-    }
 
     const data = parsed.data;
     const [updated] = await db

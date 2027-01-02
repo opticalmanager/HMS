@@ -877,10 +877,8 @@ export class AppointmentDomainService {
       appointmentTypeRow?.durationMinutes ??
       15;
     const bufferMinutes = appointmentTypeRow?.bufferAfterMinutes ?? 0;
-    const effectiveMinNoticeHours = Math.max(
-      docRow.minAdvanceNoticeHours || 0,
-      branchAssign?.minNoticeHours || 0
-    );
+    // Open slots can be booked anytime without a waiting/notice period
+    const effectiveMinNoticeHours = 0;
 
     const dayOfWeek = getDayOfWeekInTimezone(dateStr, timeZone);
     let scheduleList = allDoctorSchedules;
@@ -1332,7 +1330,7 @@ export class AppointmentDomainService {
     const { organizationId, doctorId, branchId, appointmentTypeId } = options;
     const maxSlots = Math.max(1, Math.min(50, options.maxSlots ?? 12));
     const filterPast = options.filterPastSlots ?? false;
-    const enforceAdvanceNotice = options.enforceAdvanceNotice ?? true;
+    const enforceAdvanceNotice = options.enforceAdvanceNotice ?? false;
     const now = options.now ?? new Date();
     const nowMs = now.getTime();
 
@@ -1591,7 +1589,7 @@ export class AppointmentDomainService {
   > {
     const { organizationId, doctorId, branchId, appointmentTypeId } = options;
     const maxSlots = Math.max(1, Math.min(50, options.maxSlots ?? 50));
-    const enforceAdvanceNotice = options.enforceAdvanceNotice ?? true;
+    const enforceAdvanceNotice = options.enforceAdvanceNotice ?? false;
     const includeMatrix = options.includeMatrix ?? false;
     const now = options.now ?? new Date();
     const nowMs = now.getTime();
@@ -2639,7 +2637,7 @@ export class AppointmentDomainService {
           activeAppointments: docAppts,
           maxSlots: 3 - nextBranchSlots.length,
           filterPast: true,
-          enforceAdvanceNotice: true,
+          enforceAdvanceNotice: false,
           nowMs,
         });
 
@@ -2704,7 +2702,7 @@ export class AppointmentDomainService {
           activeAppointments: docAppts,
           maxSlots: 3,
           filterPast: true,
-          enforceAdvanceNotice: true,
+          enforceAdvanceNotice: false,
           nowMs,
         });
 
@@ -2739,7 +2737,6 @@ export class AppointmentDomainService {
     existingTx?: DbTransaction
   ): Promise<{ appointment: AppointmentEntity; isDuplicate?: boolean }> {
     const now = input.now ?? new Date();
-    const nowMs = now.getTime();
 
     const trimmedKey = input.idempotencyKey?.trim() || null;
     const providedEnquiryTicketId = input.enquiryTicketId?.trim() || null;
@@ -3259,35 +3256,8 @@ export class AppointmentDomainService {
         );
       }
 
-      // Enforce minAdvanceNoticeHours (e.g. 48h for Dr. Rajeev)
-      const enforceNotice = input.enforceAdvanceNotice ?? true;
-      const effectiveMinNoticeHours = Math.max(
-        doctorRow.minAdvanceNoticeHours || 0,
-        branchAssign?.minNoticeHours || 0
-      );
-      if (
-        enforceNotice &&
-        effectiveMinNoticeHours > 0 &&
-        parsedStart &&
-        parsedStart.getTime() < nowMs + effectiveMinNoticeHours * 3_600_000
-      ) {
-        const recs = await this.getSchedulingRecommendations({
-          organizationId: clinicId,
-          doctorId: input.doctorId,
-          date: input.appointmentDate,
-          branchId: input.branchId,
-          appointmentTypeId: input.appointmentTypeId,
-          durationOverrideMinutes: durationOverrideMinutes ?? effectiveDurationMinutes,
-          now,
-        });
-        throw new SchedulingRuleError(
-          `${doctorRow.fullName} requires at least ${effectiveMinNoticeHours} hours advance notice for scheduled visits.`,
-          400,
-          "ADVANCE_NOTICE_REQUIRED",
-          recs.nextBranchSlots.map((n) => n.slot),
-          recs.alternateBranches
-        );
-      }
+      // No waiting/advance-notice period: any open available slot can be booked immediately.
+      void parsedStart;
     } else if (parsedStart && holidayRows[0]) {
       throw new SchedulingRuleError(
         `Clinic is closed on ${input.appointmentDate} (${holidayRows[0].name}).`,

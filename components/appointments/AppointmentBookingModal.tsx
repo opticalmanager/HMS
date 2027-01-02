@@ -834,7 +834,7 @@ export function AppointmentBookingModal({
         dept: d.specialty || "Optometry",
         fee: resolveDoctorFee(d),
         assignmentMode: assign?.assignmentMode || "PRIMARY",
-        minNoticeHours: Math.max(d.minAdvanceNoticeHours || 0, assign?.minNoticeHours || 0),
+        minNoticeHours: 0,
       };
     });
   }, [realDoctors, selectedBranchId]);

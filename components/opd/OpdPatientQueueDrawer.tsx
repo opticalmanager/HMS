@@ -8,19 +8,68 @@ import {
   Video,
   User,
   Calendar,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Users,
+  FileText,
+  Pill,
+  Activity,
+  AlertTriangle,
+  Loader2,
+  Maximize2,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { getLocalDateStr } from "@/utils/appointment-time";
+import { OPD_WORKUP_META, type OpdWorkupReason } from "@/lib/validations/opd-workup";
 import type { Appointment } from "@/types/hms";
+
+interface SidebarHistorySnapshot {
+  loaded: boolean;
+  error?: string;
+  patient?: {
+    age?: number | null;
+    gender?: string | null;
+    address?: string | null;
+    city?: string | null;
+    bloodGroup?: string | null;
+    allergies?: string[] | null;
+  } | null;
+  consultations: Array<{
+    id: string;
+    consultationDate: string;
+    workupReason: string;
+    chiefComplaints?: string[] | null;
+    diagnoses?: Array<{ description: string }> | null;
+    workupDataJson?: Record<string, unknown> | null;
+  }>;
+  prescriptions: Array<{
+    id: string;
+    createdAt: string;
+    diagnosis?: string | null;
+    itemsJson?: Array<{
+      brandName?: string;
+      dosage?: string;
+      durationDays?: number;
+    }> | null;
+  }>;
+  carePlans: Array<{
+    id: string;
+    planName?: string | null;
+    status: string;
+    completedSessions?: number | null;
+    totalSessions?: number | null;
+    therapiesJson?: Array<{ therapyName?: string }> | null;
+  }>;
+  appointmentsCount: number;
+}
 
 interface OpdPatientQueueDrawerProps {
   queue: Appointment[];
   activeAppointmentId?: string;
   onSelectAppointment: (appointment: Appointment) => void;
+  onViewFullProfile?: (patientId: string, appointment: Appointment) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
   selectedDate: string;
@@ -31,6 +80,7 @@ export function OpdPatientQueueDrawer({
   queue,
   activeAppointmentId,
   onSelectAppointment,
+  onViewFullProfile,
   collapsed,
   onToggleCollapse,
   selectedDate,
@@ -42,6 +92,85 @@ export function OpdPatientQueueDrawer({
   );
   const [search, setSearch] = React.useState("");
   const [isDesktop, setIsDesktop] = React.useState<boolean | null>(null);
+  const [expandedApptId, setExpandedApptId] = React.useState<string | null>(null);
+  const [historyByPatient, setHistoryByPatient] = React.useState<
+    Record<string, SidebarHistorySnapshot>
+  >({});
+  const [loadingPatientId, setLoadingPatientId] = React.useState<string | null>(null);
+
+  const loadPatientHistory = React.useCallback(
+    async (patientId: string) => {
+      if (!patientId) return;
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patientId)) {
+        return;
+      }
+      if (historyByPatient[patientId]?.loaded) return;
+      setLoadingPatientId(patientId);
+      try {
+        const [patRes, careRes] = await Promise.all([
+          fetch(`/api/crm/patients/${encodeURIComponent(patientId)}?include=records`, {
+            cache: "no-store",
+          }).then((r) => r.json().catch(() => ({}))),
+          fetch(`/api/crm/care-plans?patientId=${encodeURIComponent(patientId)}&limit=20`, {
+            cache: "no-store",
+          }).then((r) => r.json().catch(() => ({}))),
+        ]);
+        if (!patRes?.success) {
+          setHistoryByPatient((prev) => ({
+            ...prev,
+            [patientId]: {
+              loaded: true,
+              error: patRes?.error || "History unavailable",
+              consultations: [],
+              prescriptions: [],
+              carePlans: [],
+              appointmentsCount: 0,
+            },
+          }));
+          return;
+        }
+        setHistoryByPatient((prev) => ({
+          ...prev,
+          [patientId]: {
+            loaded: true,
+            patient: patRes.patient || null,
+            consultations: Array.isArray(patRes.opdConsultations)
+              ? patRes.opdConsultations
+              : [],
+            prescriptions: Array.isArray(patRes.prescriptions) ? patRes.prescriptions : [],
+            carePlans:
+              careRes?.success && Array.isArray(careRes.carePlans) ? careRes.carePlans : [],
+            appointmentsCount: Array.isArray(patRes.appointments)
+              ? patRes.appointments.length
+              : 0,
+          },
+        }));
+      } catch {
+        setHistoryByPatient((prev) => ({
+          ...prev,
+          [patientId]: {
+            loaded: true,
+            error: "Could not load history",
+            consultations: [],
+            prescriptions: [],
+            carePlans: [],
+            appointmentsCount: 0,
+          },
+        }));
+      } finally {
+        setLoadingPatientId((cur) => (cur === patientId ? null : cur));
+      }
+    },
+    [historyByPatient]
+  );
+
+  const handleCardClick = (apt: Appointment) => {
+    onSelectAppointment(apt);
+    setExpandedApptId((prev) => (prev === apt.id ? null : apt.id));
+    if (apt.patientId) {
+      void loadPatientHistory(apt.patientId);
+    }
+  };
 
   React.useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)");
@@ -297,11 +426,52 @@ export function OpdPatientQueueDrawer({
         ) : (
           filteredQueue.map((apt) => {
             const isSelected = activeAppointmentId === apt.id;
+            const isExpanded = expandedApptId === apt.id;
+            const hist = apt.patientId ? historyByPatient[apt.patientId] : undefined;
+            const isHistLoading = Boolean(apt.patientId && loadingPatientId === apt.patientId && !hist?.loaded);
+
+            const allergies = (hist?.patient?.allergies || []).filter(Boolean);
+            const medHistoryTags = Array.from(
+              new Set(
+                (hist?.consultations || []).flatMap((c) => {
+                  const json = (c.workupDataJson || {}) as Record<string, unknown>;
+                  const list = Array.isArray(json.historyChecklist)
+                    ? (json.historyChecklist as string[])
+                    : [];
+                  return list.filter(Boolean);
+                })
+              )
+            );
+            const recentMeds = (hist?.prescriptions || [])
+              .flatMap((rx) =>
+                (Array.isArray(rx.itemsJson) ? rx.itemsJson : []).map((m) =>
+                  [m.brandName, m.dosage, m.durationDays ? `${m.durationDays}d` : ""]
+                    .filter(Boolean)
+                    .join(" · ")
+                )
+              )
+              .filter(Boolean)
+              .slice(0, 4);
+            const consultTherapies = (hist?.consultations || []).flatMap((c) => {
+              const json = (c.workupDataJson || {}) as Record<string, unknown>;
+              return Array.isArray(json.therapies)
+                ? (json.therapies as Array<{ therapyName?: string }>)
+                    .map((t) => t?.therapyName?.trim())
+                    .filter((v): v is string => Boolean(v))
+                : [];
+            });
+            const planSummaries = (hist?.carePlans || []).map(
+              (p) =>
+                `${p.planName || "Therapy Plan"}${
+                  p.totalSessions ? ` (${p.completedSessions ?? 0}/${p.totalSessions})` : ""
+                }`
+            );
+            const allTherapyLabels = Array.from(new Set([...planSummaries, ...consultTherapies])).slice(0, 4);
 
             return (
               <div
                 key={apt.id}
-                onClick={() => onSelectAppointment(apt)}
+                onClick={() => handleCardClick(apt)}
                 className={`p-2.5 rounded-lg border transition-all cursor-pointer ${
                   isSelected
                     ? "border-blue-400 bg-blue-50/70 shadow-2xs border-l-4 border-l-blue-600"
@@ -312,9 +482,26 @@ export function OpdPatientQueueDrawer({
                   <div className="font-bold text-slate-900 text-xs truncate uppercase flex-1">
                     {apt.patientName}
                   </div>
-                  <span className="font-bold text-blue-700 font-mono text-[10px] shrink-0 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
-                    #{apt.tokenNumber}
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="font-bold text-blue-700 font-mono text-[10px] bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                      #{apt.tokenNumber}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpandedApptId((prev) => (prev === apt.id ? null : apt.id));
+                        if (apt.patientId) void loadPatientHistory(apt.patientId);
+                      }}
+                      className="p-0.5 rounded hover:bg-blue-100/70 text-slate-500 cursor-pointer"
+                      title={isExpanded ? "Hide patient history" : "Show patient history"}
+                      aria-label={isExpanded ? "Hide patient history" : "Show patient history"}
+                    >
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${isExpanded ? "rotate-180 text-blue-700" : ""}`}
+                      />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between mt-1 text-[11px] text-slate-500 gap-1">
@@ -358,6 +545,163 @@ export function OpdPatientQueueDrawer({
                     </span>
                     {apt.patientUhid && (
                       <span className="text-slate-400">{apt.patientUhid}</span>
+                    )}
+                  </div>
+                )}
+
+                {isExpanded && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-2 pt-2 border-t border-blue-200/80 bg-white/95 rounded-md p-2 space-y-2 text-[11px] text-slate-700 shadow-2xs"
+                  >
+                    {isHistLoading ? (
+                      <div className="flex items-center gap-1.5 py-2 text-slate-500">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                        <span>Loading patient history...</span>
+                      </div>
+                    ) : hist?.error ? (
+                      <div className="text-[10.5px] text-rose-600">{hist.error}</div>
+                    ) : (
+                      <>
+                        {/* Patient Details */}
+                        <div className="space-y-0.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                            Patient Details
+                          </div>
+                          <div className="text-[10.5px] text-slate-700 flex flex-wrap gap-x-2 gap-y-0.5">
+                            {(hist?.patient?.age || apt.patientAge) && (
+                              <span>
+                                {hist?.patient?.age ?? apt.patientAge}y
+                                {hist?.patient?.gender
+                                  ? ` / ${hist.patient.gender}`
+                                  : ""}
+                              </span>
+                            )}
+                            {hist?.patient?.bloodGroup && (
+                              <span className="font-semibold text-rose-700">
+                                {hist.patient.bloodGroup}
+                              </span>
+                            )}
+                            {(hist?.patient?.address || hist?.patient?.city) && (
+                              <span className="truncate">
+                                {hist.patient.address || hist.patient.city}
+                              </span>
+                            )}
+                          </div>
+                          {allergies.length > 0 && (
+                            <div className="mt-1 inline-flex items-center gap-1 rounded bg-rose-50 border border-rose-200 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
+                              <AlertTriangle className="h-2.5 w-2.5 text-rose-600 shrink-0" />
+                              Allergy: {allergies.join(", ")}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Medical & Past Forms History */}
+                        <div className="space-y-1 border-t border-slate-100 pt-1.5">
+                          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                            <span className="inline-flex items-center gap-1">
+                              <FileText className="h-2.5 w-2.5 text-blue-600" />
+                              History &amp; Forms ({hist?.consultations.length ?? 0})
+                            </span>
+                            {hist?.appointmentsCount ? (
+                              <span className="font-mono text-slate-400">
+                                {hist.appointmentsCount} visits
+                              </span>
+                            ) : null}
+                          </div>
+                          {medHistoryTags.length > 0 && (
+                            <div className="text-[10.5px] text-slate-800">
+                              <span className="font-semibold">H/O:</span>{" "}
+                              {medHistoryTags.join(", ")}
+                            </div>
+                          )}
+                          {(hist?.consultations || []).length > 0 ? (
+                            <div className="space-y-1">
+                              {hist!.consultations.slice(0, 3).map((c) => {
+                                const diag = (c.diagnoses || [])
+                                  .map((d) => d.description)
+                                  .filter(Boolean)
+                                  .join(", ");
+                                const label =
+                                  OPD_WORKUP_META[c.workupReason as OpdWorkupReason]?.shortLabel ||
+                                  c.workupReason;
+                                return (
+                                  <div
+                                    key={c.id}
+                                    className="rounded bg-slate-50 border border-slate-200/70 px-1.5 py-1 text-[10px]"
+                                  >
+                                    <div className="flex items-center justify-between font-semibold text-slate-800">
+                                      <span>{label}</span>
+                                      <span className="font-mono text-slate-500">
+                                        {c.consultationDate}
+                                      </span>
+                                    </div>
+                                    {(diag || (c.chiefComplaints && c.chiefComplaints.length > 0)) && (
+                                      <div className="text-slate-600 truncate">
+                                        {diag || c.chiefComplaints?.join(", ")}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="text-[10px] text-slate-400">No past OPD forms</div>
+                          )}
+                        </div>
+
+                        {/* Medication History */}
+                        <div className="space-y-0.5 border-t border-slate-100 pt-1.5">
+                          <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                            <Pill className="h-2.5 w-2.5 text-emerald-600" />
+                            Medications ({hist?.prescriptions.length ?? 0} Rx)
+                          </div>
+                          {recentMeds.length > 0 ? (
+                            <ul className="space-y-0.5 text-[10px] text-slate-700 list-disc pl-3.5">
+                              {recentMeds.map((m, i) => (
+                                <li key={i} className="truncate">
+                                  {m}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <div className="text-[10px] text-slate-400">No medication history</div>
+                          )}
+                        </div>
+
+                        {/* Therapy History */}
+                        <div className="space-y-0.5 border-t border-slate-100 pt-1.5">
+                          <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                            <Activity className="h-2.5 w-2.5 text-indigo-600" />
+                            Therapy History
+                          </div>
+                          {allTherapyLabels.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {allTherapyLabels.map((th, i) => (
+                                <span
+                                  key={i}
+                                  className="rounded bg-indigo-50 border border-indigo-200/80 px-1.5 py-0.5 text-[10px] text-indigo-800 font-medium"
+                                >
+                                  {th}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="text-[10px] text-slate-400">No therapy history</div>
+                          )}
+                        </div>
+
+                        {apt.patientId && onViewFullProfile && (
+                          <button
+                            type="button"
+                            onClick={() => onViewFullProfile(apt.patientId, apt)}
+                            className="w-full mt-1 py-1.5 px-2.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <Maximize2 className="h-3 w-3" />
+                            View Full Profile &amp; Past Forms
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 )}

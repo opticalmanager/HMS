@@ -315,17 +315,15 @@ export async function GET(request: NextRequest) {
         activeAppointments: docAppts,
         maxSlots: 50,
         filterPast: isToday,
-        enforceAdvanceNotice: true,
+        enforceAdvanceNotice: false,
         nowMs,
       });
     };
 
     // 4. Pick initial practitioner and compute verified live slots in memory (0 extra DB queries)
     const getNoticeHours = (doc: (typeof eligibleDoctors)[number]) => {
-      const assign = selectedBranchId
-        ? doc.branchAssignments?.find((a) => a.branchId === selectedBranchId)
-        : undefined;
-      return Math.max(doc.minAdvanceNoticeHours || 0, assign?.minNoticeHours || 0);
+      void doc;
+      return 0;
     };
 
     const preferredDoc = selectedType?.preferredDoctorId

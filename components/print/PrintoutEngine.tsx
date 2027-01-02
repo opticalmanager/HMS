@@ -140,12 +140,30 @@ export interface MockPrintData {
 const SAMPLE_CLINIC_NAME = "Visual Eyez India: RE-Vision Optometry";
 const SAMPLE_CLINIC_PHONE = "9205240505";
 
+export interface PrintableWorkupSectionItem {
+  id: string;
+  label: string;
+  value: string;
+}
+
+export interface PrintableWorkupSection {
+  id: string;
+  title: string;
+  kind: "table" | "kv" | "text";
+  columns?: string[];
+  rows?: string[][];
+  items?: PrintableWorkupSectionItem[];
+  text?: string;
+  badges?: string[];
+}
+
 export interface PrintableWorkupForm {
   reason: string;
   title: string;
   shortLabel: string;
   summary?: string;
   findings: Array<{ label: string; value: string }>;
+  sections?: PrintableWorkupSection[];
   complaints?: string[];
   diagnosis?: string;
   advice?: string[];
@@ -826,18 +844,34 @@ export function PrintoutEngine({
     return (
       <footer className="mt-6 pt-3 page-break-inside-avoid">
         {config.displaySignature !== false && (
-          <div className="text-right mb-3 font-bold text-[9pt] text-slate-900">
-            <EditableText
-              textKey="signatoryName"
-              value={
-                hasCustomData
-                  ? mergedData.doctorName || "Consulting Doctor"
-                  : t("signatoryName", "Dr. Varun Raman")
-              }
-              editable={editable}
-              onChange={onEditableTextChange}
-              onFocusField={onFieldFocus}
-            />
+          <div className="flex justify-end mb-3">
+            <div className="w-52 text-center pt-1">
+              <div className="h-11" aria-hidden="true" />
+              <div className="border-t border-slate-500 pt-1">
+                <div className="font-bold text-[9pt] text-slate-900">
+                  <EditableText
+                    textKey="signatoryName"
+                    value={
+                      hasCustomData
+                        ? mergedData.doctorName || "Consulting Doctor"
+                        : t("signatoryName", "Dr. Varun Raman")
+                    }
+                    editable={editable}
+                    onChange={onEditableTextChange}
+                    onFocusField={onFieldFocus}
+                  />
+                </div>
+                <div className="text-[7.5pt] font-medium uppercase tracking-wider text-slate-600">
+                  <EditableText
+                    textKey="signatorySubLabel"
+                    value={t("signatorySubLabel", "Doctor Signature")}
+                    editable={editable}
+                    onChange={onEditableTextChange}
+                    onFocusField={onFieldFocus}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         )}
         {config.footerImageUrl !== null && (
@@ -897,6 +931,97 @@ export function PrintoutEngine({
       (wf) => Boolean(wf.summary?.trim()) || wf.findings.length > 0
     );
     const workupText = (mergedData.workupSummary || "").trim();
+
+    const renderStructuredWorkupSections = (
+      sections?: PrintableWorkupSection[],
+      summary?: string,
+      findings?: Array<{ label: string; value: string }>
+    ) => {
+      if (sections && sections.length > 0) {
+        return (
+          <div className="space-y-2.5 pt-1">
+            {sections.map((sec) => (
+              <div key={sec.id} className="space-y-1 page-break-inside-avoid">
+                <div className="text-[8pt] font-bold uppercase tracking-wide text-slate-800 border-b border-slate-200 pb-0.5">
+                  {sec.title}
+                </div>
+                {sec.kind === "table" && sec.columns && sec.rows && sec.rows.length > 0 && (
+                  <table className="w-full border-collapse border border-slate-300 text-[8pt]">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-300 text-slate-900">
+                        {sec.columns.map((col, idx) => (
+                          <th key={idx} className="border border-slate-300 px-1.5 py-1 text-left font-bold">
+                            {col}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sec.rows.map((row, rIdx) => (
+                        <tr key={rIdx} className="border-b border-slate-200 last:border-b-0">
+                          {row.map((cell, cIdx) => (
+                            <td
+                              key={cIdx}
+                              className={cn(
+                                "border border-slate-200 px-1.5 py-1 align-top",
+                                cIdx === 0 ? "font-semibold text-slate-900 bg-slate-50/50" : "text-slate-800 tabular-nums"
+                              )}
+                            >
+                              {cell}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {sec.kind === "kv" && sec.items && sec.items.length > 0 && (
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[8pt]">
+                    {sec.items.map((item) => (
+                      <div
+                        key={item.id}
+                        className={cn(
+                          "leading-snug",
+                          item.value.length > 55 && "col-span-2"
+                        )}
+                      >
+                        <span className="font-semibold text-slate-900">{item.label}: </span>
+                        <span className="text-slate-800 whitespace-pre-line">{item.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {sec.kind === "text" && sec.text && (
+                  <p className="text-[8pt] text-slate-800 whitespace-pre-line leading-relaxed">
+                    {sec.text}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        );
+      }
+
+      return (
+        <>
+          {summary?.trim() && (
+            <p className="text-slate-800 whitespace-pre-line leading-relaxed">
+              {summary.trim()}
+            </p>
+          )}
+          {findings && findings.length > 0 && (
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 pt-0.5">
+              {findings.map((f, idx) => (
+                <div key={idx} className="text-[8pt]">
+                  <span className="font-bold text-slate-900">{f.label}: </span>
+                  <span className="text-slate-800">{f.value}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      );
+    };
 
     const sectionsMap: Record<string, React.ReactNode> = {
       allergies:
@@ -1000,26 +1125,12 @@ export function PrintoutEngine({
               workupForms.map((form) => (
                 <div
                   key={form.reason}
-                  className="rounded border border-slate-300 bg-slate-50/40 p-2 space-y-1.5 page-break-inside-avoid"
+                  className="rounded border border-slate-300 bg-white p-2.5 space-y-1.5 page-break-inside-avoid"
                 >
-                  <div className="font-bold text-[9.5pt] text-slate-950 border-b border-slate-200 pb-0.5">
+                  <div className="font-bold text-[9.5pt] text-slate-950 border-b border-slate-300 pb-1">
                     {form.title}
                   </div>
-                  {form.summary?.trim() && (
-                    <p className="text-slate-800 whitespace-pre-line leading-relaxed">
-                      {form.summary.trim()}
-                    </p>
-                  )}
-                  {form.findings.length > 0 && (
-                    <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-                      {form.findings.map((f, idx) => (
-                        <div key={idx} className="text-[8pt]">
-                          <span className="font-bold text-slate-900">{f.label}: </span>
-                          <span className="text-slate-800">{f.value}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  {renderStructuredWorkupSections(form.sections, form.summary, form.findings)}
                 </div>
               ))
             ) : (
@@ -1289,8 +1400,101 @@ export function PrintoutEngine({
       (f) => f.label?.trim() && f.value?.trim()
     );
     const caseWorkupForms = (mergedData.workupForms || []).filter(
-      (wf) => Boolean(wf.summary?.trim()) || wf.findings.length > 0
+      (wf) =>
+        Boolean(wf.summary?.trim()) ||
+        wf.findings.length > 0 ||
+        Boolean(wf.sections && wf.sections.length > 0)
     );
+    const renderCaseWorkupSections = (
+      sections?: PrintableWorkupSection[],
+      summary?: string,
+      findings?: Array<{ label: string; value: string }>
+    ) => {
+      if (sections && sections.length > 0) {
+        return (
+          <div className="space-y-2.5 pt-1">
+            {sections.map((sec) => (
+              <div key={sec.id} className="space-y-1 page-break-inside-avoid">
+                <div className="text-[8pt] font-bold uppercase tracking-wide text-slate-800 border-b border-slate-200 pb-0.5">
+                  {sec.title}
+                </div>
+                {sec.kind === "table" && sec.columns && sec.rows && sec.rows.length > 0 && (
+                  <table className="w-full border-collapse border border-slate-300 text-[8pt]">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-300 text-slate-900">
+                        {sec.columns.map((col, idx) => (
+                          <th key={idx} className="border border-slate-300 px-1.5 py-1 text-left font-bold">
+                            {col}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sec.rows.map((row, rIdx) => (
+                        <tr key={rIdx} className="border-b border-slate-200 last:border-b-0">
+                          {row.map((cell, cIdx) => (
+                            <td
+                              key={cIdx}
+                              className={cn(
+                                "border border-slate-200 px-1.5 py-1 align-top",
+                                cIdx === 0 ? "font-semibold text-slate-900 bg-slate-50/50" : "text-slate-800 tabular-nums"
+                              )}
+                            >
+                              {cell}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {sec.kind === "kv" && sec.items && sec.items.length > 0 && (
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[8pt]">
+                    {sec.items.map((item) => (
+                      <div
+                        key={item.id}
+                        className={cn(
+                          "leading-snug",
+                          item.value.length > 55 && "col-span-2"
+                        )}
+                      >
+                        <span className="font-semibold text-slate-900">{item.label}: </span>
+                        <span className="text-slate-800 whitespace-pre-line">{item.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {sec.kind === "text" && sec.text && (
+                  <p className="text-[8pt] text-slate-800 whitespace-pre-line leading-relaxed">
+                    {sec.text}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        );
+      }
+
+      return (
+        <>
+          {summary?.trim() && (
+            <p className="text-slate-800 whitespace-pre-line leading-relaxed">
+              {summary.trim()}
+            </p>
+          )}
+          {findings && findings.length > 0 && (
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 pt-0.5">
+              {findings.map((f, idx) => (
+                <div key={idx} className="text-[8pt]">
+                  <span className="font-bold text-slate-900">{f.label}: </span>
+                  <span className="text-slate-800">{f.value}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      );
+    };
     const caseInvestigations = (mergedData.investigations || []).filter((i) =>
       Boolean(i && i.trim())
     );
@@ -1407,6 +1611,7 @@ export function PrintoutEngine({
           )}
 
           {/* Patient Metadata Table */}
+          {vf.patientDetails !== false && (
           <div className="grid grid-cols-[140px_1fr] gap-y-2 text-[9pt] pb-3 border-b border-slate-500">
             <div className="font-bold text-slate-900">Patient Name :</div>
             <div>
@@ -1457,6 +1662,7 @@ export function PrintoutEngine({
               </>
             )}
           </div>
+          )}
 
           {/* Vital Signs */}
           {config.displayVitals !== false && (!hasCustomData || hasAnyRealVitals) && (
@@ -1515,31 +1721,17 @@ export function PrintoutEngine({
 
               {vf.clinicalFindings !== false &&
                 (caseWorkupForms.length > 0 || Boolean(caseWorkupSummary) || caseFindings.length > 0) && (
-                  <div className="space-y-2">
+                  <div className="space-y-3">
                     {caseWorkupForms.length > 0 ? (
                       caseWorkupForms.map((form) => (
                         <div
                           key={form.reason}
-                          className="rounded border border-slate-300 bg-slate-50/60 p-2.5 space-y-1.5 page-break-inside-avoid"
+                          className="rounded border border-slate-300 bg-white p-3 space-y-2 page-break-inside-avoid"
                         >
-                          <div className="font-bold text-[9pt] text-slate-950 border-b border-slate-200 pb-0.5">
+                          <div className="font-bold text-[9.5pt] text-slate-950 border-b border-slate-300 pb-1">
                             {form.title}
                           </div>
-                          {form.summary?.trim() && (
-                            <p className="text-slate-800 whitespace-pre-line leading-relaxed">
-                              {form.summary.trim()}
-                            </p>
-                          )}
-                          {form.findings.length > 0 && (
-                            <div className="grid grid-cols-2 gap-x-4 gap-y-1 pt-0.5">
-                              {form.findings.map((f, idx) => (
-                                <div key={idx} className="text-[8pt]">
-                                  <span className="font-bold text-slate-900">{f.label}: </span>
-                                  <span className="text-slate-800">{f.value}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                          {renderCaseWorkupSections(form.sections, form.summary, form.findings)}
                         </div>
                       ))
                     ) : (
@@ -1690,26 +1882,29 @@ export function PrintoutEngine({
               <span>{s("date", "02/12/2026")}{!hasCustomData ? ` ${s("time", "21:04:56")}` : ""}</span>
             </div>
             {config.displaySignature !== false && (
-              <div className="text-right space-y-2 uppercase">
-                {(hasCustomData ? mergedData.doctorName : t("signatoryDoctor", "Consulting Doctor")) && (
-                  <div className="font-medium text-slate-900">
-                    <EditableText
-                      textKey="signatoryDoctor"
-                      value={
-                        hasCustomData
-                          ? mergedData.doctorName || ""
-                          : /akash\s+saliya/i.test(t("signatoryDoctor", ""))
-                          ? "Consulting Doctor"
-                          : t("signatoryDoctor", "Consulting Doctor")
-                      }
-                      editable={editable}
-                      onChange={onEditableTextChange}
-                      onFocusField={onFieldFocus}
-                    />
+              <div className="w-52 text-center uppercase">
+                <div className="h-11" aria-hidden="true" />
+                <div className="border-t border-slate-500 pt-1 space-y-0.5">
+                  {(hasCustomData ? mergedData.doctorName : t("signatoryDoctor", "Consulting Doctor")) && (
+                    <div className="font-semibold text-slate-900">
+                      <EditableText
+                        textKey="signatoryDoctor"
+                        value={
+                          hasCustomData
+                            ? mergedData.doctorName || ""
+                            : /akash\s+saliya/i.test(t("signatoryDoctor", ""))
+                            ? "Consulting Doctor"
+                            : t("signatoryDoctor", "Consulting Doctor")
+                        }
+                        editable={editable}
+                        onChange={onEditableTextChange}
+                        onFocusField={onFieldFocus}
+                      />
+                    </div>
+                  )}
+                  <div className="text-[7.5pt] font-medium tracking-wider text-slate-600">
+                    <EditableText textKey="signatoryLabel" value={t("signatoryLabel", "AUTHORIZED SIGNATORY")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
                   </div>
-                )}
-                <div className="font-medium text-slate-900">
-                  <EditableText textKey="signatoryLabel" value={t("signatoryLabel", "AUTHORIZED SIGNATORY")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
                 </div>
               </div>
             )}

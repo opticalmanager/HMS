@@ -316,7 +316,8 @@ export interface InventoryItem {
     | "syrup"
     | "injection"
     | "consumable"
-    | "equipment";
+    | "equipment"
+    | "software";
   batchNumber: string;
   expiryDate: string; // YYYY-MM-DD
   quantityInStock: number;

@@ -657,7 +657,7 @@ describe("Phase 1: Multi-Branch Infrastructure, Practitioner Matrix & Appointmen
       const rajeev = orgDoctors.find((d) => d.id === DR_RAJEEV_DOCTOR_ID);
       assert.ok(rajeev, "Existing Dr. Rajeev doctor ID must be preserved");
       assert.strictEqual(rajeev.fullName, "Dr. Rajeev Prasad");
-      assert.strictEqual(rajeev.minAdvanceNoticeHours, 48);
+      assert.strictEqual(rajeev.minAdvanceNoticeHours, 0);
 
       assert.strictEqual(orgDoctors.some((d) => d.fullName === "Kartik Varma"), false);
 

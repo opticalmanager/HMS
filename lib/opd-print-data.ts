@@ -1,7 +1,10 @@
 import type { PrintableWorkupForm } from "@/components/print/PrintoutEngine";
 import type { OpdPatientRecords } from "@/hooks/useOpdPatientRecords";
 import { readSwrCache } from "@/lib/client-swr";
-import { buildClinicalFindingsForWorkup } from "@/lib/opd-workup-format";
+import {
+  buildClinicalFindingsForWorkup,
+  buildStructuredWorkupSections,
+} from "@/lib/opd-workup-format";
 import {
   OPD_WORKUP_META,
   OPD_WORKUP_REASONS,
@@ -103,6 +106,7 @@ export function buildOpdPrintData({
     }
 
     const { isFilled, findings } = buildClinicalFindingsForWorkup(rawJson);
+    const sections = buildStructuredWorkupSections(reason, rawJson);
 
     const formTherapies = Array.isArray(rawJson.therapies)
       ? (rawJson.therapies as Array<{
@@ -214,6 +218,7 @@ export function buildOpdPrintData({
 
     const hasAnyConsultRecord = Boolean(
       isFilled ||
+        sections.length > 0 ||
         findings.length > 0 ||
         formSummary ||
         formTherapies.length > 0 ||
@@ -230,6 +235,7 @@ export function buildOpdPrintData({
         shortLabel: OPD_WORKUP_META[reason]?.shortLabel || reason,
         summary: formSummary || undefined,
         findings,
+        sections,
         complaints: formComplaints,
         diagnosis: formDiag || undefined,
         advice: formAdvice,

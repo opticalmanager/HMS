@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 // Sub-components & Modals
 import { OpdPatientQueueDrawer } from "@/components/opd/OpdPatientQueueDrawer";
 import { OpdConsultationWorkspace } from "@/components/opd/OpdConsultationWorkspace";
+import { OpdPatientFullProfileModal } from "@/components/opd/OpdPatientFullProfileModal";
 import { usePatientAllergies } from "@/hooks/usePatientAllergies";
 import {
   OpdPatientActions,
@@ -166,6 +167,10 @@ export default function OpdPage() {
 
   const [manualSelectedAppointment, setManualSelectedAppointment] =
     React.useState<Appointment | null>(null);
+  const [fullProfileTarget, setFullProfileTarget] = React.useState<{
+    patientId: string;
+    appointment: Appointment | null;
+  } | null>(null);
   const [deepLinkTarget, setDeepLinkTarget] = React.useState<{
     patientId?: string;
     appointmentId?: string;
@@ -646,6 +651,9 @@ export default function OpdPage() {
           queue={mergedAppointments}
           activeAppointmentId={selectedAppointment?.id}
           onSelectAppointment={handleSelectPatientFromQueue}
+          onViewFullProfile={(patientId, apt) =>
+            setFullProfileTarget({ patientId, appointment: apt })
+          }
           collapsed={drawerCollapsed}
           onToggleCollapse={() => setDrawerCollapsed((v) => !v)}
           selectedDate={selectedDate}
@@ -697,6 +705,18 @@ export default function OpdPage() {
           </div>
         )}
       </div>
+
+      <OpdPatientFullProfileModal
+        open={Boolean(fullProfileTarget)}
+        onOpenChange={(open) => {
+          if (!open) setFullProfileTarget(null);
+        }}
+        patientId={fullProfileTarget?.patientId || null}
+        initialPatient={
+          fullProfileTarget?.patientId === currentPatient?.id ? currentPatient : null
+        }
+        initialAppointment={fullProfileTarget?.appointment || null}
+      />
     </div>
   );
 }

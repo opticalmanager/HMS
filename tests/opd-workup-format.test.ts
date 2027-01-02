@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildStructuredWorkupSections,
   formatWorkupKey,
   formatWorkupValue,
   WORKUP_INTERNAL_KEYS,
@@ -252,6 +253,63 @@ describe("OPD workup formatting helpers", () => {
       assert.ok(WORKUP_INTERNAL_KEYS.has("source"));
       assert.ok(WORKUP_INTERNAL_KEYS.has("capturedAt"));
       assert.ok(!WORKUP_INTERNAL_KEYS.has("distanceBcva"));
+    });
+  });
+
+  describe("buildStructuredWorkupSections", () => {
+    it("builds structured tables and kv sections for GENERAL_OPD including H/O details", () => {
+      const sections = buildStructuredWorkupSections("GENERAL_OPD", {
+        chiefComplaint: "Blurred distance vision",
+        durationValue: "3",
+        durationUnit: "months",
+        historyChecklist: ["DM", "Surgery"],
+        historyDetails: { Surgery: ["LASIK 2022 (BE)"] },
+        unaided: { odDistance: "6/18", odPh: "6/9", odNear: "N6", osDistance: "6/12", osPh: "6/6", osNear: "N6" },
+        aidedPgp: { wfdt: "4 lights", coverTest: "Ortho", odSph: "-1.00", odVa: "6/6" },
+        prescription: { odSph: "-1.25", odCyl: "+0.50", odAxis: "90", odBcva: "6/6", addPower: "+1.50", addBcva: "N6" },
+        diagnosisSummary: "Compound myopic astigmatism",
+        customRecordedExtra: "Extra note preserved",
+      });
+      const ids = sections.map((s) => s.id);
+      assert.ok(ids.includes("chiefComplaint"));
+      assert.ok(ids.includes("history"));
+      assert.ok(ids.includes("unaided"));
+      assert.ok(ids.includes("aidedPgp"));
+      assert.ok(ids.includes("binocularScreen"));
+      assert.ok(ids.includes("prescription"));
+      assert.ok(ids.includes("clinicalPlan"));
+      assert.ok(ids.includes("additionalFields"));
+
+      const histSec = sections.find((s) => s.id === "history")!;
+      assert.ok(histSec.items?.some((it) => it.label === "Surgery" && it.value.includes("LASIK 2022")));
+      const rxSec = sections.find((s) => s.id === "prescription")!;
+      assert.equal(rxSec.kind, "table");
+      assert.ok(rxSec.rows?.some((r) => r[0] === "OD (Right)" && r[2] === "+0.50"));
+    });
+
+    it("builds structured sections for REFRACTION and CASE_SHEET", () => {
+      const refSections = buildStructuredWorkupSections("REFRACTION", {
+        vaUnit: "Meter",
+        vaRe: { unaidedDist: "6/18" },
+        vaLe: { unaidedDist: "6/12" },
+        fsrRe: { sph: "-1.00", bcva: "6/6" },
+        gpRe: { sph: "-1.00", bcva: "6/6", addVal: "0.00" },
+        lensMaterial: "High Index 1.67",
+      });
+      assert.ok(refSections.some((s) => s.id === "visualAcuity" && s.kind === "table"));
+      assert.ok(refSections.some((s) => s.id === "fsr" && s.kind === "table"));
+      assert.ok(refSections.some((s) => s.id === "opticalSpecs" && s.items?.some((i) => i.value === "High Index 1.67")));
+
+      const csSections = buildStructuredWorkupSections("CASE_SHEET", {
+        chiefComplaints: [{ id: "1", complaint: "Watering", eye: "BE", durationValue: "5", durationUnit: "Days" }],
+        heightCms: "170",
+        weightKgs: "70",
+        bmi: "24.22",
+        surgeries: [{ id: "s1", procedure: "Cataract", eye: "RE", date: "2024-01-10", remarks: "Uneventful" }],
+      });
+      assert.ok(csSections.some((s) => s.id === "chiefComplaints" && s.kind === "table"));
+      assert.ok(csSections.some((s) => s.id === "vitals" && s.items?.some((i) => i.label === "BMI" && i.value === "24.22")));
+      assert.ok(csSections.some((s) => s.id === "surgeries" && s.kind === "table"));
     });
   });
 });

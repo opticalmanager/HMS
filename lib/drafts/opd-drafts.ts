@@ -48,12 +48,14 @@ export function toFormCopy(
     id: row.id,
     data: (row.workupDataJson ?? {}) as AnyOpdWorkupData,
     updatedAt: String(row.updatedAt ?? ""),
-    locked: row.status === "FINALIZED",
+    locked: false,
   };
 }
 
 /** The OPD forms. A key names one form of one appointment, see `formKey`. */
 export const opdFormSync = new DraftSync<AnyOpdWorkupData>({
+  pauseMs: 800,
+  longestMs: 4_000,
   read: readFormDraft,
   write: writeFormDraft,
   async send(key, draft, { autosave, closing }) {
@@ -94,6 +96,8 @@ const rxAppointment = (scopeKey: string) => scopeKey.slice(scopeKey.indexOf(":")
 
 /** The prescription that is being written. The key is the scope key of the appointment. */
 export const rxDraftSync = new DraftSync<RxDraftContent>({
+  pauseMs: 800,
+  longestMs: 4_000,
   read: readRxDraft,
   write: writeRxDraft,
   async send(scopeKey, draft, { closing }) {

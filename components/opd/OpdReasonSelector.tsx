@@ -4,7 +4,6 @@ import * as React from "react";
 import {
   CheckCircle2,
   ChevronDown,
-  Lock,
   Pill,
   Plus,
   Receipt,
@@ -156,28 +155,22 @@ export function OpdReasonSelector({
                     : "bg-slate-50/90 text-slate-700 border-slate-200 hover:bg-white hover:border-slate-300 hover:text-slate-900"
                 }`}
                 title={`${tabMeta.label}${
-                  isTabFinalized
-                    ? " (Finalized)"
-                    : isTabDirty
-                    ? " (Not saved yet)"
+                  isTabDirty
+                    ? " (Auto-saving)"
+                    : isTabFinalized
+                    ? " (Saved & Editable)"
                     : isTabSaved
                     ? " (Saved)"
                     : ""
                 }`}
               >
-                {isTabFinalized ? (
-                  <Lock
-                    className={`h-2.5 w-2.5 shrink-0 ${
-                      isActive ? "text-blue-100" : "text-emerald-600"
-                    }`}
-                  />
-                ) : isTabDirty ? (
+                {isTabDirty ? (
                   <span
                     className={`h-1.5 w-1.5 rounded-full shrink-0 ${
                       isActive ? "bg-amber-300" : "bg-amber-500"
                     }`}
                   />
-                ) : isTabSaved ? (
+                ) : isTabFinalized || isTabSaved ? (
                   <CheckCircle2
                     className={`h-3 w-3 shrink-0 ${
                       isActive ? "text-emerald-200" : "text-emerald-600"

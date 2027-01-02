@@ -106,12 +106,17 @@ export function useOpdPatientRecords(patientId: string | null | undefined): OpdP
       })
       .catch(() => {});
 
-    fetch(`/api/crm/opd/consultations?patientId=${encodeURIComponent(patId)}&limit=5`)
+    fetch(`/api/crm/opd/consultations?patientId=${encodeURIComponent(patId)}&limit=10`)
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;
-        if (data.success && Array.isArray(data.consultations)) {
-          setConsultations(data.consultations);
+        const rows = Array.isArray(data.history)
+          ? data.history
+          : Array.isArray(data.consultations)
+            ? data.consultations
+            : [];
+        if (data.success) {
+          setConsultations(rows);
         }
       })
       .catch(() => {});

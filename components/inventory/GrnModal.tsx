@@ -274,6 +274,7 @@ export function GrnModal({ open, onOpenChange, onSuccess }: GrnModalProps) {
                   <option value="lens">Lens</option>
                   <option value="contact_lens">Contact Lens</option>
                   <option value="accessory">Accessory</option>
+                  <option value="software">Therapy Software</option>
                 </select>
               </div>
               <div>

@@ -10,7 +10,6 @@ import {
   Receipt,
   Loader2,
   AlertCircle,
-  Lock,
   Sparkles,
   ArrowRight,
   User,
@@ -82,7 +81,7 @@ import {
   type ServerOpdConsultationRecord,
 } from "@/utils/opd-workup-cache";
 import type { SyncStatus } from "@/lib/drafts/draft-sync";
-import { opdFormSync, toFormCopy } from "@/lib/drafts/opd-drafts";
+import { opdFormSync, toFormCopy, watchPage } from "@/lib/drafts/opd-drafts";
 import { useKeepFresh } from "@/hooks/useKeepFresh";
 import type { Appointment, Patient } from "@/types/hms";
 
@@ -223,7 +222,9 @@ export function OpdConsultationWorkspace({
 
   React.useEffect(() => {
     const timers = highlightTimersRef.current;
+    const stopWatching = watchPage();
     return () => {
+      stopWatching();
       for (const id of Object.values(timers)) {
         if (id) window.clearTimeout(id);
       }
@@ -393,6 +394,7 @@ export function OpdConsultationWorkspace({
 
     return () => {
       active = false;
+      void opdFormSync.flush(true);
     };
   }, [appointment.id, scopeKey, isUuid, loadAttempt]);
 
@@ -473,31 +475,6 @@ export function OpdConsultationWorkspace({
     };
   }, [appointment?.id]);
 
-  // Non-destructively sync Appointment & Patient registration details into open OPD forms
-  React.useEffect(() => {
-    if (isLoading) return;
-    setWorkupsByReason((prev) => {
-      let anyChanged = false;
-      const next = { ...prev };
-      for (const reason of addedPagesRef.current) {
-        if (statusByReason[reason] === "FINALIZED") continue;
-        const { nextData, changed } = prefillWorkupFromAppointmentAndPatient(
-          reason,
-          next[reason],
-          appointment,
-          patient
-        );
-        if (changed) {
-          next[reason] = nextData;
-          anyChanged = true;
-        }
-      }
-      if (!anyChanged) return prev;
-      workupsRef.current = next;
-      return next;
-    });
-  }, [appointment, patient, isLoading, statusByReason]);
-
   const persistSnapshot = React.useCallback(
     (params: {
       nextAddedPages: OpdWorkupReason[];
@@ -548,8 +525,43 @@ export function OpdConsultationWorkspace({
     ]
   );
 
+  // Non-destructively sync Appointment & Patient registration details into open OPD forms
+  React.useEffect(() => {
+    if (isLoading) return;
+    const prev = workupsRef.current;
+    let firstChangedReason: OpdWorkupReason | undefined;
+    let anyChanged = false;
+    const next = { ...prev };
+    for (const reason of addedPagesRef.current) {
+      const { nextData, changed } = prefillWorkupFromAppointmentAndPatient(
+        reason,
+        next[reason],
+        appointment,
+        patient
+      );
+      if (changed) {
+        next[reason] = nextData;
+        if (!firstChangedReason) firstChangedReason = reason;
+        anyChanged = true;
+      }
+    }
+    if (!anyChanged) return;
+    workupsRef.current = next;
+    setWorkupsByReason(next);
+    persistSnapshot({
+      nextAddedPages: addedPagesRef.current,
+      nextSelectedReason: selectedReasonRef.current,
+      nextWorkups: next,
+      nextDirtyReasons: dirtyReasonsRef.current,
+      prefilled: firstChangedReason,
+    });
+  }, [appointment, patient, isLoading, persistSnapshot]);
+
   const openOrSwitchPage = (reason: OpdWorkupReason) => {
     onShowForm?.();
+    if (dirtyReasons.length > 0 && isUuid && readyAppointmentId === appointment.id) {
+      void opdFormSync.flush();
+    }
     const nextAddedPages = addedPages.includes(reason)
       ? addedPages
       : [...addedPages, reason];
@@ -557,28 +569,26 @@ export function OpdConsultationWorkspace({
     let nextWorkups = workupsByReason;
     let nextDirtyReasons = dirtyReasons;
 
-    if (statusByReason[reason] !== "FINALIZED") {
-      const fromSources = prefillWorkupFromSources(
-        reason,
-        workupsByReason[reason],
-        workupsByReason
-      );
-      const fromAppointment = prefillWorkupFromAppointmentAndPatient(
-        reason,
-        fromSources.nextData,
-        appointment,
-        patient
-      );
-      if (fromSources.changed || fromAppointment.changed) {
-        nextWorkups = { ...workupsByReason, [reason]: fromAppointment.nextData };
-        nextDirtyReasons = dirtyReasons.includes(reason)
-          ? dirtyReasons
-          : [...dirtyReasons, reason];
-        setWorkupsByReason(nextWorkups);
-        setDirtyReasons(nextDirtyReasons);
-        if (fromSources.changed) {
-          toast.info(`Auto-filled shared fields into ${OPD_WORKUP_META[reason].shortLabel}`);
-        }
+    const fromSources = prefillWorkupFromSources(
+      reason,
+      workupsByReason[reason],
+      workupsByReason
+    );
+    const fromAppointment = prefillWorkupFromAppointmentAndPatient(
+      reason,
+      fromSources.nextData,
+      appointment,
+      patient
+    );
+    if (fromSources.changed || fromAppointment.changed) {
+      nextWorkups = { ...workupsByReason, [reason]: fromAppointment.nextData };
+      nextDirtyReasons = dirtyReasons.includes(reason)
+        ? dirtyReasons
+        : [...dirtyReasons, reason];
+      setWorkupsByReason(nextWorkups);
+      setDirtyReasons(nextDirtyReasons);
+      if (fromSources.changed) {
+        toast.info(`Auto-filled shared fields into ${OPD_WORKUP_META[reason].shortLabel}`);
       }
     }
 
@@ -699,22 +709,20 @@ export function OpdConsultationWorkspace({
       const nextAddedPages = curAdded.includes(reason) ? curAdded : [...curAdded, reason];
       let nextWorkups = workupsRef.current;
       let nextDirtyReasons = dirtyReasonsRef.current;
-      if (statusByReasonRef.current[reason] !== "FINALIZED") {
-        const { nextData, changed } = prefillWorkupFromSources(
-          reason,
-          workupsRef.current[reason],
-          workupsRef.current
-        );
-        if (changed) {
-          nextWorkups = { ...workupsRef.current, [reason]: nextData };
-          nextDirtyReasons = nextDirtyReasons.includes(reason)
-            ? nextDirtyReasons
-            : [...nextDirtyReasons, reason];
-          workupsRef.current = nextWorkups;
-          dirtyReasonsRef.current = nextDirtyReasons;
-          setWorkupsByReason(nextWorkups);
-          setDirtyReasons(nextDirtyReasons);
-        }
+      const { nextData, changed } = prefillWorkupFromSources(
+        reason,
+        workupsRef.current[reason],
+        workupsRef.current
+      );
+      if (changed) {
+        nextWorkups = { ...workupsRef.current, [reason]: nextData };
+        nextDirtyReasons = nextDirtyReasons.includes(reason)
+          ? nextDirtyReasons
+          : [...nextDirtyReasons, reason];
+        workupsRef.current = nextWorkups;
+        dirtyReasonsRef.current = nextDirtyReasons;
+        setWorkupsByReason(nextWorkups);
+        setDirtyReasons(nextDirtyReasons);
       }
       addedPagesRef.current = nextAddedPages;
       selectedReasonRef.current = reason;
@@ -732,12 +740,9 @@ export function OpdConsultationWorkspace({
     },
     ...(onOpenPrescriptionModal ? { onOpenPrescription: () => handleOpenPrescription() } : {}),
     onSaveWorkup: async () => {
-      if (statusByReasonRef.current[selectedReasonRef.current] === "FINALIZED") {
-        return { ok: false, error: "This form is finalized, so there is nothing to save." };
-      }
       const savedId = await handleSave();
       return savedId
-        ? { ok: true, label: "Saved OPD form as draft" }
+        ? { ok: true, label: "Saved OPD form" }
         : { ok: false, error: "The form was not saved. See the message on the form." };
     },
     getFormValues: () => summarizeWorkupValues(workupsRef.current[selectedReasonRef.current]),
@@ -747,12 +752,6 @@ export function OpdConsultationWorkspace({
           ? workupReason
           : selectedReasonRef.current;
       const formLabel = OPD_WORKUP_META[targetReason].shortLabel;
-      if (statusByReasonRef.current[targetReason] === "FINALIZED") {
-        return {
-          ok: false,
-          error: `${formLabel} is finalized and locked. Add a new form tab to record more findings.`,
-        };
-      }
 
       const onset =
         targetReason === "MYOPIA_CASE_SHEET"
@@ -920,16 +919,8 @@ export function OpdConsultationWorkspace({
     const workupsByReason = workupsRef.current;
     const dirtyReasons = dirtyReasonsRef.current;
 
-    const candidateSet = new Set<OpdWorkupReason>();
-    const statusByReason = statusByReasonRef.current;
-    for (const reason of dirtyReasons) {
-      if (statusByReason[reason] !== "FINALIZED") {
-        candidateSet.add(reason);
-      }
-    }
-    if (statusByReason[selectedReason] !== "FINALIZED") {
-      candidateSet.add(selectedReason);
-    }
+    const candidateSet = new Set<OpdWorkupReason>(dirtyReasons);
+    candidateSet.add(selectedReason);
 
     const reasonsToSave = Array.from(candidateSet);
     if (reasonsToSave.length === 0) {
@@ -1049,7 +1040,8 @@ export function OpdConsultationWorkspace({
   };
 
   const activeStatus = statusByReason[selectedReason] || "DRAFT";
-  const isReadOnly = activeStatus === "FINALIZED";
+  const isFinalized = activeStatus === "FINALIZED";
+  const isReadOnly = false;
   const isActiveDirty = dirtyReasons.includes(selectedReason);
   const activeConsultationId = consultationIdsByReason[selectedReason] || null;
   const hasAnyDirty = dirtyReasons.length > 0;
@@ -1302,12 +1294,7 @@ export function OpdConsultationWorkspace({
         )}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          {isReadOnly ? (
-            <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] gap-1 shrink-0">
-              <Lock className="h-3 w-3" />
-              Finalized
-            </Badge>
-          ) : saveProblem ? (
+          {saveProblem ? (
             <Badge
               role="alert"
               title={saveProblem}
@@ -1324,14 +1311,19 @@ export function OpdConsultationWorkspace({
                 ? "No connection. Kept here, saves when it is back"
                 : syncStatuses.includes("saving")
                   ? "Saving…"
-                  : "Not saved yet"}
+                  : "Auto-saving…"}
+            </Badge>
+          ) : isFinalized ? (
+            <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] gap-1 shrink-0">
+              <CheckCircle2 className="h-3 w-3" />
+              Saved &amp; Finalized (Editable)
             </Badge>
           ) : activeConsultationId ? (
             <Badge
               role="status"
               className="bg-blue-50 text-blue-700 border border-blue-200 text-[11px] shrink-0"
             >
-              Draft saved
+              Auto-saved
             </Badge>
           ) : (
             <Badge className="bg-slate-100 text-slate-600 border border-slate-200 text-[11px] gap-1 shrink-0">
@@ -1394,40 +1386,40 @@ export function OpdConsultationWorkspace({
               <span className="hidden sm:inline">Patient Detail</span>
             </Link>
           </Button>
-          {!isReadOnly && (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleSave}
-                disabled={isSaving || isFinalizing}
-                className="h-8 text-xs gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50 cursor-pointer"
-              >
-                {isSaving ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Save className="h-3.5 w-3.5" />
-                )}
-                {dirtyReasons.length > 1
-                  ? `Save All Drafts (${dirtyReasons.length})`
-                  : "Save Draft"}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleFinalize}
-                disabled={isSaving || isFinalizing}
-                className="h-8 text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
-              >
-                {isFinalizing ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                )}
-                Finalize &amp; Complete
-              </Button>
-            </>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleSave}
+            disabled={isSaving || isFinalizing}
+            className="h-8 text-xs gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50 cursor-pointer"
+          >
+            {isSaving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
+            {dirtyReasons.length > 1
+              ? `Save All (${dirtyReasons.length})`
+              : isFinalized
+                ? "Save Changes"
+                : "Save Draft"}
+          </Button>
+          {!isFinalized && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleFinalize}
+              disabled={isSaving || isFinalizing}
+              className="h-8 text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+            >
+              {isFinalizing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              )}
+              Finalize &amp; Complete
+            </Button>
           )}
         </div>
       </div>

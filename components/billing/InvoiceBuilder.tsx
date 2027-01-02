@@ -149,6 +149,7 @@ interface BillingRecommendation {
   sku?: string;
   batchNumber?: string;
   branchCode?: string;
+  gstIncluded?: boolean;
   searchText: string;
 }
 
@@ -661,19 +662,24 @@ export function InvoiceBuilder({
                 ? "Contact Lens"
                 : item.category === "accessory"
                   ? "Accessory"
-                  : "Optical";
+                  : item.category === "software"
+                    ? "Software"
+                    : "Optical";
+
+      const isSoftware = item.category === "software";
 
       return {
         key: `inv-${item.id}`,
         source: "inventory",
         title: item.name,
         description: formattedDesc,
-        category: "medicine",
+        category: isSoftware ? "procedure" : "medicine",
         unitPrice: item.sellingPrice,
         gstRate: item.gstRate,
         subtitle: [
           hasBatch ? item.batchNumber : null,
           item.sku,
+          isSoftware ? `${item.gstRate}% GST Included` : null,
           item.manufacturer,
           item.genericName,
         ]
@@ -684,6 +690,7 @@ export function InvoiceBuilder({
         sku: item.sku,
         batchNumber: item.batchNumber,
         branchCode: item.branchCode,
+        gstIncluded: isSoftware,
         searchText: [
           item.name,
           item.batchNumber,
@@ -817,6 +824,10 @@ export function InvoiceBuilder({
   }, [itemSuggestOpen, updateDropdownPosition, itemSuggestions.length]);
 
   const handlePickRecommendation = (rec: BillingRecommendation) => {
+    if (rec.gstIncluded && gstMode !== "include") {
+      setGstMode("include");
+      savePreferences({ gstMode: "include" });
+    }
     setNewItem({
       description: rec.description,
       category: rec.category,
@@ -830,7 +841,9 @@ export function InvoiceBuilder({
       rec.source === "inventory"
         ? `${rec.badgeLabel} (${rec.sku ?? rec.batchNumber ?? "Optical"}) · Stock: ${
             rec.stockQty ?? 0
-          } · Rate ${formatCurrencyINR(rec.unitPrice)} · GST ${rec.gstRate}%`
+          } · Rate ${formatCurrencyINR(rec.unitPrice)} · ${
+            rec.gstIncluded ? `GST ${rec.gstRate}% Included` : `GST ${rec.gstRate}%`
+          }`
         : `Service · Rate ${formatCurrencyINR(rec.unitPrice)} · GST ${rec.gstRate}%`
     );
     setItemSuggestOpen(false);

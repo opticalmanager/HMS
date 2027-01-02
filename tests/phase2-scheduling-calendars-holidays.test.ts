@@ -767,20 +767,19 @@ describe("Phase 2: Branch-Aware Scheduling Engine, Monthly Visit Calendars & Hol
   });
 
   describe("4. Contiguous Buffer Occupancy (45m + 15m), 48h Advance Notice, Doctor Approval & Duration Override", () => {
-    it("enforces 48h advance notice for Dr. Rajeev scheduled visits", async () => {
-      // fixedNow is 2026-12-02 09:30 IST. 48h later is 2026-12-04 09:30 IST.
-      // Lajpat is Thu Dec 3 (< 48h) -> Dr. Rajeev must return 0 slots!
-      const thuTooSoon = await AppointmentDomainService.getAvailableSlotsWithContext({
+    it("allows booking any open slot for Dr. Rajeev without a 48h waiting period", async () => {
+      // fixedNow is 2026-12-02 09:30 IST. Lajpat is Thu Dec 3 and Noida is Fri Dec 4.
+      // With no minimum waiting period, open slots on both Dec 3 and Dec 4 are bookable.
+      const thuOpen = await AppointmentDomainService.getAvailableSlotsWithContext({
         organizationId: orgId,
         doctorId: rajeevId,
         branchId: lajpatId,
         date: "2026-12-03",
         now: fixedNow,
       });
-      assert.deepStrictEqual(thuTooSoon.slots, []);
-      assert.strictEqual(thuTooSoon.unavailableCode, "ADVANCE_NOTICE_REQUIRED");
+      assert.ok(thuOpen.slots.length > 0);
+      assert.notStrictEqual(thuOpen.unavailableCode, "ADVANCE_NOTICE_REQUIRED");
 
-      // Fri Dec 4 at 10:00 IST is 48.5h ahead -> Noida slots open!
       const friOk = await AppointmentDomainService.getAvailableSlots({
         organizationId: orgId,
         doctorId: rajeevId,

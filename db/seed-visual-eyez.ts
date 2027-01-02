@@ -29,6 +29,8 @@ import {
   clinicHolidays,
   serviceTariffs,
   medicineMaster,
+  inventoryItems,
+  inventoryBatches,
   type MedicineMasterEntity,
   type ServiceTariffEntity,
   type MonthlyVisitDateEntry,
@@ -312,11 +314,11 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
     specialty: "Low Vision, Neuro Rehab, Diplopia, Custom Ocular & Complex Cases",
     primaryBranchId: noida.id,
     consultationFee: "1000.00",
-    minAdvanceNoticeHours: 48,
+    minAdvanceNoticeHours: 0,
     isVisitingConsultant: true,
     coveredAppointmentTypeCodes: [] as string[],
     blockedAppointmentTypeCodes: [] as string[],
-    notes: "Scheduled visits at Noida & Lajpat Nagar (min 48h notice) + 2x/month outstation Patna & Jamshedpur.",
+    notes: "Scheduled visits at Noida & Lajpat Nagar + 2x/month outstation Patna & Jamshedpur.",
     isActive: true,
     updatedAt: new Date(),
   };
@@ -405,10 +407,10 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
     notes: string;
   }> = [
     // Dr. Rajeev Prasad
-    { doctorId: rajeevDoc.id, branchId: noida.id, assignmentMode: "SCHEDULED_VISITS", allowedAppointmentTypeCodes: [], minNoticeHours: 48, notes: "Scheduled visits with min 48h advance notice" },
-    { doctorId: rajeevDoc.id, branchId: lajpat.id, assignmentMode: "SCHEDULED_VISITS", allowedAppointmentTypeCodes: [], minNoticeHours: 48, notes: "Scheduled visits with min 48h advance notice (incl. Custom Ocular Prosthesis)" },
-    { doctorId: rajeevDoc.id, branchId: patna.id, assignmentMode: "OUTSTATION", allowedAppointmentTypeCodes: ["OUTSTATION_CONSULT"], minNoticeHours: 48, notes: "2 visits/month outstation camp" },
-    { doctorId: rajeevDoc.id, branchId: jamshedpur.id, assignmentMode: "OUTSTATION", allowedAppointmentTypeCodes: ["OUTSTATION_CONSULT"], minNoticeHours: 48, notes: "2 visits/month outstation camp" },
+    { doctorId: rajeevDoc.id, branchId: noida.id, assignmentMode: "SCHEDULED_VISITS", allowedAppointmentTypeCodes: [], minNoticeHours: 0, notes: "Scheduled visits (no minimum notice waiting period)" },
+    { doctorId: rajeevDoc.id, branchId: lajpat.id, assignmentMode: "SCHEDULED_VISITS", allowedAppointmentTypeCodes: [], minNoticeHours: 0, notes: "Scheduled visits (incl. Custom Ocular Prosthesis)" },
+    { doctorId: rajeevDoc.id, branchId: patna.id, assignmentMode: "OUTSTATION", allowedAppointmentTypeCodes: ["OUTSTATION_CONSULT"], minNoticeHours: 0, notes: "2 visits/month outstation camp" },
+    { doctorId: rajeevDoc.id, branchId: jamshedpur.id, assignmentMode: "OUTSTATION", allowedAppointmentTypeCodes: ["OUTSTATION_CONSULT"], minNoticeHours: 0, notes: "2 visits/month outstation camp" },
 
     // Sumon K. Sarkar
     { doctorId: sumon.id, branchId: noida.id, assignmentMode: "PRIMARY", allowedAppointmentTypeCodes: [], minNoticeHours: 0, notes: "Full-time primary at Noida" },
@@ -1113,6 +1115,113 @@ export async function seedVisualEyezIndia(targetOrgId = VISUAL_EYEZ_ORG_ID) {
       });
   }
   console.log(`✔ Upserted ${monthlyCalendarSpecs.length} published monthly visit calendars (2026-12 & 2027-01)`);
+
+  const therapySoftwareProducts = [
+    {
+      sku: "SW-EYEHERO-6M",
+      name: "Eye Hero software for 6 months",
+      genericName: "Vision Therapy Software Subscription (6 Months, 18% GST Included)",
+      manufacturer: "Visual Eyez",
+      batchNumber: "SUB-6M-18GST",
+      sellingPrice: "50000.00",
+    },
+    {
+      sku: "SW-WEBVISION-3M",
+      name: "Web Vision software 3 months",
+      genericName: "Vision Therapy Software Subscription (3 Months, 18% GST Included)",
+      manufacturer: "Visual Eyez",
+      batchNumber: "SUB-3M-18GST",
+      sellingPrice: "40000.00",
+    },
+    {
+      sku: "SW-HTS-INET",
+      name: "HTS iNet",
+      genericName: "Binocular Vision Therapy Software Subscription (18% GST Included)",
+      manufacturer: "HTS",
+      batchNumber: "SUB-18GST",
+      sellingPrice: "40000.00",
+    },
+    {
+      sku: "SW-OPTICS-3M",
+      name: "Optics trainer 3 months",
+      genericName: "Vision Therapy Software Subscription (3 Months, 18% GST Included)",
+      manufacturer: "Optics Trainer",
+      batchNumber: "SUB-3M-18GST",
+      sellingPrice: "50000.00",
+    },
+  ] as const;
+
+  const branchTargets = [noida, lajpat, patna, jamshedpur];
+  let softwareSeedCount = 0;
+  for (const br of branchTargets) {
+    for (const prod of therapySoftwareProducts) {
+      const [itemRow] = await db
+        .insert(inventoryItems)
+        .values({
+          organizationId: org.id,
+          branchId: br.id,
+          sku: prod.sku,
+          name: prod.name,
+          genericName: prod.genericName,
+          category: "software",
+          manufacturer: prod.manufacturer,
+          rackLocation: "SOFTWARE",
+          reorderLevel: 5,
+          gstRate: "18.00",
+          isActive: "true",
+        })
+        .onConflictDoUpdate({
+          target: [inventoryItems.organizationId, inventoryItems.branchId, inventoryItems.sku],
+          set: {
+            name: prod.name,
+            genericName: prod.genericName,
+            category: "software",
+            manufacturer: prod.manufacturer,
+            rackLocation: "SOFTWARE",
+            reorderLevel: 5,
+            gstRate: "18.00",
+            isActive: "true",
+            updatedAt: new Date(),
+          },
+        })
+        .returning({ id: inventoryItems.id });
+
+      const existingBatches = await db
+        .select({ id: inventoryBatches.id })
+        .from(inventoryBatches)
+        .where(
+          and(
+            eq(inventoryBatches.organizationId, org.id),
+            eq(inventoryBatches.itemId, itemRow.id),
+            eq(inventoryBatches.batchNumber, prod.batchNumber)
+          )
+        )
+        .limit(1);
+
+      if (existingBatches.length > 0) {
+        await db
+          .update(inventoryBatches)
+          .set({
+            sellingPrice: prod.sellingPrice,
+            expiryDate: "N/A",
+          })
+          .where(eq(inventoryBatches.id, existingBatches[0].id));
+      } else {
+        await db.insert(inventoryBatches).values({
+          organizationId: org.id,
+          itemId: itemRow.id,
+          batchNumber: prod.batchNumber,
+          expiryDate: "N/A",
+          quantityInStock: 100,
+          purchasePrice: "0.00",
+          sellingPrice: prod.sellingPrice,
+        });
+      }
+      softwareSeedCount += 1;
+    }
+  }
+  console.log(`✔ Upserted ${softwareSeedCount} therapy software stock items across 4 branches (18% GST included)`);
+
   console.log("==> Visual Eyez India Phase 1 & Phase 2 seed completed successfully!");
 
   return {
