@@ -626,15 +626,72 @@ export function PrintoutEngine({
   const renderPatientSummaryHeader = (defaultUhid: string, defaultTime: string) => {
     const showName = vf.firstName !== false || vf.middleName !== false || vf.lastName !== false || vf.patientName !== false;
     return (
-      <section className="mb-3 space-y-0.5 text-[9pt]">
+      <section className="mb-2.5 pb-1.5 border-b border-slate-300 text-[8.5pt]">
         <div className="flex items-baseline justify-between gap-2">
-          <div className="font-bold text-[10pt] text-slate-950">
-            {vf.title && (
-              <span className="mr-1">
+          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-slate-700">
+            <span className="font-bold text-[9.5pt] text-slate-950">
+              {vf.title && (
+                <span className="mr-1">
+                  <EditableSampleVar
+                    sampleKey="title"
+                    variableToken="{{title}}"
+                    value={s("title", "MS.")}
+                    editable={editable}
+                    showVariables={showVariables}
+                    onChange={onSampleValueChange}
+                    onFocusField={onFieldFocus}
+                  />
+                </span>
+              )}
+              {showName && (
                 <EditableSampleVar
-                  sampleKey="title"
-                  variableToken="{{title}}"
-                  value={s("title", "MS.")}
+                  sampleKey="patientName"
+                  variableToken="{{patientName}}"
+                  value={s("patientName", mergedData.patientName || "PIHA A A")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              )}
+              {(vf.age !== false || vf.gender !== false) && (
+                <span className="ml-1 font-semibold text-[8.5pt] text-slate-800">
+                  (
+                  {vf.age !== false && (
+                    <EditableSampleVar
+                      sampleKey="age"
+                      variableToken="{{age}}"
+                      value={s("age", String(mergedData.age || "26 DAY"))}
+                      editable={editable}
+                      showVariables={showVariables}
+                      onChange={onSampleValueChange}
+                      onFocusField={onFieldFocus}
+                    />
+                  )}
+                  {vf.age !== false && vf.gender !== false && " / "}
+                  {vf.gender !== false && (
+                    <EditableSampleVar
+                      sampleKey="gender"
+                      variableToken="{{gender}}"
+                      value={s("gender", mergedData.gender || "F")}
+                      editable={editable}
+                      showVariables={showVariables}
+                      onChange={onSampleValueChange}
+                      onFocusField={onFieldFocus}
+                    />
+                  )}
+                  )
+                </span>
+              )}
+            </span>
+
+            {vf.uhid !== false && (
+              <span>
+                | MRD:{" "}
+                <EditableSampleVar
+                  sampleKey="uhid"
+                  variableToken="{{uhid}}"
+                  value={s("uhid", defaultUhid)}
                   editable={editable}
                   showVariables={showVariables}
                   onChange={onSampleValueChange}
@@ -642,50 +699,108 @@ export function PrintoutEngine({
                 />
               </span>
             )}
-            {showName && (
-              <EditableSampleVar
-                sampleKey="patientName"
-                variableToken="{{patientName}}"
-                value={s("patientName", mergedData.patientName || "PIHA A A")}
-                editable={editable}
-                showVariables={showVariables}
-                onChange={onSampleValueChange}
-                onFocusField={onFieldFocus}
-              />
+            {vf.phone !== false && (
+              <>
+                <span>|</span>
+                <EditableSampleVar
+                  sampleKey="phone"
+                  variableToken="{{mobileNumber}}"
+                  value={s("phone", mergedData.phone || "9856478521")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </>
             )}
-            {(vf.age !== false || vf.gender !== false) && (
-              <span className="ml-1.5">
-                ({" "}
-                {vf.age !== false && (
-                  <EditableSampleVar
-                    sampleKey="age"
-                    variableToken="{{age}}"
-                    value={s("age", String(mergedData.age || "26 DAY"))}
-                    editable={editable}
-                    showVariables={showVariables}
-                    onChange={onSampleValueChange}
-                    onFocusField={onFieldFocus}
-                  />
-                )}
-                {vf.age !== false && vf.gender !== false && " / "}
-                {vf.gender !== false && (
-                  <EditableSampleVar
-                    sampleKey="gender"
-                    variableToken="{{gender}}"
-                    value={s("gender", mergedData.gender || "F")}
-                    editable={editable}
-                    showVariables={showVariables}
-                    onChange={onSampleValueChange}
-                    onFocusField={onFieldFocus}
-                  />
-                )}
-                )
-              </span>
+            {(vf.dob !== false || custom.displayAppointmentDate) && (
+              <>
+                <span>|</span>
+                <EditableSampleVar
+                  sampleKey="date"
+                  variableToken="{{date}}"
+                  value={s("date", mergedData.date || "02/12/2026")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </>
+            )}
+            {vf.abhaNumber && (
+              <>
+                <span>| ABHA:</span>
+                <EditableSampleVar
+                  sampleKey="abhaNumber"
+                  variableToken="{{abhaNumber}}"
+                  value={s("abhaNumber", "91-4582-9012-3314")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </>
+            )}
+            {vf.abhaAddress && (
+              <>
+                <span>|</span>
+                <EditableSampleVar
+                  sampleKey="abhaAddress"
+                  variableToken="{{abhaAddress}}"
+                  value={s("abhaAddress", "piha.a@abdm")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </>
+            )}
+            {vf.tokenNo && (
+              <>
+                <span>| Token:</span>
+                <EditableSampleVar
+                  sampleKey="tokenNo"
+                  variableToken="{{tokenNo}}"
+                  value={s("tokenNo", "TKN-012")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </>
+            )}
+            {vf.appointmentNo && (
+              <>
+                <span>| Appt:</span>
+                <EditableSampleVar
+                  sampleKey="appointmentNo"
+                  variableToken="{{appointmentNo}}"
+                  value={s("appointmentNo", "APT-1042")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </>
+            )}
+            {vf.weight && templateType === "opd_treatment" && (
+              <>
+                <span>| Wt:</span>
+                <EditableSampleVar
+                  sampleKey="weight"
+                  variableToken="{{weight}}"
+                  value={s("weight", "50 kg")}
+                  editable={editable}
+                  showVariables={showVariables}
+                  onChange={onSampleValueChange}
+                  onFocusField={onFieldFocus}
+                />
+              </>
             )}
           </div>
 
           {custom.displayAppointmentTime !== false && config.displayDateTime !== false && (
-            <div className="font-bold text-[9.5pt] text-slate-900 shrink-0">
+            <div className="font-bold text-[9pt] text-slate-900 shrink-0">
               <EditableSampleVar
                 sampleKey="time"
                 variableToken="{{time}}"
@@ -696,122 +811,6 @@ export function PrintoutEngine({
                 onFocusField={onFieldFocus}
               />
             </div>
-          )}
-        </div>
-
-        <div className="text-[8.5pt] text-slate-700 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-          {vf.uhid !== false && (
-            <span>
-              (
-              <EditableSampleVar
-                sampleKey="uhid"
-                variableToken="{{uhid}}"
-                value={s("uhid", defaultUhid)}
-                editable={editable}
-                showVariables={showVariables}
-                onChange={onSampleValueChange}
-                onFocusField={onFieldFocus}
-              />
-              )
-            </span>
-          )}
-          {vf.phone !== false && (
-            <>
-              <span>|</span>
-              <EditableSampleVar
-                sampleKey="phone"
-                variableToken="{{mobileNumber}}"
-                value={s("phone", mergedData.phone || "9856478521")}
-                editable={editable}
-                showVariables={showVariables}
-                onChange={onSampleValueChange}
-                onFocusField={onFieldFocus}
-              />
-            </>
-          )}
-          {(vf.dob !== false || custom.displayAppointmentDate) && (
-            <>
-              <span>|</span>
-              <EditableSampleVar
-                sampleKey="date"
-                variableToken="{{date}}"
-                value={s("date", mergedData.date || "02/12/2026")}
-                editable={editable}
-                showVariables={showVariables}
-                onChange={onSampleValueChange}
-                onFocusField={onFieldFocus}
-              />
-            </>
-          )}
-          {vf.abhaNumber && (
-            <>
-              <span>| ABHA:</span>
-              <EditableSampleVar
-                sampleKey="abhaNumber"
-                variableToken="{{abhaNumber}}"
-                value={s("abhaNumber", "91-4582-9012-3314")}
-                editable={editable}
-                showVariables={showVariables}
-                onChange={onSampleValueChange}
-                onFocusField={onFieldFocus}
-              />
-            </>
-          )}
-          {vf.abhaAddress && (
-            <>
-              <span>|</span>
-              <EditableSampleVar
-                sampleKey="abhaAddress"
-                variableToken="{{abhaAddress}}"
-                value={s("abhaAddress", "piha.a@abdm")}
-                editable={editable}
-                showVariables={showVariables}
-                onChange={onSampleValueChange}
-                onFocusField={onFieldFocus}
-              />
-            </>
-          )}
-          {vf.tokenNo && (
-            <>
-              <span>| Token:</span>
-              <EditableSampleVar
-                sampleKey="tokenNo"
-                variableToken="{{tokenNo}}"
-                value={s("tokenNo", "TKN-012")}
-                editable={editable}
-                showVariables={showVariables}
-                onChange={onSampleValueChange}
-                onFocusField={onFieldFocus}
-              />
-            </>
-          )}
-          {vf.appointmentNo && (
-            <>
-              <span>| Appt:</span>
-              <EditableSampleVar
-                sampleKey="appointmentNo"
-                variableToken="{{appointmentNo}}"
-                value={s("appointmentNo", "APT-1042")}
-                editable={editable}
-                showVariables={showVariables}
-                onChange={onSampleValueChange}
-                onFocusField={onFieldFocus}
-              />
-            </>
-          )}
-          {vf.weight && templateType === "opd_treatment" && (
-            <>
-              <span>| Wt:</span>
-              <EditableSampleVar
-                sampleKey="weight"
-                variableToken="{{weight}}"
-                value={s("weight", "50 kg")}
-                editable={editable}
-                showVariables={showVariables}
-                onChange={onSampleValueChange}
-                onFocusField={onFieldFocus}
-              />
-            </>
           )}
         </div>
 
@@ -1534,7 +1533,7 @@ export function PrintoutEngine({
             <div style={{ height: `${parseFloat(config.headerHeight || "1.25")}in` }} className="border-b border-dashed border-slate-300 mb-3" />
           ) : (
             config.displayHeader !== false && (
-              <header className="mb-3 pb-2 border-b-2 border-sky-700/60">
+              <header className="mb-2 pb-2 border-b-2 border-sky-700/60">
                 <div className="grid grid-cols-12 gap-4 items-center pb-2 border-b border-slate-300">
                   <div className="col-span-7 space-y-1">
                     <div className="text-[20pt] font-serif italic font-bold text-[#1e3a5f] leading-none">
@@ -1628,56 +1627,57 @@ export function PrintoutEngine({
             )
           )}
 
-          {/* Patient Metadata Table */}
+          {/* Patient Metadata Strip (Single compact row below header) */}
           {vf.patientDetails !== false && (
-          <div className="grid grid-cols-[140px_1fr] gap-y-2 text-[9pt] pb-3 border-b border-slate-500">
-            <div className="font-bold text-slate-900">Patient Name :</div>
-            <div>
-              <EditableSampleVar sampleKey="patientName" variableToken="{{patientName}}" value={s("patientName", "Mr. Rahul Pravin Sharma")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[8.5pt] pb-2 border-b border-slate-500">
+            <div className="flex items-center gap-1">
+              <span className="font-bold text-slate-900">Patient:</span>
+              <span className="font-semibold text-slate-950">
+                <EditableSampleVar sampleKey="patientName" variableToken="{{patientName}}" value={s("patientName", "Mr. Rahul Pravin Sharma")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </span>
+              <span className="text-slate-700">
+                (<EditableSampleVar sampleKey="age" variableToken="{{age}}/{{gender}}" value={hasCustomData && mergedData.vitals?.weight ? `${ageGenderVal} / ${mergedData.vitals.weight}` : ageGenderVal} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />)
+              </span>
             </div>
 
-            <div className="font-bold text-slate-900 leading-tight">Age/Gender{hasCustomData && mergedData.vitals?.weight ? "/Weight" : ""} :</div>
-            <div className="self-center">
-              <EditableSampleVar sampleKey="age" variableToken="{{age}}/{{gender}}" value={hasCustomData && mergedData.vitals?.weight ? `${ageGenderVal} / ${mergedData.vitals.weight}` : ageGenderVal} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
-            </div>
-
-            <div className="font-bold text-slate-900">MRD :</div>
-            <div>
-              <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", hasCustomData ? "—" : "2741")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+            <div className="flex items-center gap-1">
+              <span className="text-slate-400">|</span>
+              <span className="font-bold text-slate-900">MRD:</span>
+              <span className="font-mono font-semibold text-slate-900">
+                <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", hasCustomData ? "—" : "2741")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </span>
             </div>
 
             {(!hasCustomData || Boolean(mergedData.phone)) && (
-              <>
-                <div className="font-bold text-slate-900">Phone :</div>
-                <div>{mergedData.phone || "—"}</div>
-              </>
+              <div className="flex items-center gap-1">
+                <span className="text-slate-400">|</span>
+                <span className="font-bold text-slate-900">Ph:</span>
+                <span>{mergedData.phone || "—"}</span>
+              </div>
             )}
 
             {(!hasCustomData || Boolean(mergedData.dob)) && (
-              <>
-                <div className="font-bold text-slate-900">DOB :</div>
-                <div>
-                  <EditableSampleVar sampleKey="dob" variableToken="{{dob}}" value={s("dob", "02/12/2026")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
-                </div>
-              </>
+              <div className="flex items-center gap-1">
+                <span className="text-slate-400">|</span>
+                <span className="font-bold text-slate-900">DOB:</span>
+                <EditableSampleVar sampleKey="dob" variableToken="{{dob}}" value={s("dob", "02/12/2026")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
             )}
 
             {(!hasCustomData || Boolean(mergedData.address)) && (
-              <>
-                <div className="font-bold text-slate-900">Address :</div>
-                <div>
-                  <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", hasCustomData ? "—" : "Lal Darwaja, Surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
-                </div>
-              </>
+              <div className="flex items-center gap-1">
+                <span className="text-slate-400">|</span>
+                <span className="font-bold text-slate-900">Addr:</span>
+                <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", hasCustomData ? "—" : "Lal Darwaja, Surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
             )}
 
             {(!hasCustomData || Boolean(mergedData.referredBy)) && (
-              <>
-                <div className="font-bold text-slate-900">Referred By :</div>
-                <div>
-                  <EditableSampleVar sampleKey="referredBy" variableToken="{{referredBy}}" value={s("referredBy", "Dr. Dhiren Patel")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
-                </div>
-              </>
+              <div className="flex items-center gap-1">
+                <span className="text-slate-400">|</span>
+                <span className="font-bold text-slate-900">Ref:</span>
+                <EditableSampleVar sampleKey="referredBy" variableToken="{{referredBy}}" value={s("referredBy", "Dr. Dhiren Patel")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+              </div>
             )}
           </div>
           )}

@@ -364,16 +364,7 @@ export class PatientDomainService {
       abhaId?: string | null;
       allergies?: string[];
       chronicConditions?: string[];
-      referralSource?:
-        | "WALK_IN"
-        | "WHATSAPP"
-        | "PHONE"
-        | "WEBSITE"
-        | "GOOGLE"
-        | "JUSTDIAL"
-        | "DOCTOR_REFERRAL"
-        | "SOCIAL_MEDIA"
-        | null;
+      referralSource?: string | null;
       referringDoctorName?: string | null;
       referringClinicName?: string | null;
       specialRequirements?: string | null;

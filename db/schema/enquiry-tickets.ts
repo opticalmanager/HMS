@@ -50,18 +50,7 @@ export const enquiryTickets = pgTable(
     }),
     preferredDate: text("preferred_date"), // YYYY-MM-DD
     chiefComplaint: text("chief_complaint"),
-    referralSource: text("referral_source", {
-      enum: [
-        "WALK_IN",
-        "WHATSAPP",
-        "PHONE",
-        "WEBSITE",
-        "GOOGLE",
-        "JUSTDIAL",
-        "DOCTOR_REFERRAL",
-        "SOCIAL_MEDIA",
-      ],
-    }),
+    referralSource: text("referral_source"),
     referringDoctorName: text("referring_doctor_name"),
     status: text("status", {
       enum: ["OPEN", "CALLBACK_DUE", "IN_PROGRESS", "CONVERTED", "WAITLISTED", "CLOSED_LOST"],

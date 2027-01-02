@@ -43,10 +43,7 @@
   <!-- Bottom rule -->
   <line x1="0" y1="56" x2="800" y2="56" stroke="#CBD5E1" stroke-width="1" />
 
-  <!-- Bottom Website & Clinical Disclaimer -->
-  <g transform="translate(10, 67)">
-    <text font-family="system-ui, sans-serif" font-size="8" font-weight="600" fill="#0F172A">www.visualeyezindia.com</text>
-  </g>
+  <!-- Clinical Disclaimer -->
   <g transform="translate(550, 67)">
     <text font-family="system-ui, sans-serif" font-size="7.5" font-style="italic" fill="#334155">Kindly correlate clinically. Not for medico legal purpose.</text>
   </g>

@@ -13,7 +13,7 @@ import {
   SchedulingRuleError,
 } from "@/services/domain/appointment-service";
 
-import { bookingChannels, referralSources } from "@/lib/validations/intake-waitlist";
+import { bookingChannels } from "@/lib/validations/intake-waitlist";
 
 const createAppointmentSchema = z
   .object({
@@ -24,7 +24,7 @@ const createAppointmentSchema = z
     durationMinutes: z.number().int().min(5).max(240).nullable().optional(),
     durationOverrideReason: z.string().trim().nullable().optional(),
     hasReferral: z.boolean().optional(),
-    referralSource: z.enum(referralSources).nullable().optional(),
+    referralSource: z.string().trim().max(120).nullable().optional(),
     referringDoctorName: z.string().trim().nullable().optional(),
     referringClinicName: z.string().trim().nullable().optional(),
     referralNotes: z.string().trim().nullable().optional(),

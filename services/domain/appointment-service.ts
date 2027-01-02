@@ -3471,20 +3471,7 @@ export class AppointmentDomainService {
             );
           }
         } else if (!input.suppressEnquiryTicket) {
-          const validReferralSources: ReadonlySet<string> = new Set([
-            "WALK_IN",
-            "WHATSAPP",
-            "PHONE",
-            "WEBSITE",
-            "GOOGLE",
-            "JUSTDIAL",
-            "DOCTOR_REFERRAL",
-            "SOCIAL_MEDIA",
-          ]);
-          const enquiryReferralSource =
-            resolvedReferralSource && validReferralSources.has(resolvedReferralSource)
-              ? (resolvedReferralSource as EnquiryTicketEntity["referralSource"])
-              : null;
+          const enquiryReferralSource = resolvedReferralSource?.trim() || null;
           const enquiryChannel: EnquiryTicketEntity["channel"] =
             resolvedBookingChannel === "WEB" ? "WALK_IN" : resolvedBookingChannel;
 

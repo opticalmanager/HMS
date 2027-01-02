@@ -549,7 +549,10 @@ export function QuickPatientRegistrationModal({
                     <option value="GOOGLE">Google</option>
                     <option value="JUSTDIAL">JustDial</option>
                     <option value="DOCTOR_REFERRAL">Doctor Referral</option>
-                    <option value="SOCIAL_MEDIA">Social Media</option>
+                    <option value="Instagram">Instagram</option>
+                    <option value="Facebook">Facebook</option>
+                    <option value="YouTube">YouTube</option>
+                    <option value="ChatGPT">ChatGPT</option>
                   </select>
                 </div>
 

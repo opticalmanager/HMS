@@ -3,14 +3,22 @@ import { normalizePhoneE164 } from "@/lib/phone";
 
 export const referralSources = [
   "WALK_IN",
+  "INSTAGRAM",
+  "FACEBOOK",
+  "YOUTUBE",
+  "CHATGPT",
   "WHATSAPP",
   "PHONE",
   "WEBSITE",
   "GOOGLE",
   "JUSTDIAL",
   "DOCTOR_REFERRAL",
-  "SOCIAL_MEDIA",
 ] as const;
+
+export function isDoctorReferralSourceValue(value?: string | null): boolean {
+  const normalized = (value || "").trim().toLowerCase();
+  return normalized === "doctor_referral" || normalized === "doctor referral";
+}
 
 export const bookingChannels = [
   "WEB",
@@ -89,7 +97,7 @@ export const patientIntakeSchema = z
     abhaId: z.string().trim().optional(),
     allergies: z.array(z.string()).optional(),
     chronicConditions: z.array(z.string()).optional(),
-    referralSource: z.enum(referralSources).optional(),
+    referralSource: z.string().trim().max(120).optional(),
     referringDoctorName: z.string().trim().nullable().optional(),
     referringClinicName: z.string().trim().nullable().optional(),
     specialRequirements: z.string().trim().nullable().optional(),
@@ -100,7 +108,7 @@ export const patientIntakeSchema = z
       .default("RETURN_EXISTING"),
   })
   .superRefine((data, ctx) => {
-    if (data.referralSource === "DOCTOR_REFERRAL" && !data.referringDoctorName?.trim()) {
+    if (isDoctorReferralSourceValue(data.referralSource) && !data.referringDoctorName?.trim()) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Referring Doctor Name is mandatory when Referral Source is Doctor Referral",
@@ -157,13 +165,13 @@ export const createEnquiryTicketSchema = z
       .nullable()
       .optional(),
     chiefComplaint: z.string().trim().nullable().optional(),
-    referralSource: z.enum(referralSources).nullable().optional(),
+    referralSource: z.string().trim().max(120).nullable().optional(),
     referringDoctorName: z.string().trim().nullable().optional(),
     isMissedCall: z.boolean().default(false),
     notes: z.string().trim().nullable().optional(),
   })
   .superRefine((data, ctx) => {
-    if (data.referralSource === "DOCTOR_REFERRAL" && !data.referringDoctorName?.trim()) {
+    if (isDoctorReferralSourceValue(data.referralSource) && !data.referringDoctorName?.trim()) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Referring Doctor Name is required when Referral Source is Doctor Referral",
@@ -202,7 +210,7 @@ export const createWaitlistEntrySchema = z
     channel: z.enum(bookingChannels).default("WEB"),
     enquiryTicketId: z.string().uuid().nullable().optional(),
     hasReferral: z.boolean().default(false),
-    referralSource: z.enum(referralSources).nullable().optional(),
+    referralSource: z.string().trim().max(120).nullable().optional(),
     referringDoctorName: z.string().trim().nullable().optional(),
     chiefComplaints: z.string().trim().nullable().optional(),
     notes: z.string().trim().nullable().optional(),
@@ -212,7 +220,7 @@ export const createWaitlistEntrySchema = z
     path: ["preferredDateEnd"],
   })
   .superRefine((data, ctx) => {
-    if (data.referralSource === "DOCTOR_REFERRAL" && !data.referringDoctorName?.trim()) {
+    if (isDoctorReferralSourceValue(data.referralSource) && !data.referringDoctorName?.trim()) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Referring Doctor Name is required when Referral Source is Doctor Referral",

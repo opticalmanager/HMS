@@ -42,18 +42,7 @@ export const patients = pgTable(
     emergencyContactPhone: text("emergency_contact_phone"),
     emergencyContactRelation: text("emergency_contact_relation"),
     // Phase 3: SOP Intake, Referral Governance, Consent & Reschedule Flagging
-    referralSource: text("referral_source", {
-      enum: [
-        "WALK_IN",
-        "WHATSAPP",
-        "PHONE",
-        "WEBSITE",
-        "GOOGLE",
-        "JUSTDIAL",
-        "DOCTOR_REFERRAL",
-        "SOCIAL_MEDIA",
-      ],
-    }),
+    referralSource: text("referral_source"),
     referringDoctorName: text("referring_doctor_name"),
     referringClinicName: text("referring_clinic_name"),
     specialRequirements: text("special_requirements"),

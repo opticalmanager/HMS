@@ -57,6 +57,76 @@ import { toast } from "sonner";
 import { PrescribedTherapyPicker } from "@/components/therapy/PrescribedTherapyPicker";
 import type { TherapyOrderView } from "@/lib/opd/therapy-plan";
 
+const REFERRAL_SOURCE_SUGGESTIONS = [
+  "Walk-in",
+  "Instagram",
+  "Facebook",
+  "YouTube",
+  "ChatGPT",
+  "Google",
+  "WhatsApp",
+  "Phone",
+  "Website",
+  "JustDial",
+  "Doctor Referral",
+  "Friend / Family",
+  "Existing Patient",
+  "Newspaper / Print",
+] as const;
+
+function formatReferralDisplayValue(raw?: string | null): string {
+  const val = (raw || "").trim();
+  if (!val) return "Walk-in";
+  switch (val.toUpperCase()) {
+    case "WALK_IN":
+      return "Walk-in";
+    case "DOCTOR_REFERRAL":
+      return "Doctor Referral";
+    case "SOCIAL_MEDIA":
+    case "INSTAGRAM":
+      return "Instagram";
+    case "FACEBOOK":
+      return "Facebook";
+    case "YOUTUBE":
+      return "YouTube";
+    case "CHATGPT":
+      return "ChatGPT";
+    case "WHATSAPP":
+      return "WhatsApp";
+    case "PHONE":
+      return "Phone";
+    case "WEBSITE":
+      return "Website";
+    case "GOOGLE":
+      return "Google";
+    case "JUSTDIAL":
+      return "JustDial";
+    default:
+      return val;
+  }
+}
+
+function isDoctorReferralValue(val?: string | null): boolean {
+  const n = (val || "").trim().toLowerCase();
+  return n === "doctor referral" || n === "doctor_referral";
+}
+
+function calculateAgeFromDob(dobStr: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dobStr.trim());
+  if (!match) return "";
+  const birthYear = Number(match[1]);
+  const birthMonth = Number(match[2]) - 1;
+  const birthDay = Number(match[3]);
+  const today = new Date();
+  let age = today.getFullYear() - birthYear;
+  const monthDiff = today.getMonth() - birthMonth;
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDay)) {
+    age -= 1;
+  }
+  if (age < 0 || age > 120) return "";
+  return String(age);
+}
+
 interface AppointmentBookingModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -360,7 +430,7 @@ export function AppointmentBookingModal({
   const [searchingPatients, setSearchingPatients] = React.useState(false);
   const [selectedPatient, setSelectedPatient] = React.useState<Patient | null>(initialPatient);
 
-  // Clinical flags & optional Branch Incharge duration override
+  // Clinical flags
   const [hasReferral, setHasReferral] = React.useState(false);
   const [bookingChannel, setBookingChannel] = React.useState<string>(
     isQuickWalkIn ? "WALK_IN" : "WEB"
@@ -371,7 +441,9 @@ export function AppointmentBookingModal({
   const [patientAddress, setPatientAddress] = React.useState("");
   const [sameAsPermanentAddress, setSameAsPermanentAddress] = React.useState(true);
   const [permanentAddress, setPermanentAddress] = React.useState("");
-  const [referralSource, setReferralSource] = React.useState<string>("WALK_IN");
+  const [referralSource, setReferralSource] = React.useState<string>("Walk-in");
+  const [referralMenuOpen, setReferralMenuOpen] = React.useState(false);
+  const [referralActiveIdx, setReferralActiveIdx] = React.useState(-1);
   const [referringDoctorName, setReferringDoctorName] = React.useState("");
   const [mentionedStaff, setMentionedStaff] = React.useState<StaffMentionOption[]>([]);
   const [specialRequirements, setSpecialRequirements] = React.useState("");
@@ -399,9 +471,6 @@ export function AppointmentBookingModal({
   >("ANY");
   const [submittingWaitlist, setSubmittingWaitlist] = React.useState(false);
   const [waitlistSavedMsg, setWaitlistSavedMsg] = React.useState<string | null>(null);
-  const [enableDurationOverride, setEnableDurationOverride] = React.useState(false);
-  const [overrideDurationMins, setOverrideDurationMins] = React.useState<number>(60);
-  const [overrideReason, setOverrideReason] = React.useState("");
   const [visitMode, setVisitMode] = React.useState<VisitBookingMode>("CONSULTATION");
   const [visitType, setVisitType] = React.useState<"ON_CENTRE" | "TELECOMMUNICATION">("ON_CENTRE");
   const [recurringSessions, setRecurringSessions] = React.useState<RecurringSessionDraft[]>([]);
@@ -482,9 +551,9 @@ export function AppointmentBookingModal({
       setTherapyFollowUpDate("");
       setTherapyRemarks("");
       setSelectedSlotRange([]);
-      setEnableDurationOverride(false);
-      setOverrideReason("");
       setCanOverrideDuration(false);
+      setReferralMenuOpen(false);
+      setReferralActiveIdx(-1);
       initialTimeSlotRef.current = initialTimeSlot || "";
       setMissedSlot(null);
       setTypeSuggestionNote(null);
@@ -502,16 +571,22 @@ export function AppointmentBookingModal({
         setSharedPhoneMode("UNDECIDED");
         promptedPhoneRef.current = "";
         setPatientGender(initialPatient.gender || "male");
-        setPatientDob(initialPatient.dateOfBirth || "");
-        setPatientAge(initialPatient.age !== undefined ? String(initialPatient.age) : "");
+        const dobVal = initialPatient.dateOfBirth || "";
+        setPatientDob(dobVal);
+        setPatientAge(
+          initialPatient.age !== undefined && initialPatient.age !== null
+            ? String(initialPatient.age)
+            : calculateAgeFromDob(dobVal)
+        );
         const curAddr = initialPatient.address || "";
         const permAddr = initialPatient.permanentAddress || "";
         setPatientAddress(curAddr);
         setSameAsPermanentAddress(!permAddr || permAddr === curAddr);
         setPermanentAddress(permAddr || curAddr);
-        setReferralSource(initialPatient.referralSource || "WALK_IN");
+        const refVal = formatReferralDisplayValue(initialPatient.referralSource);
+        setReferralSource(refVal);
         setReferringDoctorName(initialPatient.referringDoctorName || "");
-        setHasReferral(initialPatient.referralSource === "DOCTOR_REFERRAL");
+        setHasReferral(isDoctorReferralValue(refVal));
         setSpecialRequirements(initialPatient.specialRequirements || "");
         setCommunicationConsent(initialPatient.communicationConsent ?? true);
         setFormData((prev) => ({
@@ -538,9 +613,10 @@ export function AppointmentBookingModal({
         setPatientAddress("");
         setSameAsPermanentAddress(true);
         setPermanentAddress("");
-        setReferralSource(initialEnquiryTicket.referralSource || "PHONE");
+        const enqRefVal = formatReferralDisplayValue(initialEnquiryTicket.referralSource || "PHONE");
+        setReferralSource(enqRefVal);
         setReferringDoctorName(initialEnquiryTicket.referringDoctorName || "");
-        setHasReferral(initialEnquiryTicket.referralSource === "DOCTOR_REFERRAL");
+        setHasReferral(isDoctorReferralValue(enqRefVal));
         setSpecialRequirements("");
         setCommunicationConsent(true);
         setFormData((prev) => ({
@@ -567,7 +643,7 @@ export function AppointmentBookingModal({
         setPatientAddress("");
         setSameAsPermanentAddress(true);
         setPermanentAddress("");
-        setReferralSource("WALK_IN");
+        setReferralSource("Walk-in");
         setReferringDoctorName("");
         setHasReferral(false);
         setSpecialRequirements("");
@@ -859,10 +935,16 @@ export function AppointmentBookingModal({
     return endLabel ? `${first.localDisplay} – ${endLabel}${dur}` : first.localDisplay;
   }, [selectedSlotRange, selectedRangeDurationMins]);
 
-  const effectiveDurationMins = React.useMemo(() => {
-    if (enableDurationOverride) return overrideDurationMins;
-    return selectedRangeDurationMins;
-  }, [enableDurationOverride, overrideDurationMins, selectedRangeDurationMins]);
+  const filteredReferralSuggestions = React.useMemo(() => {
+    const q = referralSource.trim().toLowerCase();
+    if (!q) return [...REFERRAL_SOURCE_SUGGESTIONS];
+    const matches = REFERRAL_SOURCE_SUGGESTIONS.filter((opt) =>
+      opt.toLowerCase().includes(q)
+    );
+    return matches.length > 0 ? matches : [...REFERRAL_SOURCE_SUGGESTIONS];
+  }, [referralSource]);
+
+  const effectiveDurationMins = selectedRangeDurationMins;
 
   const needsDurationOverride = React.useMemo(
     () =>
@@ -881,10 +963,6 @@ export function AppointmentBookingModal({
       const nextRange = nextSlotRange(selectedSlotRange, slot, orderedSlots, {
         allowRange: canOverrideDuration,
       });
-      if (nextRange.length > 1) {
-        setEnableDurationOverride(false);
-        setOverrideReason("");
-      }
       setSelectedSlotRange(nextRange);
       const first = nextRange[0];
       const last = nextRange[nextRange.length - 1];
@@ -980,14 +1058,11 @@ export function AppointmentBookingModal({
       );
       if (!isUUID) return;
 
-      const overrideKey =
-        enableDurationOverride && overrideDurationMins >= 5 ? String(overrideDurationMins) : "";
       const cacheKey = [
         selectedBranchId,
         effectiveTypeId,
         effectiveDoctorId,
         formData.appointmentDate,
-        overrideKey,
       ].join("|");
 
       const cached = slotsCacheRef.current.get(cacheKey);
@@ -1004,9 +1079,6 @@ export function AppointmentBookingModal({
       });
       if (selectedBranchId) params.set("branchId", selectedBranchId);
       if (effectiveTypeId) params.set("appointmentTypeId", effectiveTypeId);
-      if (overrideKey) {
-        params.set("durationOverrideMinutes", overrideKey);
-      }
 
       setLoadingSlots(true);
       setUnavailableReason(null);
@@ -1057,8 +1129,6 @@ export function AppointmentBookingModal({
     formData.appointmentDate,
     selectedBranchId,
     effectiveTypeId,
-    enableDurationOverride,
-    overrideDurationMins,
     visitMode,
   ]);
 
@@ -1120,14 +1190,21 @@ export function AppointmentBookingModal({
   const selectSuggestedPatient = (p: any) => {
     setSelectedPatient(p);
     setPatientGender(p.gender || "male");
-    setPatientDob(p.dateOfBirth || "");
-    setPatientAge(p.age !== undefined && p.age !== null ? String(p.age) : "");
+    const dobVal = p.dateOfBirth || "";
+    setPatientDob(dobVal);
+    setPatientAge(
+      p.age !== undefined && p.age !== null ? String(p.age) : calculateAgeFromDob(dobVal)
+    );
     const curAddr = p.address || "";
     const permAddr = p.permanentAddress || "";
     setPatientAddress(curAddr);
     setSameAsPermanentAddress(!permAddr || permAddr === curAddr);
     setPermanentAddress(permAddr || curAddr);
-    if (p.referralSource) setReferralSource(p.referralSource);
+    if (p.referralSource) {
+      const refVal = formatReferralDisplayValue(p.referralSource);
+      setReferralSource(refVal);
+      setHasReferral(isDoctorReferralValue(refVal));
+    }
     if (p.referringDoctorName) setReferringDoctorName(p.referringDoctorName);
     if (p.specialRequirements) setSpecialRequirements(p.specialRequirements);
     if (typeof p.communicationConsent === "boolean") {
@@ -1229,11 +1306,8 @@ export function AppointmentBookingModal({
       setBookingError("Enter patient name, 10-digit mobile, and branch before joining waitlist.");
       return;
     }
-    if (!communicationConsent) {
-      setBookingError("Communication consent is required to send waitlist WhatsApp alerts.");
-      return;
-    }
-    if (referralSource === "DOCTOR_REFERRAL" && !referringDoctorName.trim()) {
+    const doctorReferralSelected = isDoctorReferralValue(referralSource);
+    if (doctorReferralSelected && !referringDoctorName.trim()) {
       setBookingError("Referring Doctor Name is mandatory when Referral Source is Doctor Referral.");
       return;
     }
@@ -1273,12 +1347,11 @@ export function AppointmentBookingModal({
             gender: patientGender,
             dateOfBirth: patientDob || undefined,
             age: patientAge ? Number(patientAge) : undefined,
-            referralSource,
-            referringDoctorName:
-              referralSource === "DOCTOR_REFERRAL" ? referringDoctorName.trim() : undefined,
+            referralSource: referralSource.trim() || "Walk-in",
+            referringDoctorName: doctorReferralSelected ? referringDoctorName.trim() : undefined,
             specialRequirements: specialRequirements.trim() || undefined,
             communicationConsent,
-            requireConsent: true,
+            requireConsent: false,
             onDuplicate:
               sharedPhoneMode === "REGISTER_NEW"
                 ? "CREATE_NEW_WITH_SHARED_PHONE"
@@ -1311,10 +1384,9 @@ export function AppointmentBookingModal({
           priority: formData.priority,
           channel: bookingChannel,
           enquiryTicketId: initialEnquiryTicket?.id || null,
-          hasReferral: hasReferral || referralSource === "DOCTOR_REFERRAL",
-          referralSource,
-          referringDoctorName:
-            referralSource === "DOCTOR_REFERRAL" ? referringDoctorName.trim() : null,
+          hasReferral: hasReferral || doctorReferralSelected,
+          referralSource: referralSource.trim() || "Walk-in",
+          referringDoctorName: doctorReferralSelected ? referringDoctorName.trim() : null,
           chiefComplaints: formData.chiefComplaints.trim() || null,
         }),
       });
@@ -1420,11 +1492,8 @@ export function AppointmentBookingModal({
       return;
     }
 
-    if (!communicationConsent) {
-      showValidationError("Communication consent (WhatsApp/SMS/Email opt-in) is required before confirming.");
-      return;
-    }
-    if (referralSource === "DOCTOR_REFERRAL" && !referringDoctorName.trim()) {
+    const doctorReferralSelected = isDoctorReferralValue(referralSource);
+    if (doctorReferralSelected && !referringDoctorName.trim()) {
       showValidationError("Referring Doctor Name is mandatory when Referral Source is Doctor Referral.");
       return;
     }
@@ -1476,12 +1545,11 @@ export function AppointmentBookingModal({
             age: patientAge ? Number(patientAge) : undefined,
             address: trimmedAddress || undefined,
             permanentAddress: resolvedPermanentAddress || undefined,
-            referralSource,
-            referringDoctorName:
-              referralSource === "DOCTOR_REFERRAL" ? referringDoctorName.trim() : undefined,
+            referralSource: referralSource.trim() || "Walk-in",
+            referringDoctorName: doctorReferralSelected ? referringDoctorName.trim() : undefined,
             specialRequirements: specialRequirements.trim() || undefined,
             communicationConsent,
-            requireConsent: true,
+            requireConsent: false,
             onDuplicate:
               sharedPhoneMode === "REGISTER_NEW"
                 ? "CREATE_NEW_WITH_SHARED_PHONE"
@@ -1625,11 +1693,7 @@ export function AppointmentBookingModal({
         needsDurationOverride && canOverrideDuration && effectiveDurationMins != null
           ? {
               durationMinutes: effectiveDurationMins,
-              durationOverrideReason:
-                overrideReason.trim() ||
-                (enableDurationOverride
-                  ? "Supervisor extended slot duration"
-                  : `Multi-slot range booking (${selectedSlotRange.length} slots)`),
+              durationOverrideReason: `Multi-slot range booking (${selectedSlotRange.length} slots)`,
             }
           : {};
 
@@ -1642,10 +1706,9 @@ export function AppointmentBookingModal({
           branchId: selectedBranchId || null,
           appointmentTypeId: effectiveTypeId || null,
           ...durationPayload,
-          hasReferral: hasReferral || referralSource === "DOCTOR_REFERRAL",
-          referralSource,
-          referringDoctorName:
-            referralSource === "DOCTOR_REFERRAL" ? referringDoctorName.trim() : null,
+          hasReferral: hasReferral || doctorReferralSelected,
+          referralSource: referralSource.trim() || "Walk-in",
+          referringDoctorName: doctorReferralSelected ? referringDoctorName.trim() : null,
           communicationConsent,
           enquiryTicketId: initialEnquiryTicket?.id || null,
           idempotencyKey: bookingIdempotencyKeyRef.current || undefined,
@@ -1820,7 +1883,7 @@ export function AppointmentBookingModal({
                   : "Book Branch-Aware Clinic Appointment"}
               </DialogTitle>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Branch &rarr; Visit Mode &rarr; Medical Type &rarr; Visit Type &rarr; Eligible Practitioner &rarr; Verified Live Slots
+                Branch &rarr; Visit Mode &rarr; Visit Type &rarr; Eligible Practitioner &rarr; Verified Live Slots
               </p>
             </div>
           </div>
@@ -1910,16 +1973,15 @@ export function AppointmentBookingModal({
               </div>
             )}
 
-            {/* Step 1, Step 2, Step 3 & Step 4: Branch, Visit Mode, Medical Type, Visit Type */}
+            {/* Step 1, Step 2 & Step 3: Branch, Visit Mode, Visit Type */}
             {!contextLoaded && branches.length === 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 animate-pulse">
-                <div className="h-14 rounded-md bg-slate-200/70" />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 animate-pulse">
                 <div className="h-14 rounded-md bg-slate-200/70" />
                 <div className="h-14 rounded-md bg-slate-200/70" />
                 <div className="h-14 rounded-md bg-slate-200/70" />
               </div>
             ) : branches.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <div>
                   <label className="text-xs font-semibold text-slate-700 flex items-center gap-1 mb-1">
                     <MapPin className="h-3.5 w-3.5 text-blue-600" />
@@ -1948,13 +2010,6 @@ export function AppointmentBookingModal({
 
                       setSelectedBranchId(nextBranchId);
                       setSelectedTypeId(nextType?.id || "");
-                      if (nextType) {
-                        setOverrideDurationMins(
-                          nextType.durationMaxMinutes || nextType.durationMinutes || 30
-                        );
-                        setEnableDurationOverride(false);
-                        setOverrideReason("");
-                      }
                       setFormData((prev) => ({
                         ...prev,
                         doctorId: nextDoc?.id || "",
@@ -1988,8 +2043,6 @@ export function AppointmentBookingModal({
                       setVisitMode(nextMode);
                       if (nextMode === "CARE_PLAN") {
                         setSelectedSlotRange([]);
-                        setEnableDurationOverride(false);
-                        setOverrideReason("");
                         setFormData((prev) => ({
                           ...prev,
                           timeSlot: "",
@@ -2007,63 +2060,8 @@ export function AppointmentBookingModal({
 
                 <div>
                   <label className="text-xs font-semibold text-slate-700 flex items-center gap-1 mb-1">
-                    <CalendarClock className="h-3.5 w-3.5 text-indigo-600" />
-                    <span>3. Medical Type</span>
-                  </label>
-                  <select
-                    value={effectiveTypeId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      const nextType = appointmentTypes.find((t) => t.id === nextId) || null;
-                      const nextDocs = getEligibleDoctors(selectedBranchId, nextType);
-                      const nextDoc = pickPreferredDoctor(
-                        nextDocs,
-                        selectedBranchId,
-                        nextType,
-                        effectiveDoctorId
-                      );
-
-                      setSelectedTypeId(nextId);
-                      if (nextType) {
-                        setOverrideDurationMins(
-                          nextType.durationMaxMinutes || nextType.durationMinutes || 30
-                        );
-                        setEnableDurationOverride(false);
-                        setOverrideReason("");
-                        if (
-                          nextType.category === "THERAPY" ||
-                          nextType.category === "REHABILITATION"
-                        ) {
-                          setVisitMode("CARE_PLAN");
-                        }
-                      }
-                      setFormData((prev) => ({
-                        ...prev,
-                        doctorId: nextDoc?.id || "",
-                        doctorName: nextDoc?.fullName || "",
-                        department: nextType?.name || nextDoc?.specialty || "",
-                        fee: resolveBookingFee(nextType, nextDoc),
-                      }));
-                    }}
-                    className="w-full h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800"
-                  >
-                    {appointmentTypes.length === 0 ? (
-                      <option value="">No appointment types configured</option>
-                    ) : (
-                      appointmentTypes.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.durationMinutes}m
-                          {t.bufferAfterMinutes > 0 ? ` + ${t.bufferAfterMinutes}m buf` : ""})
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 flex items-center gap-1 mb-1">
                     <Phone className="h-3.5 w-3.5 text-violet-600" />
-                    <span>4. Visit Type</span>
+                    <span>3. Visit Type</span>
                   </label>
                   <select
                     value={visitType}
@@ -2084,37 +2082,6 @@ export function AppointmentBookingModal({
                     <option value="TELECOMMUNICATION">Teleconsultation</option>
                   </select>
                 </div>
-
-                {selectedType && (
-                  <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center gap-1.5 text-[10px]">
-                    <Badge variant="outline" className="bg-white font-mono">
-                      Occupancy: {effectiveDurationMins ?? selectedType.durationMinutes}m
-                      {selectedType.bufferAfterMinutes > 0
-                        ? ` + ${selectedType.bufferAfterMinutes}m buffer`
-                        : ""}
-                    </Badge>
-                    {selectedType.preRegMode !== "NONE" && (
-                      <Badge className="bg-blue-50 text-blue-700 border-blue-200">
-                        Pre-Reg: {selectedType.preRegMode}
-                      </Badge>
-                    )}
-                    {selectedType.requiresReferral && (
-                      <Badge className="bg-purple-50 text-purple-700 border-purple-200">
-                        Referral Required
-                      </Badge>
-                    )}
-                    {selectedType.requiresExistingPatient && (
-                      <Badge className="bg-teal-50 text-teal-700 border-teal-200">
-                        Existing Patient Only
-                      </Badge>
-                    )}
-                    {selectedType.requiresDoctorApproval && (
-                      <Badge className="bg-amber-50 text-amber-800 border-amber-200">
-                        Requires Doctor Approval
-                      </Badge>
-                    )}
-                  </div>
-                )}
               </div>
             )}
 
@@ -2367,13 +2334,22 @@ export function AppointmentBookingModal({
                   <Input
                     type="date"
                     value={patientDob}
-                    onChange={(e) => setPatientDob(e.target.value)}
+                    onChange={(e) => {
+                      const nextDob = e.target.value;
+                      setPatientDob(nextDob);
+                      const calcAge = calculateAgeFromDob(nextDob);
+                      if (calcAge !== "") {
+                        setPatientAge(calcAge);
+                      } else if (!nextDob) {
+                        setPatientAge("");
+                      }
+                    }}
                     className="h-9 text-xs"
                   />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Age (if DOB unknown)
+                    Age (Years)
                   </label>
                   <Input
                     type="number"
@@ -2381,7 +2357,7 @@ export function AppointmentBookingModal({
                     max={120}
                     value={patientAge}
                     onChange={(e) => setPatientAge(e.target.value)}
-                    placeholder="Years"
+                    placeholder="Auto from DOB"
                     className="h-9 text-xs"
                   />
                 </div>
@@ -2535,99 +2511,18 @@ export function AppointmentBookingModal({
               />
             )}
 
-            {/* Appointment Date, Priority & Optional Duration Override */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {visitMode === "CONSULTATION" && (
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Appointment Date
-                  </label>
-                  <DateInputDDMMYYYY
-                    value={formData.appointmentDate}
-                    onChange={(iso) => setFormData({ ...formData, appointmentDate: iso })}
-                    className="text-xs h-9"
-                    min={getLocalDateStr()}
-                  />
-                </div>
-              )}
-              <div className={visitMode === "CARE_PLAN" ? "sm:col-span-2" : ""}>
+            {/* Appointment Date */}
+            {visitMode === "CONSULTATION" && (
+              <div>
                 <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  Priority Triage
+                  Appointment Date
                 </label>
-                <select
-                  value={formData.priority}
-                  onChange={(e) => setFormData({ ...formData, priority: e.target.value as any })}
-                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-                >
-                  <option value="normal">Normal Outpatient</option>
-                  <option value="urgent">Urgent Consult</option>
-                  <option value="emergency">Emergency Fast-Track</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Optional Supervisor Duration Override (permission-gated server-side) */}
-            {selectedType && (
-              <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
-                {canOverrideDuration ? (
-                  <>
-                    <label className="flex items-center justify-between text-xs cursor-pointer">
-                      <span className="font-medium text-slate-700">
-                        Branch Incharge Duration Override (Standard: {selectedType.durationMinutes}m
-                        {selectedType.durationMaxMinutes
-                          ? `–${selectedType.durationMaxMinutes}m`
-                          : ""}
-                        )
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={enableDurationOverride}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setEnableDurationOverride(checked);
-                          if (checked && selectedSlotRange.length > 1) {
-                            const first = selectedSlotRange[0];
-                            setSelectedSlotRange([first]);
-                            setFormData((prev) => ({
-                              ...prev,
-                              timeSlot: first.timeSlot,
-                              selectedSlotStart: first.slotStart,
-                              selectedSlotEnd: first.slotEnd,
-                            }));
-                          }
-                        }}
-                        className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                      />
-                    </label>
-                    {enableDurationOverride && (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                        <div>
-                          <Input
-                            type="number"
-                            min={5}
-                            max={240}
-                            value={overrideDurationMins}
-                            onChange={(e) => setOverrideDurationMins(Number(e.target.value))}
-                            className="h-8 text-xs bg-white"
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <Input
-                            value={overrideReason}
-                            onChange={(e) => setOverrideReason(e.target.value)}
-                            placeholder="Audit reason (e.g. Complex binocular evaluation)"
-                            className="h-8 text-xs bg-white"
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="text-[11px] text-slate-500">
-                    Standard duration: <b>{selectedType.durationMinutes}m</b>. Extending duration or
-                    selecting a multi-slot range requires Branch Incharge, Admin, or Owner permission.
-                  </p>
-                )}
+                <DateInputDDMMYYYY
+                  value={formData.appointmentDate}
+                  onChange={(iso) => setFormData({ ...formData, appointmentDate: iso })}
+                  className="text-xs h-9"
+                  min={getLocalDateStr()}
+                />
               </div>
             )}
 
@@ -2893,54 +2788,101 @@ export function AppointmentBookingModal({
               )}
             </div>
 
-            {/* Channel, Referral Governance, Special Requirements & Communication Consent */}
+            {/* Referral Governance & Special Requirements */}
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Booking Channel
-                  </label>
-                  <select
-                    value={bookingChannel}
-                    onChange={(e) => setBookingChannel(e.target.value)}
-                    className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
-                  >
-                    <option value="WEB">CRM Web Desk</option>
-                    <option value="WALK_IN">Walk-in Counter</option>
-                    <option value="PHONE_IVR">Phone / IVR</option>
-                    <option value="WHATSAPP">WhatsApp Business</option>
-                    <option value="WEBSITE">Website Form</option>
-                    <option value="GOOGLE">Google Business</option>
-                    <option value="JUSTDIAL">JustDial</option>
-                    <option value="SOCIAL_MEDIA">Social Media DM</option>
-                  </select>
-                </div>
-
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="relative">
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                     Referral Source *
                   </label>
-                  <select
+                  <Input
                     value={referralSource}
+                    placeholder="Type or select (e.g. Instagram, ChatGPT, Google)"
+                    autoComplete="off"
+                    onFocus={() => {
+                      setReferralMenuOpen(true);
+                      setReferralActiveIdx(-1);
+                    }}
+                    onBlur={() => {
+                      window.setTimeout(() => setReferralMenuOpen(false), 150);
+                    }}
                     onChange={(e) => {
                       const val = e.target.value;
                       setReferralSource(val);
-                      if (val === "DOCTOR_REFERRAL") setHasReferral(true);
+                      setHasReferral(isDoctorReferralValue(val));
+                      setReferralMenuOpen(true);
+                      setReferralActiveIdx(-1);
                     }}
-                    className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
-                  >
-                    <option value="WALK_IN">Walk-in</option>
-                    <option value="WHATSAPP">WhatsApp</option>
-                    <option value="PHONE">Phone</option>
-                    <option value="WEBSITE">Website</option>
-                    <option value="GOOGLE">Google</option>
-                    <option value="JUSTDIAL">JustDial</option>
-                    <option value="DOCTOR_REFERRAL">Doctor Referral</option>
-                    <option value="SOCIAL_MEDIA">Social Media</option>
-                  </select>
+                    onKeyDown={(e) => {
+                      if (!referralMenuOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+                        setReferralMenuOpen(true);
+                        return;
+                      }
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setReferralActiveIdx((prev) =>
+                          prev < filteredReferralSuggestions.length - 1 ? prev + 1 : 0
+                        );
+                      } else if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setReferralActiveIdx((prev) =>
+                          prev > 0 ? prev - 1 : filteredReferralSuggestions.length - 1
+                        );
+                      } else if (
+                        e.key === "Enter" &&
+                        referralMenuOpen &&
+                        referralActiveIdx >= 0 &&
+                        filteredReferralSuggestions[referralActiveIdx]
+                      ) {
+                        e.preventDefault();
+                        const chosen = filteredReferralSuggestions[referralActiveIdx];
+                        setReferralSource(chosen);
+                        setHasReferral(isDoctorReferralValue(chosen));
+                        setReferralMenuOpen(false);
+                        setReferralActiveIdx(-1);
+                      } else if (e.key === "Escape") {
+                        setReferralMenuOpen(false);
+                        setReferralActiveIdx(-1);
+                      }
+                    }}
+                    className="h-8 text-xs bg-white"
+                  />
+                  {referralMenuOpen && filteredReferralSuggestions.length > 0 && (
+                    <ul
+                      role="listbox"
+                      aria-label="Referral source suggestions"
+                      className="absolute left-0 right-0 bottom-full mb-1 z-50 max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg py-1 text-xs"
+                    >
+                      {filteredReferralSuggestions.map((option, idx) => (
+                        <li
+                          key={option}
+                          role="option"
+                          aria-selected={referralSource.toLowerCase() === option.toLowerCase()}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setReferralSource(option);
+                            setHasReferral(isDoctorReferralValue(option));
+                            setReferralMenuOpen(false);
+                            setReferralActiveIdx(-1);
+                          }}
+                          className={`px-2.5 py-1.5 cursor-pointer flex items-center justify-between ${
+                            idx === referralActiveIdx ||
+                            referralSource.toLowerCase() === option.toLowerCase()
+                              ? "bg-blue-50 text-blue-700 font-semibold"
+                              : "text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span>{option}</span>
+                          {referralSource.toLowerCase() === option.toLowerCase() && (
+                            <Check className="h-3 w-3 text-blue-600" />
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
 
-                {referralSource === "DOCTOR_REFERRAL" ? (
+                {isDoctorReferralValue(referralSource) ? (
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                       Referring Doctor Name *
@@ -2967,18 +2909,6 @@ export function AppointmentBookingModal({
                   </div>
                 )}
               </div>
-
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-0.5">
-                <input
-                  type="checkbox"
-                  checked={communicationConsent}
-                  onChange={(e) => setCommunicationConsent(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                />
-                <span>
-                  <b>Communication Consent (Required):</b> WhatsApp / SMS / Email confirmations &amp; reminders opt-in
-                </span>
-              </label>
             </div>
           </div>
 
