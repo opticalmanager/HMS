@@ -10,7 +10,6 @@ import {
   Receipt,
   X,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
   OPD_WORKUP_REASONS,
   OPD_WORKUP_META,
@@ -370,28 +369,6 @@ export function OpdReasonSelector({
           )}
         </div>
 
-        {/* Right: Quick Bills */}
-        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-          {openTab === undefined && onOpenBillingModal && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onOpenBillingModal}
-              className="h-8 px-2.5 text-xs font-semibold border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-100/80 hover:text-rose-800 gap-1.5 cursor-pointer shadow-2xs"
-              title="Add or generate OPD Bill"
-              aria-label={`Bills${billCount > 0 ? ` (${billCount})` : ""}`}
-            >
-              <Receipt className="h-3.5 w-3.5 text-rose-600" />
-              <span className="hidden xl:inline">Bills</span>
-              {billCount > 0 && (
-                <span className="px-1.5 py-0 rounded-full bg-rose-600 text-white text-[10px] font-mono leading-4">
-                  {billCount}
-                </span>
-              )}
-            </Button>
-          )}
-        </div>
       </div>
     </div>
   );
