@@ -29,6 +29,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { usePageState } from "@/hooks/usePageState";
 import { readSwrCache, writeSwrCache, invalidateSwrCache } from "@/lib/client-swr";
 import {
   STAFF_CONTROL_CATALOG,
@@ -176,11 +177,16 @@ function StaffAndDoctorsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { activeBranchId } = useActiveBranch();
-  const initialTab = searchParams.get("tab") === "staff" ? "staff" : "doctors";
+  const tabParam = searchParams.get("tab");
 
-  const [activeTab, setActiveTab] = useState<"doctors" | "staff">(initialTab);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [showInactiveDoctors, setShowInactiveDoctors] = useState(false);
+  const [activeTab, setActiveTab] = usePageState<"doctors" | "staff">("staff:tab", "doctors");
+  const [searchQuery, setSearchQuery] = usePageState("staff:search", "", { memoryOnly: true });
+  const [showInactiveDoctors, setShowInactiveDoctors] = usePageState("staff:showInactive", false);
+
+  // A link that names a tab wins over the remembered one
+  useEffect(() => {
+    if (tabParam === "staff" || tabParam === "doctors") setActiveTab(tabParam);
+  }, [tabParam, setActiveTab]);
 
   const [doctors, setDoctors] = useState<DoctorRow[]>([]);
   const [branches, setBranches] = useState<BranchRow[]>([]);

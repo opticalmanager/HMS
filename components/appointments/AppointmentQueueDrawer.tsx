@@ -98,12 +98,15 @@ export function AppointmentQueueDrawer({
     for (const n of notifications) {
       if (n.isRead || !n.appointmentId) continue;
       if (getNotificationKind(n) !== "cabin_call") continue;
+      if (n.metadataJson?.appointmentDate && n.metadataJson.appointmentDate !== selectedDate) {
+        continue;
+      }
       if (!map.has(n.appointmentId)) {
         map.set(n.appointmentId, n.senderName || n.metadataJson?.doctorName || "Doctor");
       }
     }
     return map;
-  }, [notifications]);
+  }, [notifications, selectedDate]);
 
   const dateAppointments = React.useMemo(() => {
     return appointments.filter((a) => {

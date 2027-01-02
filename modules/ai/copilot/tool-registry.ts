@@ -45,6 +45,9 @@ export interface SpokenBillItem {
   testOrderId?: string;
   /** The same for a prescribed therapy. */
   carePlanId?: string;
+  /** The same for a prescribed medicine, by prescription and position in it. */
+  prescriptionId?: string;
+  prescriptionItem?: number;
 }
 
 export type SpokenPaymentMode = "cash" | "upi" | "card" | "insurance" | "netbanking";

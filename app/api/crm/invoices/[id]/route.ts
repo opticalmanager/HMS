@@ -16,6 +16,8 @@ import {
 } from "@/services/domain/billing-service";
 import { TestOrderNotBillableError } from "@/services/domain/test-order-service";
 import { TherapyOrderError } from "@/services/domain/therapy-order-service";
+import { MedicineNotBillableError } from "@/services/domain/medicine-billing-service";
+import { collectMedicineLinks } from "@/lib/patients/medicine-billing";
 import { BillingEntityError } from "@/services/domain/billing-entity-service";
 import {
   BillReferenceError,
@@ -210,7 +212,8 @@ export async function PATCH(
       // The editor does not know about ordered tests and therapies, so their link is carried over.
       const existingItems = new Map(existing.items.map((item) => [item.id, item]));
       computedItems = parsed.data.items.map((item, idx) => {
-        const { testOrderId, carePlanId } = (item.id && existingItems.get(item.id)) || {};
+        const previous = item.id ? existingItems.get(item.id) : undefined;
+        const { testOrderId, carePlanId } = previous ?? {};
         const lineGross = item.quantity * item.unitPrice;
         const discountPct = item.discountPercent ?? 0;
         const taxPct = item.taxRatePercent ?? 0;
@@ -233,6 +236,7 @@ export async function PATCH(
           category: item.category || "consultation",
           ...(testOrderId ? { testOrderId } : {}),
           ...(carePlanId ? { carePlanId } : {}),
+          ...collectMedicineLinks([previous ?? null])[0],
         };
       });
       grandTotalNum = Math.max(0, subtotalNum - discountTotalNum + taxTotalNum);
@@ -329,6 +333,7 @@ export async function PUT(
       error instanceof BillReferenceError ||
       error instanceof TestOrderNotBillableError ||
       error instanceof TherapyOrderError ||
+      error instanceof MedicineNotBillableError ||
       error instanceof BillingEntityError ||
       error instanceof InvalidPaymentError
     ) {

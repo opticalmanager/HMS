@@ -9,6 +9,9 @@ export const counterBillItemSchema = z.object({
   discount: z.coerce.number().min(0).default(0),
   testOrderId: z.string().uuid().optional(),
   carePlanId: z.string().uuid().optional(),
+  /** The prescribed medicine that this line bills. Both fields go together. */
+  prescriptionId: z.string().uuid().optional(),
+  prescriptionItem: z.number().int().min(0).max(200).optional(),
 });
 
 export const billPaymentSchema = z.object({

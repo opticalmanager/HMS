@@ -9,6 +9,7 @@ import {
 } from "@/services/domain/billing-service";
 import { TestOrderNotBillableError } from "@/services/domain/test-order-service";
 import { TherapyOrderError } from "@/services/domain/therapy-order-service";
+import { MedicineNotBillableError } from "@/services/domain/medicine-billing-service";
 
 export async function POST(
   request: NextRequest,
@@ -70,7 +71,8 @@ export async function POST(
       if (
         err instanceof CannotModifyIssuedInvoiceError ||
         err instanceof TestOrderNotBillableError ||
-        err instanceof TherapyOrderError
+        err instanceof TherapyOrderError ||
+        err instanceof MedicineNotBillableError
       ) {
         return NextResponse.json(
           { success: false, error: err.message, code: err.code },

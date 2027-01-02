@@ -279,6 +279,9 @@ export interface InvoiceItem {
   testOrderId?: string;
   /** The prescribed therapy plan that this line bills. */
   carePlanId?: string;
+  /** The approved prescription, and the position in it, that this line bills. */
+  prescriptionId?: string;
+  prescriptionItem?: number;
 }
 
 export interface Invoice {

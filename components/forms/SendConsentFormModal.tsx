@@ -11,9 +11,9 @@ import {
   Send,
   Tablet,
   MessageCircle,
-  Clock,
   AlertCircle,
   FileSignature,
+  Search,
 } from "lucide-react";
 import {
   Dialog,
@@ -25,7 +25,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
 interface FormTemplateItem {
@@ -58,6 +57,8 @@ interface SendConsentFormModalProps {
   branchId?: string | null;
   appointmentTypeCode?: string | null;
   initialCategory?: "CONSENT" | "FOLLOW_UP";
+  /** The form to select first, for example when a link is sent again. */
+  initialTemplateId?: string;
   onSent?: () => void;
 }
 
@@ -75,6 +76,7 @@ export function SendConsentFormModal({
   branchId,
   appointmentTypeCode,
   initialCategory = "CONSENT",
+  initialTemplateId,
   onSent,
 }: SendConsentFormModalProps) {
   const [activeCategory, setActiveCategory] = useState<"CONSENT" | "FOLLOW_UP">(initialCategory);
@@ -92,6 +94,7 @@ export function SendConsentFormModal({
     whatsappWarning: string | null;
   } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [search, setSearch] = useState("");
 
   const isConsent = activeCategory === "CONSENT";
 
@@ -99,14 +102,15 @@ export function SendConsentFormModal({
     if (!open) return;
     const timer = window.setTimeout(() => {
       setActiveCategory(initialCategory);
-      setSelectedTemplateId("");
+      setSelectedTemplateId(initialTemplateId ?? "");
+      setSearch("");
       setRecipientPhone(patientPhone || "");
       setSentResult(null);
       setError(null);
       setCopied(false);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [open, patientPhone, initialCategory]);
+  }, [open, patientPhone, initialCategory, initialTemplateId]);
 
   const loadData = useCallback(async () => {
     if (!open || !patientId) return;
@@ -127,7 +131,9 @@ export function SendConsentFormModal({
       setTemplates(tplList);
       setSubmissions(subData.submissions || []);
 
-      if (appointmentTypeCode) {
+      if (initialTemplateId && tplList.some((t) => t.id === initialTemplateId)) {
+        setSelectedTemplateId(initialTemplateId);
+      } else if (appointmentTypeCode) {
         const codeUpper = appointmentTypeCode.toUpperCase();
         const match =
           tplList.find((t) =>
@@ -151,13 +157,10 @@ export function SendConsentFormModal({
           });
         if (match) {
           setSelectedTemplateId(match.id);
-        } else if (tplList.length > 0) {
-          setSelectedTemplateId(tplList[0].id);
         }
-      } else if (tplList.length > 0) {
-        setSelectedTemplateId((prev) =>
-          tplList.some((t) => t.id === prev) ? prev : tplList[0].id
-        );
+      } else {
+        // Without a hint the person chooses, so that no wrong form goes out by a quick click.
+        setSelectedTemplateId((prev) => (tplList.some((t) => t.id === prev) ? prev : ""));
       }
     } catch {
       setError(
@@ -168,7 +171,7 @@ export function SendConsentFormModal({
     } finally {
       setLoading(false);
     }
-  }, [open, patientId, appointmentTypeCode, activeCategory, isConsent]);
+  }, [open, patientId, appointmentTypeCode, initialTemplateId, activeCategory, isConsent]);
 
   useEffect(() => {
     void loadData();
@@ -252,215 +255,242 @@ export function SendConsentFormModal({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const chooseCategory = (category: "CONSENT" | "FOLLOW_UP") => {
+    setActiveCategory(category);
+    setSelectedTemplateId("");
+    setSearch("");
+    setSentResult(null);
+    setError(null);
+  };
+  const selected = templates.find((tpl) => tpl.id === selectedTemplateId);
+  const query = search.trim().toLowerCase();
+  const shown = templates.filter((tpl) => `${tpl.shortTitle} ${tpl.title}`.toLowerCase().includes(query));
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base">
-            {isConsent ? (
-              <FileSignature className="h-4 w-4 text-blue-600" />
-            ) : (
-              <ClipboardCheck className="h-4 w-4 text-emerald-600" />
-            )}
-            {isConsent
-              ? `Send Consent Form to ${patientName}`
-              : `Send Follow-Up Survey to ${patientName}`}
+      <DialogContent className="flex max-h-[90vh] max-w-xl flex-col gap-0 overflow-hidden p-0 max-sm:h-[100dvh] max-sm:max-h-none">
+        <DialogHeader className="shrink-0 border-b border-slate-200 px-4 py-3 pr-12 text-left sm:px-5">
+          <DialogTitle className="text-base">
+            {sentResult ? "Form is ready" : "Send a form"}
           </DialogTitle>
-          <DialogDescription className="text-xs">
-            {isConsent
-              ? "Send a public e-sign link via WhatsApp. The patient can review and sign directly without logging in."
-              : "Select a post-visit Follow-Up & Satisfaction Survey to send on WhatsApp (no login required)."}
-          </DialogDescription>
+          <DialogDescription className="text-xs">To {patientName}. No login is needed to sign.</DialogDescription>
         </DialogHeader>
 
-        <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 self-start">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveCategory("CONSENT");
-              setSelectedTemplateId("");
-              setSentResult(null);
-              setError(null);
-            }}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
-              isConsent
-                ? "bg-white text-blue-700 shadow-2xs border border-slate-200/80"
-                : "text-slate-600 hover:text-slate-900"
-            )}
-          >
-            <FileSignature className="h-3 w-3" />
-            Consent Forms
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveCategory("FOLLOW_UP");
-              setSelectedTemplateId("");
-              setSentResult(null);
-              setError(null);
-            }}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
-              !isConsent
-                ? "bg-white text-emerald-700 shadow-2xs border border-slate-200/80"
-                : "text-slate-600 hover:text-slate-900"
-            )}
-          >
-            <ClipboardCheck className="h-3 w-3" />
-            Follow-Up Surveys
-          </button>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center py-8 text-xs text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin mr-2" />
-            {isConsent ? "Loading consent templates…" : "Loading follow-up templates…"}
-          </div>
-        ) : (
-          <div className="max-h-64 overflow-y-auto space-y-2 pr-0.5">
-            {templates.map((tpl) => {
-              const sub = statusByTemplate.get(tpl.id);
-              const isSelected = selectedTemplateId === tpl.id;
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedTemplateId(tpl.id);
-                    setError(null);
-                  }}
-                  className={cn(
-                    "w-full rounded-xl border p-3 text-left transition-colors cursor-pointer",
-                    isSelected
-                      ? "border-blue-600 bg-blue-50/50 ring-1 ring-blue-600/20"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-900">
-                      {tpl.shortTitle}
-                    </span>
-                    {sub?.status === "SUBMITTED" ? (
-                      <Badge variant="success" className="text-[10px]">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Already Filled
-                      </Badge>
-                    ) : sub?.status === "PENDING" ? (
-                      <Badge variant="warning" className="text-[10px]">
-                        <Clock className="h-3 w-3" />
-                        Pending
-                      </Badge>
-                    ) : (
-                      <Badge variant="secondary" className="text-[10px]">
-                        Not Sent
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500 line-clamp-1">{tpl.title}</p>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {error && (
-          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {sentResult && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 space-y-2.5">
-            <p className="text-xs font-semibold text-emerald-900 flex items-center gap-1.5">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+        {sentResult ? (
+          <div className="flex-1 space-y-3.5 overflow-y-auto p-4 sm:p-5">
+            <p role="status" className="flex items-start gap-2 text-[13px] font-semibold text-emerald-800">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               {sentResult.whatsappDelivered
-                ? isConsent
-                  ? "Consent form link sent via WhatsApp!"
-                  : "Follow-up survey sent via WhatsApp!"
-                : isConsent
-                ? "Consent link ready (14-day expiry, no login needed)"
-                : "Follow-up link ready (14-day expiry)"}
+                ? `${selected?.shortTitle ?? "The form"} was sent on WhatsApp.`
+                : `The link for ${selected?.shortTitle ?? "the form"} is ready. It works for 14 days.`}
             </p>
             {sentResult.whatsappWarning && (
-              <p className="text-[11px] text-amber-800">{sentResult.whatsappWarning}</p>
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                {sentResult.whatsappWarning}
+              </p>
             )}
-            <div className="text-[11px] font-mono text-slate-700 bg-white border border-emerald-200 rounded px-2 py-1 truncate">
-              {sentResult.publicUrl}
+            <div className="flex items-center gap-2">
+              <Input
+                readOnly
+                aria-label="Link to the form"
+                value={sentResult.publicUrl}
+                onFocus={(e) => e.target.select()}
+                className="h-9 flex-1 font-mono text-xs"
+              />
+              <Button type="button" variant="outline" onClick={() => void handleCopy()}>
+                {copied ? <Check /> : <Copy />}
+                {copied ? "Copied" : "Copy"}
+              </Button>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" size="xs" variant="outline" onClick={() => void handleCopy()}>
-                {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                {copied ? "Copied" : "Copy Link"}
-              </Button>
-              <Button asChild size="xs" variant="outline">
-                <a href={sentResult.publicUrl} target="_blank" rel="noreferrer">
-                  <ExternalLink className="h-3 w-3" />
-                  Open Form
+              <Button asChild size="sm" variant="outline" className="max-md:h-11">
+                <a href={`${sentResult.publicUrl}?kiosk=1`} target="_blank" rel="noreferrer">
+                  <Tablet />
+                  Sign here on the tablet
                 </a>
               </Button>
-              <Button asChild size="xs" variant="outline">
-                <a href={`${sentResult.publicUrl}?kiosk=1`} target="_blank" rel="noreferrer">
-                  <Tablet className="h-3 w-3" />
-                  Open on Tablet
+              <Button asChild size="sm" variant="outline" className="max-md:h-11">
+                <a href={sentResult.publicUrl} target="_blank" rel="noreferrer">
+                  <ExternalLink />
+                  Open the form
                 </a>
               </Button>
               {sentResult.whatsappFallbackUrl && (
-                <Button
-                  asChild
-                  size="xs"
-                  variant="outline"
-                  className="text-emerald-700 border-emerald-300"
-                >
+                <Button asChild size="sm" variant="outline" className="max-md:h-11">
                   <a href={sentResult.whatsappFallbackUrl} target="_blank" rel="noreferrer">
-                    <MessageCircle className="h-3 w-3" />
-                    WhatsApp Web
-                    <ExternalLink className="h-2.5 w-2.5" />
+                    <MessageCircle />
+                    Send from WhatsApp Web
                   </a>
                 </Button>
               )}
             </div>
           </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 sm:p-5">
+            <div role="group" aria-label="Kind of form" className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+              {(
+                [
+                  { id: "CONSENT", label: "Consent forms", icon: FileSignature },
+                  { id: "FOLLOW_UP", label: "Follow-up surveys", icon: ClipboardCheck },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={activeCategory === id}
+                  onClick={() => chooseCategory(id)}
+                  className={cn(
+                    "inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 max-md:min-h-11",
+                    activeCategory === id ? "bg-white text-blue-800 shadow-2xs" : "text-slate-600 hover:text-slate-900"
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden />
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {templates.length > 5 && (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" aria-hidden />
+                <Input
+                  type="search"
+                  aria-label="Search forms"
+                  placeholder="Search forms"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="h-9 pl-8 text-[13px]"
+                />
+              </div>
+            )}
+
+            {loading ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading forms…
+              </div>
+            ) : shown.length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-500">
+                {templates.length === 0
+                  ? "No active forms of this kind. They are switched on in Settings."
+                  : `No form matches "${search.trim()}".`}
+              </p>
+            ) : (
+              <fieldset className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                <legend className="sr-only">Choose a form</legend>
+                {shown.map((tpl) => {
+                  const sub = statusByTemplate.get(tpl.id);
+                  const isSelected = selectedTemplateId === tpl.id;
+                  return (
+                    <label
+                      key={tpl.id}
+                      className={cn(
+                        "flex min-h-11 cursor-pointer items-center gap-3 px-3.5 py-2.5 first:rounded-t-xl last:rounded-b-xl has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-blue-500",
+                        isSelected ? "bg-blue-50" : "hover:bg-slate-50"
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="form-template"
+                        value={tpl.id}
+                        checked={isSelected}
+                        onChange={() => {
+                          setSelectedTemplateId(tpl.id);
+                          setError(null);
+                        }}
+                        className="h-4 w-4 shrink-0 accent-blue-600"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className={cn("block text-[13px] font-semibold", isSelected ? "text-blue-900" : "text-slate-900")}>
+                          {tpl.shortTitle}
+                        </span>
+                        <span className="block truncate text-xs text-slate-500">{tpl.title}</span>
+                      </span>
+                      {sub?.status === "SUBMITTED" ? (
+                        <Badge variant="success">Signed</Badge>
+                      ) : sub?.status === "PENDING" ? (
+                        <Badge variant="warning">Waiting</Badge>
+                      ) : null}
+                    </label>
+                  );
+                })}
+              </fieldset>
+            )}
+
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-slate-700">WhatsApp number</span>
+              <Input
+                type="tel"
+                value={recipientPhone}
+                onChange={(e) => setRecipientPhone(e.target.value)}
+                placeholder="+91 98765 43210"
+                className="h-9 text-[13px] tabular-nums"
+              />
+            </label>
+          </div>
         )}
 
-        <div className="space-y-1">
-          <Label className="text-[11px] font-medium text-slate-600">
-            Recipient WhatsApp Number
-          </Label>
-          <Input
-            type="tel"
-            value={recipientPhone}
-            onChange={(e) => setRecipientPhone(e.target.value)}
-            placeholder="e.g., +919876543210"
-            className="h-8 text-xs font-mono"
-          />
-        </div>
-
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={sending || !selectedTemplateId}
-            onClick={() => void handleSend(false)}
-          >
-            <Copy className="h-3.5 w-3.5" />
-            Generate Link Only
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            disabled={sending || !selectedTemplateId}
-            onClick={() => void handleSend(true)}
-          >
-            {sending ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Send className="h-3.5 w-3.5" />
-            )}
-            Send via WhatsApp
-          </Button>
+        <div className="shrink-0 space-y-2.5 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
+          {error && (
+            <p role="alert" className="flex items-start gap-1.5 text-xs font-medium text-rose-700">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              {error}
+            </p>
+          )}
+          {sentResult ? (
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="max-md:h-11"
+                onClick={() => {
+                  setSentResult(null);
+                  setSelectedTemplateId("");
+                }}
+              >
+                Send another
+              </Button>
+              <Button type="button" size="sm" className="max-md:h-11" onClick={() => onOpenChange(false)}>
+                Done
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <p className="min-w-0 text-xs text-slate-600" aria-live="polite">
+                {selected ? (
+                  <>
+                    Selected: <span className="font-semibold text-slate-900">{selected.shortTitle}</span>
+                  </>
+                ) : (
+                  "Choose a form to send."
+                )}
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={sending || !selected}
+                  className="max-md:h-11"
+                  onClick={() => void handleSend(false)}
+                >
+                  <Copy />
+                  Get link only
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={sending || !selected}
+                  className="max-md:h-11"
+                  onClick={() => void handleSend(true)}
+                >
+                  {sending ? <Loader2 className="animate-spin" /> : <Send />}
+                  Send on WhatsApp
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>

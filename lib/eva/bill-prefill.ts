@@ -21,13 +21,14 @@ function words(text: string): string[] {
 
 function findInCatalog(
   description: string,
-  catalog: BillCatalogEntry[]
+  catalog: BillCatalogEntry[],
+  exactOnly = false
 ): { entry?: BillCatalogEntry; ambiguous: boolean } {
   const wanted = words(description);
   if (wanted.length === 0) return { ambiguous: false };
   const exact = catalog.filter((c) => words(c.title).join(" ") === wanted.join(" "));
   const pool =
-    exact.length > 0
+    exact.length > 0 || exactOnly
       ? exact
       : catalog.filter((c) => {
           const title = words(c.title);
@@ -70,7 +71,8 @@ export function buildBillLines(params: {
   const automaticConsultation = untouched ? current.find(isConsultation) : undefined;
 
   const added = spoken.map((item, idx): BillLine => {
-    const found = findInCatalog(item.description, catalog);
+    // A prescribed medicine is never swapped for one with a similar name.
+    const found = findInCatalog(item.description, catalog, Boolean(item.prescriptionId));
     const consultation = isConsultation(item) ? automaticConsultation : undefined;
     const listPrice = found.entry?.unitPrice ?? consultation?.unitPrice;
     const unitPrice = item.unitPrice ?? listPrice ?? 0;
@@ -78,7 +80,7 @@ export function buildBillLines(params: {
       warnings.push(
         found.ambiguous
           ? `"${item.description}" matches several services with different prices, so enter its price.`
-          : item.testOrderId || item.carePlanId
+          : item.testOrderId || item.carePlanId || item.prescriptionId
             ? `"${item.description}" is not in your price list, so enter its price.`
             : `No price was spoken or found for "${item.description}", so enter it.`
       );
@@ -97,7 +99,9 @@ export function buildBillLines(params: {
     const discount = Math.round(gross * discountPercent) / 100;
     return {
       id: `${idPrefix}-${idx}`,
-      description: consultation?.description ?? found.entry?.title ?? item.description,
+      description: item.prescriptionId
+        ? item.description
+        : (consultation?.description ?? found.entry?.title ?? item.description),
       category: found.entry?.category ?? (item.category ? CATEGORY[item.category] : "procedure"),
       quantity,
       unitPrice,
@@ -106,6 +110,9 @@ export function buildBillLines(params: {
       amount: Math.max(0, gross - discount),
       ...(item.testOrderId ? { testOrderId: item.testOrderId } : {}),
       ...(item.carePlanId ? { carePlanId: item.carePlanId } : {}),
+      ...(item.prescriptionId && item.prescriptionItem !== undefined
+        ? { prescriptionId: item.prescriptionId, prescriptionItem: item.prescriptionItem }
+        : {}),
     };
   });
 
@@ -117,11 +124,12 @@ export function buildBillLines(params: {
       : current;
   const fresh = added.filter(
     (line) =>
-      !keep.some(
-        (k) =>
-          k.description.toLowerCase() === line.description.toLowerCase() &&
-          k.unitPrice === line.unitPrice &&
-          k.quantity === line.quantity
+      !keep.some((k) =>
+        line.prescriptionId
+          ? k.prescriptionId === line.prescriptionId && k.prescriptionItem === line.prescriptionItem
+          : k.description.toLowerCase() === line.description.toLowerCase() &&
+            k.unitPrice === line.unitPrice &&
+            k.quantity === line.quantity
       )
   );
   if (!untouched && !addToExisting && keep.length > 0) {

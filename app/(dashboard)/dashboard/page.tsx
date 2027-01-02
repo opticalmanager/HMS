@@ -31,6 +31,7 @@ import {
   parseSlotMinutes,
 } from "@/utils/appointment-time";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { usePageState } from "@/hooks/usePageState";
 import { useStaffAccess } from "@/hooks/useStaffAccess";
 import { useKeepFresh } from "@/hooks/useKeepFresh";
 import { readSwrCache, fetchWithSwr, invalidateSwrCache } from "@/lib/client-swr";
@@ -164,12 +165,12 @@ export default function DashboardPage() {
   const { role } = useStaffAccess();
   const isOwner = role === "owner";
 
-  const [selectedDate, setSelectedDate] = React.useState<string>(() => getLocalDateStr());
-  const [selectedKpi, setSelectedKpi] = React.useState<KpiFilter>("all");
-  const [searchQuery, setSearchQuery] = React.useState("");
-  const [typeFilter, setTypeFilter] = React.useState("all");
-  const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all");
-  const [currentPage, setCurrentPage] = React.useState(1);
+  const [selectedDate, setSelectedDate] = usePageState<string>("dashboard:date", () => getLocalDateStr(), { daily: true });
+  const [selectedKpi, setSelectedKpi] = usePageState<KpiFilter>("dashboard:kpi", "all");
+  const [searchQuery, setSearchQuery] = usePageState("dashboard:search", "", { memoryOnly: true });
+  const [typeFilter, setTypeFilter] = usePageState("dashboard:type", "all");
+  const [statusFilter, setStatusFilter] = usePageState<StatusFilter>("dashboard:status", "all");
+  const [currentPage, setCurrentPage] = usePageState("dashboard:page", 1);
 
   const [dbAppointments, setDbAppointments] = React.useState<Appointment[]>([]);
   const [dbInvoices, setDbInvoices] = React.useState<DbInvoiceRow[]>([]);

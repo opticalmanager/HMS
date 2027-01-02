@@ -7,7 +7,7 @@ import { staffProfiles } from "@/db/schema/staff";
 import { getOrSetCache } from "@/lib/server-cache";
 import { DashboardShell } from "@/components/shell/DashboardShell";
 
-const LAYOUT_META_TTL_MS = 60_000;
+const LAYOUT_META_TTL_MS = 5 * 60_000;
 
 export default async function DashboardLayout({
   children,

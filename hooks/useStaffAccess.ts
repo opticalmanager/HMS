@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useSession } from "@/lib/auth-client";
-import { readSwrCache, fetchWithSwr, invalidateSwrCache } from "@/lib/client-swr";
+import { readSwrCache, writeSwrCache, fetchWithSwr, invalidateSwrCache } from "@/lib/client-swr";
 import type { StaffOperationalControls } from "@/db/schema/staff";
 
 export interface StaffAccessSnapshot {
@@ -101,9 +101,23 @@ export function useStaffAccess(initialAccess?: InitialStaffAccess | null) {
 
   React.useEffect(() => {
     let active = true;
-    void Promise.resolve().then(() => {
-      if (active) void loadAccess(false);
-    });
+    // Seed SWR cache from fresh SSR initialAccess and skip redundant mount fetch
+    if (initialAccess) {
+      writeSwrCache(cacheKey, {
+        clinicId: initialAccess.clinicId,
+        userId: initialAccess.userId,
+        role: initialAccess.role,
+        allowedPages: initialAccess.allowedPages,
+        dataScopeMode: initialAccess.dataScopeMode ?? "ALL_BRANCHES",
+        allowedBranchIds: initialAccess.allowedBranchIds ?? [],
+        canAccessAllClinicPatients: initialAccess.canAccessAllClinicPatients ?? true,
+        controls: initialAccess.controls ?? {},
+      });
+    } else {
+      void Promise.resolve().then(() => {
+        if (active) void loadAccess(false);
+      });
+    }
 
     const handleUpdated = () => {
       void loadAccess(true);
@@ -113,7 +127,7 @@ export function useStaffAccess(initialAccess?: InitialStaffAccess | null) {
       active = false;
       window.removeEventListener("hms-access-updated", handleUpdated);
     };
-  }, [loadAccess]);
+  }, [loadAccess, initialAccess, cacheKey]);
 
   return {
     access,

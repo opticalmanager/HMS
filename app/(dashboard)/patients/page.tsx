@@ -53,6 +53,7 @@ import { QuickPatientRegistrationModal, type EvaPatientRegisterSeed } from "@/co
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { SendPatientWhatsAppModal } from "@/components/patients/SendPatientWhatsAppModal";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { usePageState } from "@/hooks/usePageState";
 import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 import { formatCurrencyINR } from "@/utils/formatting";
 
@@ -107,7 +108,7 @@ export default function PatientsDirectoryPage() {
   const { activeBranchId, activeBranch, isAllBranches } = useActiveBranch();
 
   const [period, setPeriod] = React.useState<PeriodKey>(() => loadSavedPeriod());
-  const [kpiFilter, setKpiFilter] = React.useState<KpiFilterKey>("all");
+  const [kpiFilter, setKpiFilter] = usePageState<KpiFilterKey>("patients:kpi", "all");
 
   const [patients, setPatients] = React.useState<DirectoryPatient[]>([]);
   const [summary, setSummary] = React.useState<DirectorySummary>({
@@ -121,13 +122,13 @@ export default function PatientsDirectoryPage() {
   const [error, setError] = React.useState<string | null>(null);
 
   // Search & Filters
-  const [searchQuery, setSearchQuery] = React.useState("");
-  const [debouncedQuery, setDebouncedQuery] = React.useState("");
-  const [genderFilter, setGenderFilter] = React.useState("");
-  const [ageGroupFilter, setAgeGroupFilter] = React.useState("");
-  const [sourceFilter, setSourceFilter] = React.useState("");
-  const [onlyWithDue, setOnlyWithDue] = React.useState(false);
-  const [onlyWithAllergies, setOnlyWithAllergies] = React.useState(false);
+  const [searchQuery, setSearchQuery] = usePageState("patients:search", "", { memoryOnly: true });
+  const [debouncedQuery, setDebouncedQuery] = React.useState(() => searchQuery.trim());
+  const [genderFilter, setGenderFilter] = usePageState("patients:gender", "");
+  const [ageGroupFilter, setAgeGroupFilter] = usePageState("patients:ageGroup", "");
+  const [sourceFilter, setSourceFilter] = usePageState("patients:source", "");
+  const [onlyWithDue, setOnlyWithDue] = usePageState("patients:withDue", false);
+  const [onlyWithAllergies, setOnlyWithAllergies] = usePageState("patients:withAllergies", false);
 
   // Register Modal
   const [registerOpen, setRegisterOpen] = React.useState(false);

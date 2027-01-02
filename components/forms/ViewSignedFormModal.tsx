@@ -96,8 +96,8 @@ export function ViewSignedFormModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[88vh] overflow-y-auto">
-        <DialogHeader className="flex flex-row items-center justify-between gap-2 pr-8">
+      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto max-sm:max-h-[100dvh] max-sm:p-4">
+        <DialogHeader className="flex flex-row items-start justify-between gap-2 pr-8 text-left">
           <div className="min-w-0">
             <DialogTitle className="flex items-center gap-2 text-base">
               <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
@@ -113,7 +113,7 @@ export function ViewSignedFormModal({
             <Button
               type="button"
               variant="outline"
-              size="xs"
+              size="sm"
               onClick={() => window.print()}
               className="no-print shrink-0"
             >

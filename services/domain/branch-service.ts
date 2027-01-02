@@ -50,7 +50,7 @@ export class BranchService {
     options: { isActiveOnly?: boolean; branchType?: "PRIMARY" | "OUTSTATION" } = {}
   ): Promise<Branch[]> {
     const cacheKey = `clinic:${organizationId}:branches:${Boolean(options.isActiveOnly)}:${options.branchType ?? "ALL"}`;
-    return getOrSetCache(cacheKey, 60_000, async () => {
+    return getOrSetCache(cacheKey, 5 * 60_000, async () => {
       const conditions = [eq(branches.organizationId, organizationId)];
       if (options.isActiveOnly) {
         conditions.push(eq(branches.isActive, true));

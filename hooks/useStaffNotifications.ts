@@ -4,7 +4,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { isTestOrderNotification, type TestOrderView } from "@/lib/opd/test-orders";
 import { isTherapyOrderNotification, type TherapyOrderView } from "@/lib/opd/therapy-plan";
-import type { NotificationVisit } from "@/lib/notifications/presentation";
+import { getNotificationKind, type NotificationVisit } from "@/lib/notifications/presentation";
 import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 
 export interface StaffNotificationMetadata {
@@ -168,6 +168,11 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
             return next;
           });
 
+          const kind = getNotificationKind(item);
+          if (kind === "arrival" || kind === "cabin_call") {
+            window.dispatchEvent(new Event("hms-appointments-updated"));
+          }
+
           const patientTag = item.patientName ? ` · ${item.patientName}` : "";
           const order = isTestOrderNotification(item.metadataJson)
             ? "Test order"
@@ -175,9 +180,13 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
               ? "Therapy order"
               : null;
           toast.info(
-            order
-              ? `${order} from ${item.senderName}${patientTag}`
-              : `${item.senderName} tagged you (${item.sourcePage}${patientTag})`,
+            kind === "cabin_call"
+              ? `Call to Cabin${patientTag} (by ${item.senderName})`
+              : kind === "arrival"
+                ? `Patient Arrived${patientTag}`
+                : order
+                  ? `${order} from ${item.senderName}${patientTag}`
+                  : `${item.senderName} tagged you (${item.sourcePage}${patientTag})`,
             { description: item.message }
           );
           // The live message carries neither the state of the tests nor the visit.

@@ -18,6 +18,7 @@ import {
   Check,
 } from "lucide-react";
 import { useSession, signOut, authClient } from "@/lib/auth-client";
+import { clearPageState } from "@/hooks/usePageState";
 import { evaConversations } from "@/lib/eva/conversations";
 import { invalidateSwrCache } from "@/lib/client-swr";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
@@ -148,6 +149,7 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
     invalidateSwrCache();
     clearServiceWorkerCaches();
     clearSavedDrafts();
+    clearPageState();
     if (typeof window !== "undefined") {
       try {
         for (let i = window.localStorage.length - 1; i >= 0; i--) {

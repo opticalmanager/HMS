@@ -1,36 +1,37 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import {
-  CheckCircle2,
-  Clock,
-  FileSignature,
-  ClipboardCheck,
-  Send,
-  Eye,
-  Trash2,
-  AlertCircle,
-  Loader2,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import * as React from "react";
+import { AlertCircle, ChevronDown, ClipboardCheck, Eye, FileSignature, Loader2, Send, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { SendConsentFormModal } from "@/components/forms/SendConsentFormModal";
 import { ViewSignedFormModal } from "@/components/forms/ViewSignedFormModal";
+import { EmptyState, Panel, plural, shortDate } from "@/components/patients/profile/shared";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { formState, type PatientFormSubmission } from "@/hooks/usePatientForms";
 import { cn } from "@/lib/utils";
 
-interface PatientFormSubmissionRow {
-  id: string;
-  templateId: string;
-  templateTitle: string;
-  templateShortTitle: string;
-  templateCategory: "CONSENT" | "FOLLOW_UP";
-  status: "PENDING" | "SUBMITTED" | "EXPIRED" | "REVOKED";
-  templateVersion: string;
-  signerName: string | null;
-  signerRelation: "SELF" | "PARENT" | "GUARDIAN" | null;
-  signedAt: string | null;
-  expiresAt: string;
-  createdAt: string;
+type FormCategory = PatientFormSubmission["templateCategory"];
+
+const SIGNER: Record<NonNullable<PatientFormSubmission["signerRelation"]>, string> = {
+  SELF: "the patient",
+  PARENT: "a parent",
+  GUARDIAN: "a guardian",
+};
+
+function describe(form: PatientFormSubmission): string {
+  const state = formState(form);
+  if (state === "SIGNED") {
+    const by = form.signerName || "the patient";
+    const relation = form.signerRelation && form.signerRelation !== "SELF" ? ` (${SIGNER[form.signerRelation]})` : "";
+    return `Signed by ${by}${relation} on ${shortDate(form.signedAt)}`;
+  }
+  if (state === "WAITING") {
+    return `Sent ${shortDate(form.createdAt)} · link works until ${shortDate(form.expiresAt)}`;
+  }
+  return form.status === "REVOKED"
+    ? `Sent ${shortDate(form.createdAt)} · link cancelled by staff`
+    : `Sent ${shortDate(form.createdAt)} · link ended ${shortDate(form.expiresAt)}`;
 }
 
 interface PatientFormsTabProps {
@@ -38,218 +39,198 @@ interface PatientFormsTabProps {
   patientName: string;
   patientPhone?: string | null;
   branchId?: string | null;
+  /** Null while loading. */
+  forms: PatientFormSubmission[] | null;
+  error: string | null;
+  onChanged: () => Promise<void> | void;
 }
 
+/** Consent forms and surveys, grouped by what staff has to do about them. */
 export function PatientFormsTab({
   patientId,
   patientName,
   patientPhone,
   branchId,
+  forms,
+  error,
+  onChanged,
 }: PatientFormsTabProps) {
-  const [rows, setRows] = useState<PatientFormSubmissionRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [sendOpen, setSendOpen] = useState(false);
-  const [sendCategory, setSendCategory] = useState<"CONSENT" | "FOLLOW_UP">("CONSENT");
-  const [viewId, setViewId] = useState<string | null>(null);
-  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [sending, setSending] = React.useState<{ category: FormCategory; templateId?: string } | null>(null);
+  const [viewId, setViewId] = React.useState<string | null>(null);
+  /** The link whose cancelling waits for a second click. */
+  const [confirmId, setConfirmId] = React.useState<string | null>(null);
+  const [revokingId, setRevokingId] = React.useState<string | null>(null);
+  const [showClosed, setShowClosed] = React.useState(false);
 
-  const loadSubmissions = useCallback(async () => {
-    if (!patientId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/crm/forms/submissions?patientId=${patientId}`, {
-        cache: "no-store",
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to load patient forms");
-      setRows(data.submissions || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load forms");
-    } finally {
-      setLoading(false);
+  const handleRevoke = async (form: PatientFormSubmission) => {
+    if (confirmId !== form.id) {
+      setConfirmId(form.id);
+      return;
     }
-  }, [patientId]);
-
-  useEffect(() => {
-    void loadSubmissions();
-  }, [loadSubmissions]);
-
-  const handleRevoke = async (id: string) => {
-    setRevokingId(id);
+    setRevokingId(form.id);
     try {
-      const res = await fetch(`/api/crm/forms/submissions/${id}`, { method: "DELETE" });
-      if (res.ok) {
-        void loadSubmissions();
-      }
+      const res = await fetch(`/api/crm/forms/submissions/${form.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "The link could not be cancelled.");
+      toast.success("The link is cancelled and can no longer be signed.");
+      await onChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "The link could not be cancelled.");
     } finally {
       setRevokingId(null);
+      setConfirmId(null);
     }
   };
 
-  return (
-    <div className="space-y-3">
-      {/* Header Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-900">
-            Consent &amp; Follow-Up Forms
-          </h3>
-          <p className="text-xs text-slate-500">
-            Send Informed Consent forms or post-visit Follow-Up surveys to {patientName} via WhatsApp (no login required to sign).
+  const byState = (state: ReturnType<typeof formState>) =>
+    (forms ?? []).filter((form) => formState(form) === state);
+  const waiting = byState("WAITING");
+  const signed = byState("SIGNED");
+  const closed = byState("CLOSED");
+
+  const row = (form: PatientFormSubmission) => {
+    const state = formState(form);
+    const isConsent = form.templateCategory === "CONSENT";
+    const Icon = isConsent ? FileSignature : ClipboardCheck;
+    return (
+      <li key={form.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
+        <Icon className="h-4 w-4 shrink-0 text-slate-500" aria-hidden />
+        <div className="min-w-48 flex-1">
+          <p className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-slate-900">
+            {form.templateShortTitle}
+            <Badge variant={isConsent ? "info" : "secondary"}>{isConsent ? "Consent" : "Follow-up"}</Badge>
           </p>
+          <p className="text-xs text-slate-500">{describe(form)}</p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            size="xs"
-            onClick={() => {
-              setSendCategory("CONSENT");
-              setSendOpen(true);
-            }}
-            className="bg-[#2563EB] hover:bg-blue-700 text-white"
-          >
-            <Send className="h-3.5 w-3.5" />
-            Send Consent Form
+        <div className="flex items-center gap-1.5">
+          {state === "SIGNED" && (
+            <Button type="button" variant="outline" size="sm" className="max-md:h-11" onClick={() => setViewId(form.id)}>
+              <Eye />
+              View signed form
+            </Button>
+          )}
+          {state !== "SIGNED" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="max-md:h-11"
+              onClick={() => setSending({ category: form.templateCategory, templateId: form.templateId })}
+            >
+              <Send />
+              Send again
+            </Button>
+          )}
+          {state === "WAITING" && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={revokingId === form.id}
+              onClick={() => void handleRevoke(form)}
+              onBlur={() => setConfirmId(null)}
+              className="text-rose-700 hover:bg-rose-50 hover:text-rose-800 max-md:h-11"
+            >
+              {revokingId === form.id ? <Loader2 className="animate-spin" /> : <Trash2 />}
+              {confirmId === form.id ? "Yes, cancel it" : "Cancel link"}
+            </Button>
+          )}
+        </div>
+      </li>
+    );
+  };
+
+  return (
+    <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <p className="text-xs text-slate-600">
+          The patient opens the link on a phone or the clinic tablet and signs without logging in.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" className="max-md:h-11" onClick={() => setSending({ category: "CONSENT" })}>
+            <FileSignature />
+            Send consent form
           </Button>
           <Button
             type="button"
             variant="outline"
-            size="xs"
-            onClick={() => {
-              setSendCategory("FOLLOW_UP");
-              setSendOpen(true);
-            }}
+            size="sm"
+            className="max-md:h-11"
+            onClick={() => setSending({ category: "FOLLOW_UP" })}
           >
-            <ClipboardCheck className="h-3.5 w-3.5 text-emerald-600" />
-            Send Follow-Up Survey
+            <ClipboardCheck />
+            Send follow-up survey
           </Button>
         </div>
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
+        <div role="alert" className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="flex-1">{error}</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => void onChanged()}>
+            Try again
+          </Button>
         </div>
       )}
 
-      {loading ? (
-        <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white py-10 text-xs text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin mr-2" />
-          Loading forms…
-        </div>
-      ) : rows.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-2">
-          <FileSignature className="h-7 w-7 text-slate-300 mx-auto" />
-          <p className="text-sm font-semibold text-slate-800">No forms sent yet</p>
-          <p className="text-xs text-slate-500">
-            Send an Informed Consent Form or post-visit Follow-Up Survey to {patientName} on WhatsApp.
-          </p>
+      {forms === null ? (
+        !error && (
+          <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-10 text-xs text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Loading forms…
+          </div>
+        )
+      ) : forms.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <EmptyState
+            icon={FileSignature}
+            title="No forms sent yet"
+            text={`Consent forms and follow-up surveys of ${patientName} appear here with who signed them and when.`}
+          />
         </div>
       ) : (
-        <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-          {rows.map((row) => {
-            const isSubmitted = row.status === "SUBMITTED";
-            const isPending = row.status === "PENDING";
-            return (
-              <div
-                key={row.id}
-                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 hover:bg-slate-50/70 transition-colors"
+        <>
+          {waiting.length > 0 && (
+            <Panel title="Waiting for the patient" hint={plural(waiting.length, "form")}>
+              <ul className="divide-y divide-slate-100">{waiting.map(row)}</ul>
+            </Panel>
+          )}
+          {signed.length > 0 && (
+            <Panel title="Signed" hint={plural(signed.length, "form")}>
+              <ul className="divide-y divide-slate-100">{signed.map(row)}</ul>
+            </Panel>
+          )}
+          {closed.length > 0 && (
+            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <button
+                type="button"
+                aria-expanded={showClosed}
+                onClick={() => setShowClosed((open) => !open)}
+                className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 px-4 py-2 text-left text-[13px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
               >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-900">
-                      {row.templateShortTitle}
-                    </span>
-                    <Badge
-                      variant={row.templateCategory === "CONSENT" ? "info" : "secondary"}
-                      className="text-[10px]"
-                    >
-                      {row.templateCategory === "CONSENT" ? "Consent" : "Follow-Up"}
-                    </Badge>
-                    <Badge
-                      variant={
-                        isSubmitted
-                          ? "success"
-                          : isPending
-                          ? "warning"
-                          : "destructive"
-                      }
-                      className="text-[10px]"
-                    >
-                      {isSubmitted && <CheckCircle2 className="h-3 w-3" />}
-                      {isPending && <Clock className="h-3 w-3" />}
-                      {isSubmitted ? "Already Filled" : row.status}
-                    </Badge>
-                  </div>
-                  <p className="text-[11px] text-slate-500 tabular-nums">
-                    {isSubmitted && row.signedAt
-                      ? `Signed by ${row.signerName || "Patient"} (${(row.signerRelation || "SELF").toLowerCase()}) on ${new Date(row.signedAt).toLocaleString("en-IN")}`
-                      : `Sent ${new Date(row.createdAt).toLocaleString("en-IN")} · Expires ${new Date(row.expiresAt).toLocaleDateString("en-IN")}`}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {isSubmitted && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      onClick={() => setViewId(row.id)}
-                    >
-                      <Eye className="h-3 w-3 text-blue-600" />
-                      View Signed
-                    </Button>
-                  )}
-                  {isPending && (
-                    <>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => {
-                          setSendCategory(row.templateCategory);
-                          setSendOpen(true);
-                        }}
-                      >
-                        <Send className="h-3 w-3" />
-                        Resend
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        disabled={revokingId === row.id}
-                        onClick={() => void handleRevoke(row.id)}
-                        className={cn("text-rose-600 hover:bg-rose-50")}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        Revoke
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                Expired or cancelled ({closed.length})
+                <ChevronDown className={cn("h-4 w-4 text-slate-500 transition-transform", showClosed && "rotate-180")} aria-hidden />
+              </button>
+              {showClosed && <ul className="divide-y divide-slate-100 border-t border-slate-200">{closed.map(row)}</ul>}
+            </section>
+          )}
+        </>
       )}
 
       <SendConsentFormModal
-        open={sendOpen}
-        onOpenChange={setSendOpen}
+        open={sending !== null}
+        onOpenChange={(open) => !open && setSending(null)}
         patientId={patientId}
         patientName={patientName}
         patientPhone={patientPhone}
         branchId={branchId}
-        initialCategory={sendCategory}
-        onSent={() => void loadSubmissions()}
+        initialCategory={sending?.category}
+        initialTemplateId={sending?.templateId}
+        onSent={() => void onChanged()}
       />
-
       <ViewSignedFormModal
-        open={Boolean(viewId)}
+        open={viewId !== null}
         onOpenChange={(open) => !open && setViewId(null)}
         submissionId={viewId}
       />

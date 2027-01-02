@@ -29,6 +29,7 @@ import { useOpdDraftSaving } from "@/hooks/useOpdDraftSaving";
 import { useStaffAccess } from "@/hooks/useStaffAccess";
 import { useKeepFresh } from "@/hooks/useKeepFresh";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { readPageState, usePageState, writePageState } from "@/hooks/usePageState";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { findVisit } from "@/lib/eva/find-visit";
 import { stated } from "@/lib/eva/rx-draft";
@@ -43,7 +44,9 @@ export default function OpdPage() {
   const [dbPatients, setDbPatients] = React.useState<Patient[]>([]);
   const [queueLoaded, setQueueLoaded] = React.useState(false);
 
-  const [selectedDate, setSelectedDate] = React.useState<string>(() => getLocalDateStr());
+  const [selectedDate, setSelectedDate] = usePageState<string>("opd:date", () => getLocalDateStr(), {
+    daily: true,
+  });
 
   const opdApptsSeqRef = React.useRef(0);
 
@@ -140,7 +143,7 @@ export default function OpdPage() {
 
   useKeepFresh(loadOpdAppointments, {
     everyMs: 45_000,
-    events: ["hms-appointments-updated", "hms-staff-notifications-updated"],
+    events: ["hms-appointments-updated"],
   });
 
   const mergedAppointments = dbAppointments;
@@ -178,15 +181,26 @@ export default function OpdPage() {
     patientId?: string;
     appointmentId?: string;
   } | null>(null);
+  /** The appointment still wanted from a link or the last visit to this page. */
+  const wantedAppointmentRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const patientId = params.get("patientId") || undefined;
     const appointmentId = params.get("appointmentId") || undefined;
-    if (patientId || appointmentId) {
+    // A link names the patient; without one, reopen the patient who was open last
+    const target =
+      patientId || appointmentId
+        ? { patientId, appointmentId }
+        : {
+            appointmentId:
+              readPageState<string | null>("opd:appointment", null, { daily: true }) ?? undefined,
+          };
+    if (target.patientId || target.appointmentId) {
+      wantedAppointmentRef.current = target.appointmentId ?? null;
       void Promise.resolve().then(() => {
-        setDeepLinkTarget({ patientId, appointmentId });
+        setDeepLinkTarget(target);
       });
     }
   }, []);
@@ -200,6 +214,7 @@ export default function OpdPage() {
     const applyMatch = (match: Appointment) => {
       if (cancelled) return;
       setManualSelectedAppointment(match);
+      wantedAppointmentRef.current = null;
       if (match.appointmentDate) {
         setSelectedDate(match.appointmentDate);
       }
@@ -229,11 +244,17 @@ export default function OpdPage() {
         try {
           const res = await fetch(`/api/crm/appointments/${encodeURIComponent(targetId)}`);
           const data = await res.json().catch(() => ({}));
+          // The queue reloading must not drop this answer, but picking someone else does
+          if (wantedAppointmentRef.current !== targetId) return;
           if (data.success && data.appointment) {
+            cancelled = false;
             applyMatch(mapDbAppointmentToUi(data.appointment));
+          } else {
+            setDeepLinkTarget(null);
           }
         } catch {
-          // Ignore fetch failures; queue selection remains available
+          // Queue selection remains available
+          setDeepLinkTarget(null);
         }
       })();
     }
@@ -248,12 +269,19 @@ export default function OpdPage() {
       const liveMatch = mergedAppointments.find((a) => a.id === manualSelectedAppointment.id);
       return liveMatch || manualSelectedAppointment;
     }
-    return defaultAppointment;
-  }, [manualSelectedAppointment, mergedAppointments, defaultAppointment]);
+    // Show nobody, not another patient, while the wanted one is still loading
+    return deepLinkTarget?.appointmentId ? null : defaultAppointment;
+  }, [manualSelectedAppointment, mergedAppointments, defaultAppointment, deepLinkTarget]);
+
+  React.useEffect(() => {
+    if (manualSelectedAppointment) {
+      writePageState("opd:appointment", manualSelectedAppointment.id);
+    }
+  }, [manualSelectedAppointment]);
   const { access } = useStaffAccess();
   useOpdDraftSaving(access?.clinicId);
 
-  const [drawerCollapsed, setDrawerCollapsed] = React.useState(false);
+  const [drawerCollapsed, setDrawerCollapsed] = usePageState("opd:drawerCollapsed", false);
 
   // On tablet/mobile (<lg) the queue renders as an overlay slide-over; keep it closed by default
   React.useEffect(() => {
@@ -265,9 +293,11 @@ export default function OpdPage() {
 
   // Smart auto-minimize: when a patient is selected, automatically collapse the left queue drawer
   const handleSelectPatientFromQueue = React.useCallback((apt: Appointment) => {
+    wantedAppointmentRef.current = null;
+    setDeepLinkTarget(null);
     setManualSelectedAppointment(apt);
     setDrawerCollapsed(true);
-  }, []);
+  }, [setDrawerCollapsed]);
 
   const records = useOpdPatientRecords(selectedAppointment?.patientId);
   const patientActionsRef = React.useRef<OpdPatientActionsHandle>(null);

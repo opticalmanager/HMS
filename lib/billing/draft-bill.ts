@@ -1,3 +1,4 @@
+import { collectMedicineLinks } from "@/lib/patients/medicine-billing";
 import type { GstMode } from "@/lib/indian-states";
 import type { InvoiceItem, PaymentMode } from "@/types/hms";
 
@@ -97,6 +98,7 @@ export function readDraftBill(invoice: {
       amount: amount(row.total, row.amount),
       ...(typeof row.testOrderId === "string" ? { testOrderId: row.testOrderId } : {}),
       ...(typeof row.carePlanId === "string" ? { carePlanId: row.carePlanId } : {}),
+      ...collectMedicineLinks([row])[0],
     };
   });
 

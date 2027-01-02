@@ -13,6 +13,8 @@ import { collectBilledPlans } from "@/lib/opd/therapy-plan";
 import { AuditService, type AuditActor } from "@/services/domain/audit-service";
 import { TestOrderService } from "@/services/domain/test-order-service";
 import { TherapyOrderService } from "@/services/domain/therapy-order-service";
+import { MedicineBillingService } from "@/services/domain/medicine-billing-service";
+import { collectMedicineLinks } from "@/lib/patients/medicine-billing";
 import {
   BillingDomainService,
   CannotModifyIssuedInvoiceError,
@@ -118,6 +120,7 @@ export class CounterBillService {
       TherapyOrderService.assertBillable(organizationId, input.patientId, [
         ...collectBilledPlans(input.items).keys(),
       ]),
+      MedicineBillingService.assertBillable(organizationId, input.patientId, input.items),
     ]);
 
     // Enforce non-GST entity default server-side unless explicitly overridden
@@ -154,6 +157,7 @@ export class CounterBillService {
         needsReview: false,
         ...(it.testOrderId ? { testOrderId: it.testOrderId } : {}),
         ...(it.carePlanId ? { carePlanId: it.carePlanId } : {}),
+        ...collectMedicineLinks([it])[0],
       };
     });
 

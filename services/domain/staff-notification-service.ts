@@ -48,14 +48,13 @@ export class StaffNotificationService {
         .where(and(own, eq(staffNotifications.isRead, false))),
     ]);
 
-    const withTests = await TherapyOrderService.withTherapyStatus(
-      viewer.clinicId,
-      await TestOrderService.withTestStatus(viewer.clinicId, rows)
-    );
-    const visits = await this.findVisits(
-      viewer,
-      [...new Set(rows.flatMap((row) => row.appointmentId ?? []))]
-    );
+    const appointmentIds = [...new Set(rows.flatMap((row) => row.appointmentId ?? []))];
+    const [withTests, visits] = await Promise.all([
+      TestOrderService.withTestStatus(viewer.clinicId, rows).then((enriched) =>
+        TherapyOrderService.withTherapyStatus(viewer.clinicId, enriched)
+      ),
+      this.findVisits(viewer, appointmentIds),
+    ]);
 
     return {
       unreadCount: unread[0]?.count ?? 0,

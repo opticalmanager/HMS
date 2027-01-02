@@ -159,12 +159,12 @@ export async function POST(request: NextRequest) {
     // Only a save that the person asked for. Half-typed orders must not reach reception.
     const isOrder = !autosave && input.workupReason === "GENERAL_OPD";
     const actor = { id: user.id, name: user.name, email: user.email, role };
-    const testOrders = isOrder
-      ? await TestOrderService.syncAfterSave(clinicId, consultation.appointmentId, actor)
-      : null;
-    const therapyOrders = isOrder
-      ? await TherapyOrderService.syncAfterSave(clinicId, consultation.appointmentId, actor)
-      : null;
+    const [testOrders, therapyOrders] = isOrder
+      ? await Promise.all([
+          TestOrderService.syncAfterSave(clinicId, consultation.appointmentId, actor),
+          TherapyOrderService.syncAfterSave(clinicId, consultation.appointmentId, actor),
+        ])
+      : [null, null];
 
     return NextResponse.json({
       success: true,

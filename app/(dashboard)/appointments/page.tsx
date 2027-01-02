@@ -50,6 +50,7 @@ import { AppointmentBookingModal } from "@/components/appointments/AppointmentBo
 import { findPatientByQuery } from "@/lib/eva/find-patient";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { usePageState } from "@/hooks/usePageState";
 import { PrintDayScheduleModal } from "@/components/appointments/PrintDayScheduleModal";
 import { AppointmentDetailsPopover } from "@/components/appointments/AppointmentDetailsPopover";
 import { EditAppointmentModal } from "@/components/appointments/EditAppointmentModal";
@@ -99,17 +100,17 @@ export default function AppointmentsPage() {
 
   // Calendar Navigation State (Default to today's local calendar date)
   const todayStr = React.useMemo(() => getLocalDateStr(), []);
-  const [selectedDate, setSelectedDate] = React.useState<string>(todayStr);
-  const [currentYear, setCurrentYear] = React.useState<number>(new Date().getFullYear());
-  const [currentMonth, setCurrentMonth] = React.useState<number>(new Date().getMonth()); // 0-indexed
-  const [viewMode, setViewMode] = React.useState<CalendarViewType>("matrix");
-  const [workspaceTab, setWorkspaceTab] = React.useState<
+  const [selectedDate, setSelectedDate] = usePageState<string>("appointments:date", todayStr, { daily: true });
+  const [currentYear, setCurrentYear] = usePageState<number>("appointments:year", new Date().getFullYear(), { daily: true });
+  const [currentMonth, setCurrentMonth] = usePageState<number>("appointments:month", new Date().getMonth(), { daily: true }); // 0-indexed
+  const [viewMode, setViewMode] = usePageState<CalendarViewType>("appointments:view", "matrix");
+  const [workspaceTab, setWorkspaceTab] = usePageState<
     "calendar" | "enquiries" | "waitlist" | "therapy"
-  >("calendar");
-  const [therapySubView, setTherapySubView] = React.useState<"grid" | "plans">("grid");
-  const [selectedDoctorId, setSelectedDoctorId] = React.useState<string>("all");
-  const [drawerCollapsed, setDrawerCollapsed] = React.useState<boolean>(false);
-  const [showTableView, setShowTableView] = React.useState<boolean>(false);
+  >("appointments:tab", "calendar");
+  const [therapySubView, setTherapySubView] = usePageState<"grid" | "plans">("appointments:therapyView", "grid");
+  const [selectedDoctorId, setSelectedDoctorId] = usePageState<string>("appointments:doctor", "all");
+  const [drawerCollapsed, setDrawerCollapsed] = usePageState<boolean>("appointments:drawerCollapsed", false);
+  const [showTableView, setShowTableView] = usePageState<boolean>("appointments:tableView", false);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;

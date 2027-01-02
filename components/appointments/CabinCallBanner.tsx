@@ -5,7 +5,7 @@ import { BellRing, Check, Clock, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStaffNotifications } from "@/hooks/useStaffNotifications";
 import { getNotificationKind } from "@/lib/notifications/presentation";
-import { formatSlot12h } from "@/utils/appointment-time";
+import { formatSlot12h, getLocalDateStr } from "@/utils/appointment-time";
 
 interface CabinCallBannerProps {
   activeBranchId?: string | null;
@@ -20,16 +20,20 @@ export function CabinCallBanner({ activeBranchId }: CabinCallBannerProps) {
   const { notifications, markAsRead } = useStaffNotifications({ enableStream: false });
   const [busyId, setBusyId] = React.useState<string | null>(null);
 
+  const todayStr = getLocalDateStr();
   const calls = React.useMemo(() => {
     return notifications.filter((n) => {
       if (n.isRead) return false;
       if (getNotificationKind(n) !== "cabin_call") return false;
+      if (n.metadataJson?.appointmentDate && n.metadataJson.appointmentDate !== todayStr) {
+        return false;
+      }
       if (activeBranchId && activeBranchId !== "all" && n.branchId && n.branchId !== activeBranchId) {
         return false;
       }
       return true;
     });
-  }, [notifications, activeBranchId]);
+  }, [notifications, activeBranchId, todayStr]);
 
   if (calls.length === 0) return null;
 
@@ -37,6 +41,7 @@ export function CabinCallBanner({ activeBranchId }: CabinCallBannerProps) {
     setBusyId(id);
     try {
       await markAsRead(id, true);
+      window.dispatchEvent(new Event("hms-appointments-updated"));
     } finally {
       setBusyId((cur) => (cur === id ? null : cur));
     }
@@ -46,6 +51,7 @@ export function CabinCallBanner({ activeBranchId }: CabinCallBannerProps) {
     setBusyId("ALL");
     try {
       await Promise.all(calls.map((c) => markAsRead(c.id, true)));
+      window.dispatchEvent(new Event("hms-appointments-updated"));
     } finally {
       setBusyId(null);
     }

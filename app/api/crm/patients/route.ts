@@ -10,6 +10,7 @@ import { branches } from "@/db/schema/branches";
 import { requireApiAccess, handleAuthError, getStaffAccessContext } from "@/lib/auth-guard";
 import { patientIntakeSchema } from "@/lib/validations/intake-waitlist";
 import { PatientDomainService, PatientDomainError } from "@/services/domain/patient-service";
+import { BranchService } from "@/services/domain/branch-service";
 
 function buildBranchMatchCondition(
   clinicId: string,
@@ -161,11 +162,8 @@ export async function GET(request: NextRequest) {
       ) {
         conditions.push(sql`1 = 0`);
       } else {
-        const [targetBranch] = await db
-          .select({ id: branches.id, isPrimary: branches.isPrimary })
-          .from(branches)
-          .where(and(eq(branches.organizationId, clinicId), eq(branches.id, branchId)))
-          .limit(1);
+        const branchList = await BranchService.listBranches(clinicId);
+        const targetBranch = branchList.find((b) => b.id === branchId);
         conditions.push(
           buildBranchMatchCondition(clinicId, [branchId], Boolean(targetBranch?.isPrimary))
         );

@@ -1,5 +1,6 @@
 "use client";
 
+import type { BillableMedicine } from "@/lib/patients/medicine-billing";
 import * as React from "react";
 import { findPatientByQuery } from "@/lib/eva/find-patient";
 import { useEvaPageBridge } from "@/components/copilot/EvaAssistantProvider";
@@ -42,6 +43,7 @@ import { readDraftBill, type DraftBill } from "@/lib/billing/draft-bill";
 import { useBillPrefill } from "@/hooks/useBillPrefill";
 import { useBillingEntities } from "@/hooks/useBillingEntities";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
+import { readPageState, usePageState, writePageState } from "@/hooks/usePageState";
 import { toast } from "sonner";
 import { canBillTherapy, type TherapyOrderView } from "@/lib/opd/therapy-plan";
 import { formatCurrencyINR, formatClinicalDate } from "@/utils/formatting";
@@ -74,16 +76,22 @@ function BillingPageContent() {
   const draftParam = searchParams.get("draft") || "";
   const testsParam = searchParams.get("tests") === "1";
   const therapiesParam = searchParams.get("therapies") === "1";
+  /** An approved prescription whose medicines go on the bill. */
+  const medicinesParam = searchParams.get("medicines") || "";
 
-  const [activeTab, setTab] = React.useState(tabParam === "history" ? "history" : "create");
+  const [activeTab, setTab] = usePageState<string>("billing:tab", "create");
   // Once opened, the bill form stays mounted so its entries survive a look at the register.
   const [billOpened, setBillOpened] = React.useState(tabParam !== "history");
   const setActiveTab = React.useCallback((tab: string) => {
     setTab(tab);
     if (tab === "create") setBillOpened(true);
-  }, []);
-  const [search, setSearch] = React.useState("");
-  const [statusFilter, setStatusFilter] = React.useState<"all" | "paid" | "partially_paid" | "pending" | "draft">("all");
+  }, [setTab]);
+  // A link that names a tab wins over the remembered one
+  React.useEffect(() => {
+    if (tabParam) setTab(tabParam === "history" ? "history" : "create");
+  }, [tabParam, setTab]);
+  const [search, setSearch] = usePageState("billing:search", "", { memoryOnly: true });
+  const [statusFilter, setStatusFilter] = usePageState<"all" | "paid" | "partially_paid" | "pending" | "draft">("billing:status", "all");
 
   const [prefillPatient, setPrefillPatient] = React.useState<{
     patientId: string;
@@ -105,6 +113,25 @@ function BillingPageContent() {
   const shownDraftIdRef = React.useRef<string | null>(null);
   const patientParamRef = React.useRef("");
   const [billCount, setBillCount] = React.useState(0);
+
+  // Coming back without a patient in the address: reopen the one who was being billed
+  React.useEffect(() => {
+    if (window.location.search) return;
+    const last = readPageState("billing:open", "", { daily: true });
+    if (last) router.replace(`/billing?${last}`, { scroll: false });
+  }, [router]);
+
+  React.useEffect(() => {
+    if (!prefillPatient) return;
+    const open = openDraft
+      ? new URLSearchParams({ draft: openDraft.id })
+      : new URLSearchParams({
+          patientId: prefillPatient.patientId,
+          ...(prefillPatient.appointmentId ? { appointmentId: prefillPatient.appointmentId } : {}),
+          ...(doctorIdParam ? { doctorId: doctorIdParam } : {}),
+        });
+    writePageState("billing:open", open.toString());
+  }, [prefillPatient, openDraft, doctorIdParam]);
 
   React.useEffect(() => {
     const patientWasInAddress = Boolean(patientParamRef.current);
@@ -169,18 +196,23 @@ function BillingPageContent() {
   // Opened from an order of the doctor: put what is still to be billed on the bill.
   const filledOrdersForRef = React.useRef("");
   const formAppointmentId = prefillPatient?.appointmentId ?? "";
+  const formPatientId = prefillPatient?.patientId ?? "";
   React.useEffect(() => {
-    if (!(testsParam || therapiesParam) || draftParam || !appointmentIdParam) return;
-    if (formAppointmentId !== appointmentIdParam) return;
-    if (filledOrdersForRef.current === appointmentIdParam) return;
-    filledOrdersForRef.current = appointmentIdParam;
+    const visitOrders = (testsParam || therapiesParam) && Boolean(appointmentIdParam);
+    if (!(visitOrders || medicinesParam) || draftParam) return;
+    if (formAppointmentId !== appointmentIdParam || formPatientId !== patientIdParam) return;
+    const ordersKey = `${patientIdParam}:${appointmentIdParam}:${medicinesParam}`;
+    if (filledOrdersForRef.current === ordersKey) return;
+    filledOrdersForRef.current = ordersKey;
     const load = async (path: string) => {
       const res = await fetch(
-        `/api/crm/${path}?appointmentId=${encodeURIComponent(appointmentIdParam)}`
+        path === "medicine-orders"
+          ? `/api/crm/${path}?prescriptionId=${encodeURIComponent(medicinesParam)}`
+          : `/api/crm/${path}?appointmentId=${encodeURIComponent(appointmentIdParam)}`
       );
       const data = await res.json().catch(() => null);
       // Without the tests a therapy order can still be billed.
-      if (path === "test-orders" && therapiesParam && data?.code === "NOT_SET_UP") return null;
+      if (path === "test-orders" && (therapiesParam || medicinesParam) && data?.code === "NOT_SET_UP") return null;
       if (!res.ok || !data?.success) {
         throw new Error(data?.error || "The orders of this visit could not be loaded.");
       }
@@ -188,13 +220,15 @@ function BillingPageContent() {
     };
     const fillOrders = async () => {
       try {
-        const [testData, therapyData] = await Promise.all([
-          testsParam ? load("test-orders") : null,
-          therapiesParam ? load("therapy-orders") : null,
+        const [testData, therapyData, medicineData] = await Promise.all([
+          visitOrders && testsParam ? load("test-orders") : null,
+          visitOrders && therapiesParam ? load("therapy-orders") : null,
+          medicinesParam ? load("medicine-orders") : null,
         ]);
+        const medicines = (medicineData?.medicines ?? []) as BillableMedicine[];
         const tests = (testData?.tests ?? []) as Array<{ id: string; name: string }>;
         const therapies = ((therapyData?.orders ?? []) as TherapyOrderView[]).filter(canBillTherapy);
-        if (tests.length + therapies.length === 0) {
+        if (tests.length + therapies.length + medicines.length === 0) {
           toast.info("The orders of this visit are already billed or no longer needed.");
           return;
         }
@@ -212,9 +246,18 @@ function BillingPageContent() {
                 category: "diagnostic" as const,
                 testOrderId: test.id,
               })),
+              ...medicines.map((medicine) => ({
+                description: medicine.name,
+                category: "pharmacy" as const,
+                quantity: medicine.quantity ?? 1,
+                prescriptionId: medicine.prescriptionId,
+                prescriptionItem: medicine.prescriptionItem,
+              })),
             ],
             // The consultation fee stays on the first bill of the visit only.
-            addToExisting: !(testData ?? therapyData)?.isVisitBilled,
+            addToExisting:
+              Boolean(appointmentIdParam) &&
+              !(testData ?? therapyData ?? medicineData)?.isVisitBilled,
           },
           { patientId: patientIdParam, startNew: false }
         );
@@ -228,8 +271,11 @@ function BillingPageContent() {
           const added = [
             ...count(therapies, "therapy", "therapies"),
             ...count(tests, "test", "tests"),
+            ...count(medicines, "medicine", "medicines"),
           ].join(" and ");
-          toast.success(`${added} added. Check the prices.`);
+          toast.success(
+            `${added} added. Check the ${medicines.length > 0 ? "quantities and " : ""}prices.`
+          );
         }
       } catch (err) {
         filledOrdersForRef.current = "";
@@ -242,10 +288,12 @@ function BillingPageContent() {
   }, [
     testsParam,
     therapiesParam,
+    medicinesParam,
     draftParam,
     appointmentIdParam,
     patientIdParam,
     formAppointmentId,
+    formPatientId,
     fillBill,
   ]);
 
@@ -329,6 +377,7 @@ function BillingPageContent() {
   /** Leaves the open draft, which stays saved, and starts an empty bill. */
   const leaveDraft = React.useCallback(() => {
     shownDraftIdRef.current = null;
+    writePageState("billing:open", "");
     setOpenDraft(null);
     setPrefillPatient(null);
     setBillCount((n) => n + 1);
@@ -837,6 +886,7 @@ function BillingPageContent() {
                   : billPrefill
               }
               onInvoiceCreated={() => {
+                writePageState("billing:open", "");
                 void loadDbInvoices();
               }}
             />

@@ -32,6 +32,7 @@ import {
   type PlanBillingInfo,
 } from "@/components/appointments/TherapyPlanBilling";
 import { toast } from "sonner";
+import { readPageState, usePageState, writePageState } from "@/hooks/usePageState";
 import {
   formatSessionLabel,
   formatSlot12h,
@@ -167,10 +168,10 @@ export function TherapySeriesPanel({
 }: TherapySeriesPanelProps) {
   const [seriesList, setSeriesList] = React.useState<TherapySeriesSummary[]>([]);
   const [loading, setLoading] = React.useState(true);
-  const [search, setSearch] = React.useState("");
-  const [statusFilter, setStatusFilter] = React.useState<
+  const [search, setSearch] = usePageState("therapy:search", "", { memoryOnly: true });
+  const [statusFilter, setStatusFilter] = usePageState<
     "ALL" | "ACTIVE" | "COMPLETED" | "CANCELLED"
-  >("ALL");
+  >("therapy:status", "ALL");
 
   const [selectedSeriesId, setSelectedSeriesId] = React.useState<string | null>(null);
   const [detailOpen, setDetailOpen] = React.useState(false);
@@ -201,7 +202,8 @@ export function TherapySeriesPanel({
   const [carePlanDetail, setCarePlanDetail] = React.useState<CarePlanDetailResponse | null>(null);
   const [carePlanLoading, setCarePlanLoading] = React.useState(false);
   const [billingByPlan, setBillingByPlan] = React.useState<Record<string, PlanBillingInfo>>({});
-  const [billingFilter, setBillingFilter] = React.useState<"ALL" | "NOT_BILLED" | "DUE" | "PAID">(
+  const [billingFilter, setBillingFilter] = usePageState<"ALL" | "NOT_BILLED" | "DUE" | "PAID">(
+    "therapy:payment",
     "ALL"
   );
   const [editOpen, setEditOpen] = React.useState(false);
@@ -310,6 +312,21 @@ export function TherapySeriesPanel({
     void loadDetail(focusSeriesId);
     onFocusHandled?.();
   }, [focusSeriesId, loadDetail, onFocusHandled]);
+
+  // Reopen the plan that was open when this page was left
+  React.useEffect(() => {
+    const last = readPageState("therapy:openPlan", "");
+    if (!last || focusSeriesId) return;
+    void Promise.resolve().then(() => {
+      setSelectedSeriesId(last);
+      setDetailOpen(true);
+      void loadDetail(last);
+    });
+  }, [focusSeriesId, loadDetail]);
+
+  React.useEffect(() => {
+    if (detailOpen && selectedSeriesId) writePageState("therapy:openPlan", selectedSeriesId);
+  }, [detailOpen, selectedSeriesId]);
 
   const filteredSeries = React.useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -757,7 +774,13 @@ export function TherapySeriesPanel({
       )}
 
       {/* Series Detail Dialog */}
-      <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
+      <Dialog
+        open={detailOpen}
+        onOpenChange={(open) => {
+          setDetailOpen(open);
+          if (!open) writePageState("therapy:openPlan", "");
+        }}
+      >
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-5">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-900 flex flex-wrap items-center gap-2 pr-8">

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Dialog,
@@ -21,13 +21,11 @@ import {
   Pencil,
   Printer,
   Send,
+  IndianRupee,
   Loader2,
   CheckCircle2,
-  Clock,
-  Lock,
   Plus,
   Trash2,
-  ExternalLink,
   AlertCircle,
   Stethoscope,
   Activity,
@@ -35,6 +33,15 @@ import {
 import { cn } from "@/lib/utils";
 import { OPD_WORKUP_META, type OpdWorkupReason } from "@/lib/validations/opd-workup";
 import { formatCurrencyINR } from "@/utils/formatting";
+import { MedicineTable } from "@/components/patients/profile/MedicinesTab";
+import {
+  InvoiceStatusBadge,
+  MoreMenu,
+  RecordStatusBadge,
+  shortDate,
+} from "@/components/patients/profile/shared";
+import type { PatientCareSummary } from "@/lib/patients/care-summary";
+import { billHref } from "@/lib/patients/visits";
 import {
   formatWorkupKey,
   formatWorkupValue,
@@ -118,7 +125,16 @@ export interface PatientPrescriptionRecord {
   chiefComplaint: string | null;
   diagnosis: string | null;
   followUpDate: string | null;
+  followUpInstructions?: string | null;
+  advice?: string | null;
   itemsJson: RxItemRecord[] | null;
+  therapiesJson?: Array<{
+    itemType?: "therapy" | "test";
+    therapyName: string;
+    frequency?: string;
+    duration?: string;
+    instructions?: string;
+  }> | null;
   createdAt: string;
   approvedAt: string | null;
 }
@@ -134,8 +150,12 @@ export interface InvoiceItemRecord {
   rate?: number;
   discountPercent?: number;
   taxRatePercent?: number;
+  taxRate?: number;
+  gstRate?: number;
   discount?: number;
   tax?: number;
+  taxAmount?: number;
+  total?: number;
   totalPrice?: number;
   amount?: number;
   category?: "consultation" | "procedure" | "medicine" | "lab_test" | "nursing" | "room_rent" | "other";
@@ -144,6 +164,7 @@ export interface InvoiceItemRecord {
 export interface PatientInvoiceRecord {
   id: string;
   invoiceNumber: string;
+  appointmentId?: string | null;
   status: string;
   invoiceType?: string;
   items?: InvoiceItemRecord[] | null;
@@ -184,177 +205,116 @@ interface PatientDocumentModalProps {
   doc: PatientDocumentSelection | null;
   patientId: string;
   patientName: string;
+  care: PatientCareSummary;
+  /** This person may open the bill form. */
+  canBill: boolean;
   onSaved: () => Promise<void> | void;
   onPrint: (doc: PatientDocumentSelection) => void;
   onSendToPatient: (doc: PatientDocumentSelection) => void;
 }
 
-export function PatientDocumentModal({
+const workupFormOf = (doc: PatientDocumentSelection) => {
+  const w = doc.type === "workup" ? doc.data : null;
+  return {
+    chiefComplaintsText: (w?.chiefComplaints || []).join(", "),
+    historyOfPresentIllness: w?.historyOfPresentIllness || "",
+    physicalExamination: w?.physicalExamination || "",
+    advice: w?.advice || "",
+    followUpDate: w?.followUpDate || "",
+    systolicBp: w?.systolicBp != null ? String(w?.systolicBp) : "",
+    diastolicBp: w?.diastolicBp != null ? String(w?.diastolicBp) : "",
+    pulseRate: w?.pulseRate != null ? String(w?.pulseRate) : "",
+    temperature: w?.temperature || "",
+    spo2: w?.spo2 != null ? String(w?.spo2) : "",
+    weightKg: w?.weightKg || "",
+    heightCm: w?.heightCm || "",
+    bloodSugarRandom: w?.bloodSugarRandom != null ? String(w?.bloodSugarRandom) : "",
+    workupDataJson: { ...(w?.workupDataJson || {}) },
+  };
+};
+
+const rxFormOf = (doc: PatientDocumentSelection) => {
+  const rx = doc.type === "prescription" ? doc.data : null;
+  return {
+    chiefComplaint: rx?.chiefComplaint || "",
+    diagnosis: rx?.diagnosis || "",
+    followUpDate: rx?.followUpDate ? rx?.followUpDate.slice(0, 10) : "",
+    items: (rx?.itemsJson || []).map((it) => ({
+      brandName: it.brandName || it.genericName || "",
+      genericName: it.genericName || "",
+      dosage: it.dosage || "",
+      frequency: it.frequency || "",
+      durationDays: Number(it.durationDays || 0),
+      instructions: it.instructions || "",
+    })),
+  };
+};
+
+const visitFormOf = (doc: PatientDocumentSelection) => {
+  const a = doc.type === "appointment" ? doc.data : null;
+  return {
+    status: a?.status || "scheduled",
+    priority: a?.priority || "normal",
+    appointmentDate: a?.appointmentDate || "",
+    timeSlot: a?.timeSlot || "",
+    chiefComplaints: a?.chiefComplaints || "",
+    diagnosisSummary: a?.diagnosisSummary || "",
+    consultationNotes: a?.consultationNotes || "",
+    treatmentPlan: a?.treatmentPlan || "",
+  };
+};
+
+/** One popup for every record of a patient: read first, then edit, print, send or bill. */
+export function PatientDocumentModal({ doc, ...props }: PatientDocumentModalProps) {
+  if (!doc) return null;
+  // A different record starts afresh. A new copy of the same one keeps the message about saving.
+  return <RecordDialog key={`${doc.type}:${doc.data.id}:${props.initialMode}`} doc={doc} {...props} />;
+}
+
+function RecordDialog({
   open,
   onOpenChange,
   initialMode,
   doc,
   patientId,
   patientName,
+  care,
+  canBill,
   onSaved,
   onPrint,
   onSendToPatient,
-}: PatientDocumentModalProps) {
+}: PatientDocumentModalProps & { doc: PatientDocumentSelection }) {
   const [mode, setMode] = useState<"view" | "edit">(initialMode);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
-  // Invoice payment history (fetched when viewing an invoice)
-  const [invoicePayments, setInvoicePayments] = useState<InvoicePaymentRow[]>([]);
-  const [loadingInvoiceExtra, setLoadingInvoiceExtra] = useState(false);
+  /** Null while the payments of an invoice are loading. */
+  const [invoicePayments, setInvoicePayments] = useState<InvoicePaymentRow[] | null>(null);
+  const [workupForm, setWorkupForm] = useState(() => workupFormOf(doc));
+  const [rxForm, setRxForm] = useState(() => rxFormOf(doc));
+  const [apptForm, setApptForm] = useState(() => visitFormOf(doc));
 
-  // Workup edit state
-  const [workupForm, setWorkupForm] = useState({
-    chiefComplaintsText: "",
-    historyOfPresentIllness: "",
-    physicalExamination: "",
-    advice: "",
-    followUpDate: "",
-    systolicBp: "",
-    diastolicBp: "",
-    pulseRate: "",
-    temperature: "",
-    spo2: "",
-    weightKg: "",
-    heightCm: "",
-    bloodSugarRandom: "",
-    workupDataJson: {} as Record<string, unknown>,
-  });
-
-  // Prescription edit state
-  const [rxForm, setRxForm] = useState({
-    chiefComplaint: "",
-    diagnosis: "",
-    followUpDate: "",
-    items: [] as Array<{
-      brandName: string;
-      genericName: string;
-      dosage: string;
-      frequency: string;
-      durationDays: number;
-      instructions: string;
-    }>,
-  });
-
-  // Invoice edit state
-  const [invoiceForm, setInvoiceForm] = useState({
-    notes: "",
-    items: [] as Array<{
-      description: string;
-      quantity: number;
-      unitPrice: number;
-      discountPercent: number;
-      taxRatePercent: number;
-      category: "consultation" | "procedure" | "medicine" | "lab_test" | "nursing" | "room_rent" | "other";
-    }>,
-  });
-
-  // Appointment edit state
-  const [apptForm, setApptForm] = useState({
-    status: "scheduled",
-    priority: "normal",
-    appointmentDate: "",
-    timeSlot: "",
-    chiefComplaints: "",
-    diagnosisSummary: "",
-    consultationNotes: "",
-    treatmentPlan: "",
-  });
-
+  const invoiceId = doc.type === "invoice" ? doc.data.id : null;
   useEffect(() => {
-    setMode(initialMode);
-    setSaveError(null);
-    setSaveSuccess(null);
-    setInvoicePayments([]);
-
-    if (!doc) return;
-
-    if (doc.type === "workup") {
-      const w = doc.data;
-      setWorkupForm({
-        chiefComplaintsText: (w.chiefComplaints || []).join(", "),
-        historyOfPresentIllness: w.historyOfPresentIllness || "",
-        physicalExamination: w.physicalExamination || "",
-        advice: w.advice || "",
-        followUpDate: w.followUpDate || "",
-        systolicBp: w.systolicBp != null ? String(w.systolicBp) : "",
-        diastolicBp: w.diastolicBp != null ? String(w.diastolicBp) : "",
-        pulseRate: w.pulseRate != null ? String(w.pulseRate) : "",
-        temperature: w.temperature || "",
-        spo2: w.spo2 != null ? String(w.spo2) : "",
-        weightKg: w.weightKg || "",
-        heightCm: w.heightCm || "",
-        bloodSugarRandom: w.bloodSugarRandom != null ? String(w.bloodSugarRandom) : "",
-        workupDataJson: { ...(w.workupDataJson || {}) },
+    if (!invoiceId) return;
+    let active = true;
+    fetch(`/api/crm/invoices/${invoiceId}`)
+      .then((res) => res.json())
+      .then((data) => (data.success && Array.isArray(data.payments) ? data.payments : []))
+      .catch(() => [])
+      .then((rows: InvoicePaymentRow[]) => {
+        if (active) setInvoicePayments(rows);
       });
-    } else if (doc.type === "prescription") {
-      const rx = doc.data;
-      setRxForm({
-        chiefComplaint: rx.chiefComplaint || "",
-        diagnosis: rx.diagnosis || "",
-        followUpDate: rx.followUpDate ? rx.followUpDate.slice(0, 10) : "",
-        items: (rx.itemsJson || []).map((it) => ({
-          brandName: it.brandName || it.genericName || "",
-          genericName: it.genericName || "",
-          dosage: it.dosage || "1-0-1",
-          frequency: it.frequency || "Twice daily",
-          durationDays: Number(it.durationDays || 5),
-          instructions: it.instructions || "",
-        })),
-      });
-    } else if (doc.type === "invoice") {
-      const inv = doc.data;
-      const rawItems = inv.items || inv.itemsJson || [];
-      setInvoiceForm({
-        notes: inv.notes || "",
-        items: rawItems.map((it) => ({
-          description: it.description || it.tariffName || it.name || "Service",
-          quantity: Number(it.quantity ?? it.qty ?? 1),
-          unitPrice: Number(it.unitPrice ?? it.rate ?? 0),
-          discountPercent: Number(it.discountPercent ?? 0),
-          taxRatePercent: Number(it.taxRatePercent ?? 0),
-          category: it.category || "consultation",
-        })),
-      });
-
-      if (open) {
-        setLoadingInvoiceExtra(true);
-        fetch(`/api/crm/invoices/${inv.id}`)
-          .then((r) => r.json())
-          .then((res) => {
-            if (res.success && Array.isArray(res.payments)) {
-              setInvoicePayments(res.payments);
-            }
-          })
-          .catch(() => {})
-          .finally(() => setLoadingInvoiceExtra(false));
-      }
-    } else if (doc.type === "appointment") {
-      const a = doc.data;
-      setApptForm({
-        status: a.status || "scheduled",
-        priority: a.priority || "normal",
-        appointmentDate: a.appointmentDate || "",
-        timeSlot: a.timeSlot || "",
-        chiefComplaints: a.chiefComplaints || "",
-        diagnosisSummary: a.diagnosisSummary || "",
-        consultationNotes: a.consultationNotes || "",
-        treatmentPlan: a.treatmentPlan || "",
-      });
-    }
-  }, [doc, initialMode, open]);
-
-  if (!doc) return null;
+    return () => {
+      active = false;
+    };
+  }, [invoiceId]);
 
   const isLockedForEdit =
-    (doc.type === "prescription" && doc.data.status === "APPROVED") ||
-    (doc.type === "invoice" && doc.data.status !== "DRAFT");
+    doc.type === "invoice" || (doc.type === "prescription" && doc.data.status === "APPROVED");
+  const isEditing = mode === "edit" && !isLockedForEdit;
+  const isDraftBill = doc.type === "invoice" && doc.data.status === "DRAFT";
 
   const handleSave = async () => {
     setSaving(true);
@@ -392,6 +352,15 @@ export function PatientDocumentModal({
           throw new Error(json.error || "Failed to update workup");
         }
       } else if (doc.type === "prescription") {
+        const incomplete = rxForm.items.filter(
+          (it) =>
+            it.brandName.trim() && (!it.dosage.trim() || !it.frequency.trim() || !(it.durationDays > 0))
+        );
+        if (incomplete.length > 0) {
+          throw new Error(
+            `Enter the dosage, frequency and days for ${incomplete.map((it) => it.brandName.trim()).join(", ")}.`
+          );
+        }
         const res = await fetch(`/api/crm/prescriptions/${doc.data.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -404,9 +373,9 @@ export function PatientDocumentModal({
               .map((it) => ({
                 brandName: it.brandName.trim(),
                 genericName: it.genericName.trim() || null,
-                dosage: it.dosage.trim() || "1-0-1",
-                frequency: it.frequency.trim() || "Daily",
-                durationDays: Math.max(1, Math.min(365, Number(it.durationDays) || 5)),
+                dosage: it.dosage.trim(),
+                frequency: it.frequency.trim(),
+                durationDays: Math.min(365, Math.round(it.durationDays)),
                 instructions: it.instructions.trim() || undefined,
               })),
           }),
@@ -414,23 +383,6 @@ export function PatientDocumentModal({
         const json = await res.json().catch(() => ({}));
         if (!res.ok || !json.success) {
           throw new Error(json.error || "Failed to update prescription");
-        }
-      } else if (doc.type === "invoice") {
-        const validItems = invoiceForm.items.filter((it) => it.description.trim());
-        if (validItems.length === 0) {
-          throw new Error("At least one line item with a description is required.");
-        }
-        const res = await fetch(`/api/crm/invoices/${doc.data.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            notes: invoiceForm.notes.trim() || null,
-            items: validItems,
-          }),
-        });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok || !json.success) {
-          throw new Error(json.error || "Failed to update invoice");
         }
       } else if (doc.type === "appointment") {
         const res = await fetch(`/api/crm/appointments/${doc.data.id}`, {
@@ -468,136 +420,105 @@ export function PatientDocumentModal({
       case "workup":
         return {
           title: OPD_WORKUP_META[doc.data.workupReason]?.label || doc.data.workupReason,
-          subtitle: `${doc.data.consultationNumber || "OPD Workup"} • ${doc.data.consultationDate}`,
-          status: doc.data.status,
+          when: doc.data.consultationDate,
+          badge: <RecordStatusBadge status={doc.data.status} />,
           icon: FileText,
         };
       case "prescription":
         return {
-          title: doc.data.diagnosis || "OPD Prescription (Rx)",
-          subtitle: `${patientName} • ${new Date(doc.data.createdAt).toLocaleDateString("en-IN")}`,
-          status: doc.data.status,
+          title: doc.data.diagnosis || "Prescription",
+          when: doc.data.approvedAt ?? doc.data.createdAt,
+          badge: <RecordStatusBadge status={doc.data.status} />,
           icon: Pill,
         };
       case "invoice":
         return {
-          title: `Invoice ${doc.data.invoiceNumber}`,
-          subtitle: `${patientName} • ${new Date(doc.data.createdAt).toLocaleDateString("en-IN")}`,
-          status: doc.data.status,
+          title: `Bill ${doc.data.invoiceNumber}`,
+          when: doc.data.createdAt,
+          badge: <InvoiceStatusBadge invoice={doc.data} />,
           icon: Receipt,
         };
       case "appointment":
         return {
-          title: `Appointment ${doc.data.tokenNumber ? `#${doc.data.tokenNumber}` : ""}`,
-          subtitle: `${doc.data.appointmentDate} · ${doc.data.timeSlot}`,
-          status: doc.data.status.replace("_", " ").toUpperCase(),
+          title: `Visit at ${doc.data.timeSlot}`,
+          when: doc.data.appointmentDate,
+          badge: <RecordStatusBadge status={doc.data.status} />,
           icon: Calendar,
         };
     }
   })();
 
   const Icon = docMeta.icon;
+  const medicines =
+    doc.type === "prescription" ? care.medicines.filter((m) => m.prescriptionId === doc.data.id) : [];
+  const hasUnbilled =
+    doc.type === "prescription" &&
+    canBill &&
+    medicines.some((m) => m.course.state !== "DRAFT" && m.bill?.status === "NOT_BILLED");
+  const due =
+    doc.type === "invoice" && (doc.data.status === "ISSUED" || doc.data.status === "PAID")
+      ? Number(doc.data.balanceDue ?? 0)
+      : 0;
+  const opdAppointmentId = doc.type === "appointment" ? doc.data.id : doc.type === "invoice" ? null : doc.data.appointmentId;
+
+  // Print is the main button unless billing or collecting money comes first.
+  const hasMainAction = hasUnbilled || isDraftBill || (canBill && due > 0);
+
+  const startEditing = () => {
+    setWorkupForm(workupFormOf(doc));
+    setRxForm(rxFormOf(doc));
+    setApptForm(visitFormOf(doc));
+    setMode("edit");
+    setSaveSuccess(null);
+    setSaveError(null);
+  };
+  const stopEditing = () => {
+    setMode("view");
+    setSaveError(null);
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[90vh] p-0 overflow-hidden flex flex-col">
-        {/* Modal Header */}
-        <DialogHeader className="px-5 py-4 border-b border-slate-200 bg-slate-50/90 shrink-0">
-          <div className="flex flex-wrap items-start justify-between gap-3 pr-7">
-            <div className="flex items-start gap-3">
-              <div className="h-9 w-9 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
-                <Icon className="h-4 w-4 text-blue-600" />
+      <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col gap-0 overflow-hidden p-0 max-sm:h-[100dvh] max-sm:max-h-none">
+        <DialogHeader className="shrink-0 border-b border-slate-200 px-4 py-3 text-left sm:px-5">
+          <div className="flex items-start gap-3 pr-8">
+            <Icon className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" aria-hidden />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <DialogTitle className="text-base font-bold text-slate-900">
+                  {isEditing ? `Edit: ${docMeta.title}` : docMeta.title}
+                </DialogTitle>
+                {docMeta.badge}
               </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <DialogTitle className="text-base font-bold text-slate-900">
-                    {docMeta.title}
-                  </DialogTitle>
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase",
-                      docMeta.status === "FINALIZED" ||
-                        docMeta.status === "APPROVED" ||
-                        docMeta.status === "PAID" ||
-                        docMeta.status === "COMPLETED"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                        : "border-amber-200 bg-amber-50 text-amber-700"
-                    )}
-                  >
-                    {docMeta.status === "FINALIZED" || docMeta.status === "APPROVED" ? (
-                      <CheckCircle2 className="h-3 w-3" />
-                    ) : (
-                      <Clock className="h-3 w-3" />
-                    )}
-                    {docMeta.status}
-                  </span>
-                </div>
-                <DialogDescription className="text-xs text-slate-500 mt-0.5">
-                  {docMeta.subtitle}
-                </DialogDescription>
-              </div>
-            </div>
-
-            {/* View / Edit Segmented Control */}
-            <div className="flex items-center bg-slate-200/80 p-0.5 rounded-lg text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("view");
-                  setSaveError(null);
-                }}
-                className={cn(
-                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all",
-                  mode === "view"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                )}
-              >
-                <Eye className="h-3 w-3" />
-                View
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("edit");
-                  setSaveSuccess(null);
-                  setSaveError(null);
-                }}
-                className={cn(
-                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-all",
-                  mode === "edit"
-                    ? "bg-white text-blue-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                )}
-              >
-                {isLockedForEdit ? <Lock className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
-                Edit
-              </button>
+              <DialogDescription className="mt-0.5 text-xs text-slate-500">
+                {patientName} · {shortDate(docMeta.when)}
+                {doc.type !== "invoice" && doc.data.doctorName && ` · ${doc.data.doctorName}`}
+              </DialogDescription>
             </div>
           </div>
         </DialogHeader>
 
         {/* Scrollable Body */}
-        <div className="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs sm:p-5">
           {saveError && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 font-medium">
+            <div role="alert" className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 font-medium">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{saveError}</span>
             </div>
           )}
           {saveSuccess && (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-800 font-medium">
+            <div role="status" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-800 font-medium">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>{saveSuccess}</span>
             </div>
           )}
 
           {/* ==================== 1. MEDICAL WORKUP ==================== */}
-          {doc.type === "workup" && mode === "view" && (
+          {doc.type === "workup" && !isEditing && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Consulting Doctor
                   </span>
                   <span className="font-semibold text-slate-900">
@@ -605,7 +526,7 @@ export function PatientDocumentModal({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Consultation Date
                   </span>
                   <span className="font-semibold text-slate-900 tabular-nums">
@@ -613,7 +534,7 @@ export function PatientDocumentModal({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Follow-Up Date
                   </span>
                   <span className="font-semibold text-slate-900 tabular-nums">
@@ -698,7 +619,7 @@ export function PatientDocumentModal({
               {/* Clinical Findings */}
               <div className="space-y-2.5 rounded-xl border border-slate-200 p-4">
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">
+                  <span className="text-xs text-slate-500 block mb-0.5">
                     Chief Complaints
                   </span>
                   <p className="text-slate-900 font-medium">
@@ -709,7 +630,7 @@ export function PatientDocumentModal({
                 </div>
                 {doc.data.historyOfPresentIllness && (
                   <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">
+                    <span className="text-xs text-slate-500 block mb-0.5">
                       History of Present Illness
                     </span>
                     <p className="text-slate-800 whitespace-pre-wrap">
@@ -719,7 +640,7 @@ export function PatientDocumentModal({
                 )}
                 {doc.data.physicalExamination && (
                   <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">
+                    <span className="text-xs text-slate-500 block mb-0.5">
                       Physical / Clinical Examination
                     </span>
                     <p className="text-slate-800 whitespace-pre-wrap">
@@ -729,7 +650,7 @@ export function PatientDocumentModal({
                 )}
                 {(doc.data.diagnoses || []).length > 0 && (
                   <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">
+                    <span className="text-xs text-slate-500 block mb-1">
                       Diagnoses
                     </span>
                     <div className="flex flex-wrap gap-1.5">
@@ -747,7 +668,7 @@ export function PatientDocumentModal({
                 )}
                 {doc.data.advice && (
                   <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">
+                    <span className="text-xs text-slate-500 block mb-0.5">
                       Clinical Advice &amp; Instructions
                     </span>
                     <p className="text-slate-800 whitespace-pre-wrap">{doc.data.advice}</p>
@@ -781,7 +702,7 @@ export function PatientDocumentModal({
                           key={k}
                           className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2"
                         >
-                          <div className="text-[10px] font-bold uppercase text-slate-400">
+                          <div className="text-xs text-slate-500">
                             {formatWorkupKey(k)}
                           </div>
                           <div className="text-slate-900 font-medium mt-0.5 break-words">
@@ -808,67 +729,67 @@ export function PatientDocumentModal({
             </div>
           )}
 
-          {doc.type === "workup" && mode === "edit" && (
+          {doc.type === "workup" && isEditing && (
             <div className="space-y-3">
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">
+              <label className="block">
+                <span className="mb-1 block font-medium text-slate-700">
                   Chief Complaints (comma-separated)
-                </label>
+                </span>
                 <Input
                   value={workupForm.chiefComplaintsText}
                   onChange={(e) =>
                     setWorkupForm({ ...workupForm, chiefComplaintsText: e.target.value })
                   }
                   placeholder="e.g. Blurred vision, Eye strain"
-                  className="h-8 text-xs"
+                  className="h-9 text-[13px]"
                 />
-              </div>
+              </label>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">BP Systolic</label>
+                <label className="block">
+                  <span className="mb-1 block font-medium text-slate-700">BP Systolic</span>
                   <Input
                     type="number"
                     value={workupForm.systolicBp}
                     onChange={(e) => setWorkupForm({ ...workupForm, systolicBp: e.target.value })}
-                    className="h-8 text-xs tabular-nums"
+                    className="h-9 text-[13px] tabular-nums"
                   />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">BP Diastolic</label>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-medium text-slate-700">BP Diastolic</span>
                   <Input
                     type="number"
                     value={workupForm.diastolicBp}
                     onChange={(e) =>
                       setWorkupForm({ ...workupForm, diastolicBp: e.target.value })
                     }
-                    className="h-8 text-xs tabular-nums"
+                    className="h-9 text-[13px] tabular-nums"
                   />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Pulse (bpm)</label>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-medium text-slate-700">Pulse (bpm)</span>
                   <Input
                     type="number"
                     value={workupForm.pulseRate}
                     onChange={(e) => setWorkupForm({ ...workupForm, pulseRate: e.target.value })}
-                    className="h-8 text-xs tabular-nums"
+                    className="h-9 text-[13px] tabular-nums"
                   />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">SpO2 (%)</label>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-medium text-slate-700">SpO2 (%)</span>
                   <Input
                     type="number"
                     value={workupForm.spo2}
                     onChange={(e) => setWorkupForm({ ...workupForm, spo2: e.target.value })}
-                    className="h-8 text-xs tabular-nums"
+                    className="h-9 text-[13px] tabular-nums"
                   />
-                </div>
+                </label>
               </div>
 
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">
+              <label className="block">
+                <span className="mb-1 block font-medium text-slate-700">
                   History of Present Illness
-                </label>
+                </span>
                 <Textarea
                   rows={2}
                   value={workupForm.historyOfPresentIllness}
@@ -877,12 +798,12 @@ export function PatientDocumentModal({
                   }
                   className="min-h-[56px] text-xs"
                 />
-              </div>
+              </label>
 
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">
+              <label className="block">
+                <span className="mb-1 block font-medium text-slate-700">
                   Physical / Clinical Examination
-                </label>
+                </span>
                 <Textarea
                   rows={2}
                   value={workupForm.physicalExamination}
@@ -891,31 +812,31 @@ export function PatientDocumentModal({
                   }
                   className="min-h-[56px] text-xs"
                 />
-              </div>
+              </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div className="sm:col-span-2">
-                  <label className="font-semibold text-slate-700 block mb-1">
+                <label className="block sm:col-span-2">
+                  <span className="mb-1 block font-medium text-slate-700">
                     Clinical Advice &amp; Instructions
-                  </label>
+                  </span>
                   <Textarea
                     rows={2}
                     value={workupForm.advice}
                     onChange={(e) => setWorkupForm({ ...workupForm, advice: e.target.value })}
                     className="min-h-[56px] text-xs"
                   />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Follow-Up Date</label>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-medium text-slate-700">Follow-Up Date</span>
                   <Input
                     type="date"
                     value={workupForm.followUpDate}
                     onChange={(e) =>
                       setWorkupForm({ ...workupForm, followUpDate: e.target.value })
                     }
-                    className="h-8 text-xs"
+                    className="h-9 text-[13px]"
                   />
-                </div>
+                </label>
               </div>
 
               {Object.keys(workupForm.workupDataJson).length > 0 && (
@@ -942,7 +863,7 @@ export function PatientDocumentModal({
                                 },
                               }))
                             }
-                            className="h-7 text-xs"
+                            className="h-9 text-[13px]"
                           />
                         </div>
                       );
@@ -954,139 +875,108 @@ export function PatientDocumentModal({
           )}
 
           {/* ==================== 2. PRESCRIPTION ==================== */}
-          {doc.type === "prescription" && mode === "view" && (
+          {doc.type === "prescription" && !isEditing && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              {doc.data.status !== "APPROVED" && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+                  This prescription is a draft. The doctor approves it in OPD before it can be billed.
+                </p>
+              )}
+              <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                    Prescribing Doctor
-                  </span>
-                  <span className="font-semibold text-slate-900">
-                    {doc.data.doctorName || "Consulting Doctor"}
-                  </span>
+                  <dt className="text-xs text-slate-500">Chief complaint</dt>
+                  <dd className="font-medium text-slate-900">{doc.data.chiefComplaint || "Not recorded"}</dd>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                    Chief Complaint
-                  </span>
-                  <span className="font-medium text-slate-900">
-                    {doc.data.chiefComplaint || "—"}
-                  </span>
+                  <dt className="text-xs text-slate-500">Follow-up</dt>
+                  <dd className="font-medium text-slate-900">
+                    {doc.data.followUpDate ? shortDate(doc.data.followUpDate) : "Not set"}
+                    {doc.data.followUpInstructions && ` · ${doc.data.followUpInstructions}`}
+                  </dd>
                 </div>
-                <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                    Follow-Up Date
-                  </span>
-                  <span className="font-semibold text-slate-900 tabular-nums">
-                    {doc.data.followUpDate
-                      ? new Date(doc.data.followUpDate).toLocaleDateString("en-IN")
-                      : "Not specified"}
-                  </span>
-                </div>
-              </div>
+              </dl>
 
-              <div className="rounded-xl border border-slate-200 overflow-hidden">
-                <div className="bg-slate-50 px-3.5 py-2 border-b border-slate-200 font-bold text-[11px] uppercase tracking-wider text-slate-600">
-                  Prescribed Medicines ({(doc.data.itemsJson || []).length})
-                </div>
-                {(doc.data.itemsJson || []).length === 0 ? (
-                  <div className="p-4 text-center text-slate-500">No medicines listed.</div>
+              <section className="overflow-hidden rounded-xl border border-slate-200">
+                <h3 className="border-b border-slate-200 px-4 py-2 text-[13px] font-semibold text-slate-900">
+                  Medicines
+                </h3>
+                {medicines.length > 0 ? (
+                  <MedicineTable medicines={medicines} />
                 ) : (
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-100 text-[11px] font-semibold text-slate-500">
-                        <th className="py-2 px-3">Medicine</th>
-                        <th className="py-2 px-3">Dosage</th>
-                        <th className="py-2 px-3">Frequency</th>
-                        <th className="py-2 px-3">Duration</th>
-                        <th className="py-2 px-3">Instructions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {doc.data.itemsJson!.map((m, idx) => (
-                        <tr key={idx}>
-                          <td className="py-2 px-3 font-semibold text-slate-900">
-                            {m.brandName || m.genericName || "Medicine"}
-                            {m.genericName && m.brandName && (
-                              <span className="block text-[10px] font-normal text-slate-500">
-                                {m.genericName}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2 px-3 text-slate-700">{m.dosage || "—"}</td>
-                          <td className="py-2 px-3 text-slate-700">{m.frequency || "—"}</td>
-                          <td className="py-2 px-3 text-slate-700 tabular-nums">
-                            {m.durationDays ? `${m.durationDays} days` : "—"}
-                          </td>
-                          <td className="py-2 px-3 text-slate-600">{m.instructions || "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <p className="px-4 py-3 text-slate-500">No medicines on this prescription.</p>
                 )}
-              </div>
+              </section>
+
+              {(doc.data.therapiesJson ?? []).length > 0 && (
+                <section className="rounded-xl border border-slate-200">
+                  <h3 className="border-b border-slate-200 px-4 py-2 text-[13px] font-semibold text-slate-900">
+                    Therapies and tests
+                  </h3>
+                  <ul className="divide-y divide-slate-100">
+                    {doc.data.therapiesJson!.map((item, idx) => (
+                      <li key={idx} className="px-4 py-2">
+                        <span className="font-semibold text-slate-900">{item.therapyName}</span>
+                        <span className="ml-2 text-slate-600">
+                          {[
+                            item.itemType === "test" ? "Test" : "Therapy",
+                            item.frequency,
+                            item.duration,
+                            item.instructions,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {doc.data.advice && (
+                <div>
+                  <h3 className="text-xs text-slate-500">Advice</h3>
+                  <p className="whitespace-pre-wrap text-slate-900">{doc.data.advice}</p>
+                </div>
+              )}
             </div>
           )}
 
-          {doc.type === "prescription" && mode === "edit" && (
+          {doc.type === "prescription" && isEditing && (
             <div className="space-y-3">
-              {doc.data.status === "APPROVED" ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
-                  <div className="flex items-center gap-2 font-bold text-amber-900">
-                    <Lock className="h-4 w-4" />
-                    Approved Prescription is Clinically Locked
-                  </div>
-                  <p className="text-amber-800">
-                    Signed and approved prescriptions cannot be altered for patient safety. You can
-                    print, send this prescription to the patient, or open OPD Clinical to create a
-                    new revised prescription.
-                  </p>
-                  <Link
-                    href={`/opd?patientId=${patientId}${
-                      doc.data.appointmentId ? `&appointmentId=${doc.data.appointmentId}` : ""
-                    }`}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Open in OPD Clinical
-                  </Link>
-                </div>
-              ) : (
-                <>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <div>
-                      <label className="font-semibold text-slate-700 block mb-1">
+                    <label className="block">
+                      <span className="mb-1 block font-medium text-slate-700">
                         Chief Complaint
-                      </label>
+                      </span>
                       <Input
                         value={rxForm.chiefComplaint}
                         onChange={(e) =>
                           setRxForm({ ...rxForm, chiefComplaint: e.target.value })
                         }
-                        className="h-8 text-xs"
+                        className="h-9 text-[13px]"
                       />
-                    </div>
-                    <div>
-                      <label className="font-semibold text-slate-700 block mb-1">Diagnosis</label>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block font-medium text-slate-700">Diagnosis</span>
                       <Input
                         value={rxForm.diagnosis}
                         onChange={(e) => setRxForm({ ...rxForm, diagnosis: e.target.value })}
-                        className="h-8 text-xs"
+                        className="h-9 text-[13px]"
                       />
-                    </div>
-                    <div>
-                      <label className="font-semibold text-slate-700 block mb-1">
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block font-medium text-slate-700">
                         Follow-Up Date
-                      </label>
+                      </span>
                       <Input
                         type="date"
                         value={rxForm.followUpDate}
                         onChange={(e) =>
                           setRxForm({ ...rxForm, followUpDate: e.target.value })
                         }
-                        className="h-8 text-xs"
+                        className="h-9 text-[13px]"
                       />
-                    </div>
+                    </label>
                   </div>
 
                   <div className="space-y-2">
@@ -1104,15 +994,15 @@ export function PatientDocumentModal({
                               {
                                 brandName: "",
                                 genericName: "",
-                                dosage: "1-0-1",
-                                frequency: "Twice daily",
-                                durationDays: 5,
-                                instructions: "After food",
+                                dosage: "",
+                                frequency: "",
+                                durationDays: 0,
+                                instructions: "",
                               },
                             ],
                           }))
                         }
-                        className="h-7 text-xs gap-1"
+                        className="h-9 text-[13px] gap-1"
                       >
                         <Plus className="h-3 w-3" /> Add Medicine
                       </Button>
@@ -1120,9 +1010,10 @@ export function PatientDocumentModal({
                     {rxForm.items.map((item, idx) => (
                       <div
                         key={idx}
-                        className="grid grid-cols-12 gap-1.5 items-center rounded-lg border border-slate-200 p-2 bg-slate-50/50"
+                        className="grid grid-cols-2 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/50 p-2.5 sm:grid-cols-12 sm:gap-1.5"
                       >
                         <Input
+                          aria-label={`Medicine name, medicine ${idx + 1}`}
                           placeholder="Medicine name"
                           value={item.brandName}
                           onChange={(e) => {
@@ -1130,9 +1021,10 @@ export function PatientDocumentModal({
                             next[idx] = { ...next[idx], brandName: e.target.value };
                             setRxForm({ ...rxForm, items: next });
                           }}
-                          className="col-span-4 h-7 text-xs bg-white"
+                          className="col-span-2 sm:col-span-4 h-9 text-[13px] bg-white"
                         />
                         <Input
+                          aria-label={`Dosage, medicine ${idx + 1}`}
                           placeholder="Dosage"
                           value={item.dosage}
                           onChange={(e) => {
@@ -1140,9 +1032,10 @@ export function PatientDocumentModal({
                             next[idx] = { ...next[idx], dosage: e.target.value };
                             setRxForm({ ...rxForm, items: next });
                           }}
-                          className="col-span-2 h-7 text-xs bg-white"
+                          className="sm:col-span-2 h-9 text-[13px] bg-white"
                         />
                         <Input
+                          aria-label={`Frequency, medicine ${idx + 1}`}
                           placeholder="Frequency"
                           value={item.frequency}
                           onChange={(e) => {
@@ -1150,24 +1043,26 @@ export function PatientDocumentModal({
                             next[idx] = { ...next[idx], frequency: e.target.value };
                             setRxForm({ ...rxForm, items: next });
                           }}
-                          className="col-span-2 h-7 text-xs bg-white"
+                          className="sm:col-span-2 h-9 text-[13px] bg-white"
                         />
                         <Input
                           type="number"
                           min={1}
+                          aria-label={`Days, medicine ${idx + 1}`}
                           placeholder="Days"
-                          value={item.durationDays}
+                          value={item.durationDays || ""}
                           onChange={(e) => {
                             const next = [...rxForm.items];
                             next[idx] = {
                               ...next[idx],
-                              durationDays: Number(e.target.value) || 1,
+                              durationDays: Number(e.target.value) || 0,
                             };
                             setRxForm({ ...rxForm, items: next });
                           }}
-                          className="col-span-1 h-7 text-xs bg-white tabular-nums"
+                          className="sm:col-span-1 h-9 text-[13px] bg-white tabular-nums"
                         />
                         <Input
+                          aria-label={`Instructions, medicine ${idx + 1}`}
                           placeholder="Instructions"
                           value={item.instructions}
                           onChange={(e) => {
@@ -1175,7 +1070,7 @@ export function PatientDocumentModal({
                             next[idx] = { ...next[idx], instructions: e.target.value };
                             setRxForm({ ...rxForm, items: next });
                           }}
-                          className="col-span-2 h-7 text-xs bg-white"
+                          className="sm:col-span-2 h-9 text-[13px] bg-white"
                         />
                         <button
                           type="button"
@@ -1185,33 +1080,36 @@ export function PatientDocumentModal({
                               items: prev.items.filter((_, i) => i !== idx),
                             }))
                           }
-                          className="col-span-1 flex justify-center text-rose-500 hover:text-rose-700 cursor-pointer"
-                          title="Remove"
+                          className="flex h-9 cursor-pointer items-center justify-center rounded-md text-rose-700 hover:bg-rose-50 sm:col-span-1"
+                          aria-label={`Remove medicine ${idx + 1}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     ))}
                   </div>
-                </>
-              )}
             </div>
           )}
 
           {/* ==================== 3. INVOICE / BILL ==================== */}
-          {doc.type === "invoice" && mode === "view" && (
+          {doc.type === "invoice" && !isEditing && (
             <div className="space-y-4">
+              {isDraftBill && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+                  This bill is a draft. Nothing is due until it is issued.
+                </p>
+              )}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Payment Status
                   </span>
                   <span className="font-bold uppercase text-slate-900">
-                    {doc.data.paymentStatus || doc.data.status}
+                    {isDraftBill ? "Draft" : (doc.data.paymentStatus || doc.data.status).replaceAll("_", " ")}
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Payment Mode
                   </span>
                   <span className="font-semibold uppercase text-slate-900">
@@ -1219,7 +1117,7 @@ export function PatientDocumentModal({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Amount Paid
                   </span>
                   <span className="font-bold text-emerald-700 tabular-nums">
@@ -1227,11 +1125,11 @@ export function PatientDocumentModal({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Balance Due
                   </span>
                   <span className="font-bold text-rose-700 tabular-nums">
-                    {formatCurrencyINR(Number(doc.data.balanceDue || 0))}
+                    {formatCurrencyINR(due)}
                   </span>
                 </div>
               </div>
@@ -1299,14 +1197,14 @@ export function PatientDocumentModal({
 
               {doc.data.notes && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">
+                  <span className="text-xs text-slate-500 block mb-0.5">
                     Notes
                   </span>
                   <p className="text-slate-800">{doc.data.notes}</p>
                 </div>
               )}
 
-              {loadingInvoiceExtra ? (
+              {invoicePayments === null ? (
                 <div className="text-slate-400 flex items-center gap-1.5">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   Loading payment receipts...
@@ -1314,7 +1212,7 @@ export function PatientDocumentModal({
               ) : (
                 invoicePayments.length > 0 && (
                   <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
-                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                    <div className="text-xs text-slate-600">
                       Recorded Payments
                     </div>
                     {invoicePayments.map((p) => (
@@ -1336,147 +1234,12 @@ export function PatientDocumentModal({
             </div>
           )}
 
-          {doc.type === "invoice" && mode === "edit" && (
-            <div className="space-y-3">
-              {doc.data.status !== "DRAFT" ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
-                  <div className="flex items-center gap-2 font-bold text-amber-900">
-                    <Lock className="h-4 w-4" />
-                    {doc.data.status} Invoice is Financially Locked
-                  </div>
-                  <p className="text-amber-800">
-                    Issued or paid invoices cannot be edited directly. Open the Billing console to
-                    record payments or view the full invoice ledger.
-                  </p>
-                  <Link
-                    href={`/billing/invoices/${doc.data.id}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Open in Billing Console
-                  </Link>
-                </div>
-              ) : (
-                <>
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-700">Line Items</span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          setInvoiceForm((prev) => ({
-                            ...prev,
-                            items: [
-                              ...prev.items,
-                              {
-                                description: "",
-                                quantity: 1,
-                                unitPrice: 0,
-                                discountPercent: 0,
-                                taxRatePercent: 0,
-                                category: "consultation",
-                              },
-                            ],
-                          }))
-                        }
-                        className="h-7 text-xs gap-1"
-                      >
-                        <Plus className="h-3 w-3" /> Add Item
-                      </Button>
-                    </div>
-                    {invoiceForm.items.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="grid grid-cols-12 gap-1.5 items-center rounded-lg border border-slate-200 p-2 bg-slate-50/50"
-                      >
-                        <Input
-                          placeholder="Service description"
-                          value={item.description}
-                          onChange={(e) => {
-                            const next = [...invoiceForm.items];
-                            next[idx] = { ...next[idx], description: e.target.value };
-                            setInvoiceForm({ ...invoiceForm, items: next });
-                          }}
-                          className="col-span-5 h-7 text-xs bg-white"
-                        />
-                        <Input
-                          type="number"
-                          min={1}
-                          placeholder="Qty"
-                          value={item.quantity}
-                          onChange={(e) => {
-                            const next = [...invoiceForm.items];
-                            next[idx] = { ...next[idx], quantity: Number(e.target.value) || 1 };
-                            setInvoiceForm({ ...invoiceForm, items: next });
-                          }}
-                          className="col-span-2 h-7 text-xs bg-white tabular-nums"
-                        />
-                        <Input
-                          type="number"
-                          min={0}
-                          placeholder="Rate"
-                          value={item.unitPrice}
-                          onChange={(e) => {
-                            const next = [...invoiceForm.items];
-                            next[idx] = { ...next[idx], unitPrice: Number(e.target.value) || 0 };
-                            setInvoiceForm({ ...invoiceForm, items: next });
-                          }}
-                          className="col-span-2 h-7 text-xs bg-white tabular-nums"
-                        />
-                        <Input
-                          type="number"
-                          min={0}
-                          max={100}
-                          placeholder="Disc %"
-                          value={item.discountPercent}
-                          onChange={(e) => {
-                            const next = [...invoiceForm.items];
-                            next[idx] = {
-                              ...next[idx],
-                              discountPercent: Number(e.target.value) || 0,
-                            };
-                            setInvoiceForm({ ...invoiceForm, items: next });
-                          }}
-                          className="col-span-2 h-7 text-xs bg-white tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setInvoiceForm((prev) => ({
-                              ...prev,
-                              items: prev.items.filter((_, i) => i !== idx),
-                            }))
-                          }
-                          className="col-span-1 flex justify-center text-rose-500 hover:text-rose-700 cursor-pointer"
-                          title="Remove"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <div>
-                    <label className="font-semibold text-slate-700 block mb-1">Invoice Notes</label>
-                    <Textarea
-                      rows={2}
-                      value={invoiceForm.notes}
-                      onChange={(e) => setInvoiceForm({ ...invoiceForm, notes: e.target.value })}
-                      className="min-h-[56px] text-xs"
-                    />
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
           {/* ==================== 4. APPOINTMENT ==================== */}
-          {doc.type === "appointment" && mode === "view" && (
+          {doc.type === "appointment" && !isEditing && (
             <div className="space-y-4">
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Doctor
                   </span>
                   <span className="font-semibold text-slate-900 flex items-center gap-1 mt-0.5">
@@ -1485,7 +1248,7 @@ export function PatientDocumentModal({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Branch / Department
                   </span>
                   <span className="font-medium text-slate-900">
@@ -1493,7 +1256,7 @@ export function PatientDocumentModal({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Priority &amp; Fee
                   </span>
                   <span className="font-semibold text-slate-900 capitalize">
@@ -1505,7 +1268,7 @@ export function PatientDocumentModal({
 
               <div className="rounded-xl border border-slate-200 p-4 space-y-2.5">
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  <span className="text-xs text-slate-500 block">
                     Chief Complaints
                   </span>
                   <p className="text-slate-900">
@@ -1514,7 +1277,7 @@ export function PatientDocumentModal({
                 </div>
                 {doc.data.diagnosisSummary && (
                   <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                    <span className="text-xs text-slate-500 block">
                       Diagnosis Summary
                     </span>
                     <p className="text-slate-900">{doc.data.diagnosisSummary}</p>
@@ -1522,7 +1285,7 @@ export function PatientDocumentModal({
                 )}
                 {doc.data.consultationNotes && (
                   <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                    <span className="text-xs text-slate-500 block">
                       Consultation Notes
                     </span>
                     <p className="text-slate-800 whitespace-pre-wrap">
@@ -1532,50 +1295,40 @@ export function PatientDocumentModal({
                 )}
                 {doc.data.treatmentPlan && (
                   <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                    <span className="text-xs text-slate-500 block">
                       Treatment Plan
                     </span>
                     <p className="text-slate-800 whitespace-pre-wrap">{doc.data.treatmentPlan}</p>
                   </div>
                 )}
               </div>
-
-              <div>
-                <Link
-                  href={`/opd?patientId=${patientId}&appointmentId=${doc.data.id}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Open Visit in OPD Clinical
-                </Link>
-              </div>
             </div>
           )}
 
-          {doc.type === "appointment" && mode === "edit" && (
+          {doc.type === "appointment" && isEditing && (
             <div className="space-y-3">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Date</label>
+                <label className="block">
+                  <span className="mb-1 block font-medium text-slate-700">Date</span>
                   <Input
                     type="date"
                     value={apptForm.appointmentDate}
                     onChange={(e) =>
                       setApptForm({ ...apptForm, appointmentDate: e.target.value })
                     }
-                    className="h-8 text-xs"
+                    className="h-9 text-[13px]"
                   />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Time Slot</label>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-medium text-slate-700">Time Slot</span>
                   <Input
                     value={apptForm.timeSlot}
                     onChange={(e) => setApptForm({ ...apptForm, timeSlot: e.target.value })}
-                    className="h-8 text-xs font-mono"
+                    className="h-9 text-[13px] font-mono"
                   />
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Status</label>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-medium text-slate-700">Status</span>
                   <select
                     value={apptForm.status}
                     onChange={(e) => setApptForm({ ...apptForm, status: e.target.value })}
@@ -1589,9 +1342,9 @@ export function PatientDocumentModal({
                     <option value="cancelled">Cancelled</option>
                     <option value="no_show">No Show</option>
                   </select>
-                </div>
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Priority</label>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-medium text-slate-700">Priority</span>
                   <select
                     value={apptForm.priority}
                     onChange={(e) => setApptForm({ ...apptForm, priority: e.target.value })}
@@ -1601,33 +1354,33 @@ export function PatientDocumentModal({
                     <option value="urgent">Urgent</option>
                     <option value="emergency">Emergency</option>
                   </select>
-                </div>
+                </label>
               </div>
 
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Chief Complaints</label>
+              <label className="block">
+                <span className="mb-1 block font-medium text-slate-700">Chief Complaints</span>
                 <Input
                   value={apptForm.chiefComplaints}
                   onChange={(e) => setApptForm({ ...apptForm, chiefComplaints: e.target.value })}
-                  className="h-8 text-xs"
+                  className="h-9 text-[13px]"
                 />
-              </div>
+              </label>
 
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">
+              <label className="block">
+                <span className="mb-1 block font-medium text-slate-700">
                   Diagnosis Summary
-                </label>
+                </span>
                 <Input
                   value={apptForm.diagnosisSummary}
                   onChange={(e) => setApptForm({ ...apptForm, diagnosisSummary: e.target.value })}
-                  className="h-8 text-xs"
+                  className="h-9 text-[13px]"
                 />
-              </div>
+              </label>
 
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">
+              <label className="block">
+                <span className="mb-1 block font-medium text-slate-700">
                   Consultation Notes
-                </label>
+                </span>
                 <Textarea
                   rows={2}
                   value={apptForm.consultationNotes}
@@ -1636,69 +1389,92 @@ export function PatientDocumentModal({
                   }
                   className="min-h-[56px] text-xs"
                 />
-              </div>
+              </label>
 
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Treatment Plan</label>
+              <label className="block">
+                <span className="mb-1 block font-medium text-slate-700">Treatment Plan</span>
                 <Textarea
                   rows={2}
                   value={apptForm.treatmentPlan}
                   onChange={(e) => setApptForm({ ...apptForm, treatmentPlan: e.target.value })}
                   className="min-h-[56px] text-xs"
                 />
-              </div>
+              </label>
             </div>
           )}
         </div>
 
-        {/* Footer Actions */}
-        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/90 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onPrint(doc)}
-              className="h-8 text-xs gap-1.5 cursor-pointer"
-            >
-              <Printer className="h-3.5 w-3.5 text-blue-600" />
-              Print
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onSendToPatient(doc)}
-              className="h-8 text-xs gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5" />
-              Send to Patient
-            </Button>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenChange(false)}
-              className="h-8 text-xs cursor-pointer"
-            >
-              Close
-            </Button>
-            {mode === "edit" && !isLockedForEdit && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={saving}
-                onClick={handleSave}
-                className="h-8 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold gap-1.5 cursor-pointer"
-              >
-                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Save Changes
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
+          {isEditing ? (
+            <>
+              <Button type="button" variant="outline" size="sm" disabled={saving} onClick={stopEditing} className="max-md:h-11">
+                Cancel
               </Button>
-            )}
-          </div>
+              <Button type="button" size="sm" disabled={saving} onClick={handleSave} className="max-md:h-11">
+                {saving && <Loader2 className="animate-spin" />}
+                Save changes
+              </Button>
+            </>
+          ) : (
+            <>
+              <MoreMenu
+                label="More actions for this record"
+                text="More"
+                size="sm"
+                actions={[
+                  { label: "Edit", icon: Pencil, onSelect: startEditing, isHidden: isLockedForEdit },
+                  { label: "Print", icon: Printer, onSelect: () => onPrint(doc), isHidden: isDraftBill || !hasMainAction },
+                  { label: "Send on WhatsApp", icon: Send, onSelect: () => onSendToPatient(doc), isHidden: isDraftBill },
+                  {
+                    label: "Open in OPD",
+                    icon: Stethoscope,
+                    href: `/opd?patientId=${patientId}${opdAppointmentId ? `&appointmentId=${opdAppointmentId}` : ""}`,
+                    isHidden: doc.type === "invoice",
+                  },
+                ]}
+              />
+              <div className="ml-auto flex items-center gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)} className="max-md:h-11">
+                  Close
+                </Button>
+                {hasUnbilled && doc.type === "prescription" ? (
+                  <Button size="sm" asChild className="max-md:h-11">
+                    <Link
+                      href={billHref(patientId, {
+                        appointmentId: doc.data.appointmentId,
+                        doctorId: doc.data.doctorId,
+                        prescriptionId: doc.data.id,
+                      })}
+                    >
+                      <Receipt />
+                      Bill medicines
+                    </Link>
+                  </Button>
+                ) : isDraftBill ? (
+                  canBill && (
+                    <Button size="sm" asChild className="max-md:h-11">
+                      <Link href={`/billing?draft=${doc.data.id}`}>
+                        <Pencil />
+                        Continue draft
+                      </Link>
+                    </Button>
+                  )
+                ) : canBill && due > 0 ? (
+                  <Button size="sm" asChild className="max-md:h-11">
+                    <Link href={`/billing/invoices/${doc.data.id}`}>
+                      <IndianRupee />
+                      Collect payment
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button type="button" size="sm" onClick={() => onPrint(doc)} className="max-md:h-11">
+                    <Printer />
+                    Print
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </DialogContent>
     </Dialog>

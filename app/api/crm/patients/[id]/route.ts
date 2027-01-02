@@ -9,7 +9,8 @@ import { branches } from "@/db/schema/branches";
 import { opdConsultations } from "@/db/schema/clinical";
 import { prescriptions } from "@/db/schema/prescriptions";
 import { invoices } from "@/db/schema/billing";
-import { requireApiAccess, handleAuthError, getStaffAccessContext } from "@/lib/auth-guard";
+import { requireApiAccess, handleAuthError, getStaffAccessContext, roleHasPermission } from "@/lib/auth-guard";
+import { PatientCareService } from "@/services/domain/patient-care-service";
 import { normalizePhoneE164 } from "@/lib/phone";
 
 const updatePatientSchema = z.object({
@@ -119,7 +120,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
       });
     }
 
-    const [patientAppointments, patientWorkups, patientPrescriptions, patientInvoices] =
+    const canViewBilling = roleHasPermission(role, { billing: ["read"] });
+    const [patientAppointments, patientWorkups, patientPrescriptions, patientInvoices, care] =
       await Promise.all([
         db
           .select({
@@ -209,6 +211,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
             chiefComplaint: prescriptions.chiefComplaint,
             diagnosis: prescriptions.diagnosis,
             itemsJson: prescriptions.itemsJson,
+            therapiesJson: prescriptions.therapiesJson,
+            advice: prescriptions.advice,
+            followUpInstructions: prescriptions.followUpInstructions,
             followUpDate: prescriptions.followUpDate,
             approvedAt: prescriptions.approvedAt,
             createdAt: prescriptions.createdAt,
@@ -224,17 +229,15 @@ export async function GET(request: NextRequest, context: RouteContext) {
           )
           .orderBy(desc(prescriptions.createdAt))
           .limit(50),
-        db
-          .select()
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.organizationId, clinicId),
-              eq(invoices.patientId, id)
-            )
-          )
-          .orderBy(desc(invoices.createdAt))
-          .limit(50),
+        canViewBilling
+          ? db
+              .select()
+              .from(invoices)
+              .where(and(eq(invoices.organizationId, clinicId), eq(invoices.patientId, id)))
+              .orderBy(desc(invoices.createdAt))
+              .limit(50)
+          : [],
+        PatientCareService.getSummary(clinicId, id, { canViewBilling }),
       ]);
 
     return NextResponse.json({
@@ -246,6 +249,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       opdConsultations: patientWorkups,
       prescriptions: patientPrescriptions,
       invoices: patientInvoices,
+      care,
     });
   } catch (error) {
     return handleAuthError(error);

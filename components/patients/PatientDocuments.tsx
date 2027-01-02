@@ -5,6 +5,7 @@ import { AlertCircle, ExternalLink, FileText, Image as ImageIcon, Loader2, Trash
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { documentUrl, usePatientDocuments } from "@/hooks/usePatientDocuments";
 import {
   DOCUMENT_ACCEPT,
@@ -18,18 +19,21 @@ interface PatientDocumentsProps {
   patientId: string;
   /** The visit the document belongs to, when it is added from one. */
   appointmentId?: string | null;
+  /** Shows the saved documents first, with adding behind a button. */
+  listFirst?: boolean;
 }
 
 const LABEL = "text-[11px] font-medium text-slate-600 block mb-1";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Lists the documents on a patient's record and adds new ones. */
-export function PatientDocuments({ patientId, appointmentId = null }: PatientDocumentsProps) {
+export function PatientDocuments({ patientId, appointmentId = null, listFirst = false }: PatientDocumentsProps) {
   const { documents, loadError, add, remove } = usePatientDocuments(patientId);
   const [file, setFile] = React.useState<File | null>(null);
   const [title, setTitle] = React.useState("");
   const [category, setCategory] = React.useState<PatientDocumentCategory>("lab");
   const [notes, setNotes] = React.useState("");
+  const [isAdding, setIsAdding] = React.useState(!listFirst);
   const [busy, setBusy] = React.useState(false);
   const [problem, setProblem] = React.useState<string | null>(null);
   /** The document whose removal is waiting for a second click. */
@@ -78,6 +82,7 @@ export function PatientDocuments({ patientId, appointmentId = null }: PatientDoc
     setFile(null);
     setTitle("");
     setNotes("");
+    if (listFirst) setIsAdding(false);
   };
 
   const handleRemove = async (id: string) => {
@@ -93,7 +98,30 @@ export function PatientDocuments({ patientId, appointmentId = null }: PatientDoc
 
   return (
     <div className="space-y-3.5 text-xs">
-      <form onSubmit={handleSave} className="space-y-3">
+      {listFirst && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-slate-600">Reports, scans and prescriptions from other clinics.</p>
+          <Button
+            type="button"
+            size="sm"
+            variant={isAdding ? "outline" : "default"}
+            aria-expanded={isAdding}
+            className="max-md:h-11"
+            onClick={() => {
+              setIsAdding((open) => !open);
+              setProblem(null);
+            }}
+          >
+            {!isAdding && <Upload />}
+            {isAdding ? "Close" : "Add document"}
+          </Button>
+        </div>
+      )}
+      {isAdding && (
+      <form
+        onSubmit={handleSave}
+        className={cn("space-y-3", listFirst && "rounded-xl border border-slate-200 bg-slate-50 p-3.5")}
+      >
         <div className="relative rounded-lg border-2 border-dashed border-slate-300 p-4 text-center transition-colors hover:bg-slate-50/50">
           <input
             key={file ? "chosen" : "empty"}
@@ -164,6 +192,7 @@ export function PatientDocuments({ patientId, appointmentId = null }: PatientDoc
           </Button>
         </div>
       </form>
+      )}
 
       {(problem || loadError) && (
         <p role="alert" className="flex items-start gap-1.5 text-xs font-medium text-rose-700">

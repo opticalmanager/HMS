@@ -945,6 +945,8 @@ export function InvoiceBuilder({
               amount,
               testOrderId,
               carePlanId,
+              prescriptionId,
+              prescriptionItem,
             },
             index
           ) => ({
@@ -958,6 +960,9 @@ export function InvoiceBuilder({
             amount,
             ...(testOrderId ? { testOrderId } : {}),
             ...(carePlanId ? { carePlanId } : {}),
+            ...(prescriptionId && prescriptionItem !== undefined
+              ? { prescriptionId, prescriptionItem }
+              : {}),
           })
         ) ?? null,
       settings: prefOverrides,
@@ -1130,6 +1135,9 @@ export function InvoiceBuilder({
           discount: row.discount,
           ...(row.testOrderId ? { testOrderId: row.testOrderId } : {}),
           ...(row.carePlanId ? { carePlanId: row.carePlanId } : {}),
+          ...(row.prescriptionId && row.prescriptionItem !== undefined
+            ? { prescriptionId: row.prescriptionId, prescriptionItem: row.prescriptionItem }
+            : {}),
         })),
         notes: `Payment Option: ${paymentOption.toUpperCase()} · Mode: ${paymentMode.toUpperCase()}`,
         ...settlement,

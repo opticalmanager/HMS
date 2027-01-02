@@ -18,6 +18,8 @@ const billLineSchema = z.object({
   amount: z.number().finite(),
   testOrderId: z.string().uuid().optional(),
   carePlanId: z.string().uuid().optional(),
+  prescriptionId: z.string().uuid().optional(),
+  prescriptionItem: z.number().int().min(0).max(200).optional(),
 });
 
 /** What stands in the bill form but is not in any bill yet. */

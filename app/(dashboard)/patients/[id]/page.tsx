@@ -1,1208 +1,510 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import {
-  Paperclip,
-  ArrowLeft,
-  Calendar,
-  FileText,
-  Pill,
-  Receipt,
-  Printer,
-  Sparkles,
-  Phone,
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  Building2,
-  Stethoscope,
-  RefreshCw,
-  AlertCircle,
-  MessageSquare,
-  Pencil,
-  Send,
-  Eye,
-} from "lucide-react";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
-import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
+import { useParams, useSearchParams } from "next/navigation";
+import { AlertCircle, ArrowLeft } from "lucide-react";
 import { AppointmentBookingModal } from "@/components/appointments/AppointmentBookingModal";
+import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
 import { PatientFormsTab } from "@/components/forms/PatientFormsTab";
-import { PatientDocuments } from "@/components/patients/PatientDocuments";
-import { PatientEditDialog } from "@/components/patients/PatientEditDialog";
-import { getLocalDateStr } from "@/utils/appointment-time";
-import type { MockPrintData } from "@/components/print/PrintoutEngine";
-import type { PrintTemplateType } from "@/lib/print-defaults";
-import { OPD_WORKUP_META } from "@/lib/validations/opd-workup";
-import { WORKUP_INTERNAL_KEYS } from "@/lib/opd-workup-format";
-import { readSwrCache } from "@/lib/client-swr";
 import {
   PatientDocumentModal,
-  formatWorkupKey,
-  formatWorkupValue,
   type PatientAppointmentRecord,
-  type PatientWorkupRecord,
-  type PatientPrescriptionRecord,
-  type PatientInvoiceRecord,
   type PatientDocumentSelection,
+  type PatientInvoiceRecord,
+  type PatientPrescriptionRecord,
+  type PatientWorkupRecord,
 } from "@/components/patients/PatientDocumentModal";
+import { PatientDocuments } from "@/components/patients/PatientDocuments";
+import { PatientEditDialog } from "@/components/patients/PatientEditDialog";
 import {
   SendPatientWhatsAppModal,
   type PatientWhatsAppDocType,
 } from "@/components/patients/SendPatientWhatsAppModal";
-import { mapPatientRowToUi, type PatientRow } from "@/utils/patient-mapper";
+import { BillsTab } from "@/components/patients/profile/BillsTab";
+import { MedicinesTab } from "@/components/patients/profile/MedicinesTab";
+import { OverviewTab } from "@/components/patients/profile/OverviewTab";
+import { PatientHeader } from "@/components/patients/profile/PatientHeader";
+import { VisitsTab } from "@/components/patients/profile/VisitsTab";
+import {
+  buildClinicalPrintData,
+  buildInvoicePrintData,
+  toSlipAppointment,
+} from "@/components/patients/profile/print-data";
+import {
+  money,
+  plural,
+  shortDate,
+  type ProfileTab,
+  type RecordHandlers,
+} from "@/components/patients/profile/shared";
+import type { MockPrintData } from "@/components/print/PrintoutEngine";
+import { UniversalPrintModal } from "@/components/print/UniversalPrintModal";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { formState, usePatientForms } from "@/hooks/usePatientForms";
+import { useStaffAccess } from "@/hooks/useStaffAccess";
+import { isCurrentMedicine, unbilledItems, type PatientCareSummary } from "@/lib/patients/care-summary";
+import { groupVisits } from "@/lib/patients/visits";
+import type { PrintTemplateType } from "@/lib/print-defaults";
+import { cn } from "@/lib/utils";
 import type { Appointment } from "@/types/hms";
+import { getLocalDateStr } from "@/utils/appointment-time";
+import { mapPatientRowToUi, type PatientRow } from "@/utils/patient-mapper";
 
-export default function PatientDetailPage() {
-  const params = useParams<{ id: string }>();
-  const patientId = params?.id;
+interface PatientRecords {
+  patient: PatientRow;
+  appointments: PatientAppointmentRecord[];
+  workups: PatientWorkupRecord[];
+  prescriptions: PatientPrescriptionRecord[];
+  invoices: PatientInvoiceRecord[];
+  care: PatientCareSummary;
+}
 
-  const [patient, setPatient] = useState<PatientRow | null>(null);
-  const [appointments, setAppointments] = useState<PatientAppointmentRecord[]>([]);
-  const [workups, setWorkups] = useState<PatientWorkupRecord[]>([]);
-  const [prescriptions, setPrescriptions] = useState<PatientPrescriptionRecord[]>([]);
-  const [invoices, setInvoices] = useState<PatientInvoiceRecord[]>([]);
+interface PrintJob {
+  template: PrintTemplateType;
+  title: string;
+  data: Partial<MockPrintData>;
+  templates: Array<{ id: PrintTemplateType; label: string }>;
+}
 
-  const [activeTab, setActiveTab] = useState<"workups" | "prescriptions" | "invoices" | "appointments" | "documents" | "forms">("workups");
-  const [loading, setLoading] = useState(true);
+const TABS: Array<{ id: ProfileTab; label: string }> = [
+  { id: "overview", label: "Overview" },
+  { id: "visits", label: "Visits" },
+  { id: "medicines", label: "Medicines" },
+  { id: "bills", label: "Bills" },
+  { id: "documents", label: "Documents" },
+  { id: "forms", label: "Forms" },
+];
+const isTab = (value: string | null): value is ProfileTab => TABS.some((tab) => tab.id === value);
+
+const CLINICAL_TEMPLATES: Record<"opd_treatment" | "opd_case_paper" | "opd_consent_form" | "lab_order", string> = {
+  opd_treatment: "OPD Treatment (Rx)",
+  opd_case_paper: "OPD Case Paper",
+  opd_consent_form: "Consent Form",
+  lab_order: "Lab / Order",
+};
+const clinicalTemplates = (first: "opd_treatment" | "opd_case_paper"): PrintJob["templates"] =>
+  (Object.keys(CLINICAL_TEMPLATES) as Array<keyof typeof CLINICAL_TEMPLATES>)
+    .sort((a, b) => Number(b === first) - Number(a === first))
+    .map((id) => ({ id, label: CLINICAL_TEMPLATES[id] }));
+
+const WHATSAPP_TYPE: Record<PatientDocumentSelection["type"], PatientWhatsAppDocType> = {
+  invoice: "invoice",
+  prescription: "prescription",
+  workup: "medical_record",
+  appointment: "appointment",
+};
+const UPCOMING = new Set(["scheduled", "pending_approval", "arrived"]);
+
+function PatientProfile() {
+  const patientId = useParams<{ id: string }>()?.id ?? "";
+  const tabParam = useSearchParams().get("tab");
+  const activeTab: ProfileTab = isTab(tabParam) ? tabParam : "overview";
+
+  const { access } = useStaffAccess();
+  const hasPage = (page: string) =>
+    access?.role === "owner" || Boolean(access?.allowedPages.includes(page));
+
+  const [records, setRecords] = useState<PatientRecords | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const { forms, error: formsError, reload: reloadForms } = usePatientForms(patientId);
 
-  // Document Viewer / Editor Modal state
-  const [docModalOpen, setDocModalOpen] = useState(false);
-  const [docModalMode, setDocModalMode] = useState<"view" | "edit">("view");
-  const [selectedDoc, setSelectedDoc] = useState<PatientDocumentSelection | null>(null);
+  const [record, setRecord] = useState<{ doc: PatientDocumentSelection; mode: "view" | "edit" } | null>(null);
+  const [slip, setSlip] = useState<Appointment | null>(null);
+  const [printJob, setPrintJob] = useState<PrintJob | null>(null);
+  const [whatsApp, setWhatsApp] = useState<{ type?: PatientWhatsAppDocType; docId: string | null } | null>(null);
+  const [isBooking, setIsBooking] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const tabsRef = useRef<HTMLDivElement>(null);
 
-  // Token Slip Print Modal state (for Appointment documents)
-  const [tokenPrintOpen, setTokenPrintOpen] = useState(false);
-  const [tokenPrintAppt, setTokenPrintAppt] = useState<Appointment | null>(null);
-
-  // Inline appointment booking modal state
-  const [bookingOpen, setBookingOpen] = useState(false);
-
-  // Print Modal state using Clinic Print Settings
-  const [printOpen, setPrintOpen] = useState(false);
-  const [printTemplate, setPrintTemplate] = useState<PrintTemplateType>("opd_treatment");
-  const [printTitle, setPrintTitle] = useState<string>("Clinic Printout");
-  const [printData, setPrintData] = useState<Partial<MockPrintData>>({});
-  const [printTemplatesList, setPrintTemplatesList] = useState<
-    Array<{ id: PrintTemplateType; label: string }>
-  >([
-    { id: "opd_treatment", label: "OPD Treatment (Rx)" },
-    { id: "opd_case_paper", label: "OPD Case Paper" },
-  ]);
-
-  // WhatsApp Send Modal
-  const [waOpen, setWaOpen] = useState(false);
-  const [waInitialType, setWaInitialType] = useState<PatientWhatsAppDocType | undefined>(undefined);
-  const [waInitialDocId, setWaInitialDocId] = useState<string | null>(null);
-
-  // Edit Patient Profile Modal
-  const [editOpen, setEditOpen] = useState(false);
-
-  const loadPatientRecords = useCallback(async () => {
+  const loadRecords = useCallback(async () => {
     if (!patientId) return;
-    setLoading(true);
-    setError(null);
+    setIsRefreshing(true);
     try {
-      const res = await fetch(`/api/crm/patients/${patientId}?include=records`);
+      const res = await fetch(`/api/crm/patients/${encodeURIComponent(patientId)}?include=records`, {
+        cache: "no-store",
+      });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to load patient record");
-      }
-      setPatient(data.patient);
-      setAppointments(data.appointments || []);
-      setWorkups(data.opdConsultations || []);
-      setPrescriptions(data.prescriptions || []);
-      setInvoices(data.invoices || []);
+      if (!res.ok || !data.success) throw new Error(data.error || "The patient could not be loaded.");
+      const next: PatientRecords = {
+        patient: data.patient,
+        appointments: data.appointments ?? [],
+        workups: data.opdConsultations ?? [],
+        prescriptions: data.prescriptions ?? [],
+        invoices: data.invoices ?? [],
+        care: data.care,
+      };
+      setRecords(next);
+      setError(null);
+      // An open record shows what was just saved, not the copy from before.
+      setRecord((shown) => {
+        if (!shown) return shown;
+        const { type, data: old } = shown.doc;
+        const list = { workup: next.workups, prescription: next.prescriptions, invoice: next.invoices, appointment: next.appointments }[type];
+        const fresh = list.find((row) => row.id === old.id);
+        return fresh ? { ...shown, doc: { type, data: fresh } as PatientDocumentSelection } : shown;
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load patient");
+      setError(err instanceof Error ? err.message : "The patient could not be loaded.");
     } finally {
-      setLoading(false);
+      setIsRefreshing(false);
     }
   }, [patientId]);
 
   useEffect(() => {
-    loadPatientRecords();
-  }, [loadPatientRecords]);
-
-  useEffect(() => {
-    window.addEventListener("hms-patients-updated", loadPatientRecords);
-    return () => window.removeEventListener("hms-patients-updated", loadPatientRecords);
-  }, [loadPatientRecords]);
-
-  const openDocModal = (
-    selection: PatientDocumentSelection,
-    mode: "view" | "edit" = "view"
-  ) => {
-    setSelectedDoc(selection);
-    setDocModalMode(mode);
-    setDocModalOpen(true);
-  };
-
-  const buildClinicalPrintPayload = (
-    targetWorkup?: PatientWorkupRecord,
-    targetRx?: PatientPrescriptionRecord,
-    targetAppt?: PatientAppointmentRecord
-  ): Partial<MockPrintData> => {
-    if (!patient) return {};
-    const workupJson = (targetWorkup?.workupDataJson || {}) as Record<string, unknown>;
-    const excludedWorkupKeys = new Set([
-      ...WORKUP_INTERNAL_KEYS,
-      "clinicalSummary",
-      "therapies",
-    ]);
-
-    const clinicalFindings = Object.entries(workupJson)
-      .filter(
-        ([k, v]) =>
-          !excludedWorkupKeys.has(k) &&
-          v !== null &&
-          v !== undefined &&
-          String(v).trim() !== ""
-      )
-      .map(([k, v]) => ({
-        label: formatWorkupKey(k),
-        value: formatWorkupValue(v),
-      }))
-      .filter((f) => f.value && f.value !== "—");
-
-    const rawTherapies = Array.isArray(workupJson.therapies)
-      ? (workupJson.therapies as Array<{
-          therapyName?: string;
-          frequency?: string;
-          duration?: string;
-          instructions?: string;
-        }>)
-      : [];
-
-    const therapies = rawTherapies
-      .filter((t) => Boolean(t?.therapyName?.trim()))
-      .map((t) => ({
-        therapyName: String(t.therapyName),
-        frequency: t.frequency || undefined,
-        duration: t.duration || undefined,
-        instructions: t.instructions || undefined,
-      }));
-
-    const diagFromWorkup = (targetWorkup?.diagnoses || [])
-      .map((d) => (d.icdCode ? `[${d.icdCode}] ${d.description}` : d.description))
-      .filter(Boolean)
-      .join(", ");
-
-    const rawSummary =
-      targetWorkup?.historyOfPresentIllness?.trim() ||
-      (typeof workupJson.clinicalSummary === "string" ? workupJson.clinicalSummary.trim() : "") ||
-      targetWorkup?.physicalExamination?.trim() ||
-      "";
-
-    const bp =
-      targetWorkup?.systolicBp && targetWorkup?.diastolicBp
-        ? `${targetWorkup.systolicBp}/${targetWorkup.diastolicBp}`
-        : targetWorkup?.systolicBp
-        ? `${targetWorkup.systolicBp}`
-        : undefined;
-
-    const hasAnyVital = Boolean(
-      bp ||
-        targetWorkup?.pulseRate ||
-        targetWorkup?.temperature ||
-        targetWorkup?.respiratoryRate ||
-        targetWorkup?.spo2 ||
-        targetWorkup?.weightKg
-    );
-
-    const complaints =
-      targetWorkup?.chiefComplaints && targetWorkup.chiefComplaints.length > 0
-        ? targetWorkup.chiefComplaints
-        : targetRx?.chiefComplaint
-        ? [targetRx.chiefComplaint]
-        : targetAppt?.chiefComplaints
-        ? [targetAppt.chiefComplaints]
-        : [];
-
-    const adviceLines: string[] = [];
-    if (targetWorkup?.advice?.trim()) {
-      adviceLines.push(targetWorkup.advice.trim());
-    }
-    if (
-      targetWorkup?.physicalExamination?.trim() &&
-      targetWorkup.physicalExamination.trim() !== rawSummary
-    ) {
-      adviceLines.push(`Examination: ${targetWorkup.physicalExamination.trim()}`);
-    }
-    if (adviceLines.length === 0 && targetAppt?.treatmentPlan?.trim()) {
-      adviceLines.push(targetAppt.treatmentPlan.trim());
-    }
-
-    const causeLabel = targetWorkup?.workupReason
-      ? OPD_WORKUP_META[targetWorkup.workupReason]?.label || targetWorkup.workupReason
-      : targetAppt?.department || undefined;
-
-    const clinicBranding = readSwrCache<{ clinicName?: string }>(
-      "clinic:branding",
-      60 * 60 * 1000
-    );
-
-    return {
-      patientName: patient.fullName,
-      clinicName: clinicBranding?.clinicName || undefined,
-      uhid: patient.uhid || "N/A",
-      age: patient.age ?? "",
-      gender: patient.gender || "",
-      dob: patient.dateOfBirth || undefined,
-      phone: patient.phoneE164 || patient.phone || "",
-      address: patient.address || "",
-      bloodGroup: patient.bloodGroup || undefined,
-      allergies: (patient.allergies || []).filter(Boolean),
-      doctorName:
-        targetWorkup?.doctorName ||
-        targetRx?.doctorName ||
-        targetAppt?.doctorName ||
-        "Consulting Doctor",
-      date: targetWorkup?.consultationDate
-        ? new Date(targetWorkup.consultationDate).toLocaleDateString("en-IN")
-        : targetRx?.createdAt
-        ? new Date(targetRx.createdAt).toLocaleDateString("en-IN")
-        : targetAppt?.appointmentDate || new Date().toLocaleDateString("en-IN"),
-      time: targetRx?.createdAt
-        ? new Date(targetRx.createdAt).toLocaleTimeString("en-IN", { timeStyle: "short" })
-        : targetAppt?.timeSlot || undefined,
-      tokenNo: targetAppt?.tokenNumber ? `TKN-${targetAppt.tokenNumber}` : undefined,
-      vitals: hasAnyVital
-        ? {
-            bp,
-            pulse: targetWorkup?.pulseRate ? `${targetWorkup.pulseRate} bpm` : undefined,
-            temp: targetWorkup?.temperature ? `${targetWorkup.temperature} °F` : undefined,
-            respRate: targetWorkup?.respiratoryRate
-              ? `${targetWorkup.respiratoryRate}/min`
-              : undefined,
-            spo2: targetWorkup?.spo2 ? `${targetWorkup.spo2}%` : undefined,
-            weight: targetWorkup?.weightKg ? `${targetWorkup.weightKg} kg` : undefined,
-          }
-        : undefined,
-      complaints,
-      diagnosis: diagFromWorkup || targetRx?.diagnosis || targetAppt?.diagnosisSummary || "",
-      workupSummary: rawSummary || undefined,
-      clinicalFindings,
-      causeLabel,
-      investigations: (targetWorkup?.labInvestigations || []).filter(Boolean),
-      therapies,
-      medicines: (targetRx?.itemsJson || []).map((item) => ({
-        name: item.brandName || item.genericName || "Medicine",
-        dosage: item.dosage || "",
-        frequency: item.frequency || "",
-        duration: item.durationDays && item.durationDays > 0 ? `${item.durationDays} Days` : "",
-        instructions: item.instructions || "",
-      })),
-      advice: adviceLines,
-      followUp:
-        targetWorkup?.followUpDate ||
-        (targetRx?.followUpDate
-          ? new Date(targetRx.followUpDate).toLocaleDateString("en-IN")
-          : ""),
+    const timer = window.setTimeout(() => void loadRecords(), 0);
+    window.addEventListener("hms-patients-updated", loadRecords);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hms-patients-updated", loadRecords);
     };
+  }, [loadRecords]);
+
+  const visits = useMemo(() => (records ? groupVisits(records) : []), [records]);
+
+  // The open tab is in the address, so Back, refresh and shared links keep it.
+  const setTab = (tab: ProfileTab) => {
+    const url = new URL(window.location.href);
+    if (tab === "overview") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", tab);
+    window.history.replaceState(null, "", url);
+    const top = tabsRef.current?.getBoundingClientRect().top ?? 0;
+    if (top < 0) tabsRef.current?.scrollIntoView({ block: "start" });
   };
 
-  const openPrintPrescription = (rx: PatientPrescriptionRecord) => {
-    if (!patient) return;
-    const appointmentWorkups = rx.appointmentId
-      ? workups.filter((w) => w.appointmentId === rx.appointmentId)
-      : [];
-    const matchedWorkup =
-      appointmentWorkups.find(
-        (w) =>
-          (rx.doctorName && w.doctorName && w.doctorName === rx.doctorName) ||
-          (rx.doctorId && w.doctorRecordId && w.doctorRecordId === rx.doctorId)
-      ) ||
-      appointmentWorkups[0] ||
-      workups[0];
-    const matchedAppt =
-      appointments.find((a) => rx.appointmentId && a.id === rx.appointmentId) ||
-      appointments[0];
-    setPrintTemplate("opd_treatment");
-    setPrintTitle(`Prescription — ${patient.fullName}`);
-    setPrintTemplatesList([
-      { id: "opd_treatment", label: "OPD Treatment (Rx)" },
-      { id: "opd_case_paper", label: "OPD Case Paper" },
-      { id: "opd_consent_form", label: "Consent Form" },
-      { id: "lab_order", label: "Lab / Order" },
-    ]);
-    setPrintData(buildClinicalPrintPayload(matchedWorkup, rx, matchedAppt));
-    setPrintOpen(true);
-  };
-
-  const openPrintInvoice = (inv: PatientInvoiceRecord) => {
-    if (!patient) return;
-    const latestAppt = appointments[0];
-    const rawItems = inv.items || inv.itemsJson || [];
-    setPrintTemplate("opd_billing");
-    setPrintTitle(`Bill ${inv.invoiceNumber} — ${patient.fullName}`);
-    setPrintTemplatesList([
-      { id: "opd_billing", label: "OPD Bill (A4)" },
-      { id: "opd_receipt", label: "OPD Receipt" },
-      { id: "thermal_print", label: "80mm Thermal Bill" },
-    ]);
-    setPrintData({
-      patientName: patient.fullName,
-      uhid: patient.uhid || "N/A",
-      age: patient.age ?? "",
-      gender: patient.gender || "",
-      phone: patient.phoneE164 || patient.phone || "",
-      doctorName: latestAppt?.doctorName || "Consulting Doctor",
-      billNo: inv.invoiceNumber,
-      invoiceNo: inv.invoiceNumber,
-      date: new Date(inv.createdAt).toLocaleDateString("en-IN"),
-      time: new Date(inv.createdAt).toLocaleTimeString("en-IN", { timeStyle: "short" }),
-      paidAmount: Number(inv.amountPaid ?? 0),
-      balanceDue: Number(inv.balanceDue ?? 0),
-      paymentStatus: inv.paymentStatus || inv.status,
-      paymentMode: inv.paymentMode || undefined,
-      invoiceNotes: inv.notes || undefined,
-      billingItems: rawItems.map((item, idx) => {
-        const qty = Number(item.quantity ?? item.qty ?? 1);
-        const rate = Number(item.unitPrice ?? item.rate ?? 0);
-        const discount = Number(item.discount ?? 0);
-        const gstRate = Number(item.taxRatePercent ?? 0);
-        const taxable = Number(item.amount ?? Math.max(0, qty * rate - discount));
-        const tax = Number(item.tax ?? 0);
-        const amount = Number(item.totalPrice ?? taxable + tax);
-        return {
-          srNo: idx + 1,
-          description: item.description || item.tariffName || item.name || "Service",
-          hsn: "",
-          qty,
-          rate,
-          discount,
-          gstRate,
-          taxable,
-          tax,
-          amount,
-        };
-      }),
-    });
-    setPrintOpen(true);
-  };
-
-  const openPrintCasePaper = (specificWorkup?: PatientWorkupRecord) => {
-    if (!patient) return;
-    const targetWorkup = specificWorkup || workups[0];
-    const matchedRx =
-      prescriptions.find(
-        (r) => targetWorkup?.appointmentId && r.appointmentId === targetWorkup.appointmentId
-      ) || prescriptions[0];
-    const matchedAppt =
-      appointments.find(
-        (a) => targetWorkup?.appointmentId && a.id === targetWorkup.appointmentId
-      ) || appointments[0];
-    setPrintTemplate("opd_case_paper");
-    setPrintTitle(`OPD Case Paper — ${patient.fullName}`);
-    setPrintTemplatesList([
-      { id: "opd_case_paper", label: "OPD Case Paper" },
-      { id: "opd_treatment", label: "OPD Treatment (Rx)" },
-      { id: "opd_consent_form", label: "Consent Form" },
-      { id: "lab_order", label: "Lab / Order" },
-    ]);
-    setPrintData(buildClinicalPrintPayload(targetWorkup, matchedRx, matchedAppt));
-    setPrintOpen(true);
-  };
-
-  const openPrintAppointmentToken = (apt: PatientAppointmentRecord) => {
-    if (!patient) return;
-    const mapped: Appointment = {
-      id: apt.id,
-      organizationId: "",
-      patientId: patient.id,
-      patientName: patient.fullName,
-      patientUhid: patient.uhid || "N/A",
-      patientPhone: patient.phoneE164 || patient.phone || "",
-      doctorId: apt.doctorId,
-      doctorName: apt.doctorName || "Consulting Doctor",
-      department: apt.department,
-      appointmentDate: apt.appointmentDate,
-      timeSlot: apt.timeSlot,
-      status: (apt.status as Appointment["status"]) || "scheduled",
-      priority: (apt.priority as Appointment["priority"]) || "normal",
-      tokenNumber: apt.tokenNumber || 1,
-      consultationFee: Number(apt.consultationFee || 0),
-      isPaid: Boolean(apt.isPaid),
-      branchId: apt.branchId || "",
-      branchName: apt.branchName || undefined,
-      branchCode: apt.branchCode || undefined,
-      notes: apt.chiefComplaints || undefined,
-      createdAt: apt.appointmentDate,
-      updatedAt: apt.appointmentDate,
-    };
-    setTokenPrintAppt(mapped);
-    setTokenPrintOpen(true);
-  };
-
-  const handlePrintFromDocModal = (selection: PatientDocumentSelection) => {
-    if (selection.type === "workup") {
-      openPrintCasePaper(selection.data);
-    } else if (selection.type === "prescription") {
-      openPrintPrescription(selection.data);
-    } else if (selection.type === "invoice") {
-      openPrintInvoice(selection.data);
-    } else if (selection.type === "appointment") {
-      openPrintAppointmentToken(selection.data);
-    }
-  };
-
-  const openWaModal = (docContext?: PatientDocumentSelection) => {
-    if (!patient) return;
-    if (docContext?.type === "invoice") {
-      setWaInitialType("invoice");
-      setWaInitialDocId(docContext.data.id);
-    } else if (docContext?.type === "prescription") {
-      setWaInitialType("prescription");
-      setWaInitialDocId(docContext.data.id);
-    } else if (docContext?.type === "workup") {
-      setWaInitialType("medical_record");
-      setWaInitialDocId(docContext.data.id);
-    } else if (docContext?.type === "appointment") {
-      setWaInitialType("appointment");
-      setWaInitialDocId(docContext.data.id);
-    } else {
-      setWaInitialType(undefined);
-      setWaInitialDocId(null);
-    }
-    setWaOpen(true);
-  };
-
-  if (loading) {
-    return (
-      <div className="space-y-4">
-        <div className="h-32 animate-pulse rounded-xl border border-slate-200 bg-white" />
-        <div className="h-96 animate-pulse rounded-xl border border-slate-200 bg-white" />
-      </div>
-    );
-  }
-
-  if (error || !patient) {
-    return (
-      <div className="space-y-4">
-        <Link
-          href="/opd"
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:underline"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to OPD Clinical
-        </Link>
-        <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs font-medium text-rose-700">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error || "Patient not found"}</span>
+  if (!records || records.patient.id !== patientId) {
+    if (error) {
+      return (
+        <div className="space-y-3">
+          <Button variant="outline" size="sm" asChild>
+            <Link href="/patients">
+              <ArrowLeft />
+              All patients
+            </Link>
+          </Button>
+          <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-[13px] font-medium text-rose-800">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+            <span className="flex-1">{error}</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => void loadRecords()}>
+              Try again
+            </Button>
+          </div>
         </div>
-      </div>
-    );
+      );
+    }
+    return <ProfileSkeleton />;
   }
 
-  const allergies = patient.allergies || [];
+  const { patient, appointments, workups, prescriptions, invoices, care } = records;
+  const today = getLocalDateStr();
+  const canBill = Boolean(care.money) && hasPage("billing");
+
+  const printClinical = (
+    template: "opd_treatment" | "opd_case_paper",
+    parts: { workup?: PatientWorkupRecord; rx?: PatientPrescriptionRecord; appointmentId?: string | null }
+  ) => {
+    const appointment = appointments.find((a) => a.id === parts.appointmentId);
+    setPrintJob({
+      template,
+      title: `${template === "opd_treatment" ? "Prescription" : "OPD Case Paper"} — ${patient.fullName}`,
+      data: buildClinicalPrintData(patient, parts.workup, parts.rx, appointment),
+      templates: clinicalTemplates(template),
+    });
+  };
+
+  // A printout only ever combines records of one visit. A visit without a workup prints without one.
+  const printCasePaper = (workup = workups[0]) =>
+    printClinical("opd_case_paper", {
+      workup,
+      rx: prescriptions.find((rx) => workup?.appointmentId && rx.appointmentId === workup.appointmentId),
+      appointmentId: workup?.appointmentId,
+    });
+
+  const handlers: RecordHandlers = {
+    open: (doc, mode = "view") => setRecord({ doc, mode }),
+    send: (doc) => setWhatsApp({ type: WHATSAPP_TYPE[doc.type], docId: doc.data.id }),
+    print: (doc) => {
+      if (doc.type === "appointment") setSlip(toSlipAppointment(patient, doc.data));
+      else if (doc.type === "workup") printCasePaper(doc.data);
+      else if (doc.type === "prescription") {
+        const rx = doc.data;
+        const sameVisit = rx.appointmentId ? workups.filter((w) => w.appointmentId === rx.appointmentId) : [];
+        printClinical("opd_treatment", {
+          rx,
+          workup: sameVisit.find((w) => w.doctorRecordId && w.doctorRecordId === rx.doctorId) ?? sameVisit[0],
+          appointmentId: rx.appointmentId,
+        });
+      } else {
+        const invoice = doc.data;
+        setPrintJob({
+          template: "opd_billing",
+          title: `Bill ${invoice.invoiceNumber} — ${patient.fullName}`,
+          data: buildInvoicePrintData(
+            patient,
+            invoice,
+            appointments.find((a) => a.id === invoice.appointmentId)?.doctorName
+          ),
+          templates: [
+            { id: "opd_billing", label: "OPD Bill (A4)" },
+            { id: "opd_receipt", label: "OPD Receipt" },
+            { id: "thermal_print", label: "80mm Thermal Bill" },
+          ],
+        });
+      }
+    },
+  };
+
+  const open = unbilledItems(care);
+  const openCount = open.medicines.length + open.tests.length + open.therapies.length;
+  const currentCount = care.medicines.filter(isCurrentMedicine).length;
+  const nextVisit = [...visits]
+    .reverse()
+    .find((v) => v.date >= today && v.appointment && UPCOMING.has(v.appointment.status));
+  const waitingForms = (forms ?? []).filter((form) => formState(form) === "WAITING").length;
+  const consent = (forms ?? []).filter((form) => form.templateCategory === "CONSENT");
+  const signed = consent.find((form) => formState(form) === "SIGNED");
+  const consentText = !forms
+    ? { value: formsError ? "Not loaded" : "…", hint: "" }
+    : signed
+      ? { value: "Signed", hint: shortDate(signed.signedAt) }
+      : consent.some((form) => formState(form) === "WAITING")
+        ? { value: "Waiting", hint: "Sent, not signed" }
+        : { value: "Not signed", hint: "No form sent" };
+
+  const summary: Array<{ label: string; value: string; hint: string; tab: ProfileTab; tone?: string }> = [
+    {
+      label: "Current medicines",
+      value: String(currentCount),
+      hint: currentCount > 0 ? "Running now" : "None running",
+      tab: "medicines",
+    },
+    ...(care.money
+      ? [
+          {
+            label: "Not billed",
+            value: plural(openCount, "item"),
+            hint: openCount > 0 ? "Needs a bill" : "All billed",
+            tab: "bills" as const,
+            tone: openCount > 0 ? "text-amber-700" : undefined,
+          },
+          {
+            label: "Balance due",
+            value: money(care.money.balanceDue),
+            hint: care.money.unpaidBills > 0 ? `On ${plural(care.money.unpaidBills, "bill")}` : "Nothing to collect",
+            tab: "bills" as const,
+            tone: care.money.balanceDue > 0 ? "text-rose-700" : undefined,
+          },
+        ]
+      : []),
+    {
+      label: "Next visit",
+      value: nextVisit ? (nextVisit.date === today ? "Today" : shortDate(nextVisit.date)) : "Not booked",
+      hint: nextVisit?.appointment ? nextVisit.appointment.timeSlot : "",
+      tab: "visits",
+    },
+    { label: "Consent form", ...consentText, tab: "forms" },
+  ];
+
+  const counts: Partial<Record<ProfileTab, number>> = {
+    visits: visits.length,
+    medicines: care.medicines.length,
+    bills: care.money ? invoices.length : undefined,
+    forms: forms?.length,
+  };
 
   return (
-    <div className="space-y-5 animate-fade-in">
-      {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Link
-            href="/patients"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            All Patients
-          </Link>
-          <Link
-            href="/opd"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-          >
-            OPD Clinical
-          </Link>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={loadPatientRecords}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
-        </div>
+    <div className="space-y-3.5 animate-fade-in">
+      <PatientHeader
+        patient={patient}
+        canBill={canBill}
+        canUseCopilot={hasPage("copilot")}
+        isRefreshing={isRefreshing}
+        onBook={() => setIsBooking(true)}
+        onEdit={() => setIsEditing(true)}
+        onSend={() => setWhatsApp({ docId: null })}
+        onPrintCasePaper={() => printCasePaper()}
+        onRefresh={() => {
+          void loadRecords();
+          void reloadForms();
+        }}
+      />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setEditOpen(true)}
-          >
-            <Pencil className="h-3.5 w-3.5 text-slate-500" />
-            Edit Profile
-          </Button>
-          <Button
-            type="button"
-            variant="tonal"
-            size="sm"
-            onClick={() => openWaModal()}
-            className="bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
-          >
-            <MessageSquare className="h-3.5 w-3.5" />
-            Send WhatsApp
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => openPrintCasePaper()}
-          >
-            <Printer className="h-3.5 w-3.5 text-blue-600" />
-            Print Case Paper
-          </Button>
-          <Button variant="outline" size="sm" asChild>
-            <Link href={`/billing?patientId=${patient.id}`}>
-              <Receipt className="h-3.5 w-3.5 text-emerald-600" />
-              Create Bill
-            </Link>
-          </Button>
-          <Button
-            variant="tonal"
-            size="sm"
-            asChild
-            className="bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100"
-          >
-            <Link href={`/dashboard/copilot?patientId=${patient.id}`}>
-              <Sparkles className="h-3.5 w-3.5" />
-              AI Copilot
-            </Link>
-          </Button>
-          <Button size="sm" type="button" onClick={() => setBookingOpen(true)}>
-            <Calendar className="h-3.5 w-3.5" />
-            Book Appointment
-          </Button>
-        </div>
-      </div>
+      {error && (
+        <p role="alert" className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+          This page could not be refreshed, so it may be out of date. {error}
+        </p>
+      )}
 
-      {/* Patient Profile Card */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-xl font-bold text-slate-900">{patient.fullName}</h1>
-              {patient.uhid && (
-                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700">
-                  {patient.uhid}
-                </span>
-              )}
-              {patient.gender && (
-                <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold capitalize text-slate-700">
-                  {patient.gender}
-                  {patient.age ? ` · ${patient.age}Y` : ""}
-                </span>
-              )}
-              {patient.bloodGroup && (
-                <span className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
-                  {patient.bloodGroup}
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
-              {(patient.phoneE164 || patient.phone) && (
-                <span className="inline-flex items-center gap-1.5 tabular-nums">
-                  <Phone className="h-3.5 w-3.5 text-slate-400" />
-                  {patient.phoneE164 || patient.phone}
-                </span>
-              )}
-              {patient.address && <span>{patient.address}</span>}
-            </div>
-
-            {allergies.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-800">
-                  <AlertTriangle className="h-3 w-3" />
-                  Allergies: {allergies.join(", ")}
-                </span>
-              </div>
+      <div
+        className={cn(
+          "grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200",
+          summary.length === 5 ? "md:grid-cols-5" : "md:grid-cols-3"
+        )}
+      >
+        {summary.map((item, idx) => (
+          <button
+            key={item.label}
+            type="button"
+            onClick={() => setTab(item.tab)}
+            className={cn(
+              "cursor-pointer bg-white px-4 py-3 text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500",
+              idx === summary.length - 1 && "max-md:col-span-2"
             )}
-          </div>
-
-          {/* Summary KPIs */}
-          <div className="grid grid-cols-4 gap-2 shrink-0">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-center">
-              <p className="text-[10px] font-semibold uppercase text-slate-500">Workups</p>
-              <p className="text-base font-bold text-slate-900 tabular-nums">{workups.length}</p>
-            </div>
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-center">
-              <p className="text-[10px] font-semibold uppercase text-emerald-700">Rx</p>
-              <p className="text-base font-bold text-emerald-700 tabular-nums">{prescriptions.length}</p>
-            </div>
-            <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-center">
-              <p className="text-[10px] font-semibold uppercase text-blue-700">Bills</p>
-              <p className="text-base font-bold text-blue-700 tabular-nums">{invoices.length}</p>
-            </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-center">
-              <p className="text-[10px] font-semibold uppercase text-slate-500">Visits</p>
-              <p className="text-base font-bold text-slate-900 tabular-nums">{appointments.length}</p>
-            </div>
-          </div>
-        </div>
+          >
+            <span className="block text-xs font-medium text-slate-600">{item.label}</span>
+            <span className={cn("block text-base font-bold tabular-nums text-slate-900", item.tone)}>{item.value}</span>
+            <span className="block min-h-4 text-xs text-slate-500">{item.hint}</span>
+          </button>
+        ))}
       </div>
 
-      {/* Section Tabs */}
-      <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100/80 p-1">
-        {(
-          [
-            { id: "workups", label: `Medical Workups (${workups.length})`, icon: FileText },
-            { id: "prescriptions", label: `Prescriptions (${prescriptions.length})`, icon: Pill },
-            { id: "invoices", label: `Bills & Invoices (${invoices.length})`, icon: Receipt },
-            { id: "appointments", label: `Appointments (${appointments.length})`, icon: Calendar },
-            { id: "documents", label: "Documents", icon: Paperclip },
-            { id: "forms", label: "Forms & Consents", icon: FileText },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition",
-                activeTab === tab.id
-                  ? "bg-white text-blue-700 shadow-2xs ring-1 ring-slate-200/80"
-                  : "text-slate-600 hover:text-slate-900"
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* TAB 1: OPD MEDICAL WORKUPS */}
-      {activeTab === "workups" && (
-        <div className="space-y-3">
-          {workups.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
-              No OPD medical workup sheets recorded yet.
-            </div>
-          ) : (
-            workups.map((w) => {
-              const meta = OPD_WORKUP_META[w.workupReason];
-              const entries = Object.entries(w.workupDataJson || {}).filter(
-                ([, val]) => val !== null && val !== undefined && val !== ""
-              );
-              const diagnosisText = (w.diagnoses || [])
-                .map((d) => d.description)
-                .filter(Boolean)
-                .join(", ");
-              const complaintsText = (w.chiefComplaints || []).join(", ");
-
-              return (
-                <div
-                  key={w.id}
-                  onClick={() => openDocModal({ type: "workup", data: w }, "view")}
-                  className="group rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3 cursor-pointer hover:border-blue-300 hover:shadow-sm transition-all"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="text-sm font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
-                        {meta?.label || w.workupReason}
-                      </span>
-                      {w.consultationNumber && (
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
-                          {w.consultationNumber}
-                        </span>
-                      )}
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold",
-                          w.status === "FINALIZED"
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                            : "border-amber-200 bg-amber-50 text-amber-700"
-                        )}
-                      >
-                        {w.status === "FINALIZED" ? (
-                          <CheckCircle2 className="h-3 w-3" />
-                        ) : (
-                          <Clock className="h-3 w-3" />
-                        )}
-                        {w.status}
-                      </span>
-                      <span className="text-xs text-slate-500 tabular-nums">
-                        Date: {w.consultationDate}
-                      </span>
-                    </div>
-
-                    <div
-                      className="flex flex-wrap items-center gap-1.5"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openDocModal({ type: "workup", data: w }, "view")}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Eye className="h-3 w-3 text-slate-500" />
-                        View
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openDocModal({ type: "workup", data: w }, "edit")}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Pencil className="h-3 w-3 text-blue-600" />
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openPrintCasePaper(w)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Printer className="h-3 w-3 text-blue-600" />
-                        Print
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openWaModal({ type: "workup", data: w })}
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                      >
-                        <Send className="h-3 w-3" />
-                        Send
-                      </button>
-                    </div>
-                  </div>
-
-                  {(complaintsText || diagnosisText || w.advice || w.physicalExamination) && (
-                    <div className="grid grid-cols-1 gap-2 rounded-lg bg-slate-50 p-3 text-xs sm:grid-cols-3">
-                      {complaintsText && (
-                        <div>
-                          <span className="font-semibold text-slate-500">Chief Complaint: </span>
-                          <span className="text-slate-800">{complaintsText}</span>
-                        </div>
-                      )}
-                      {diagnosisText && (
-                        <div>
-                          <span className="font-semibold text-slate-500">Diagnosis: </span>
-                          <span className="text-slate-800">{diagnosisText}</span>
-                        </div>
-                      )}
-                      {(w.advice || w.physicalExamination) && (
-                        <div>
-                          <span className="font-semibold text-slate-500">
-                            {w.advice ? "Advice: " : "Examination: "}
-                          </span>
-                          <span className="text-slate-800">
-                            {w.advice || w.physicalExamination}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {entries.length > 0 && (
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                      {entries.slice(0, 8).map(([k, v]) => (
-                        <div
-                          key={k}
-                          className="rounded-lg border border-slate-100 bg-slate-50/50 px-2.5 py-1.5 text-[11px]"
-                        >
-                          <p className="text-[10px] font-semibold text-slate-400">
-                            {formatWorkupKey(k)}
-                          </p>
-                          <p className="truncate font-medium text-slate-800">
-                            {formatWorkupValue(v)}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-      )}
-
-      {/* TAB 2: PRESCRIPTIONS */}
-      {activeTab === "prescriptions" && (
-        <div className="space-y-3">
-          {prescriptions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
-              No prescriptions created for this patient yet.
-            </div>
-          ) : (
-            prescriptions.map((rx) => (
-              <div
-                key={rx.id}
-                onClick={() => openDocModal({ type: "prescription", data: rx }, "view")}
-                className="group rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3 cursor-pointer hover:border-blue-300 hover:shadow-sm transition-all"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
-                      {rx.diagnosis || "OPD Prescription"}
-                    </span>
-                    <span
-                      className={cn(
-                        "rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase",
-                        rx.status === "APPROVED"
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                          : "border-amber-200 bg-amber-50 text-amber-700"
-                      )}
-                    >
-                      {rx.status}
-                    </span>
-                    <span className="text-xs text-slate-500 tabular-nums">
-                      {new Date(rx.createdAt).toLocaleDateString("en-IN")}
-                    </span>
-                  </div>
-                  <div
-                    className="flex flex-wrap items-center gap-1.5"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => openDocModal({ type: "prescription", data: rx }, "view")}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                    >
-                      <Eye className="h-3 w-3 text-slate-500" />
-                      View
-                    </button>
-                    {rx.status !== "APPROVED" && (
-                      <button
-                        type="button"
-                        onClick={() => openDocModal({ type: "prescription", data: rx }, "edit")}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Pencil className="h-3 w-3 text-blue-600" />
-                        Edit
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => openPrintPrescription(rx)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 cursor-pointer"
-                    >
-                      <Printer className="h-3 w-3" />
-                      Print Rx
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openWaModal({ type: "prescription", data: rx })}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                    >
-                      <Send className="h-3 w-3" />
-                      Send
-                    </button>
-                  </div>
-                </div>
-
-                {rx.itemsJson && rx.itemsJson.length > 0 && (
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-100 text-[11px] font-semibold text-slate-500">
-                          <th className="py-2 pr-4">Medicine</th>
-                          <th className="py-2 pr-4">Dosage</th>
-                          <th className="py-2 pr-4">Frequency</th>
-                          <th className="py-2 pr-4">Duration</th>
-                          <th className="py-2">Instructions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {rx.itemsJson.map((m, idx) => (
-                          <tr key={idx}>
-                            <td className="py-2 pr-4 font-semibold text-slate-900">
-                              {m.brandName || m.genericName || "Medicine"}
-                            </td>
-                            <td className="py-2 pr-4 text-slate-600">{m.dosage || "—"}</td>
-                            <td className="py-2 pr-4 text-slate-600">{m.frequency || "—"}</td>
-                            <td className="py-2 pr-4 text-slate-600 tabular-nums">
-                              {m.durationDays ? `${m.durationDays} days` : "—"}
-                            </td>
-                            <td className="py-2 text-slate-600">{m.instructions || "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+      <Tabs value={activeTab} onValueChange={(tab) => isTab(tab) && setTab(tab)} ref={tabsRef}>
+        <div className="overflow-x-auto">
+          <TabsList aria-label="Patient record" className="h-auto w-max">
+            {TABS.map((tab) => (
+              <TabsTrigger key={tab.id} value={tab.id} className="min-h-8 gap-1.5 px-3.5 max-md:min-h-11">
+                {tab.label}
+                {counts[tab.id] !== undefined && (
+                  <span className="tabular-nums text-slate-500">{counts[tab.id]}</span>
                 )}
-              </div>
-            ))
-          )}
+              </TabsTrigger>
+            ))}
+          </TabsList>
         </div>
-      )}
 
-      {/* TAB 3: BILLS & INVOICES */}
-      {activeTab === "invoices" && (
-        <div className="space-y-3">
-          {invoices.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
-              No bills or invoices created for this patient yet.
-            </div>
-          ) : (
-            invoices.map((inv) => {
-              const lineItems = inv.items || inv.itemsJson || [];
-              const displayTotal = Number(inv.grandTotal ?? inv.totalAmount ?? 0);
-              return (
-                <div
-                  key={inv.id}
-                  onClick={() => openDocModal({ type: "invoice", data: inv }, "view")}
-                  className="group rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3 cursor-pointer hover:border-blue-300 hover:shadow-sm transition-all"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="font-mono text-sm font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
-                        {inv.invoiceNumber}
-                      </span>
-                      <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase text-blue-700">
-                        {inv.status}
-                      </span>
-                      <span className="text-sm font-bold text-slate-900 tabular-nums">
-                        ₹{displayTotal.toLocaleString("en-IN")}
-                      </span>
-                    </div>
-                    <div
-                      className="flex flex-wrap items-center gap-1.5"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openDocModal({ type: "invoice", data: inv }, "view")}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        <Eye className="h-3 w-3 text-slate-500" />
-                        View
-                      </button>
-                      {inv.status === "DRAFT" && (
-                        <button
-                          type="button"
-                          onClick={() => openDocModal({ type: "invoice", data: inv }, "edit")}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                        >
-                          <Pencil className="h-3 w-3 text-blue-600" />
-                          Edit
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => openPrintInvoice(inv)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 cursor-pointer"
-                      >
-                        <Printer className="h-3 w-3" />
-                        Print Bill
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openWaModal({ type: "invoice", data: inv })}
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                      >
-                        <Send className="h-3 w-3" />
-                        Send
-                      </button>
-                    </div>
-                  </div>
+        <TabsContent value="overview" className="mt-3.5">
+          <OverviewTab
+            patient={patient}
+            visits={visits}
+            today={today}
+            prescriptions={prescriptions}
+            care={care}
+            waitingForms={waitingForms}
+            canBill={canBill}
+            handlers={handlers}
+            onTab={setTab}
+            onBook={() => setIsBooking(true)}
+            onEdit={() => setIsEditing(true)}
+          />
+        </TabsContent>
+        <TabsContent value="visits" className="mt-3.5">
+          <VisitsTab
+            patientId={patient.id}
+            visits={visits}
+            today={today}
+            care={care}
+            canBill={canBill}
+            handlers={handlers}
+            onBook={() => setIsBooking(true)}
+          />
+        </TabsContent>
+        <TabsContent value="medicines" className="mt-3.5">
+          <MedicinesTab
+            key={patient.id}
+            patientId={patient.id}
+            medicines={care.medicines}
+            prescriptions={prescriptions}
+            canBill={canBill}
+            handlers={handlers}
+          />
+        </TabsContent>
+        <TabsContent value="bills" className="mt-3.5">
+          <BillsTab
+            patientId={patient.id}
+            invoices={invoices}
+            visits={visits}
+            care={care}
+            canBill={canBill}
+            handlers={handlers}
+          />
+        </TabsContent>
+        <TabsContent value="documents" className="mt-3.5">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <PatientDocuments key={patient.id} patientId={patient.id} listFirst />
+          </div>
+        </TabsContent>
+        <TabsContent value="forms" className="mt-3.5">
+          <PatientFormsTab
+            patientId={patient.id}
+            patientName={patient.fullName}
+            patientPhone={patient.phoneE164 || patient.phone}
+            branchId={patient.branchId}
+            forms={forms}
+            error={formsError}
+            onChanged={reloadForms}
+          />
+        </TabsContent>
+      </Tabs>
 
-                  {lineItems.length > 0 && (
-                    <div className="space-y-1 text-xs">
-                      {lineItems.map((item, idx) => (
-                        <div key={idx} className="flex justify-between text-slate-600">
-                          <span>
-                            {item.description || item.tariffName || item.name || "Service"} ×{" "}
-                            {item.quantity ?? item.qty ?? 1}
-                          </span>
-                          <span className="font-semibold text-slate-900 tabular-nums">
-                            ₹
-                            {Number(
-                              item.amount ??
-                                item.totalPrice ??
-                                (item.quantity ?? item.qty ?? 1) * (item.unitPrice ?? item.rate ?? 0)
-                            ).toLocaleString("en-IN")}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-      )}
-
-      {/* TAB 4: APPOINTMENTS */}
-      {activeTab === "appointments" && (
-        <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 shadow-2xs">
-          {appointments.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500">
-              No appointments recorded.
-            </div>
-          ) : (
-            appointments.map((apt) => (
-              <div
-                key={apt.id}
-                onClick={() => openDocModal({ type: "appointment", data: apt }, "view")}
-                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs cursor-pointer hover:bg-slate-50/80 transition-colors"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    {apt.tokenNumber && (
-                      <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
-                        #{apt.tokenNumber}
-                      </span>
-                    )}
-                    <span className="font-bold text-slate-900 tabular-nums">
-                      {apt.appointmentDate} · {apt.timeSlot}
-                    </span>
-                    <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold capitalize text-slate-700">
-                      {apt.status.replace("_", " ")}
-                    </span>
-                    {apt.sessionNumber && apt.totalSessions && (
-                      <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
-                        Session {apt.sessionNumber}/{apt.totalSessions}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3 text-[11px] text-slate-500">
-                    {apt.doctorName && (
-                      <span className="inline-flex items-center gap-1">
-                        <Stethoscope className="h-3 w-3" />
-                        {apt.doctorName}
-                      </span>
-                    )}
-                    {apt.branchCode && (
-                      <span className="inline-flex items-center gap-1">
-                        <Building2 className="h-3 w-3" />
-                        {apt.branchCode}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div
-                  className="flex flex-wrap items-center gap-1.5"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    onClick={() => openDocModal({ type: "appointment", data: apt }, "view")}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                  >
-                    <Eye className="h-3 w-3 text-slate-500" />
-                    View
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openDocModal({ type: "appointment", data: apt }, "edit")}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                  >
-                    <Pencil className="h-3 w-3 text-blue-600" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openPrintAppointmentToken(apt)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                  >
-                    <Printer className="h-3 w-3 text-blue-600" />
-                    Token
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openWaModal({ type: "appointment", data: apt })}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                  >
-                    <Send className="h-3 w-3" />
-                    Send
-                  </button>
-                  <Link
-                    href={`/opd?patientId=${patient.id}&appointmentId=${apt.id}`}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Open in OPD
-                  </Link>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {activeTab === "documents" && (
-        <div className="max-w-3xl rounded-xl border border-slate-200 bg-white p-4">
-          <PatientDocuments key={patient.id} patientId={patient.id} />
-        </div>
-      )}
-
-      {activeTab === "forms" && (
-        <PatientFormsTab
-          patientId={patient.id}
-          patientName={patient.fullName}
-          patientPhone={patient.phoneE164 || patient.phone}
-          branchId={patient.branchId}
-        />
-      )}
-
-      {/* Document Viewer & Editor Modal */}
       <PatientDocumentModal
-        open={docModalOpen}
-        onOpenChange={setDocModalOpen}
-        initialMode={docModalMode}
-        doc={selectedDoc}
+        open={record !== null}
+        onOpenChange={(isOpen) => !isOpen && setRecord(null)}
+        initialMode={record?.mode ?? "view"}
+        doc={record?.doc ?? null}
         patientId={patient.id}
         patientName={patient.fullName}
-        onSaved={loadPatientRecords}
-        onPrint={handlePrintFromDocModal}
-        onSendToPatient={(sel) => {
-          setDocModalOpen(false);
-          openWaModal(sel);
+        care={care}
+        canBill={canBill}
+        onSaved={loadRecords}
+        onPrint={handlers.print}
+        onSendToPatient={(doc) => {
+          setRecord(null);
+          handlers.send(doc);
         }}
       />
-
-      {/* Token Slip Print Modal (for Appointment Token) */}
       <TokenSlipPrintModal
-        open={tokenPrintOpen}
-        onOpenChange={setTokenPrintOpen}
-        appointment={tokenPrintAppt}
+        open={slip !== null}
+        onOpenChange={(isOpen) => !isOpen && setSlip(null)}
+        appointment={slip}
       />
-
-      {/* Inline Appointment Booking Modal (prefilled with this patient) */}
       <AppointmentBookingModal
-        open={bookingOpen}
-        onOpenChange={setBookingOpen}
+        open={isBooking}
+        onOpenChange={setIsBooking}
         initialPatient={mapPatientRowToUi(patient)}
-        initialDate={getLocalDateStr()}
-        onBookSuccess={() => {
-          void loadPatientRecords();
-        }}
+        initialDate={today}
+        onBookSuccess={() => void loadRecords()}
       />
-
-      {/* Clinic Print Settings Modal */}
       <UniversalPrintModal
-        open={printOpen}
-        onOpenChange={setPrintOpen}
-        templateType={printTemplate}
-        title={printTitle}
-        data={printData}
-        availableTemplates={printTemplatesList}
+        open={printJob !== null}
+        onOpenChange={(isOpen) => !isOpen && setPrintJob(null)}
+        templateType={printJob?.template ?? "opd_treatment"}
+        title={printJob?.title ?? ""}
+        data={printJob?.data ?? {}}
+        availableTemplates={printJob?.templates ?? []}
       />
-
-      {/* Send via WhatsApp Modal (Real Document Availability + Notification Settings Template) */}
       <SendPatientWhatsAppModal
-        open={waOpen}
-        onOpenChange={setWaOpen}
+        open={whatsApp !== null}
+        onOpenChange={(isOpen) => !isOpen && setWhatsApp(null)}
         patient={patient}
-        initialDocType={waInitialType}
-        initialDocId={waInitialDocId}
+        initialDocType={whatsApp?.type}
+        initialDocId={whatsApp?.docId ?? null}
       />
-
       <PatientEditDialog
-        patient={editOpen ? patient : null}
-        onClose={() => setEditOpen(false)}
-        onSaved={loadPatientRecords}
+        patient={isEditing ? patient : null}
+        onClose={() => setIsEditing(false)}
+        onSaved={loadRecords}
       />
     </div>
+  );
+}
+
+function ProfileSkeleton() {
+  return (
+    <div className="space-y-3.5" aria-busy="true" aria-label="Loading patient">
+      {["h-28", "h-20", "h-10 w-2/3", "h-80"].map((size) => (
+        <div key={size} className={cn("animate-pulse rounded-xl border border-slate-200 bg-white", size)} />
+      ))}
+    </div>
+  );
+}
+
+export default function PatientDetailPage() {
+  return (
+    <Suspense fallback={<ProfileSkeleton />}>
+      <PatientProfile />
+    </Suspense>
   );
 }

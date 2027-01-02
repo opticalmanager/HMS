@@ -28,6 +28,7 @@ import { collectTestOrderIds } from "@/lib/opd/test-orders";
 import { collectBilledPlans } from "@/lib/opd/therapy-plan";
 import { TestOrderService } from "./test-order-service";
 import { TherapyOrderService } from "./therapy-order-service";
+import { MedicineBillingService } from "./medicine-billing-service";
 import type { ExtractedBillableItem } from "@/lib/validations/clinical-ai";
 
 export class CannotModifyIssuedInvoiceError extends Error {
@@ -76,6 +77,9 @@ export interface GroundedInvoiceItem {
   needsReview: boolean;
   /** The prescribed therapy plan that this line bills. */
   carePlanId?: string;
+  /** The approved prescription, and the position in it, that this line bills. */
+  prescriptionId?: string;
+  prescriptionItem?: number;
 }
 
 export interface CreateDraftInvoiceInput {
@@ -661,6 +665,10 @@ export class BillingDomainService {
       const bill = { organizationId, patientId: issued.patientId, invoiceId: issued.id };
       await TestOrderService.markBilled(tx, bill, collectTestOrderIds(issued.items));
       await TherapyOrderService.markBilled(tx, bill, collectBilledPlans(issued.items));
+      await MedicineBillingService.assertBillable(organizationId, issued.patientId, issued.items, {
+        tx,
+        invoiceId: issued.id,
+      });
 
       const [[patientRow], [branchRow]] = await Promise.all([
         tx
