@@ -7,6 +7,7 @@ export const counterBillItemSchema = z.object({
   unitPrice: z.coerce.number().min(0),
   gstRate: z.coerce.number().min(0).max(100).default(0),
   discount: z.coerce.number().min(0).default(0),
+  testOrderId: z.string().uuid().optional(),
 });
 
 export const billPaymentSchema = z.object({

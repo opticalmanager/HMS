@@ -95,6 +95,7 @@ export function readDraftBill(invoice: {
       gstRate: amount(row.gstRate, row.taxRate, row.taxRatePercent),
       discount: Math.round(discount * 100) / 100,
       amount: amount(row.total, row.amount),
+      ...(typeof row.testOrderId === "string" ? { testOrderId: row.testOrderId } : {}),
     };
   });
 

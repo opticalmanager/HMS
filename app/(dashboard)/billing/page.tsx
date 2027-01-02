@@ -71,6 +71,7 @@ function BillingPageContent() {
   const doctorIdParam = searchParams.get("doctorId") || "";
   const tabParam = searchParams.get("tab") || "";
   const draftParam = searchParams.get("draft") || "";
+  const testsParam = searchParams.get("tests") === "1";
 
   const [activeTab, setTab] = React.useState(tabParam === "history" ? "history" : "create");
   // Once opened, the bill form stays mounted so its entries survive a look at the register.
@@ -162,6 +163,57 @@ function BillingPageContent() {
       active = false;
     };
   }, [patientIdParam, appointmentIdParam, doctorIdParam, draftParam]);
+
+  // Opened from a test order: put the tests that are still to be billed on the bill.
+  const filledTestsForRef = React.useRef("");
+  const formAppointmentId = prefillPatient?.appointmentId ?? "";
+  React.useEffect(() => {
+    if (!testsParam || draftParam || !appointmentIdParam) return;
+    if (formAppointmentId !== appointmentIdParam) return;
+    if (filledTestsForRef.current === appointmentIdParam) return;
+    filledTestsForRef.current = appointmentIdParam;
+    const fillTests = async () => {
+      try {
+        const res = await fetch(
+          `/api/crm/test-orders?appointmentId=${encodeURIComponent(appointmentIdParam)}`
+        );
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success) {
+          throw new Error(data?.error || "The ordered tests could not be loaded.");
+        }
+        const tests = data.tests as Array<{ id: string; name: string }>;
+        if (tests.length === 0) {
+          toast.info("The tests of this visit are already billed or no longer needed.");
+          return;
+        }
+        const result = await fillBill(
+          {
+            items: tests.map((test) => ({
+              description: test.name,
+              category: "diagnostic",
+              testOrderId: test.id,
+            })),
+            // The consultation fee stays on the first bill of the visit only.
+            addToExisting: !data.isVisitBilled,
+          },
+          { patientId: patientIdParam, startNew: false }
+        );
+        if (!result.ok || result.error) {
+          toast.warning(result.error || "The ordered tests could not be filled in.", {
+            duration: 12_000,
+          });
+        } else {
+          toast.success(
+            `${tests.length} ordered test${tests.length === 1 ? "" : "s"} added. Check the prices.`
+          );
+        }
+      } catch (err) {
+        filledTestsForRef.current = "";
+        toast.error(err instanceof Error ? err.message : "The ordered tests could not be loaded.");
+      }
+    };
+    void fillTests();
+  }, [testsParam, draftParam, appointmentIdParam, patientIdParam, formAppointmentId, fillBill]);
 
   const [invoicesList, setInvoicesList] = React.useState<BillingInvoiceRow[]>([]);
   const [loadingInvoices, setLoadingInvoices] = React.useState(false);

@@ -4,6 +4,7 @@ import * as React from "react";
 import { Activity, FlaskConical, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { INVESTIGATION_SUGGESTIONS } from "@/lib/opd/workup-options";
 import type { RxDraftContent } from "@/lib/validations/rx-draft";
 import { cn } from "@/lib/utils";
 
@@ -35,21 +36,6 @@ export function formatTestLine(item: RxCare["therapies"][number]): string {
   const head = meta ? `${item.therapyName} (${meta})` : item.therapyName;
   return item.instructions?.trim() ? `${head}: ${item.instructions.trim()}` : head;
 }
-
-const COMMON_TESTS = [
-  "OCT Macula",
-  "Visual Field / Perimetry",
-  "Corneal Topography",
-  "IOP / Tonometry",
-  "Fundus Photo",
-  "A-Scan / Biometry",
-  "B-Scan",
-  "Schirmer's Test",
-  "Color Vision",
-  "CBC",
-  "FBS / PPBS",
-  "HbA1c",
-];
 
 const COMMON_THERAPIES = [
   "Vision Therapy",
@@ -204,7 +190,7 @@ export function PrescriptionTests({ care, onChange, locked }: CareProps) {
         {!locked && (
           <>
             <div className="flex flex-wrap gap-1">
-              {COMMON_TESTS.map((preset) => {
+              {INVESTIGATION_SUGGESTIONS.map((preset) => {
                 const added = tests.some(
                   (t) => t.therapyName.toLowerCase() === preset.toLowerCase()
                 );

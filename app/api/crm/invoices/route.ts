@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireApiAccess, handleAuthError, getEffectiveBranchScope, assertControl, roleHasPermission, ForbiddenError } from "@/lib/auth-guard";
 import { BillingDomainService } from "@/services/domain/billing-service";
 import { BillReferenceError, CounterBillService } from "@/services/domain/counter-bill-service";
+import { TestOrderNotBillableError } from "@/services/domain/test-order-service";
 import { BillingEntityError } from "@/services/domain/billing-entity-service";
 import { ExtractedBillableItemSchema } from "@/lib/validations/clinical-ai";
 import {
@@ -148,7 +149,11 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
-    if (error instanceof BillingEntityError || error instanceof BillReferenceError) {
+    if (
+      error instanceof BillingEntityError ||
+      error instanceof BillReferenceError ||
+      error instanceof TestOrderNotBillableError
+    ) {
       return NextResponse.json(
         { success: false, error: error.message, code: error.code },
         { status: error.status }

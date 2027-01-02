@@ -327,7 +327,17 @@ export function buildOpdPrintData({
   );
   const investigationsList = Array.from(
     new Set([
-      ...workupForms.flatMap((wf) => wf.investigations || []).filter(Boolean),
+      // The prescription line of a test also has its eye and timing, so it replaces the plain name.
+      ...workupForms
+        .flatMap((wf) => wf.investigations || [])
+        .filter(
+          (name) =>
+            name &&
+            !records.rxTests.some((line) => {
+              const [test, onRx] = [name.toLowerCase(), (line || "").toLowerCase()];
+              return onRx.startsWith(`${test} (`) || onRx.startsWith(`${test}:`);
+            })
+        ),
       ...records.rxTests.filter(Boolean),
     ])
   );

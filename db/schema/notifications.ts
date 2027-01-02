@@ -115,6 +115,10 @@ export type NotificationTemplateEntity = typeof notificationTemplates.$inferSele
 export type NotificationTriggerEntity = typeof notificationTriggers.$inferSelect;
 
 export interface StaffNotificationMetadata {
+  /** Set on notifications that the system wrote, such as "TEST_ORDER". */
+  kind?: string | null;
+  /** The test orders that a "TEST_ORDER" notification is about. */
+  testOrderIds?: string[];
   doctorName?: string | null;
   department?: string | null;
   tokenNumber?: number | null;

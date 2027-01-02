@@ -85,17 +85,27 @@ export const HISTORY_CHECKBOX_ITEMS = [
   "Learning Issues",
   "Surgery",
 ] as const;
+/** The quick tests of the OPD form and of the prescription. One list, so that the names match. */
 export const INVESTIGATION_SUGGESTIONS = [
+  "OCT Macula",
+  "OCT RNFL",
+  "Visual Field / Perimetry",
+  "Corneal Topography",
+  "Tonometry (IOP)",
+  "Fundus Photo",
+  "Dilated Fundoscopy",
+  "Slit-Lamp Exam",
+  "A-Scan / Biometry",
+  "B-Scan",
   "Retinoscopy",
   "Subjective Refraction",
-  "Slit-Lamp Exam",
-  "Tonometry (IOP)",
-  "Dilated Fundoscopy",
-  "OCT Macula / RNFL",
-  "Visual Field",
-  "Corneal Topography",
   "BV Assessment",
+  "Color Vision",
   "Dry Eye Workup",
+  "Schirmer's Test",
+  "CBC",
+  "FBS / PPBS",
+  "HbA1c",
 ] as const;
 
 // --- Myopia Case Sheet ---

@@ -24,6 +24,8 @@ import {
   BillingEntityService,
   buildBillingEntitySnapshot,
 } from "./billing-entity-service";
+import { collectTestOrderIds } from "@/lib/opd/test-orders";
+import { TestOrderService } from "./test-order-service";
 import type { ExtractedBillableItem } from "@/lib/validations/clinical-ai";
 
 export class CannotModifyIssuedInvoiceError extends Error {
@@ -652,6 +654,12 @@ export class BillingDomainService {
         throw new InvoiceNotFoundError();
       }
 
+      await TestOrderService.markBilled(
+        tx,
+        { organizationId, patientId: issued.patientId, invoiceId: issued.id },
+        collectTestOrderIds(issued.items)
+      );
+
       const [[patientRow], [branchRow]] = await Promise.all([
         tx
           .select({ fullName: patients.fullName, phoneE164: patients.phoneE164 })
@@ -959,6 +967,10 @@ export class BillingDomainService {
 
       if (!voided) {
         return existing;
+      }
+
+      if (collectTestOrderIds(voided.items).length > 0) {
+        await TestOrderService.releaseFromBill(tx, organizationId, voided.id);
       }
 
       const [patientRow] = await tx

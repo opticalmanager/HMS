@@ -8,7 +8,9 @@ import { appointments } from "@/db/schema/appointments";
 import { computeLineItemGst } from "@/lib/indian-states";
 import { buildBillNotes } from "@/lib/billing/draft-bill";
 import type { BillHeader, BillPayment, CounterBillItem } from "@/lib/validations/billing";
+import { collectTestOrderIds } from "@/lib/opd/test-orders";
 import { AuditService, type AuditActor } from "@/services/domain/audit-service";
+import { TestOrderService } from "@/services/domain/test-order-service";
 import {
   BillingDomainService,
   CannotModifyIssuedInvoiceError,
@@ -25,6 +27,7 @@ type CounterBillLine = GroundedInvoiceItem & {
   discount: number;
   gstRate: number;
   category?: string;
+  testOrderId?: string;
 };
 
 type BillInput = Omit<BillHeader, "issueImmediately" | "payment" | "branchId"> & {
@@ -104,6 +107,11 @@ export class CounterBillService {
     const [entity] = await Promise.all([
       this.resolveEntity(organizationId, input.billingEntityId),
       this.assertReferences(organizationId, input),
+      TestOrderService.assertBillable(
+        organizationId,
+        input.patientId,
+        collectTestOrderIds(input.items)
+      ),
     ]);
 
     // Enforce non-GST entity default server-side unless explicitly overridden
@@ -138,6 +146,7 @@ export class CounterBillService {
         confidence: 1,
         matchScore: 1,
         needsReview: false,
+        ...(it.testOrderId ? { testOrderId: it.testOrderId } : {}),
       };
     });
 

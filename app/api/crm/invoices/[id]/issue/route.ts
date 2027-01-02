@@ -7,6 +7,7 @@ import {
   InvoiceNotFoundError,
   CannotModifyIssuedInvoiceError,
 } from "@/services/domain/billing-service";
+import { TestOrderNotBillableError } from "@/services/domain/test-order-service";
 
 export async function POST(
   request: NextRequest,
@@ -65,7 +66,10 @@ export async function POST(
           { status: 404 }
         );
       }
-      if (err instanceof CannotModifyIssuedInvoiceError) {
+      if (
+        err instanceof CannotModifyIssuedInvoiceError ||
+        err instanceof TestOrderNotBillableError
+      ) {
         return NextResponse.json(
           { success: false, error: err.message, code: err.code },
           { status: 409 }

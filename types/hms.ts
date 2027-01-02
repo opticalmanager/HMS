@@ -275,6 +275,8 @@ export interface InvoiceItem {
   gstRate: number; // e.g. 0, 5, 12, 18
   discountPercent?: number;
   amount: number;
+  /** The ordered test that this line bills. Issuing the bill marks it as billed. */
+  testOrderId?: string;
 }
 
 export interface Invoice {

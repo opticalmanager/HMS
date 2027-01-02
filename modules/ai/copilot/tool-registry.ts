@@ -41,6 +41,8 @@ export interface SpokenBillItem {
   quantity?: number;
   /** Left out when the speaker gave no price. The Billing page then looks up the tariff. */
   unitPrice?: number;
+  /** Set by the Billing page for a test that the doctor ordered, never by dictation. */
+  testOrderId?: string;
 }
 
 export type SpokenPaymentMode = "cash" | "upi" | "card" | "insurance" | "netbanking";

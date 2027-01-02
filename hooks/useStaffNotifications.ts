@@ -2,9 +2,12 @@
 
 import * as React from "react";
 import { toast } from "sonner";
+import { isTestOrderNotification, type TestOrderView } from "@/lib/opd/test-orders";
 import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 
 export interface StaffNotificationMetadata {
+  kind?: string | null;
+  testOrderIds?: string[];
   doctorName?: string | null;
   department?: string | null;
   tokenNumber?: number | null;
@@ -30,6 +33,8 @@ export interface StaffNotificationItem {
   appointmentId?: string | null;
   branchId?: string | null;
   metadataJson?: StaffNotificationMetadata | null;
+  /** What has become of the tests in a test order notification. */
+  tests?: TestOrderView[];
   isRead: boolean;
   readAt?: string | null;
   isActioned: boolean;
@@ -93,6 +98,7 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
           notifications: list,
           unreadCount: unread,
         });
+        window.dispatchEvent(new Event(NOTIFICATIONS_UPDATED_EVENT));
       }
     } catch {
       // Non-fatal network fallback
@@ -151,9 +157,15 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
           });
 
           const patientTag = item.patientName ? ` · ${item.patientName}` : "";
-          toast.info(`${item.senderName} tagged you (${item.sourcePage}${patientTag})`, {
-            description: item.message,
-          });
+          const isTestOrder = isTestOrderNotification(item.metadataJson);
+          toast.info(
+            isTestOrder
+              ? `Test order from ${item.senderName}${patientTag}`
+              : `${item.senderName} tagged you (${item.sourcePage}${patientTag})`,
+            { description: item.message }
+          );
+          // The live message does not carry the state of the tests.
+          if (isTestOrder) void fetchNotifications();
         } catch {
           // ignore malformed SSE frame
         }
@@ -170,7 +182,7 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
       setStreamConnected(false);
       es?.close();
     };
-  }, [enableStream, syncCacheAndBroadcast]);
+  }, [enableStream, syncCacheAndBroadcast, fetchNotifications]);
 
   const patchNotification = React.useCallback(
     async (id: string, body: { isRead?: boolean; isActioned?: boolean }) => {

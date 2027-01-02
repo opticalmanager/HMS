@@ -8,6 +8,7 @@ import {
   OpdNotFoundError,
   OpdValidationError,
 } from "@/services/domain/opd-service";
+import { TestOrderService } from "@/services/domain/test-order-service";
 import { upsertOpdConsultationSchema } from "@/lib/validations/opd-workup";
 
 export async function GET(request: NextRequest) {
@@ -154,9 +155,21 @@ export async function POST(request: NextRequest) {
       actor: { id: user.id, email: user.email, role },
     });
 
+    // Only a save that the person asked for. Half-typed tests must not reach reception.
+    const testOrders =
+      autosave || input.workupReason !== "GENERAL_OPD"
+        ? null
+        : await TestOrderService.syncAfterSave(clinicId, consultation.appointmentId, {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            role,
+          });
+
     return NextResponse.json({
       success: true,
       consultation,
+      testOrders,
     });
   } catch (error) {
     if (error instanceof OpdNotFoundError) {

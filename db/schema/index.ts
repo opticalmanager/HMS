@@ -36,6 +36,7 @@ export * from "./notifications";
 export * from "./care-plans";
 export * from "./forms";
 export * from "./therapy";
+export * from "./test-orders";
 
 import { relations } from "drizzle-orm";
 import { organizations } from "./organizations";

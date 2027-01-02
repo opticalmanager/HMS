@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { Plus, X, FileText, ArrowUpRight } from "lucide-react";
 import {
   DEFAULT_GENERAL_INVESTIGATIONS,
@@ -12,7 +13,6 @@ import {
   FieldLabel,
   CompactInput,
   CompactTextarea,
-  AddRowButton,
   RemoveRowButton,
 } from "./ClinicalFormPrimitives";
 import { cn } from "@/lib/utils";
@@ -194,6 +194,8 @@ function PadCellInput({
   columns = 4,
   fieldPath,
   className,
+  onCommit,
+  onEnter,
 }: {
   value: string;
   onChange: (val: string) => void;
@@ -204,6 +206,10 @@ function PadCellInput({
   columns?: 2 | 3 | 4;
   fieldPath?: string;
   className?: string;
+  /** The person is done with this cell: they left it or pressed Enter. */
+  onCommit?: () => void;
+  /** Replaces what Enter does by default. */
+  onEnter?: () => void;
 }) {
   const { isHighlighted, clear } = useOpdFieldHighlight(fieldPath);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -273,6 +279,7 @@ function PadCellInput({
         }}
         onBlur={() => {
           window.setTimeout(() => setOpen(false), 140);
+          onCommit?.();
         }}
         onKeyDown={(e) => {
           if (e.key === "Escape" && open) {
@@ -280,6 +287,10 @@ function PadCellInput({
             setOpen(false);
           } else if (e.key === "Tab") {
             setOpen(false);
+          } else if (e.key === "Enter" && onEnter) {
+            e.preventDefault();
+            e.stopPropagation();
+            onEnter();
           }
         }}
         onChange={(e) => {
@@ -336,7 +347,11 @@ function PadCellInput({
                 ) : null}
               </div>
             ) : null}
-            <div className={cn("grid gap-1", gridColsClass)}>
+            <div
+              // Keeps the picker open while its scrollbar is used.
+              onMouseDown={(e) => e.preventDefault()}
+              className={cn("grid max-h-[180px] gap-1 overflow-y-auto", gridColsClass)}
+            >
               {filteredSuggestions.map((opt) => {
                 const isSelected = value.trim().toLowerCase() === opt.toLowerCase();
                 return (
@@ -390,10 +405,16 @@ export function GeneralOpdForm({
   const unaided = data.unaided ?? EMPTY_UNAIDED;
   const aidedPgp = data.aidedPgp ?? EMPTY_AIDED_PGP;
   const prescription = data.prescription ?? EMPTY_PRESCRIPTION;
-  const investigations =
-    data.investigations && data.investigations.length > 0
-      ? data.investigations
-      : DEFAULT_GENERAL_INVESTIGATIONS.map((row) => ({ ...row }));
+  // There is always an empty row to click on, so nobody has to add one first.
+  const investigations = [...(data.investigations ?? [])];
+  while (
+    investigations.length < DEFAULT_GENERAL_INVESTIGATIONS.length ||
+    (!readOnly && investigations.at(-1)?.name?.trim())
+  ) {
+    investigations.push({ checked: false, name: "" });
+  }
+  const orderedCount = investigations.filter((row) => row.checked && row.name?.trim()).length;
+  const investigationsRef = React.useRef<HTMLDivElement>(null);
 
   // Stays open while someone is editing, also after they empty both boxes.
   const [keepFindings, setKeepFindings] = React.useState(false);
@@ -542,16 +563,27 @@ export function GeneralOpdForm({
     onChange({ ...data, investigations: next });
   };
 
-  const addInvestigationRow = () => {
-    if (readOnly) return;
-    onChange({
-      ...data,
-      investigations: [...investigations, { checked: false, name: "" }],
-    });
+  const focusInvestigation = (idx: number) =>
+    investigationsRef.current
+      ?.querySelectorAll<HTMLInputElement>('input[type="text"]')
+      [idx]?.focus();
+
+  const isRepeatedInvestigation = (idx: number) => {
+    const key = investigations[idx]?.name?.trim().toLowerCase();
+    return (
+      Boolean(key) &&
+      investigations.some((row, i) => i !== idx && row.name?.trim().toLowerCase() === key)
+    );
+  };
+
+  const clearRepeatedInvestigation = (idx: number) => {
+    if (readOnly || !isRepeatedInvestigation(idx)) return;
+    toast.info(`${investigations[idx].name.trim()} is already in the list.`);
+    updateInvestigationRow(idx, { checked: false, name: "" });
   };
 
   const removeInvestigationRow = (idx: number) => {
-    if (readOnly || investigations.length <= 1) return;
+    if (readOnly) return;
     onChange({
       ...data,
       investigations: investigations.filter((_, i) => i !== idx),
@@ -921,58 +953,85 @@ export function GeneralOpdForm({
               </div>
             </div>
 
-            {/* INVESTIGATIONS: 6 Checkbox Lines + Add */}
+            {/* INVESTIGATIONS: click a row to pick a test */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <FieldLabel className="text-xs font-bold uppercase tracking-wide text-slate-800 mb-0">
                   INVESTIGATIONS:
                 </FieldLabel>
-                <AddRowButton
-                  label="Add"
-                  onClick={addInvestigationRow}
-                  disabled={readOnly}
-                />
+                {orderedCount > 0 ? (
+                  <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                    {orderedCount} ordered
+                  </span>
+                ) : null}
               </div>
-              <div className="rounded-lg border border-slate-200/90 bg-slate-50/40 p-2 space-y-1.5">
-                {investigations.map((row, idx) => (
-                  <div key={idx} className="flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(row.checked)}
-                      disabled={readOnly}
-                      aria-label={`Investigation ${idx + 1} checkbox`}
-                      onChange={(e) =>
-                        updateInvestigationRow(idx, { checked: e.target.checked })
-                      }
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 shrink-0"
-                    />
-                    <div className="flex-1 min-w-0 rounded border border-slate-200 bg-white overflow-hidden">
-                      <PadCellInput
-                        fieldPath={`investigations.${idx}.name`}
-                        value={row.name ?? ""}
+              <div
+                ref={investigationsRef}
+                className="rounded-lg border border-slate-200/90 bg-slate-50/40 p-2 space-y-1.5"
+              >
+                {investigations.map((row, idx) => {
+                  const hasName = Boolean(row.name?.trim());
+                  const taken = investigations
+                    .filter((_, i) => i !== idx)
+                    .map((other) => other.name?.trim().toLowerCase());
+                  return (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(row.checked && hasName)}
                         disabled={readOnly}
-                        suggestions={INVESTIGATION_SUGGESTIONS}
-                        pickerTitle="Quick Investigation"
-                        columns={2}
-                        placeholder={`Investigation ${idx + 1}...`}
-                        onChange={(val) =>
-                          updateInvestigationRow(idx, {
-                            name: val,
-                            checked: val.trim() ? true : row.checked,
-                          })
+                        aria-label={`Order investigation ${idx + 1}`}
+                        onChange={(e) =>
+                          hasName
+                            ? updateInvestigationRow(idx, { checked: e.target.checked })
+                            : focusInvestigation(idx)
                         }
-                        className="h-7 px-2"
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 shrink-0 cursor-pointer"
                       />
+                      <div
+                        className={cn(
+                          "flex-1 min-w-0 rounded border bg-white overflow-hidden transition-colors",
+                          row.checked && hasName ? "border-blue-300" : "border-slate-200",
+                          !readOnly && "hover:border-blue-400"
+                        )}
+                      >
+                        <PadCellInput
+                          fieldPath={`investigations.${idx}.name`}
+                          value={row.name ?? ""}
+                          disabled={readOnly}
+                          suggestions={INVESTIGATION_SUGGESTIONS.filter(
+                            (name) => !taken.includes(name.toLowerCase())
+                          )}
+                          pickerTitle="Quick Investigation"
+                          columns={2}
+                          placeholder={readOnly ? "" : "Click to choose or type a test"}
+                          onChange={(val) =>
+                            updateInvestigationRow(idx, {
+                              name: val,
+                              checked: Boolean(val.trim()),
+                            })
+                          }
+                          onCommit={() => clearRepeatedInvestigation(idx)}
+                          onEnter={() => {
+                            // Leaving the row clears a repeated test, so stay there for another.
+                            if (isRepeatedInvestigation(idx)) clearRepeatedInvestigation(idx);
+                            else if (hasName) focusInvestigation(idx + 1);
+                          }}
+                          className={cn("h-7 px-2", !readOnly && "cursor-pointer focus:cursor-text")}
+                        />
+                      </div>
+                      {hasName && !readOnly ? (
+                        <RemoveRowButton onClick={() => removeInvestigationRow(idx)} />
+                      ) : null}
                     </div>
-                    {investigations.length > 6 ? (
-                      <RemoveRowButton
-                        onClick={() => removeInvestigationRow(idx)}
-                        disabled={readOnly}
-                      />
-                    ) : null}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
+              {!readOnly ? (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  When you save, ticked tests go to the prescription and to reception.
+                </p>
+              ) : null}
             </div>
           </div>
 

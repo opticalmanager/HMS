@@ -99,6 +99,12 @@ export function useRxDraft(options: RxDraftOptions): RxDraftState {
       const done = await refresh(scopeKey);
       if (!open) return;
       if (done) show(latest.current.start);
+      const loaded = readRxDraft(scopeKey)?.data;
+      // A draft that the OPD form started holds only its tests.
+      if (loaded && !loaded.chiefComplaint && !loaded.diagnosis) {
+        const { chiefComplaint, diagnosis } = latest.current.start;
+        show({ ...loaded, chiefComplaint, diagnosis });
+      }
       setReadyKey(scopeKey);
       if (readRxDraft(scopeKey)?.dirty) rxDraftSync.edited(scopeKey);
     })();

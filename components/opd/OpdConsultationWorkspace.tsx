@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { announceTestOrders } from "@/lib/opd/test-order-notice";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
@@ -1020,6 +1021,7 @@ export function OpdConsultationWorkspace({
         message: "Patient records added successfully & consultation finalized.",
       });
       announceFormsChanged();
+      announceTestOrders(data);
       if (mentionedStaff.length > 0) {
         void sendStaffHandoffNotifications();
       }

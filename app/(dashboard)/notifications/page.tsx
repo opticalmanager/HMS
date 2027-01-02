@@ -14,10 +14,13 @@ import {
   RefreshCw,
   Inbox,
   Sparkles,
+  FlaskConical,
+  Receipt,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { isTestOrderNotification, type TestOrderView } from "@/lib/opd/test-orders";
 import {
   useStaffNotifications,
   type StaffNotificationItem,
@@ -55,6 +58,45 @@ function renderMessageWithMentions(message: string) {
     ) : (
       <React.Fragment key={idx}>{part}</React.Fragment>
     )
+  );
+}
+
+function testLabel({ status, isWithdrawn }: TestOrderView): { text: string; className: string } {
+  if (isWithdrawn) {
+    return { text: "Billed, no longer needed", className: "border-rose-200 bg-rose-50 text-rose-800" };
+  }
+  if (status === "BILLED") {
+    return { text: "Billed", className: "border-emerald-200 bg-emerald-50 text-emerald-800" };
+  }
+  if (status === "CANCELLED") {
+    return { text: "Cancelled", className: "border-slate-200 bg-slate-100 text-slate-500" };
+  }
+  return { text: "To bill", className: "border-amber-200 bg-amber-50 text-amber-900" };
+}
+
+/** The tests of a test order, with what has become of each. */
+function OrderedTests({ tests }: { tests: TestOrderView[] }) {
+  return (
+    <ul className="sm:ml-9 mb-3 flex flex-wrap gap-1.5" aria-label="Ordered tests">
+      {tests.map((test) => {
+        const label = testLabel(test);
+        return (
+          <li
+            key={test.id}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs",
+              label.className
+            )}
+          >
+            <FlaskConical className="h-3 w-3 shrink-0" />
+            <span className={cn("font-semibold", test.status === "CANCELLED" && "line-through")}>
+              {test.name}
+            </span>
+            <span className="text-[11px]">{label.text}</span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -103,6 +145,12 @@ export default function NotificationsPage() {
     router.push(targetPath);
   };
 
+  /** The order is done when its tests are billed, not when the bill is opened. */
+  const handleCreateBill = async (item: StaffNotificationItem) => {
+    if (!item.isRead) await markAsRead(item.id, true);
+    router.push(item.sourcePath);
+  };
+
   const handleOpenInOpd = async (item: StaffNotificationItem) => {
     if (!item.isRead) {
       await markAsRead(item.id, true);
@@ -138,7 +186,7 @@ export default function NotificationsPage() {
               </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Personal @mention alerts tagged directly to you from OPD, Prescriptions, Appointments & Billing.
+              Test orders for your branch, and @mentions of you from OPD, Prescriptions, Appointments & Billing.
             </p>
           </div>
         </div>
@@ -245,6 +293,8 @@ export default function NotificationsPage() {
                 item.metadataJson?.tokenNumber
             );
             const isOpdSource = item.sourcePath?.startsWith("/opd");
+            const isTestOrder = isTestOrderNotification(item.metadataJson);
+            const hasTestsToBill = item.tests?.some((test) => test.status === "ORDERED") ?? false;
 
             return (
               <div
@@ -283,7 +333,7 @@ export default function NotificationsPage() {
                     {item.isActioned && (
                       <Badge className="text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 gap-1">
                         <Check className="h-2.5 w-2.5" />
-                        Carried Forward
+                        {isTestOrder ? "Done" : "Carried Forward"}
                       </Badge>
                     )}
                   </div>
@@ -297,6 +347,8 @@ export default function NotificationsPage() {
                 <p className="text-sm text-slate-800 leading-relaxed mb-3 pl-0 sm:pl-9">
                   {renderMessageWithMentions(item.message)}
                 </p>
+
+                {item.tests && item.tests.length > 0 && <OrderedTests tests={item.tests} />}
 
                 {/* Ongoing Patient Context Card */}
                 {hasPatientContext && (
@@ -355,17 +407,29 @@ export default function NotificationsPage() {
 
                 {/* Action Buttons */}
                 <div className="sm:pl-9 flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => void handleCarryForward(item)}
-                    className="h-8 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
-                  >
-                    <span>Carry Forward Patient</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Button>
+                  {!isTestOrder ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => void handleCarryForward(item)}
+                      className="h-8 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
+                    >
+                      <span>Carry Forward Patient</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  ) : hasTestsToBill ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => void handleCreateBill(item)}
+                      className="h-8 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
+                    >
+                      <Receipt className="h-3.5 w-3.5" />
+                      Create Bill
+                    </Button>
+                  ) : null}
 
-                  {item.patientId && !isOpdSource && (
+                  {item.patientId && !isOpdSource && !isTestOrder && (
                     <Button
                       type="button"
                       variant="outline"

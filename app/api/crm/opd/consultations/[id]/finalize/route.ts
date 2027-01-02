@@ -5,6 +5,7 @@ import {
   OpdDomainService,
   OpdNotFoundError,
 } from "@/services/domain/opd-service";
+import { TestOrderService } from "@/services/domain/test-order-service";
 
 export async function POST(
   request: NextRequest,
@@ -31,9 +32,18 @@ export async function POST(
       scope.isRestricted ? scope.allowedBranchIds : null
     );
 
+    // Finalizing closes every form of the visit, so this looks for the General OPD form itself.
+    const testOrders = await TestOrderService.syncAfterSave(clinicId, consultation.appointmentId, {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role,
+    });
+
     return NextResponse.json({
       success: true,
       consultation,
+      testOrders,
     });
   } catch (error) {
     if (error instanceof OpdNotFoundError) {

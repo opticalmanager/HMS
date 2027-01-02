@@ -14,6 +14,7 @@ import {
   InvalidPaymentError,
   InvoiceNotFoundError,
 } from "@/services/domain/billing-service";
+import { TestOrderNotBillableError } from "@/services/domain/test-order-service";
 import { BillingEntityError } from "@/services/domain/billing-entity-service";
 import {
   BillReferenceError,
@@ -205,7 +206,10 @@ export async function PATCH(
       subtotalNum = 0;
       taxTotalNum = 0;
       discountTotalNum = 0;
+      // The editor does not know about ordered tests, so their link is carried over here.
+      const testOrderIds = new Map(existing.items.map((item) => [item.id, item.testOrderId]));
       computedItems = parsed.data.items.map((item, idx) => {
+        const testOrderId = item.id ? testOrderIds.get(item.id) : undefined;
         const lineGross = item.quantity * item.unitPrice;
         const discountPct = item.discountPercent ?? 0;
         const taxPct = item.taxRatePercent ?? 0;
@@ -226,6 +230,7 @@ export async function PATCH(
           gstRate: taxPct,
           amount: Number(lineAmount.toFixed(2)),
           category: item.category || "consultation",
+          ...(testOrderId ? { testOrderId } : {}),
         };
       });
       grandTotalNum = Math.max(0, subtotalNum - discountTotalNum + taxTotalNum);
@@ -320,6 +325,7 @@ export async function PUT(
       error instanceof CannotModifyIssuedInvoiceError ||
       error instanceof DraftBillChangedError ||
       error instanceof BillReferenceError ||
+      error instanceof TestOrderNotBillableError ||
       error instanceof BillingEntityError ||
       error instanceof InvalidPaymentError
     ) {

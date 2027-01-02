@@ -934,7 +934,17 @@ export function InvoiceBuilder({
       items:
         editedItems?.map(
           (
-            { id, description, category, quantity, unitPrice, gstRate, discount, amount },
+            {
+              id,
+              description,
+              category,
+              quantity,
+              unitPrice,
+              gstRate,
+              discount,
+              amount,
+              testOrderId,
+            },
             index
           ) => ({
             id: id ?? `line-${index}`,
@@ -945,6 +955,7 @@ export function InvoiceBuilder({
             gstRate,
             discount,
             amount,
+            ...(testOrderId ? { testOrderId } : {}),
           })
         ) ?? null,
       settings: prefOverrides,
@@ -1115,6 +1126,7 @@ export function InvoiceBuilder({
           unitPrice: row.unitPrice,
           gstRate: gstMode === "exempt" ? 0 : row.gstRate,
           discount: row.discount,
+          ...(row.testOrderId ? { testOrderId: row.testOrderId } : {}),
         })),
         notes: `Payment Option: ${paymentOption.toUpperCase()} · Mode: ${paymentMode.toUpperCase()}`,
         ...settlement,

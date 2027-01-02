@@ -5,6 +5,7 @@ import { db } from "@/lib/drizzle";
 import { member } from "@/db/schema/auth";
 import { staffNotifications } from "@/db/schema/notifications";
 import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
+import { TestOrderService } from "@/services/domain/test-order-service";
 import { publishStaffNotification } from "@/lib/realtime/notification-bus";
 
 const createNotificationSchema = z.object({
@@ -74,7 +75,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       unreadCount: unreadCountRows[0]?.count ?? 0,
-      notifications: rows,
+      notifications: await TestOrderService.withTestStatus(clinicId, rows),
     });
   } catch (error) {
     return handleAuthError(error);

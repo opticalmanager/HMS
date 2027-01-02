@@ -1,6 +1,7 @@
 "use client";
 
 import { DraftSync, type SendResult, type ServerCopy } from "@/lib/drafts/draft-sync";
+import { announceTestOrders } from "@/lib/opd/test-order-notice";
 import type { AnyOpdWorkupData } from "@/lib/validations/opd-workup";
 import type { RxDraftContent } from "@/lib/validations/rx-draft";
 import {
@@ -83,6 +84,7 @@ export const opdFormSync = new DraftSync<AnyOpdWorkupData>({
     const row = data.consultation as ServerOpdConsultationRecord | undefined;
     if (status === 409 && row) return { kind: "conflict", copy: toFormCopy(row) };
     if (status >= 400 || !row) return refusal(status, data);
+    announceTestOrders(data);
     return { kind: "saved", copy: toFormCopy(row) };
   },
 });

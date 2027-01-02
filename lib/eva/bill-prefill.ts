@@ -78,7 +78,9 @@ export function buildBillLines(params: {
       warnings.push(
         found.ambiguous
           ? `"${item.description}" matches several services with different prices, so enter its price.`
-          : `No price was spoken or found for "${item.description}", so enter it.`
+          : item.testOrderId
+            ? `"${item.description}" is not in your price list, so enter its price.`
+            : `No price was spoken or found for "${item.description}", so enter it.`
       );
     } else if (
       item.unitPrice !== undefined &&
@@ -102,6 +104,7 @@ export function buildBillLines(params: {
       gstRate: found.entry?.gstRate ?? 0,
       discount,
       amount: Math.max(0, gross - discount),
+      ...(item.testOrderId ? { testOrderId: item.testOrderId } : {}),
     };
   });
 
