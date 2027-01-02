@@ -344,6 +344,7 @@ function BillingPageContent() {
         if (!active) return;
         if (!res.ok || !data?.success) throw new Error(data?.error || "The draft could not be opened.");
         if (data.invoice.status !== "DRAFT") {
+          writePageState("billing:open", "");
           router.replace(`/billing/invoices/${data.invoice.id}`);
           return;
         }
@@ -363,6 +364,7 @@ function BillingPageContent() {
         });
         setActiveTab("create");
       } catch (err) {
+        writePageState("billing:open", "");
         if (active) toast.error(err instanceof Error ? err.message : "The draft could not be opened.");
       } finally {
         if (active) setDraftLoading(false);
