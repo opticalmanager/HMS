@@ -832,6 +832,13 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
   - `POST /api/crm/opd/consultations/:id/finalize`: Marks the consultation and any sibling `DRAFT` workup sheets on the same appointment `FINALIZED`, sets `finalizedAt`, and marks the linked appointment `completed`.
 - **RBAC Requirement**: `GET`, `POST` and `PATCH /:id` use `requireOpdAccess()`: the `prescription:read`/`draft` permission, or the `opd` page in that person's Staff Access (limited to their branches). `POST /finalize` needs `{ prescription: ["approve"] }` and `canApprovePrescriptions`. Changing a finalized form without the approve permission returns `409`.
 
+### 46a. Test orders: `GET /api/crm/test-orders?appointmentId=<uuid>`
+- **When orders are made**: `POST /api/crm/opd/consultations` (General OPD, not with `autosave`) and `POST /:id/finalize` call `TestOrderService.syncAfterSave`. It compares the ticked investigations with the visit's orders, updates the Tests of the prescription draft (never an approved prescription) and sends one in-app alert per recipient, only when something changed. The response carries `testOrders: { level, message } | null` for the toast. A failure here never fails the save.
+- **`GET`** returns the tests still to be billed: `{ success, tests: [{ id, name }], isVisitBilled }`. `404` outside the person's branches, `503 NOT_SET_UP` until migration `0017` is applied.
+- **Billing**: lines of `POST /api/crm/invoices` and `PUT /api/crm/invoices/:id` accept `testOrderId`. A test of another patient, or one already billed or cancelled, answers `409 TEST_NOT_BILLABLE`, also when the bill is issued.
+- `GET /api/crm/notifications` adds `tests: [{ id, name, status, isWithdrawn }]` to alerts with `metadataJson.kind = "TEST_ORDER"`.
+- **RBAC Requirement**: `{ billing: ["read"] }` and the `billing` page.
+
 ### 46b. `GET / PUT / DELETE /api/crm/opd/rx-drafts`
 - **Purpose**: The prescription that is being written, shared by the OPD pop-up and the prescription page (`RxDraftService`, `hooks/useRxDraft.ts`). It is not a prescription yet and is never printed or counted.
 - `PUT { appointmentId, draft, expectedUpdatedAt }` answers `409 { code: "CONFLICT", draft, updatedAt }` when another computer saved in between.

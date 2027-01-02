@@ -31,6 +31,7 @@ import {
 import { getDefaultAccessForRole } from "@/lib/staff-access";
 import { replaceDraftBillSchema } from "@/lib/validations/billing";
 import { createEmptyWorkupData } from "@/lib/validations/opd-workup";
+import type { PrescriptionTherapyItem } from "@/db/schema/prescriptions";
 import type { RxDraftContent } from "@/lib/validations/rx-draft";
 import { BillingDomainService } from "@/services/domain/billing-service";
 import { CounterBillService } from "@/services/domain/counter-bill-service";
@@ -65,14 +66,14 @@ describe("Test order rules", () => {
   });
 
   test("keeps details that were entered on the prescription", () => {
-    const items = [
-      { itemType: "test" as const, therapyName: "CBC", frequency: "", instructions: "" },
-      { itemType: "test" as const, therapyName: "OCT Macula", frequency: "OU" },
-      { itemType: "therapy" as const, therapyName: "CBC" },
+    const items: PrescriptionTherapyItem[] = [
+      { itemType: "test", therapyName: "CBC", frequency: "", instructions: "" },
+      { itemType: "test", therapyName: "OCT Macula", frequency: "OU" },
+      { itemType: "therapy", therapyName: "CBC" },
     ];
     const result = applyTestsToCare(
       items,
-      [{ itemType: "test" as const, therapyName: "oct macula" }],
+      [{ itemType: "test", therapyName: "oct macula" }],
       ["cbc", "OCT Macula"]
     );
     assert.deepEqual(result.items, [items[1], items[2]]);

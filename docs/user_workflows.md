@@ -81,6 +81,14 @@ flowchart LR
 
 ---
 
+### Ordering tests and billing them
+1. **Order:** On General OPD, click an Investigations row, pick or type a test, and press Enter for the next row. There is always one empty row, and the same test cannot be added twice.
+2. **Save or Finalize:** The ticked tests appear in the Tests section of the prescription. Details entered there (eye, timing, notes) are kept. An approved prescription is not changed, and the doctor is told so. Autosave sends nothing.
+3. **Alert:** The receptionists of that branch get one notification with the patient, doctor and tests. A later save alerts them only about tests that were added or taken back.
+4. **Bill:** **Create Bill** on the notification opens Billing with the patient and the tests still to be billed. Prices come from the price list, and a test without a price is flagged. When the bill is issued the tests show as Billed for every receptionist and the alert is done.
+
+Tests added directly on the prescription page do not alert reception.
+
 ## 4. Billing, Invoice Register & Cashier (`/billing`)
 
 1. **New Invoice:** Place of supply (all Indian states searchable/typeable), GST mode (`Include`, `Exclude`, `Exempt`), per-row GST rate & discount, persisted user preferences, and Full / Partial payment collection.

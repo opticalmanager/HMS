@@ -114,3 +114,6 @@ All specialty forms (Refraction, History Sheet, Orthoptics, Myopia, RGP, Soft an
 - **Placeholders are never clinical values.** "No Known Allergies" in grey looks like a recorded answer.
 - **Saving is only in the bottom action bar.** A form has no save button of its own; "Reset form" asks first.
 - `tests/opd-form-layout.test.ts` checks that every box stores into a real field of the eye it is labelled with, and `tests/eva-forms.test.ts` that no stored field is missing from its form.
+
+### Rows that are filled by clicking
+A list on a form (for example Investigations) has no Add button. Clicking a row opens its list of suggestions, Enter moves to the next row, one empty row always waits at the end, and a duplicate is refused with a message. Each named row can be removed.

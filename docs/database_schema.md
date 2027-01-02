@@ -378,6 +378,12 @@ Reason-driven outpatient consultation and specialty workup records:
 
 - **Saving from two computers**: a save may carry `expectedUpdatedAt`, the `updated_at` its edits started from. It is checked under an advisory lock per appointment and form, so an older version never replaces a newer one.
 
+### 12d. `test_orders` (`db/schema/test-orders.ts`, Migration `0017_test_orders.sql`)
+- One test that a doctor ordered on the General OPD form of a visit: `id`, `organizationId`, `branchId?`, `patientId`, `appointmentId`, `consultationId?`, `doctorId?`, `testName`, `testKey` (the name in lower case, for comparing), `status` (`ORDERED` | `BILLED` | `CANCELLED`), `invoiceId?`, `orderedByUserId?`, `orderedAt`, `billedAt?`, `cancelledAt?`, `createdAt`, `updatedAt`.
+- Unique on (`organization_id`, `appointment_id`, `test_key`), so saving a form again never orders a test twice. A test that the doctor takes back after it was billed stays `BILLED` with `cancelledAt` set.
+- An invoice line points to its test with `testOrderId` in `invoices.items`. Issuing the bill sets `BILLED`, voiding it frees the test.
+- RLS is on without policies. Until the migration is applied forms save as before, without orders or alerts.
+
 ### 12c. `eva_conversations` (`db/schema/eva-conversations.ts`, Migration `0016_eva_conversations.sql`)
 - One conversation of one person with EVA: `id` (UUID, made in the browser), `organizationId`, `userId`, `patientId?` (CASCADE), `appointmentId?` (SET NULL), `title` (the first request), `contentJson` (`evaConversationContentSchema`: `messages`, the open `tab`, and `bill` with what is not saved in a bill yet), `messageCount`, `hasUnsavedBill`, `createdAt`, `updatedAt`.
 - The forms, prescriptions and bills themselves are not copied here. A message holds only a reference to them (`forms`), and their state is read from their own tables each time.
