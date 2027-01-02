@@ -1627,88 +1627,91 @@ export function PrintoutEngine({
             )
           )}
 
-          {/* Patient Metadata Strip (Single compact row below header) */}
-          {vf.patientDetails !== false && (
+          {/* Patient & Vitals Strip (Single compact row below header) */}
+          {(vf.patientDetails !== false ||
+            (config.displayVitals !== false && (!hasCustomData || hasAnyRealVitals))) && (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[8.5pt] pb-2 border-b border-slate-500">
-            <div className="flex items-center gap-1">
-              <span className="font-bold text-slate-900">Patient:</span>
-              <span className="font-semibold text-slate-950">
-                <EditableSampleVar sampleKey="patientName" variableToken="{{patientName}}" value={s("patientName", "Mr. Rahul Pravin Sharma")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
-              </span>
-              <span className="text-slate-700">
-                (<EditableSampleVar sampleKey="age" variableToken="{{age}}/{{gender}}" value={hasCustomData && mergedData.vitals?.weight ? `${ageGenderVal} / ${mergedData.vitals.weight}` : ageGenderVal} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />)
-              </span>
-            </div>
+            {vf.patientDetails !== false && (
+              <>
+                <div className="flex items-center gap-1">
+                  <span className="font-bold text-slate-900">Patient:</span>
+                  <span className="font-semibold text-slate-950">
+                    <EditableSampleVar sampleKey="patientName" variableToken="{{patientName}}" value={s("patientName", "Mr. Rahul Pravin Sharma")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                  </span>
+                  <span className="text-slate-700">
+                    (<EditableSampleVar sampleKey="age" variableToken="{{age}}/{{gender}}" value={ageGenderVal} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />)
+                  </span>
+                </div>
 
-            <div className="flex items-center gap-1">
-              <span className="text-slate-400">|</span>
-              <span className="font-bold text-slate-900">MRD:</span>
-              <span className="font-mono font-semibold text-slate-900">
-                <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", hasCustomData ? "—" : "2741")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
-              </span>
-            </div>
+                <div className="flex items-center gap-1">
+                  <span className="text-slate-400">|</span>
+                  <span className="font-bold text-slate-900">MRD:</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    <EditableSampleVar sampleKey="uhid" variableToken="{{uhid}}" value={s("uhid", hasCustomData ? "—" : "2741")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                  </span>
+                </div>
 
-            {(!hasCustomData || Boolean(mergedData.phone)) && (
-              <div className="flex items-center gap-1">
-                <span className="text-slate-400">|</span>
-                <span className="font-bold text-slate-900">Ph:</span>
-                <span>{mergedData.phone || "—"}</span>
-              </div>
+                {(!hasCustomData || Boolean(mergedData.phone)) && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400">|</span>
+                    <span className="font-bold text-slate-900">Ph:</span>
+                    <span>{mergedData.phone || "—"}</span>
+                  </div>
+                )}
+
+                {(!hasCustomData || Boolean(mergedData.dob)) && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400">|</span>
+                    <span className="font-bold text-slate-900">DOB:</span>
+                    <EditableSampleVar sampleKey="dob" variableToken="{{dob}}" value={s("dob", "02/12/2026")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                  </div>
+                )}
+
+                {(!hasCustomData || Boolean(mergedData.address)) && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400">|</span>
+                    <span className="font-bold text-slate-900">Addr:</span>
+                    <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", hasCustomData ? "—" : "Lal Darwaja, Surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                  </div>
+                )}
+
+                {(!hasCustomData || Boolean(mergedData.referredBy)) && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400">|</span>
+                    <span className="font-bold text-slate-900">Ref:</span>
+                    <EditableSampleVar sampleKey="referredBy" variableToken="{{referredBy}}" value={s("referredBy", "Dr. Dhiren Patel")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
+                  </div>
+                )}
+              </>
             )}
 
-            {(!hasCustomData || Boolean(mergedData.dob)) && (
-              <div className="flex items-center gap-1">
-                <span className="text-slate-400">|</span>
-                <span className="font-bold text-slate-900">DOB:</span>
-                <EditableSampleVar sampleKey="dob" variableToken="{{dob}}" value={s("dob", "02/12/2026")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
-              </div>
-            )}
-
-            {(!hasCustomData || Boolean(mergedData.address)) && (
-              <div className="flex items-center gap-1">
-                <span className="text-slate-400">|</span>
-                <span className="font-bold text-slate-900">Addr:</span>
-                <EditableSampleVar sampleKey="address" variableToken="{{address}}" value={s("address", hasCustomData ? "—" : "Lal Darwaja, Surat, Gujarat, India")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
-              </div>
-            )}
-
-            {(!hasCustomData || Boolean(mergedData.referredBy)) && (
-              <div className="flex items-center gap-1">
-                <span className="text-slate-400">|</span>
-                <span className="font-bold text-slate-900">Ref:</span>
-                <EditableSampleVar sampleKey="referredBy" variableToken="{{referredBy}}" value={s("referredBy", "Dr. Dhiren Patel")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} />
-              </div>
-            )}
-          </div>
-          )}
-
-          {/* Vital Signs */}
-          {config.displayVitals !== false && (!hasCustomData || hasAnyRealVitals) && (
-            <div className="pt-3 pb-3 space-y-1.5 text-[9pt] border-b border-slate-200">
-              <div className="font-bold text-[10pt] text-slate-950">
-                <EditableText textKey="vitalsTitle" value={t("vitalsTitle", "Vital Signs:")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
-              </div>
-              <div className={cn("text-[8.5pt] leading-relaxed", custom.displayVitalMultiLine ? "space-y-1" : "flex flex-wrap gap-x-4 gap-y-1")}>
+            {config.displayVitals !== false && (!hasCustomData || hasAnyRealVitals) && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {vf.patientDetails !== false && <span className="text-slate-400">|</span>}
+                <span className="font-bold text-slate-900">
+                  <EditableText textKey="vitalsTitle" value={t("vitalsTitle", "Vital Signs:")} editable={editable} onChange={onEditableTextChange} onFocusField={onFieldFocus} />
+                </span>
                 {(!hasCustomData || mergedData.vitals?.weight) && (
                   <span><strong>Weight:</strong> <EditableSampleVar sampleKey="weight" variableToken="{{weight}}" value={hasCustomData ? (mergedData.vitals?.weight || "") : s("weight", "50 kg")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
                 )}
                 {(!hasCustomData || mergedData.vitals?.temp) && (
-                  <span><strong>Temperature(F):</strong> <EditableSampleVar sampleKey="temperature" variableToken="{{temperature}}" value={hasCustomData ? (mergedData.vitals?.temp || "") : s("temperature", "96 Axillary (Armpit)")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                  <span><strong>Temp(F):</strong> <EditableSampleVar sampleKey="temperature" variableToken="{{temperature}}" value={hasCustomData ? (mergedData.vitals?.temp || "") : s("temperature", "96 Axillary (Armpit)")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
                 )}
                 {(!hasCustomData || mergedData.vitals?.bp) && (
-                  <span><strong>Blood Pressure(mmHg):</strong> <EditableSampleVar sampleKey="bp" variableToken="{{bp}}" value={hasCustomData ? (mergedData.vitals?.bp || "") : s("bp", "120 / 80 Sitting")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                  <span><strong>BP:</strong> <EditableSampleVar sampleKey="bp" variableToken="{{bp}}" value={hasCustomData ? (mergedData.vitals?.bp || "") : s("bp", "120 / 80 Sitting")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
                 )}
                 {(!hasCustomData || mergedData.vitals?.pulse) && (
-                  <span><strong>Pulse(Beats/min):</strong> <EditableSampleVar sampleKey="pulse" variableToken="{{pulse}}" value={hasCustomData ? (mergedData.vitals?.pulse || "") : s("pulse", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                  <span><strong>Pulse:</strong> <EditableSampleVar sampleKey="pulse" variableToken="{{pulse}}" value={hasCustomData ? (mergedData.vitals?.pulse || "") : s("pulse", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
                 )}
                 {(!hasCustomData || mergedData.vitals?.respRate) && (
-                  <span><strong>Resp. Rate(Breaths/min):</strong> <EditableSampleVar sampleKey="respRate" variableToken="{{respRate}}" value={hasCustomData ? (mergedData.vitals?.respRate || "") : s("respRate", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
+                  <span><strong>RR:</strong> <EditableSampleVar sampleKey="respRate" variableToken="{{respRate}}" value={hasCustomData ? (mergedData.vitals?.respRate || "") : s("respRate", "52")} editable={editable} showVariables={showVariables} onChange={onSampleValueChange} onFocusField={onFieldFocus} /></span>
                 )}
                 {hasCustomData && mergedData.vitals?.spo2 && (
                   <span><strong>SpO2:</strong> {mergedData.vitals.spo2}</span>
                 )}
               </div>
-            </div>
+            )}
+          </div>
           )}
 
           {/* Clinical Case Sheet Body (Allergies, Complaints, Diagnosis, Workup Summary, Rx, Therapies, Advice) */}

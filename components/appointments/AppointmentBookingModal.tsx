@@ -76,7 +76,7 @@ const REFERRAL_SOURCE_SUGGESTIONS = [
 
 function formatReferralDisplayValue(raw?: string | null): string {
   const val = (raw || "").trim();
-  if (!val) return "Walk-in";
+  if (!val) return "";
   switch (val.toUpperCase()) {
     case "WALK_IN":
       return "Walk-in";
@@ -441,7 +441,7 @@ export function AppointmentBookingModal({
   const [patientAddress, setPatientAddress] = React.useState("");
   const [sameAsPermanentAddress, setSameAsPermanentAddress] = React.useState(true);
   const [permanentAddress, setPermanentAddress] = React.useState("");
-  const [referralSource, setReferralSource] = React.useState<string>("Walk-in");
+  const [referralSource, setReferralSource] = React.useState<string>("");
   const [referralMenuOpen, setReferralMenuOpen] = React.useState(false);
   const [referralActiveIdx, setReferralActiveIdx] = React.useState(-1);
   const [referringDoctorName, setReferringDoctorName] = React.useState("");
@@ -613,7 +613,7 @@ export function AppointmentBookingModal({
         setPatientAddress("");
         setSameAsPermanentAddress(true);
         setPermanentAddress("");
-        const enqRefVal = formatReferralDisplayValue(initialEnquiryTicket.referralSource || "PHONE");
+        const enqRefVal = formatReferralDisplayValue(initialEnquiryTicket.referralSource);
         setReferralSource(enqRefVal);
         setReferringDoctorName(initialEnquiryTicket.referringDoctorName || "");
         setHasReferral(isDoctorReferralValue(enqRefVal));
@@ -643,7 +643,7 @@ export function AppointmentBookingModal({
         setPatientAddress("");
         setSameAsPermanentAddress(true);
         setPermanentAddress("");
-        setReferralSource("Walk-in");
+        setReferralSource("");
         setReferringDoctorName("");
         setHasReferral(false);
         setSpecialRequirements("");
@@ -1347,7 +1347,7 @@ export function AppointmentBookingModal({
             gender: patientGender,
             dateOfBirth: patientDob || undefined,
             age: patientAge ? Number(patientAge) : undefined,
-            referralSource: referralSource.trim() || "Walk-in",
+            referralSource: referralSource.trim() || undefined,
             referringDoctorName: doctorReferralSelected ? referringDoctorName.trim() : undefined,
             specialRequirements: specialRequirements.trim() || undefined,
             communicationConsent,
@@ -1385,7 +1385,7 @@ export function AppointmentBookingModal({
           channel: bookingChannel,
           enquiryTicketId: initialEnquiryTicket?.id || null,
           hasReferral: hasReferral || doctorReferralSelected,
-          referralSource: referralSource.trim() || "Walk-in",
+          referralSource: referralSource.trim() || null,
           referringDoctorName: doctorReferralSelected ? referringDoctorName.trim() : null,
           chiefComplaints: formData.chiefComplaints.trim() || null,
         }),
@@ -1545,7 +1545,7 @@ export function AppointmentBookingModal({
             age: patientAge ? Number(patientAge) : undefined,
             address: trimmedAddress || undefined,
             permanentAddress: resolvedPermanentAddress || undefined,
-            referralSource: referralSource.trim() || "Walk-in",
+            referralSource: referralSource.trim() || undefined,
             referringDoctorName: doctorReferralSelected ? referringDoctorName.trim() : undefined,
             specialRequirements: specialRequirements.trim() || undefined,
             communicationConsent,
@@ -1707,7 +1707,7 @@ export function AppointmentBookingModal({
           appointmentTypeId: effectiveTypeId || null,
           ...durationPayload,
           hasReferral: hasReferral || doctorReferralSelected,
-          referralSource: referralSource.trim() || "Walk-in",
+          referralSource: referralSource.trim() || null,
           referringDoctorName: doctorReferralSelected ? referringDoctorName.trim() : null,
           communicationConsent,
           enquiryTicketId: initialEnquiryTicket?.id || null,
@@ -2793,7 +2793,7 @@ export function AppointmentBookingModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="relative">
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Referral Source *
+                    Referral Source
                   </label>
                   <Input
                     value={referralSource}
