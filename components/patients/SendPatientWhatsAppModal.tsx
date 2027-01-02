@@ -298,7 +298,7 @@ export function SendPatientWhatsAppModal({
       branchName: apt.branchName || "Clinic",
       date: apt.appointmentDate,
       time: apt.timeSlot,
-      tokenNumber: apt.tokenNumber ? `#${apt.tokenNumber}` : "—",
+      tokenNumber: "",
       department: apt.department || "OPD",
     });
   }, [

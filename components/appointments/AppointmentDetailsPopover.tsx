@@ -26,8 +26,10 @@ import {
   XCircle,
   ShieldCheck,
   MapPin,
+  Printer,
 } from "lucide-react";
 import { toast } from "sonner";
+import { TokenSlipPrintModal } from "@/components/appointments/TokenSlipPrintModal";
 
 interface AppointmentDetailsPopoverProps {
   appointment: Appointment | null;
@@ -68,6 +70,7 @@ export function AppointmentDetailsPopover({
   const [submittingPreVisit, setSubmittingPreVisit] = React.useState(false);
 
   const [completeMode, setCompleteMode] = React.useState(false);
+  const [slipModalOpen, setSlipModalOpen] = React.useState(false);
   const [consultationNotes, setConsultationNotes] = React.useState("");
   const [diagnosisSummary, setDiagnosisSummary] = React.useState("");
   const [treatmentPlan, setTreatmentPlan] = React.useState("");
@@ -333,8 +336,9 @@ export function AppointmentDetailsPopover({
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6">
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6 print:hidden">
         <DialogHeader>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -859,6 +863,16 @@ export function AppointmentDetailsPopover({
                 type="button"
                 variant="outline"
                 size="sm"
+                onClick={() => setSlipModalOpen(true)}
+                className="h-8 text-xs font-medium border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100 gap-1.5 cursor-pointer focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+              >
+                <Printer className="h-3.5 w-3.5" /> Confirmation Slip
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={async () => {
                   try {
                     const res = await fetch("/api/crm/whatsapp/outbox", {
@@ -905,5 +919,11 @@ export function AppointmentDetailsPopover({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <TokenSlipPrintModal
+      open={slipModalOpen}
+      onOpenChange={setSlipModalOpen}
+      appointment={appointment}
+    />
+    </>
   );
 }

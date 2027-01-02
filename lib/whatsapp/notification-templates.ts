@@ -452,7 +452,7 @@ export function buildNotificationTemplatePayload(
       date: dateLabel,
       timeSlot: timeLabel,
       time: timeLabel,
-      tokenNumber: tokenLabel,
+      tokenNumber: isDoctorRecipient ? tokenLabel : "",
       department,
       chiefComplaints,
       reason: asText(payload.reason),

@@ -3047,12 +3047,12 @@ export function AppointmentBookingModal({
                 ) : isQuickWalkIn ? (
                   <>
                     <Zap className="h-3.5 w-3.5 fill-white" />
-                    <span>Issue Token &amp; Print</span>
+                    <span>Confirm Walk-In &amp; Slip</span>
                   </>
                 ) : (
                   <>
                     <Check className="h-3.5 w-3.5" />
-                    <span>Generate Token &amp; Confirm</span>
+                    <span>Confirm &amp; Print Slip</span>
                   </>
                 )}
               </Button>

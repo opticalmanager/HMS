@@ -141,7 +141,6 @@ function mapTemplateToHermesEvent(
           ...basePayload,
           appointmentDate: input.appointmentDate || todayStr,
           timeSlot: input.timeSlot || "17:00",
-          tokenNumber: input.tokenNumber ?? Math.floor(10 + Math.random() * 89),
           preVisitInstructions:
             input.documentSummary || "Please arrive 10 minutes before your scheduled slot.",
         },
@@ -155,7 +154,6 @@ function mapTemplateToHermesEvent(
           ...basePayload,
           appointmentDate: input.appointmentDate || todayStr,
           timeSlot: input.timeSlot || "17:00",
-          tokenNumber: input.tokenNumber ?? Math.floor(10 + Math.random() * 89),
           preVisitInstructions:
             input.documentSummary || "Please arrive 10 minutes before your scheduled slot.",
         },
@@ -345,7 +343,6 @@ export async function POST(request: NextRequest) {
           appointmentTypeName: apt.appointmentTypeName ?? null,
           appointmentDate: apt.appointmentDate,
           timeSlot: apt.timeSlot,
-          tokenNumber: apt.tokenNumber,
           reason: apt.cancellationReason ?? null,
           channels: ["WHATSAPP"],
         },
@@ -677,7 +674,6 @@ export async function POST(request: NextRequest) {
             branchId: appointments.branchId,
             appointmentDate: appointments.appointmentDate,
             timeSlot: appointments.timeSlot,
-            tokenNumber: appointments.tokenNumber,
             department: appointments.department,
             doctorName: doctors.fullName,
           })
@@ -699,6 +695,11 @@ export async function POST(request: NextRequest) {
         }
 
         resolvedBranch = resolveBranch(apt.branchId);
+        const branchAddress = resolvedBranch
+          ? [resolvedBranch.addressLine1, resolvedBranch.addressLine2, resolvedBranch.city, resolvedBranch.pincode]
+              .filter(Boolean)
+              .join(", ")
+          : null;
         eventType = "appointment.confirmed";
         payload = {
           appointmentId: apt.id,
@@ -709,7 +710,7 @@ export async function POST(request: NextRequest) {
           department: apt.department,
           appointmentDate: apt.appointmentDate,
           timeSlot: apt.timeSlot,
-          tokenNumber: apt.tokenNumber,
+          ...(branchAddress ? { branchAddress } : {}),
         };
       }
 
