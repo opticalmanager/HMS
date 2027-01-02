@@ -170,3 +170,23 @@ The floating icon opens a menu with two large buttons, **Dictate** and **Chat**,
 
 ### OPD Allergy Records
 The allergy pop-up on the OPD page saves to the patient's record. The same list shows on the patient page, in reports and on printouts, and a prescription with a conflicting medicine shows a warning, also for medicines of the same group.
+
+## Pages Keep Their Place
+
+Leaving a page and coming back shows it as it was left.
+
+| Page | What is kept |
+|---|---|
+| `/opd` | Open patient, queue date, queue drawer |
+| `/appointments` | Date, month, tab, calendar view, doctor filter, therapy view |
+| `/billing` | Tab, register filters and search, the patient or draft being billed |
+| `/patients` | Card filter, filters, search |
+| `/dashboard` | Date, card filter, filters, search, table page |
+| `/staff` | Doctors or Staff tab, search, inactive doctors toggle |
+| `/therapy-plans` | Filters, search, the open therapy plan |
+
+- A link that names a patient, bill, date or tab wins over what was kept.
+- Dates and the open patient are forgotten the next day.
+- Search text lasts until the browser is reloaded.
+- Each user, clinic and centre has its own view. Signing out or switching clinic clears it.
+- Not kept: settings pages, historical entry, and half-filled pop-up forms.

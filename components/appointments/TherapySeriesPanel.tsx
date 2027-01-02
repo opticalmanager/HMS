@@ -301,16 +301,20 @@ export function TherapySeriesPanel({
   );
 
   React.useEffect(() => {
-    void loadSeries();
-    void loadBilling();
+    void Promise.resolve().then(() => {
+      void loadSeries();
+      void loadBilling();
+    });
   }, [loadSeries, loadBilling]);
 
   React.useEffect(() => {
     if (!focusSeriesId) return;
-    setSelectedSeriesId(focusSeriesId);
-    setDetailOpen(true);
-    void loadDetail(focusSeriesId);
-    onFocusHandled?.();
+    void Promise.resolve().then(() => {
+      setSelectedSeriesId(focusSeriesId);
+      setDetailOpen(true);
+      void loadDetail(focusSeriesId);
+      onFocusHandled?.();
+    });
   }, [focusSeriesId, loadDetail, onFocusHandled]);
 
   // Reopen the plan that was open when this page was left
