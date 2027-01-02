@@ -48,9 +48,7 @@ const FORMS = {
 /** Set by the app, or drawn in a way that is not one box per value. */
 const NOT_A_BOX: Partial<Record<OpdWorkupReason, RegExp>> = {
   GENERAL_OPD: /^(historyDetails|customHistoryItems|clinicalHistoryTags|investigations\.0\.checked)/,
-  // Behind the Ishihara, Cross / Method and Specs / Dx buttons, so not in the first render.
-  REFRACTION:
-    /^(vaUnit|pgpDistanceType|intermediateVisionOpen|ishihara|retinoscopyBlocks\.0\.(re|le)\.(method|notes|[vh](Power|Axis))|lens|modeOfWear|frameMaterial|special|refractionDiagnosis)/,
+  REFRACTION: /^(vaUnit|pgpDistanceType|intermediateVisionOpen)/,
 };
 
 /** An older name for the history list, and a choice that no screen shows. */

@@ -98,3 +98,19 @@ Clinic data lives on the server. The browser may keep only:
 - **Unsent edits** of OPD forms and prescriptions (`utils/opd-workup-cache.ts`), until the server confirms them.
 
 A form that must survive a lost connection uses `DraftSync` (`lib/drafts/draft-sync.ts`). A list that other people change uses `useKeepFresh`. Never show sample values when data is missing: show that it is missing.
+
+---
+
+## 8. Layout of the OPD workup forms
+
+All specialty forms (Refraction, History Sheet, Orthoptics, Myopia, RGP, Soft and Scleral lens) are built from `components/opd/workups/ClinicalGrid.tsx`. General OPD keeps its own printed-pad layout.
+
+- **Eye measurements go in a table** (`ClinicalGrid`): the right eye (OD, blue) is always above the left (OS, indigo), with OU below when it is measured. Units stand in the heading, not in every box.
+- **SPH, CYL and AXIS have fixed widths** (`power-columns.ts`), so that stacked tables line up. Free width goes to remarks.
+- **Notes start at one line and grow** as they are typed (`area`).
+- **Short answers such as Yes / No are one click** (`choices`). Longer lists are drop-downs that also take any typed value.
+- **A grey cell** means that the measurement does not exist for that row.
+- **Enter keeps what was typed.** A drop-down suggestion is taken only when it was picked with the arrow keys or the mouse. Never pre-select a suggestion: an axis of 17 must not become 170.
+- **Placeholders are never clinical values.** "No Known Allergies" in grey looks like a recorded answer.
+- **Saving is only in the bottom action bar.** A form has no save button of its own; "Reset form" asks first.
+- `tests/opd-form-layout.test.ts` checks that every box stores into a real field of the eye it is labelled with, and `tests/eva-forms.test.ts` that no stored field is missing from its form.

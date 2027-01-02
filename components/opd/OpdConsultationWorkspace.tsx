@@ -1337,8 +1337,6 @@ export function OpdConsultationWorkspace({
                 data={workupsByReason.REFRACTION as RefractionData}
                 onChange={updateCurrentWorkup}
                 readOnly={isReadOnly}
-                onSave={() => void handleSave()}
-                isSaving={isSaving}
               />
             )}
             {selectedReason === "CASE_SHEET" && (
@@ -1346,8 +1344,6 @@ export function OpdConsultationWorkspace({
                 data={workupsByReason.CASE_SHEET as CaseSheetData}
                 onChange={updateCurrentWorkup}
                 readOnly={isReadOnly}
-                onSave={() => void handleSave()}
-                isSaving={isSaving}
               />
             )}
             <AlsoRecordedFields
