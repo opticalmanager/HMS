@@ -39,6 +39,7 @@ export const rxDraftSchema = z
             frequency: short,
             duration: short,
             instructions: long,
+            fromOpd: z.boolean().optional(),
           })
           .strict()
       )

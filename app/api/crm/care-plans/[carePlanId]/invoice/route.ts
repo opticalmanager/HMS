@@ -9,6 +9,7 @@ import {
   CarePlanDomainService,
   CarePlanValidationError,
 } from "@/services/domain/care-plan-service";
+import { TherapyOrderError } from "@/services/domain/therapy-order-service";
 
 const createInvoiceSchema = z.object({
   packagePrice: z.union([z.number(), z.string()]).nullable().optional(),
@@ -93,7 +94,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       { status: result.alreadyInvoiced ? 200 : 201 }
     );
   } catch (error) {
-    if (error instanceof CarePlanValidationError) {
+    if (error instanceof CarePlanValidationError || error instanceof TherapyOrderError) {
       return NextResponse.json(
         { success: false, error: error.message, code: error.code },
         { status: error.status }

@@ -4,6 +4,7 @@ import { requireApiAccess, handleAuthError, getEffectiveBranchScope, assertContr
 import { BillingDomainService } from "@/services/domain/billing-service";
 import { BillReferenceError, CounterBillService } from "@/services/domain/counter-bill-service";
 import { TestOrderNotBillableError } from "@/services/domain/test-order-service";
+import { TherapyOrderError } from "@/services/domain/therapy-order-service";
 import { BillingEntityError } from "@/services/domain/billing-entity-service";
 import { ExtractedBillableItemSchema } from "@/lib/validations/clinical-ai";
 import {
@@ -152,7 +153,8 @@ export async function POST(request: NextRequest) {
     if (
       error instanceof BillingEntityError ||
       error instanceof BillReferenceError ||
-      error instanceof TestOrderNotBillableError
+      error instanceof TestOrderNotBillableError ||
+      error instanceof TherapyOrderError
     ) {
       return NextResponse.json(
         { success: false, error: error.message, code: error.code },

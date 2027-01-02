@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireApiAccess, handleAuthError, getEffectiveBranchScope } from "@/lib/auth-guard";
 import { TherapySlotService, TherapySlotError } from "@/services/domain/therapy-slot-service";
+import { TherapyOrderError } from "@/services/domain/therapy-order-service";
 import { bookTherapySessionSchema } from "@/lib/validations/therapy-slots";
 
 export async function POST(request: NextRequest) {
@@ -30,6 +31,7 @@ export async function POST(request: NextRequest) {
     const result = await TherapySlotService.bookTherapySessions(clinicId, user.id, {
       ...parsed.data,
       followUpDate: parsed.data.followUpDate || null,
+      planBranchLimit: scope.isRestricted ? scope.allowedBranchIds : null,
     });
 
     return NextResponse.json(
@@ -44,6 +46,12 @@ export async function POST(request: NextRequest) {
     if (error instanceof TherapySlotError) {
       return NextResponse.json(
         { success: false, error: error.message, code: error.code, details: error.details },
+        { status: error.status }
+      );
+    }
+    if (error instanceof TherapyOrderError) {
+      return NextResponse.json(
+        { success: false, error: error.message, code: error.code },
         { status: error.status }
       );
     }

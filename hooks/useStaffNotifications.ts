@@ -3,12 +3,14 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { isTestOrderNotification, type TestOrderView } from "@/lib/opd/test-orders";
+import { isTherapyOrderNotification, type TherapyOrderView } from "@/lib/opd/therapy-plan";
 import type { NotificationVisit } from "@/lib/notifications/presentation";
 import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 
 export interface StaffNotificationMetadata {
   kind?: string | null;
   testOrderIds?: string[];
+  carePlanIds?: string[];
   doctorName?: string | null;
   department?: string | null;
   tokenNumber?: number | null;
@@ -36,6 +38,8 @@ export interface StaffNotificationItem {
   metadataJson?: StaffNotificationMetadata | null;
   /** What has become of the tests in a test order notification. */
   tests?: TestOrderView[];
+  /** What has become of the therapies in a therapy order notification. */
+  therapyOrders?: TherapyOrderView[];
   /** The doctor and prescribed therapies of the visit, when the viewer may see them. */
   visit?: NotificationVisit;
   isRead: boolean;
@@ -165,10 +169,14 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
           });
 
           const patientTag = item.patientName ? ` · ${item.patientName}` : "";
-          const isTestOrder = isTestOrderNotification(item.metadataJson);
+          const order = isTestOrderNotification(item.metadataJson)
+            ? "Test order"
+            : isTherapyOrderNotification(item.metadataJson)
+              ? "Therapy order"
+              : null;
           toast.info(
-            isTestOrder
-              ? `Test order from ${item.senderName}${patientTag}`
+            order
+              ? `${order} from ${item.senderName}${patientTag}`
               : `${item.senderName} tagged you (${item.sourcePage}${patientTag})`,
             { description: item.message }
           );

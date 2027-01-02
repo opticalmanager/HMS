@@ -9,6 +9,7 @@ import type {
   PrintableWorkupSection,
   PrintableWorkupSectionItem,
 } from "@/components/print/PrintoutEngine";
+import { plannedItems } from "@/lib/opd/therapy-plan";
 import type {
   CaseSheetData,
   GeneralOpdData,
@@ -269,6 +270,7 @@ export const WORKUP_KEY_LABELS: Record<string, string> = {
   historyOthers: "H/O Others",
   clinicalHistoryTags: "Clinical History Tags",
   investigations: "Investigations",
+  planItems: "Plan & Management",
   checked: "Ordered",
   name: "Test",
   unaided: "Unaided Vision",
@@ -634,6 +636,7 @@ export function buildStructuredWorkupSections(
     handled.add("remarks");
     handled.add("ocularExamination");
     handled.add("diagnosisSummary");
+    handled.add("planItems");
     handled.add("advice");
     handled.add("followUpDate");
     handled.add("clinicalSummary");
@@ -767,6 +770,17 @@ export function buildStructuredWorkupSections(
         columns: ["Eye", "SPH", "CYL", "AXIS", "BCVA"],
         rows: rxRows,
       });
+    }
+
+    const planItems = plannedItems(g).map((item, idx) => ({
+      id: `plan-${idx}`,
+      label: item.therapyName,
+      value:
+        [item.frequency, item.duration, item.instructions].filter(Boolean).join(" · ") ||
+        (item.setting === "clinic" ? "In clinic" : "At home"),
+    }));
+    if (planItems.length > 0) {
+      sections.push({ id: "planItems", title: "Plan & Management", kind: "kv", items: planItems });
     }
 
     const notesItems = compactKv([

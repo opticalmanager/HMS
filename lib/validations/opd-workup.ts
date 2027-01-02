@@ -525,6 +525,16 @@ const generalInvestigationRowSchema = z.object({
   name: str,
 });
 
+/** One row of Plan & Management. `setting` is empty until someone chooses it. */
+const generalPlanRowSchema = z.object({
+  name: str,
+  setting: z.enum(["", "clinic", "home"]).default(""),
+  eye: str,
+  frequency: str,
+  duration: str,
+  notes: str,
+});
+
 const generalUnaidedSchema = z.object({
   odDistance: str,
   odPh: str,
@@ -626,6 +636,7 @@ export const generalOpdSchema = z.object({
   remarks: str,
   ocularExamination: str,
   diagnosisSummary: str,
+  planItems: z.array(generalPlanRowSchema).default([]),
   advice: str,
   followUpDate: str,
 });
@@ -1205,6 +1216,7 @@ export function createEmptyWorkupData(reason: OpdWorkupReason): AnyOpdWorkupData
         remarks: "",
         ocularExamination: "",
         diagnosisSummary: "",
+        planItems: [],
         advice: "",
         followUpDate: "",
       };

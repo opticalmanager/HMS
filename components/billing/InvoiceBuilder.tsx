@@ -944,6 +944,7 @@ export function InvoiceBuilder({
               discount,
               amount,
               testOrderId,
+              carePlanId,
             },
             index
           ) => ({
@@ -956,6 +957,7 @@ export function InvoiceBuilder({
             discount,
             amount,
             ...(testOrderId ? { testOrderId } : {}),
+            ...(carePlanId ? { carePlanId } : {}),
           })
         ) ?? null,
       settings: prefOverrides,
@@ -1127,6 +1129,7 @@ export function InvoiceBuilder({
           gstRate: gstMode === "exempt" ? 0 : row.gstRate,
           discount: row.discount,
           ...(row.testOrderId ? { testOrderId: row.testOrderId } : {}),
+          ...(row.carePlanId ? { carePlanId: row.carePlanId } : {}),
         })),
         notes: `Payment Option: ${paymentOption.toUpperCase()} · Mode: ${paymentMode.toUpperCase()}`,
         ...settlement,

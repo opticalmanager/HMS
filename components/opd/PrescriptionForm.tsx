@@ -127,6 +127,7 @@ interface SavedPrescription {
     frequency?: string;
     duration?: string;
     instructions?: string;
+    fromOpd?: boolean;
   }> | null;
   createdAt: string;
   approvedAt: string | null;
@@ -178,6 +179,7 @@ const toCareTherapies = (rx: SavedPrescription) =>
     frequency: therapy.frequency ?? "",
     duration: therapy.duration ?? "",
     instructions: therapy.instructions ?? "",
+    ...(therapy.fromOpd ? { fromOpd: true } : {}),
   }));
 
 const isIncomplete = (item: Pick<RxLineItem, "dosage" | "frequency" | "durationDays">) =>
@@ -468,8 +470,9 @@ export function PrescriptionForm({
 
     setSaving(true);
     const therapies = care.therapies.map(
-      ({ itemType, therapyName, frequency, duration, instructions }) => ({
+      ({ itemType, therapyName, frequency, duration, instructions, fromOpd }) => ({
         ...(itemType ? { itemType } : {}),
+        ...(fromOpd ? { fromOpd } : {}),
         therapyName,
         frequency,
         duration,

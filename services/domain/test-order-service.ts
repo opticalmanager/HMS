@@ -1,21 +1,13 @@
 import "server-only";
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
 import { appointments } from "@/db/schema/appointments";
 import { auditLogs } from "@/db/schema/audit";
-import { member } from "@/db/schema/auth";
 import { invoices } from "@/db/schema/billing";
-import { opdConsultations } from "@/db/schema/clinical";
-import { doctors } from "@/db/schema/doctors";
 import {
   staffNotifications,
   type StaffNotificationEntity,
-  type StaffNotificationMetadata,
 } from "@/db/schema/notifications";
-import { opdRxDrafts } from "@/db/schema/patient-documents";
-import { patients } from "@/db/schema/patients";
-import { prescriptions, type PrescriptionTherapyItem } from "@/db/schema/prescriptions";
-import { staffAccessControls } from "@/db/schema/staff";
 import { testOrders, type TestOrderEntity } from "@/db/schema/test-orders";
 import {
   TEST_ORDER_NOTIFICATION,
@@ -23,29 +15,25 @@ import {
   describeTestChanges,
   isTestOrderNotification,
   orderedTests,
-  pickTestOrderRecipients,
   planTestOrderChanges,
   testKey,
-  type AlertRecipients,
   type TestOrderOutcome,
   type TestOrderView,
 } from "@/lib/opd/test-orders";
 import { publishStaffNotification } from "@/lib/realtime/notification-bus";
-import { getDefaultAccessForRole, resolveEffectiveAllowedPages } from "@/lib/staff-access";
-import { emptyRxDraft, type RxDraftContent } from "@/lib/validations/rx-draft";
 import { isMissingTable } from "@/services/domain/patient-document-service";
-
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-interface Actor {
-  id: string;
-  name?: string | null;
-  email: string;
-  role: string;
-}
-
-/** Correcting the record of an old visit must not send its tests to reception. */
-const OLDEST_VISIT_DAYS = 7;
+import {
+  alertFrontDesk,
+  deskName,
+  deskWarning,
+  editOpenPrescription,
+  findGeneralForm,
+  findVisit,
+  isOldVisit,
+  type OrderActor,
+  type PrescriptionState,
+  type Tx,
+} from "@/services/domain/visit-orders";
 
 /** A bill asks for a test that somebody else billed, or that the doctor took back. */
 export class TestOrderNotBillableError extends Error {
@@ -57,7 +45,7 @@ export class TestOrderNotBillableError extends Error {
   }
 }
 
-type PrescriptionResult = { state: "updated" | "approved" | "unchanged"; kept: string[] };
+type PrescriptionResult = { state: PrescriptionState; kept: string[] };
 
 const notification = sql`${staffNotifications.metadataJson}->>'kind' = ${TEST_ORDER_NOTIFICATION}`;
 
@@ -69,7 +57,7 @@ export class TestOrderService {
   static async syncAfterSave(
     organizationId: string,
     appointmentId: string | null,
-    actor: Actor
+    actor: OrderActor
   ): Promise<TestOrderOutcome | null> {
     if (!appointmentId) return null;
     try {
@@ -82,7 +70,7 @@ export class TestOrderService {
           error: error instanceof Error ? error.name : "unknown",
         });
       }
-      const form = await this.findForm(db, organizationId, appointmentId).catch(() => null);
+      const form = await findGeneralForm(db, organizationId, appointmentId).catch(() => null);
       if (isMissingTable(error) && orderedTests(form?.workupDataJson).length === 0) return null;
       return {
         level: "warning",
@@ -93,61 +81,21 @@ export class TestOrderService {
     }
   }
 
-  private static async findForm(client: Tx | typeof db, organizationId: string, appointmentId: string) {
-    const [form] = await client
-      .select({
-        id: opdConsultations.id,
-        workupDataJson: opdConsultations.workupDataJson,
-        doctorRecordId: opdConsultations.doctorRecordId,
-      })
-      .from(opdConsultations)
-      .where(
-        and(
-          eq(opdConsultations.organizationId, organizationId),
-          eq(opdConsultations.appointmentId, appointmentId),
-          eq(opdConsultations.workupReason, "GENERAL_OPD")
-        )
-      )
-      .limit(1);
-    return form ?? null;
-  }
-
   /** Brings orders, prescription and alerts in line with the saved General OPD form. */
   static async syncAppointment(
     organizationId: string,
     appointmentId: string,
-    actor: Actor
+    actor: OrderActor
   ): Promise<TestOrderOutcome | null> {
     const done = await db.transaction(async (tx) => {
       // Two saves at once would both see a new test, and reception would be told twice.
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtext(${`test-orders:${appointmentId}`}))`
       );
-      const form = await this.findForm(tx, organizationId, appointmentId);
+      const form = await findGeneralForm(tx, organizationId, appointmentId);
       if (!form) return null;
 
-      const [visit] = await tx
-        .select({
-          branchId: appointments.branchId,
-          doctorId: appointments.doctorId,
-          appointmentDate: appointments.appointmentDate,
-          timeSlot: appointments.timeSlot,
-          tokenNumber: appointments.tokenNumber,
-          department: appointments.department,
-          patientId: patients.id,
-          patientName: patients.fullName,
-          patientUhid: patients.uhid,
-          patientPhone: patients.phone,
-        })
-        .from(appointments)
-        .innerJoin(
-          patients,
-          and(eq(patients.id, appointments.patientId), eq(patients.organizationId, organizationId))
-        )
-        .where(
-          and(eq(appointments.organizationId, organizationId), eq(appointments.id, appointmentId))
-        )
-        .limit(1);
+      const visit = await findVisit(tx, organizationId, appointmentId);
       if (!visit) return null;
 
       const known = await tx
@@ -159,9 +107,7 @@ export class TestOrderService {
             eq(testOrders.appointmentId, appointmentId)
           )
         );
-      const isOld =
-        Date.now() - Date.parse(visit.appointmentDate) > (OLDEST_VISIT_DAYS + 1) * 86_400_000;
-      if (known.length === 0 && isOld) return null;
+      if (known.length === 0 && isOldVisit(visit.appointmentDate)) return null;
 
       const changes = planTestOrderChanges(known, orderedTests(form.workupDataJson));
       if (changes.create.length + changes.restore.length + changes.remove.length === 0) return null;
@@ -220,61 +166,20 @@ export class TestOrderService {
         removedNames
       );
 
-      let doctorName: string | null = null;
-      if (doctorId) {
-        const [doctor] = await tx
-          .select({ fullName: doctors.fullName })
-          .from(doctors)
-          .where(and(eq(doctors.organizationId, organizationId), eq(doctors.id, doctorId)))
-          .limit(1);
-        doctorName = doctor?.fullName ?? null;
-      }
-
-      const { userIds: recipients, role: alertedRole } = await this.findRecipients(
-        tx,
+      const { alerts, role: alertedRole } = await alertFrontDesk(tx, {
         organizationId,
-        visit.branchId
-      );
-      const metadataJson: StaffNotificationMetadata = {
-        kind: TEST_ORDER_NOTIFICATION,
-        testOrderIds: [...added, ...changes.remove].map((order) => order.id),
-        doctorName,
-        department: visit.department,
-        tokenNumber: visit.tokenNumber,
-        appointmentDate: visit.appointmentDate,
-        timeSlot: visit.timeSlot,
-      };
-      const alerts =
-        recipients.length > 0
-          ? await tx
-              .insert(staffNotifications)
-              .values(
-                recipients.map((recipientUserId) => ({
-                  organizationId,
-                  recipientUserId,
-                  senderUserId: actor.id,
-                  senderName: actor.name || doctorName || "Clinic Staff",
-                  senderRole: actor.role,
-                  message: describeTestChanges(addedNames, removedNames, known.length === 0),
-                  sourcePage: "Test Order",
-                  sourcePath: `/billing?${new URLSearchParams({
-                    patientId: visit.patientId,
-                    appointmentId,
-                    ...(doctorId ? { doctorId } : {}),
-                    tests: "1",
-                  })}`,
-                  patientId: visit.patientId,
-                  patientName: visit.patientName,
-                  patientUhid: visit.patientUhid,
-                  patientPhone: visit.patientPhone,
-                  appointmentId,
-                  branchId: visit.branchId,
-                  metadataJson,
-                  createdAt: now,
-                }))
-              )
-              .returning()
-          : [];
+        appointmentId,
+        visit,
+        doctorId,
+        actor,
+        message: describeTestChanges(addedNames, removedNames, known.length === 0),
+        sourcePage: "Test Order",
+        billParams: { tests: "1" },
+        metadata: {
+          kind: TEST_ORDER_NOTIFICATION,
+          testOrderIds: [...added, ...changes.remove].map((order) => order.id),
+        },
+      });
 
       await tx.insert(auditLogs).values({
         organizationId,
@@ -303,11 +208,7 @@ export class TestOrderService {
     prescription: PrescriptionResult
   ): TestOrderOutcome {
     const notes = [
-      alertedRole === null
-        ? "Nobody was alerted, because no receptionist is assigned to this branch in Staff Access."
-        : alertedRole !== "receptionist"
-          ? "No receptionist is assigned to this branch in Staff Access."
-          : "",
+      deskWarning(alertedRole),
       prescription.state === "approved"
         ? "The prescription of this visit is already approved, so it was not changed."
         : "",
@@ -315,12 +216,7 @@ export class TestOrderService {
         ? `${prescription.kept.join(", ")} stays on the prescription, because details were entered there.`
         : "",
     ].filter(Boolean);
-    const desk =
-      alertedRole === "owner"
-        ? "the clinic owner"
-        : alertedRole === "branch_incharge"
-          ? "the branch in-charge"
-          : "reception";
+    const desk = deskName(alertedRole);
     const sent =
       alertedRole === null
         ? "The tests are saved."
@@ -330,140 +226,23 @@ export class TestOrderService {
     return { level: notes.length > 0 ? "warning" : "success", message: [sent, ...notes].join(" ") };
   }
 
-  /** Changes the prescription that is still being written. An approved one is never touched. */
   private static async syncPrescription(
     tx: Tx,
     scope: { organizationId: string; appointmentId: string; userId: string },
     added: TestOrderEntity[],
     removed: string[]
   ): Promise<PrescriptionResult> {
-    const { organizationId, appointmentId, userId } = scope;
-    // The same lock that saving a prescription draft takes.
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`rx-draft:${appointmentId}`}))`);
-    const ownDraft = and(
-      eq(opdRxDrafts.organizationId, organizationId),
-      eq(opdRxDrafts.appointmentId, appointmentId)
-    );
-    const [draft] = await tx.select().from(opdRxDrafts).where(ownDraft).limit(1);
-    const saved = await tx
-      .select({
-        id: prescriptions.id,
-        status: prescriptions.status,
-        therapiesJson: prescriptions.therapiesJson,
-      })
-      .from(prescriptions)
-      .where(
-        and(
-          eq(prescriptions.organizationId, organizationId),
-          eq(prescriptions.appointmentId, appointmentId)
-        )
-      )
-      .orderBy(desc(prescriptions.createdAt))
-      .for("update");
-    const open = saved.find((rx) => rx.status === "DRAFT");
-
     const kept = new Set<string>();
-    let isChanged = false;
-    const now = new Date();
-
-    const draftItems: RxDraftContent["therapies"] = added.map((order) => ({
-      id: `test-order-${order.id}`,
-      itemType: "test",
-      therapyName: order.testName,
-      frequency: "",
-      duration: "",
-      instructions: "",
-    }));
-    if (draft) {
-      const content = draft.draftJson as unknown as RxDraftContent;
-      const result = applyTestsToCare(content.therapies ?? [], draftItems, removed);
-      result.kept.forEach((name) => kept.add(name));
-      if (result.changed) {
-        isChanged = true;
-        await tx
-          .update(opdRxDrafts)
-          .set({
-            draftJson: { ...content, therapies: result.items },
-            updatedByUserId: userId,
-            updatedAt: now,
-          })
-          .where(ownDraft);
-      }
-    }
-    if (open) {
-      const items: PrescriptionTherapyItem[] = added.map((order) => ({
-        itemType: "test",
-        therapyName: order.testName,
-      }));
-      const result = applyTestsToCare(open.therapiesJson, items, removed);
-      result.kept.forEach((name) => kept.add(name));
-      if (result.changed) {
-        isChanged = true;
-        await tx
-          .update(prescriptions)
-          .set({ therapiesJson: result.items, updatedAt: now })
-          .where(
-            and(
-              eq(prescriptions.organizationId, organizationId),
-              eq(prescriptions.id, open.id),
-              eq(prescriptions.status, "DRAFT")
-            )
-          );
-      }
-    }
-    if (!draft && !open) {
-      if (saved.length > 0) return { state: "approved", kept: [] };
-      if (draftItems.length > 0) {
-        isChanged = true;
-        await tx.insert(opdRxDrafts).values({
-          appointmentId,
-          organizationId,
-          draftJson: emptyRxDraft({ therapies: draftItems }) as unknown as Record<string, unknown>,
-          updatedByUserId: userId,
-          updatedAt: now,
-        });
-      }
-    }
-    return { state: isChanged ? "updated" : "unchanged", kept: [...kept] };
-  }
-
-  private static async findRecipients(
-    tx: Tx,
-    organizationId: string,
-    branchId: string | null
-  ): Promise<AlertRecipients> {
-    const staff = await tx
-      .select({ userId: member.userId, role: member.role, access: staffAccessControls })
-      .from(member)
-      .leftJoin(
-        staffAccessControls,
-        and(
-          eq(staffAccessControls.organizationId, organizationId),
-          eq(staffAccessControls.userId, member.userId)
-        )
-      )
-      .where(
-        and(
-          eq(member.organizationId, organizationId),
-          inArray(member.role, ["receptionist", "branch_incharge", "owner"])
-        )
+    const { state } = await editOpenPrescription(tx, scope, (items) => {
+      const result = applyTestsToCare(
+        items,
+        added.map((order) => ({ itemType: "test", therapyName: order.testName })),
+        removed
       );
-    return pickTestOrderRecipients(
-      staff.map(({ userId, role, access }) => {
-        // The owner's access is never limited, as in `getStaffAccessContext`.
-        const row = role === "owner" ? null : access;
-        const rules = row ?? getDefaultAccessForRole(role);
-        return {
-          userId,
-          role,
-          loginEnabled: rules.loginEnabled,
-          canSeeNotifications: resolveEffectiveAllowedPages(row, role).includes("notifications"),
-          allBranches: rules.dataScopeMode !== "ASSIGNED_BRANCHES",
-          branchIds: rules.allowedBranchIds ?? [],
-        };
-      }),
-      branchId
-    );
+      result.kept.forEach((name) => kept.add(name));
+      return result;
+    });
+    return { state, kept: [...kept] };
   }
 
   /** The tests of a visit that reception still has to bill. */

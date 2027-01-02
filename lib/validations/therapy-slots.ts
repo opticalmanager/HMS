@@ -77,6 +77,8 @@ export const bookTherapySessionSchema = z.object({
     .or(z.literal("")),
   remarks: z.string().max(1000).optional().nullable(),
   planName: z.string().max(160).optional().nullable(),
+  /** The prescribed therapy plan that these sessions belong to. */
+  carePlanId: z.string().uuid().optional().nullable(),
   feePerSession: z.number().min(0).max(1000000).optional(),
 });
 

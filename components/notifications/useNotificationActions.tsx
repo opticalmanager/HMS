@@ -11,6 +11,7 @@ import type {
   NotificationAccess,
   NotificationAction,
 } from "@/lib/notifications/presentation";
+import { canBookTherapy, isTherapyOrderNotification } from "@/lib/opd/therapy-plan";
 import type { Patient } from "@/types/hms";
 import { getLocalDateStr } from "@/utils/appointment-time";
 import { mapPatientRowToUi } from "@/utils/patient-mapper";
@@ -38,9 +39,12 @@ interface Booking {
  */
 export function useNotificationActions({
   onBooked,
+  onOrderChanged,
   onLeave,
 }: {
   onBooked: (id: string) => void;
+  /** Loads the notifications again, because the state of an order has changed. */
+  onOrderChanged: () => void;
   /** Called before the screen changes, so that an open panel can close. */
   onLeave?: () => void;
 }) {
@@ -89,8 +93,11 @@ export function useNotificationActions({
       initialDate={getLocalDateStr()}
       initialDoctorId={booking.item.visit?.doctorId ?? undefined}
       initialVisitMode={booking.mode}
+      initialCarePlanId={booking.item.therapyOrders?.find(canBookTherapy)?.id}
       onBookSuccess={() => {
-        onBooked(booking.item.id);
+        // A therapy order is done when all of it is billed and booked, which the server decides.
+        if (isTherapyOrderNotification(booking.item.metadataJson)) onOrderChanged();
+        else onBooked(booking.item.id);
         invalidateSwrCache("appts:list:");
         window.dispatchEvent(new Event("hms-appointments-updated"));
       }}

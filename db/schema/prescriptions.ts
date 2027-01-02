@@ -22,6 +22,8 @@ export interface PrescriptionTherapyItem {
   frequency?: string;
   duration?: string;
   instructions?: string;
+  /** Written by the OPD form and not edited since, so the form may still change it. */
+  fromOpd?: boolean;
 }
 
 export const prescriptions = pgTable(

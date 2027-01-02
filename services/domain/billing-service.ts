@@ -25,7 +25,9 @@ import {
   buildBillingEntitySnapshot,
 } from "./billing-entity-service";
 import { collectTestOrderIds } from "@/lib/opd/test-orders";
+import { collectBilledPlans } from "@/lib/opd/therapy-plan";
 import { TestOrderService } from "./test-order-service";
+import { TherapyOrderService } from "./therapy-order-service";
 import type { ExtractedBillableItem } from "@/lib/validations/clinical-ai";
 
 export class CannotModifyIssuedInvoiceError extends Error {
@@ -72,6 +74,8 @@ export interface GroundedInvoiceItem {
   confidence: number;
   matchScore: number;
   needsReview: boolean;
+  /** The prescribed therapy plan that this line bills. */
+  carePlanId?: string;
 }
 
 export interface CreateDraftInvoiceInput {
@@ -654,11 +658,9 @@ export class BillingDomainService {
         throw new InvoiceNotFoundError();
       }
 
-      await TestOrderService.markBilled(
-        tx,
-        { organizationId, patientId: issued.patientId, invoiceId: issued.id },
-        collectTestOrderIds(issued.items)
-      );
+      const bill = { organizationId, patientId: issued.patientId, invoiceId: issued.id };
+      await TestOrderService.markBilled(tx, bill, collectTestOrderIds(issued.items));
+      await TherapyOrderService.markBilled(tx, bill, collectBilledPlans(issued.items));
 
       const [[patientRow], [branchRow]] = await Promise.all([
         tx
@@ -971,6 +973,9 @@ export class BillingDomainService {
 
       if (collectTestOrderIds(voided.items).length > 0) {
         await TestOrderService.releaseFromBill(tx, organizationId, voided.id);
+      }
+      if (collectBilledPlans(voided.items).size > 0) {
+        await TherapyOrderService.releaseFromBill(tx, organizationId, voided.id);
       }
 
       const [patientRow] = await tx

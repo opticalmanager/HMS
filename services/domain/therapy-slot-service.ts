@@ -8,6 +8,7 @@ import { patients } from "@/db/schema/patients";
 import { doctors } from "@/db/schema/doctors";
 import { appointmentTypes } from "@/db/schema/appointment-types";
 import { carePlans } from "@/db/schema/care-plans";
+import { TherapyOrderService } from "@/services/domain/therapy-order-service";
 import {
   DEFAULT_THERAPY_SLOT_CONFIG,
   generateTherapyTimeSlots,
@@ -574,6 +575,10 @@ export class TherapySlotService {
       remarks?: string | null;
       planName?: string | null;
       feePerSession?: number;
+      /** Books the sessions of a therapy plan that a doctor prescribed. */
+      carePlanId?: string | null;
+      /** Branches whose plans this person may use, null for all. */
+      planBranchLimit?: string[] | null;
     }
   ) {
     const config = await this.getEffectiveConfig(organizationId, input.branchId);
@@ -622,12 +627,51 @@ export class TherapySlotService {
         seenPayloadSlots.add(key);
       }
 
+      const prescribed = input.carePlanId
+        ? await TherapyOrderService.lockForBooking(
+            tx,
+            organizationId,
+            input.carePlanId,
+            input.patientId,
+            input.planBranchLimit ?? null
+          )
+        : null;
+      // The doctor who prescribed the therapy supervises it, unless another one was chosen.
+      if (prescribed && !input.doctorId) resolvedDoctorId = prescribed.plan.doctorId;
+      const firstNumber = (prescribed?.lastSession ?? 0) + 1;
+      const totalSessions = Math.max(
+        prescribed?.plan.totalSessions ?? 0,
+        (prescribed?.booked ?? 0) + input.sessions.length
+      );
+
       // Create Care Plan automatically when booking >= 2 sessions
-      let seriesId: string | null = null;
+      let seriesId: string | null = prescribed?.plan.id ?? null;
       const isMultiSession = input.sessions.length > 1;
       const uniqueDates = new Set(input.sessions.map((s) => s.appointmentDate));
       const isSameDayMulti = isMultiSession && uniqueDates.size === 1;
-      if (isMultiSession) {
+      if (prescribed) {
+        const { plan } = prescribed;
+        const dates = input.sessions.map((s) => s.appointmentDate);
+        const known = (date: string | null) => (date ? [date] : []);
+        await tx
+          .update(carePlans)
+          .set({
+            status: "ACTIVE",
+            branchId: plan.branchId ?? input.branchId,
+            totalSessions,
+            startDate: [...known(plan.startDate), ...dates].sort()[0],
+            endDate: [...known(plan.endDate), ...dates].sort().at(-1),
+            recurrencePattern: plan.recurrencePattern ?? "CUSTOM_DATES",
+            updatedAt: new Date(),
+          })
+          .where(and(eq(carePlans.organizationId, organizationId), eq(carePlans.id, plan.id)));
+        await tx
+          .update(appointments)
+          .set({ totalSessions })
+          .where(
+            and(eq(appointments.organizationId, organizationId), eq(appointments.seriesId, plan.id))
+          );
+      } else if (isMultiSession) {
         const sortedDates = input.sessions.map((s) => s.appointmentDate).sort();
         const [plan] = await tx
           .insert(carePlans)
@@ -767,8 +811,8 @@ export class TherapySlotService {
             approvalStatus: "NOT_REQUIRED",
             chiefComplaints: input.chiefComplaints?.trim() || null,
             seriesId,
-            sessionNumber: isMultiSession ? idx + 1 : null,
-            totalSessions: isMultiSession ? input.sessions.length : null,
+            sessionNumber: seriesId ? firstNumber + idx : null,
+            totalSessions: seriesId ? totalSessions : null,
             consultationFee: String(input.feePerSession ?? 0),
           })
           .returning();
@@ -776,6 +820,9 @@ export class TherapySlotService {
         created.push(appt);
       }
 
+      if (prescribed) {
+        await TherapyOrderService.refreshPlans(tx, organizationId, [prescribed.plan.id]);
+      }
       return { appointments: created, carePlanId: seriesId };
     });
   }

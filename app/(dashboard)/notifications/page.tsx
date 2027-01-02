@@ -31,6 +31,7 @@ export default function NotificationsPage() {
   } = useStaffNotifications();
   const { access, run, bookingModal } = useNotificationActions({
     onBooked: (id) => void markAsActioned(id),
+    onOrderChanged: () => void refresh(),
   });
 
   const [status, setStatus] = React.useState<Status>("all");

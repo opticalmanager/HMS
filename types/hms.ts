@@ -277,6 +277,8 @@ export interface InvoiceItem {
   amount: number;
   /** The ordered test that this line bills. Issuing the bill marks it as billed. */
   testOrderId?: string;
+  /** The prescribed therapy plan that this line bills. */
+  carePlanId?: string;
 }
 
 export interface Invoice {

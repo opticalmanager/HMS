@@ -29,6 +29,7 @@ import {
   type NotificationActionId,
 } from "@/lib/notifications/presentation";
 import { isTestOrderNotification, type TestOrderView } from "@/lib/opd/test-orders";
+import { isTherapyOrderNotification, type TherapyOrderView } from "@/lib/opd/therapy-plan";
 import { cn } from "@/lib/utils";
 import { KindIcon } from "./visuals";
 
@@ -47,6 +48,30 @@ function testState({ status, isWithdrawn }: TestOrderView) {
   if (status === "BILLED") return { text: "Billed", tone: "bg-emerald-50 text-emerald-700" };
   if (status === "CANCELLED") return { text: "Cancelled", tone: "bg-slate-100 text-slate-500" };
   return { text: "To bill", tone: "bg-amber-50 text-amber-800" };
+}
+
+function therapyStates({ isWithdrawn, isBilled, sessions, booked }: TherapyOrderView) {
+  const done = "bg-emerald-50 text-emerald-700";
+  const open = "bg-amber-50 text-amber-800";
+  if (isWithdrawn) {
+    return isBilled || booked > 0
+      ? [
+          {
+            text: `${[isBilled && "Billed", booked > 0 && "booked"].filter(Boolean).join(" and ")}, no longer needed`,
+            tone: "bg-rose-50 text-rose-700",
+          },
+        ]
+      : [{ text: "Cancelled", tone: "bg-slate-100 text-slate-500" }];
+  }
+  return [
+    isBilled ? { text: "Billed", tone: done } : { text: "To bill", tone: open },
+    booked === 0
+      ? { text: "To book", tone: open }
+      : {
+          text: sessions > 0 ? `${booked} of ${sessions} booked` : `${booked} booked`,
+          tone: booked >= sessions ? done : open,
+        },
+  ];
 }
 
 function MessageText({ message }: { message: string }) {
@@ -88,7 +113,8 @@ export function NotificationDetail({
   const actions = getNotificationActions(item, access);
   const meta = item.metadataJson;
   const isTestOrder = isTestOrderNotification(meta);
-  const therapies = item.visit?.therapies ?? [];
+  const isTherapyOrder = isTherapyOrderNotification(meta);
+  const therapies = isTherapyOrder ? [] : (item.visit?.therapies ?? []);
   const visitFacts = [
     meta?.doctorName && { icon: Stethoscope, text: meta.doctorName },
     (meta?.appointmentDate || meta?.timeSlot) && {
@@ -208,6 +234,44 @@ export function NotificationDetail({
                 </li>
               );
             })}
+          </ul>
+        </section>
+      )}
+
+      {item.therapyOrders && item.therapyOrders.length > 0 && (
+        <section>
+          <SectionTitle>Therapies</SectionTitle>
+          <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+            {item.therapyOrders.map((order) => (
+              <li
+                key={order.id}
+                className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 py-2"
+              >
+                <div className="min-w-0">
+                  <div
+                    className={cn(
+                      "text-[13px] font-semibold text-slate-800",
+                      order.isWithdrawn && "line-through text-slate-400"
+                    )}
+                  >
+                    {order.name}
+                  </div>
+                  {order.details && (
+                    <div className="text-[11px] text-slate-500">{order.details}</div>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {therapyStates(order).map((state) => (
+                    <span
+                      key={state.text}
+                      className={cn("rounded-md px-2 py-0.5 text-[11px] font-semibold", state.tone)}
+                    >
+                      {state.text}
+                    </span>
+                  ))}
+                </div>
+              </li>
+            ))}
           </ul>
         </section>
       )}

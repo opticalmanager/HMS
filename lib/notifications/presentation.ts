@@ -1,5 +1,11 @@
 import type { StaffNotificationMetadata } from "@/db/schema/notifications";
 import { isTestOrderNotification, type TestOrderView } from "@/lib/opd/test-orders";
+import {
+  canBillTherapy,
+  canBookTherapy,
+  isTherapyOrderNotification,
+  type TherapyOrderView,
+} from "@/lib/opd/therapy-plan";
 import { getPageKeyForPath } from "@/lib/staff-access";
 
 export interface NotificationTherapy {
@@ -25,6 +31,7 @@ export interface NotificationSubject {
   appointmentId?: string | null;
   metadataJson?: Pick<StaffNotificationMetadata, "kind"> | null;
   tests?: TestOrderView[];
+  therapyOrders?: TherapyOrderView[];
   visit?: NotificationVisit;
 }
 
@@ -51,6 +58,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
 
 export function getNotificationKind(item: NotificationSubject): NotificationKind {
   if (isTestOrderNotification(item.metadataJson)) return "test_order";
+  if (isTherapyOrderNotification(item.metadataJson)) return "therapy";
   // The two system messages of the appointment queue are recognised by how they begin.
   if (item.sourcePage === "Appointments" && item.message.startsWith("Patient Arrived:")) {
     return "arrival";
@@ -75,6 +83,9 @@ export function describeNotificationReason(item: NotificationSubject): string {
     case "cabin_call":
       return "The doctor is calling this patient in. Please direct them to the cabin.";
     case "therapy":
+      if (isTherapyOrderNotification(item.metadataJson)) {
+        return `${item.senderName} prescribed or changed therapies that the front desk has to bill and book.`;
+      }
       return `${item.senderName} tagged you about a visit with prescribed therapies.`;
     default:
       return `${item.senderName} tagged you from ${item.sourcePage}.`;
@@ -132,8 +143,11 @@ export function getNotificationActions(
   const sourcePage = isInternalPath(item.sourcePath)
     ? getPageKeyForPath(item.sourcePath.split("?")[0])
     : null;
+  // The source of an order is its bill, which has a button of its own.
+  const isTherapyOrder = isTherapyOrderNotification(item.metadataJson);
+  const therapyOrders = item.therapyOrders ?? [];
   const source: NotificationAction | null =
-    kind !== "test_order" && sourcePage && canOpen(sourcePage)
+    kind !== "test_order" && !isTherapyOrder && sourcePage && canOpen(sourcePage)
       ? { id: "open_source", label: `Open ${item.sourcePage}`, href: item.sourcePath }
       : null;
 
@@ -144,8 +158,13 @@ export function getNotificationActions(
     isInternalPath(item.sourcePath)
       ? { id: "bill_tests", label: "Bill tests", href: item.sourcePath }
       : null;
-  const createBill: NotificationAction | null =
-    kind !== "test_order" && canBill && item.patientId
+  const billTherapies: NotificationAction | null =
+    isTherapyOrder && canBill && therapyOrders.some(canBillTherapy) && isInternalPath(item.sourcePath)
+      ? { id: "create_bill", label: "Create bill", href: item.sourcePath }
+      : null;
+  const createBill: NotificationAction | null = isTherapyOrder
+    ? billTherapies
+    : kind !== "test_order" && canBill && item.patientId
       ? {
           id: "create_bill",
           label: "Create bill",
@@ -159,7 +178,8 @@ export function getNotificationActions(
   const bookAppointment: NotificationAction | null = canBook
     ? { id: "book_appointment", label: "Book appointment" }
     : null;
-  const bookTherapy: NotificationAction | null = canBook
+  const bookTherapy: NotificationAction | null = canBook &&
+    (!isTherapyOrder || therapyOrders.some(canBookTherapy))
     ? { id: "book_therapy", label: "Book therapy" }
     : null;
   const openOpd: NotificationAction | null =
@@ -180,7 +200,7 @@ export function getNotificationActions(
 
   const first: Record<NotificationKind, Array<NotificationAction | null>> = {
     test_order: [billTests],
-    therapy: [bookTherapy, source],
+    therapy: [bookTherapy, billTherapies, source],
     arrival: [openOpd],
     cabin_call: [source],
     appointment: [source, bookAppointment],

@@ -8,6 +8,7 @@ import { getEffectiveBranchScope, getStaffAccessContext } from "@/lib/auth-guard
 import type { ClinicRole } from "@/lib/auth-permissions";
 import type { NotificationTherapy, NotificationVisit } from "@/lib/notifications/presentation";
 import { TestOrderService } from "@/services/domain/test-order-service";
+import { TherapyOrderService } from "@/services/domain/therapy-order-service";
 
 /** Someone who can open none of these has no reason to see what was prescribed. */
 const CARE_PAGES = ["appointments", "opd", "patients"];
@@ -47,7 +48,10 @@ export class StaffNotificationService {
         .where(and(own, eq(staffNotifications.isRead, false))),
     ]);
 
-    const withTests = await TestOrderService.withTestStatus(viewer.clinicId, rows);
+    const withTests = await TherapyOrderService.withTherapyStatus(
+      viewer.clinicId,
+      await TestOrderService.withTestStatus(viewer.clinicId, rows)
+    );
     const visits = await this.findVisits(
       viewer,
       [...new Set(rows.flatMap((row) => row.appointmentId ?? []))]

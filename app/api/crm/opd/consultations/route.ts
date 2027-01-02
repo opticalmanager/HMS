@@ -9,6 +9,7 @@ import {
   OpdValidationError,
 } from "@/services/domain/opd-service";
 import { TestOrderService } from "@/services/domain/test-order-service";
+import { TherapyOrderService } from "@/services/domain/therapy-order-service";
 import { upsertOpdConsultationSchema } from "@/lib/validations/opd-workup";
 
 export async function GET(request: NextRequest) {
@@ -155,21 +156,21 @@ export async function POST(request: NextRequest) {
       actor: { id: user.id, email: user.email, role },
     });
 
-    // Only a save that the person asked for. Half-typed tests must not reach reception.
-    const testOrders =
-      autosave || input.workupReason !== "GENERAL_OPD"
-        ? null
-        : await TestOrderService.syncAfterSave(clinicId, consultation.appointmentId, {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role,
-          });
+    // Only a save that the person asked for. Half-typed orders must not reach reception.
+    const isOrder = !autosave && input.workupReason === "GENERAL_OPD";
+    const actor = { id: user.id, name: user.name, email: user.email, role };
+    const testOrders = isOrder
+      ? await TestOrderService.syncAfterSave(clinicId, consultation.appointmentId, actor)
+      : null;
+    const therapyOrders = isOrder
+      ? await TherapyOrderService.syncAfterSave(clinicId, consultation.appointmentId, actor)
+      : null;
 
     return NextResponse.json({
       success: true,
       consultation,
       testOrders,
+      therapyOrders,
     });
   } catch (error) {
     if (error instanceof OpdNotFoundError) {

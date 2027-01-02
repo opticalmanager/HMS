@@ -147,6 +147,15 @@ function deriveBillingStatus(
   return "INVOICED";
 }
 
+/** The bill may also have other items, so no more than the price of the plan counts for it. */
+function paidForPlan(carePlan: CarePlanEntity, invoice: InvoiceEntity | null): string {
+  if (!invoice) return carePlan.amountPaid;
+  const price = Number(carePlan.packagePrice);
+  return price > 0 && Number(invoice.amountPaid) > price
+    ? carePlan.packagePrice
+    : invoice.amountPaid;
+}
+
 function buildProgress(
   carePlan: CarePlanEntity,
   series: AppointmentSeriesSummary | undefined
@@ -278,7 +287,7 @@ export class CarePlanDomainService {
         branchName: r.branchName ?? null,
         appointmentTypeName: r.appointmentTypeName ?? null,
         billingStatus: deriveBillingStatus(r.invoice, r.carePlan.billingStatus),
-        amountPaid: r.invoice ? r.invoice.amountPaid : r.carePlan.amountPaid,
+        amountPaid: paidForPlan(r.carePlan, r.invoice),
         progress,
         invoiceNumber: r.invoice?.invoiceNumber ?? null,
         invoiceStatus: r.invoice?.status ?? null,
@@ -360,7 +369,7 @@ export class CarePlanDomainService {
       branchName: row.branchName ?? null,
       appointmentTypeName: row.appointmentTypeName ?? null,
       billingStatus: deriveBillingStatus(row.invoice, row.carePlan.billingStatus),
-      amountPaid: row.invoice ? row.invoice.amountPaid : row.carePlan.amountPaid,
+      amountPaid: paidForPlan(row.carePlan, row.invoice),
       progress,
       invoiceNumber: row.invoice?.invoiceNumber ?? null,
       invoiceStatus: row.invoice?.status ?? null,
@@ -740,6 +749,8 @@ export class CarePlanDomainService {
       confidence: 1,
       matchScore: 1,
       needsReview: false,
+      // Issuing the bill then links the plan and closes the alerts about it.
+      carePlanId: carePlan.id,
     };
 
     const draft = await BillingDomainService.createDraftInvoiceFromGroundedItems({

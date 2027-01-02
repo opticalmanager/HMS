@@ -91,6 +91,7 @@ export const ExtractedTherapySchema = z.object({
     .nullish()
     .default("")
     .describe("Specific therapy instructions ONLY if dictated, otherwise empty string"),
+  fromOpd: z.boolean().optional().describe("Set by the app only. Leave it out."),
   confidence: z
     .number()
     .min(0)

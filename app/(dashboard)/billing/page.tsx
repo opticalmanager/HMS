@@ -43,6 +43,7 @@ import { useBillPrefill } from "@/hooks/useBillPrefill";
 import { useBillingEntities } from "@/hooks/useBillingEntities";
 import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { toast } from "sonner";
+import { canBillTherapy, type TherapyOrderView } from "@/lib/opd/therapy-plan";
 import { formatCurrencyINR, formatClinicalDate } from "@/utils/formatting";
 import type { Invoice, PaymentMode } from "@/types/hms";
 
@@ -72,6 +73,7 @@ function BillingPageContent() {
   const tabParam = searchParams.get("tab") || "";
   const draftParam = searchParams.get("draft") || "";
   const testsParam = searchParams.get("tests") === "1";
+  const therapiesParam = searchParams.get("therapies") === "1";
 
   const [activeTab, setTab] = React.useState(tabParam === "history" ? "history" : "create");
   // Once opened, the bill form stays mounted so its entries survive a look at the register.
@@ -164,56 +166,88 @@ function BillingPageContent() {
     };
   }, [patientIdParam, appointmentIdParam, doctorIdParam, draftParam]);
 
-  // Opened from a test order: put the tests that are still to be billed on the bill.
-  const filledTestsForRef = React.useRef("");
+  // Opened from an order of the doctor: put what is still to be billed on the bill.
+  const filledOrdersForRef = React.useRef("");
   const formAppointmentId = prefillPatient?.appointmentId ?? "";
   React.useEffect(() => {
-    if (!testsParam || draftParam || !appointmentIdParam) return;
+    if (!(testsParam || therapiesParam) || draftParam || !appointmentIdParam) return;
     if (formAppointmentId !== appointmentIdParam) return;
-    if (filledTestsForRef.current === appointmentIdParam) return;
-    filledTestsForRef.current = appointmentIdParam;
-    const fillTests = async () => {
+    if (filledOrdersForRef.current === appointmentIdParam) return;
+    filledOrdersForRef.current = appointmentIdParam;
+    const load = async (path: string) => {
+      const res = await fetch(
+        `/api/crm/${path}?appointmentId=${encodeURIComponent(appointmentIdParam)}`
+      );
+      const data = await res.json().catch(() => null);
+      // Without the tests a therapy order can still be billed.
+      if (path === "test-orders" && therapiesParam && data?.code === "NOT_SET_UP") return null;
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || "The orders of this visit could not be loaded.");
+      }
+      return data;
+    };
+    const fillOrders = async () => {
       try {
-        const res = await fetch(
-          `/api/crm/test-orders?appointmentId=${encodeURIComponent(appointmentIdParam)}`
-        );
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.success) {
-          throw new Error(data?.error || "The ordered tests could not be loaded.");
-        }
-        const tests = data.tests as Array<{ id: string; name: string }>;
-        if (tests.length === 0) {
-          toast.info("The tests of this visit are already billed or no longer needed.");
+        const [testData, therapyData] = await Promise.all([
+          testsParam ? load("test-orders") : null,
+          therapiesParam ? load("therapy-orders") : null,
+        ]);
+        const tests = (testData?.tests ?? []) as Array<{ id: string; name: string }>;
+        const therapies = ((therapyData?.orders ?? []) as TherapyOrderView[]).filter(canBillTherapy);
+        if (tests.length + therapies.length === 0) {
+          toast.info("The orders of this visit are already billed or no longer needed.");
           return;
         }
         const result = await fillBill(
           {
-            items: tests.map((test) => ({
-              description: test.name,
-              category: "diagnostic",
-              testOrderId: test.id,
-            })),
+            items: [
+              ...therapies.map((therapy) => ({
+                description: therapy.name,
+                category: "procedure" as const,
+                quantity: Math.max(1, therapy.sessions),
+                carePlanId: therapy.id,
+              })),
+              ...tests.map((test) => ({
+                description: test.name,
+                category: "diagnostic" as const,
+                testOrderId: test.id,
+              })),
+            ],
             // The consultation fee stays on the first bill of the visit only.
-            addToExisting: !data.isVisitBilled,
+            addToExisting: !(testData ?? therapyData)?.isVisitBilled,
           },
           { patientId: patientIdParam, startNew: false }
         );
         if (!result.ok || result.error) {
-          toast.warning(result.error || "The ordered tests could not be filled in.", {
+          toast.warning(result.error || "The orders of this visit could not be filled in.", {
             duration: 12_000,
           });
         } else {
-          toast.success(
-            `${tests.length} ordered test${tests.length === 1 ? "" : "s"} added. Check the prices.`
-          );
+          const count = (list: unknown[], one: string, many: string) =>
+            list.length > 0 ? [`${list.length} ${list.length === 1 ? one : many}`] : [];
+          const added = [
+            ...count(therapies, "therapy", "therapies"),
+            ...count(tests, "test", "tests"),
+          ].join(" and ");
+          toast.success(`${added} added. Check the prices.`);
         }
       } catch (err) {
-        filledTestsForRef.current = "";
-        toast.error(err instanceof Error ? err.message : "The ordered tests could not be loaded.");
+        filledOrdersForRef.current = "";
+        toast.error(
+          err instanceof Error ? err.message : "The orders of this visit could not be loaded."
+        );
       }
     };
-    void fillTests();
-  }, [testsParam, draftParam, appointmentIdParam, patientIdParam, formAppointmentId, fillBill]);
+    void fillOrders();
+  }, [
+    testsParam,
+    therapiesParam,
+    draftParam,
+    appointmentIdParam,
+    patientIdParam,
+    formAppointmentId,
+    fillBill,
+  ]);
 
   const [invoicesList, setInvoicesList] = React.useState<BillingInvoiceRow[]>([]);
   const [loadingInvoices, setLoadingInvoices] = React.useState(false);

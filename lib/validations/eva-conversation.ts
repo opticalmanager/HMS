@@ -17,6 +17,7 @@ const billLineSchema = z.object({
   discount: z.number().finite(),
   amount: z.number().finite(),
   testOrderId: z.string().uuid().optional(),
+  carePlanId: z.string().uuid().optional(),
 });
 
 /** What stands in the bill form but is not in any bill yet. */

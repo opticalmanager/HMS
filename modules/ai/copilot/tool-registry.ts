@@ -43,6 +43,8 @@ export interface SpokenBillItem {
   unitPrice?: number;
   /** Set by the Billing page for a test that the doctor ordered, never by dictation. */
   testOrderId?: string;
+  /** The same for a prescribed therapy. */
+  carePlanId?: string;
 }
 
 export type SpokenPaymentMode = "cash" | "upi" | "card" | "insurance" | "netbanking";

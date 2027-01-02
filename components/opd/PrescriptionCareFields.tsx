@@ -381,7 +381,10 @@ export function PrescriptionTherapies({ care, onChange, locked }: CareProps) {
 
   const updateRow = (id: string, patch: Partial<RxCare["therapies"][number]>) => {
     onChange({
-      therapies: care.therapies.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+      // An edited line is the doctor's own, so the OPD form no longer changes it.
+      therapies: care.therapies.map((t) =>
+        t.id === id ? { ...t, ...patch, fromOpd: undefined } : t
+      ),
     });
   };
 

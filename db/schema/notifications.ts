@@ -119,6 +119,8 @@ export interface StaffNotificationMetadata {
   kind?: string | null;
   /** The test orders that a "TEST_ORDER" notification is about. */
   testOrderIds?: string[];
+  /** The therapy plans that a "THERAPY_ORDER" notification is about. */
+  carePlanIds?: string[];
   doctorName?: string | null;
   department?: string | null;
   tokenNumber?: number | null;

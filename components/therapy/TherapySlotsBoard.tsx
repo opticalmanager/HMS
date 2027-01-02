@@ -38,6 +38,8 @@ import { formatTime12h, timeToMinutes } from "@/lib/validations/therapy-slots";
 import { getLocalDateStr } from "@/utils/appointment-time";
 import { cn } from "@/lib/utils";
 import { SendConsentFormModal } from "@/components/forms/SendConsentFormModal";
+import { PrescribedTherapyPicker } from "@/components/therapy/PrescribedTherapyPicker";
+import type { TherapyOrderView } from "@/lib/opd/therapy-plan";
 import type {
   TherapyBranchMatrix,
   TherapyDayMatrix,
@@ -144,6 +146,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
   const [patientQuery, setPatientQuery] = React.useState("");
   const [patientResults, setPatientResults] = React.useState<PatientSearchRow[]>([]);
   const [selectedPatient, setSelectedPatient] = React.useState<PatientSearchRow | null>(null);
+  const [prescribedTherapy, setPrescribedTherapy] = React.useState<TherapyOrderView | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
 
   // Single-day booking detail modal state
@@ -389,6 +392,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
           })),
           followUpDate: bookFollowUp || null,
           remarks: bookRemarks || null,
+          carePlanId: prescribedTherapy?.id ?? null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1017,6 +1021,15 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                 </div>
               )}
             </div>
+
+            {selectedPatient && (
+              <PrescribedTherapyPicker
+                key={selectedPatient.id}
+                patientId={selectedPatient.id}
+                value={prescribedTherapy}
+                onChange={setPrescribedTherapy}
+              />
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>

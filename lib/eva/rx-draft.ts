@@ -139,6 +139,8 @@ export function applyRxSeed(
       update: (item, { frequency, duration, instructions }) => ({
         ...item,
         ...stated({ frequency, duration, instructions }),
+        // Now it is the doctor's own line, which the OPD form no longer changes.
+        fromOpd: undefined,
       }),
       create: (t, idx): CachedRxDraftTherapy => ({
         id: `eva-th-${now}-${idx}`,

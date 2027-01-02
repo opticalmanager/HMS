@@ -22,6 +22,7 @@ const patchPrescriptionSchema = z.object({
         frequency: z.string().optional(),
         duration: z.string().optional(),
         instructions: z.string().optional(),
+        fromOpd: z.boolean().optional(),
       })
     )
     .optional(),

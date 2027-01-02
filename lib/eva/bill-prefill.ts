@@ -78,7 +78,7 @@ export function buildBillLines(params: {
       warnings.push(
         found.ambiguous
           ? `"${item.description}" matches several services with different prices, so enter its price.`
-          : item.testOrderId
+          : item.testOrderId || item.carePlanId
             ? `"${item.description}" is not in your price list, so enter its price.`
             : `No price was spoken or found for "${item.description}", so enter it.`
       );
@@ -105,6 +105,7 @@ export function buildBillLines(params: {
       discount,
       amount: Math.max(0, gross - discount),
       ...(item.testOrderId ? { testOrderId: item.testOrderId } : {}),
+      ...(item.carePlanId ? { carePlanId: item.carePlanId } : {}),
     };
   });
 

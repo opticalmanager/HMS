@@ -263,6 +263,7 @@ export class PrescriptionDomainService {
               frequency: t.frequency || undefined,
               duration: t.duration || undefined,
               instructions: t.instructions || undefined,
+              ...(t.fromOpd ? { fromOpd: true } : {}),
             }))
           : [],
         advice: extraction.clinicalAdvice || null,

@@ -14,6 +14,8 @@ import {
   type OpdWorkupReason,
   type RefractionData,
 } from "@/lib/validations/opd-workup";
+import { testKey } from "@/lib/opd/test-orders";
+import { plannedItems } from "@/lib/opd/therapy-plan";
 import type { Appointment, Patient } from "@/types/hms";
 
 /** Everything the OPD printouts show for one visit: forms, prescription, bill and vitals. */
@@ -108,6 +110,7 @@ export function buildOpdPrintData({
     const { isFilled, findings } = buildClinicalFindingsForWorkup(rawJson);
     const sections = buildStructuredWorkupSections(reason, rawJson);
 
+    // The plan of the General OPD form has its own section, so it is not listed a second time.
     const formTherapies = Array.isArray(rawJson.therapies)
       ? (rawJson.therapies as Array<{
           therapyName?: string;
@@ -249,8 +252,20 @@ export function buildOpdPrintData({
   const resolvedReason =
     targetReason || activeConsult?.workupReason || "GENERAL_OPD";
   const clinicalFindings = workupForms.flatMap((wf) => wf.findings);
+  const onPrescription = new Set(records.rxTherapies.map((item) => testKey(item.therapyName)));
+  // The prescription has the latest details of a therapy, so its line replaces the form's.
+  const planned = plannedItems(liveGeneralOpd).map(
+    ({ therapyName, frequency, duration, instructions }) => ({
+      therapyName,
+      frequency: frequency || undefined,
+      duration: duration || undefined,
+      instructions: instructions || undefined,
+    })
+  );
   const therapies = [
-    ...workupForms.flatMap((wf) => wf.therapies || []),
+    ...[...workupForms.flatMap((wf) => wf.therapies || []), ...planned].filter(
+      (item) => !onPrescription.has(testKey(item.therapyName))
+    ),
     ...records.rxTherapies,
   ];
 

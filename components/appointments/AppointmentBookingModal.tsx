@@ -54,6 +54,8 @@ import {
 import { StaffMentionInput, type StaffMentionOption } from "@/components/notifications/StaffMentionInput";
 import { dispatchStaffMentions } from "@/lib/notifications/dispatch-client";
 import { toast } from "sonner";
+import { PrescribedTherapyPicker } from "@/components/therapy/PrescribedTherapyPicker";
+import type { TherapyOrderView } from "@/lib/opd/therapy-plan";
 
 interface AppointmentBookingModalProps {
   open: boolean;
@@ -67,6 +69,8 @@ interface AppointmentBookingModalProps {
   initialChiefComplaints?: string;
   /** Optional initial visit mode (e.g. CARE_PLAN when launched from the Therapy Plans tab). */
   initialVisitMode?: VisitBookingMode;
+  /** The prescribed therapy plan to book sessions for. */
+  initialCarePlanId?: string;
   initialEnquiryTicket?: {
     id: string;
     patientName: string;
@@ -293,6 +297,7 @@ export function AppointmentBookingModal({
   initialTimeSlot,
   initialChiefComplaints,
   initialVisitMode = "CONSULTATION",
+  initialCarePlanId,
   initialEnquiryTicket = null,
 }: AppointmentBookingModalProps) {
   const { activeBranchId } = useActiveBranch();
@@ -403,6 +408,7 @@ export function AppointmentBookingModal({
   const [therapySessions, setTherapySessions] = React.useState<SelectedTherapySession[]>([]);
   const [therapyFollowUpDate, setTherapyFollowUpDate] = React.useState("");
   const [therapyRemarks, setTherapyRemarks] = React.useState("");
+  const [prescribedTherapy, setPrescribedTherapy] = React.useState<TherapyOrderView | null>(null);
   const [selectedSlotRange, setSelectedSlotRange] = React.useState<LiveSlot[]>([]);
   const [tokenPrintAppointment, setTokenPrintAppointment] = React.useState<Appointment | null>(null);
   const scrollBodyRef = React.useRef<HTMLDivElement>(null);
@@ -1527,6 +1533,7 @@ export function AppointmentBookingModal({
             followUpDate: therapyFollowUpDate || null,
             remarks: therapyRemarks || null,
             planName: selectedType?.name || "Therapy Station Plan",
+            carePlanId: prescribedTherapy?.id ?? null,
             sessions: therapySessions.map((s) => ({
               appointmentDate: s.appointmentDate,
               timeSlot: s.timeSlot,
@@ -2501,6 +2508,15 @@ export function AppointmentBookingModal({
             )}
 
             {/* Live Station-Based Therapy Slot Picker (No Doctor Required) */}
+            {visitMode === "CARE_PLAN" && selectedPatient?.id && (
+              <PrescribedTherapyPicker
+                key={selectedPatient.id}
+                patientId={selectedPatient.id}
+                preferredId={initialCarePlanId}
+                value={prescribedTherapy}
+                onChange={setPrescribedTherapy}
+              />
+            )}
             {visitMode === "CARE_PLAN" && (
               <TherapyStationSlotPicker
                 branchId={selectedBranchId}

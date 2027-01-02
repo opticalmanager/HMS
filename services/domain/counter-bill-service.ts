@@ -9,8 +9,10 @@ import { computeLineItemGst } from "@/lib/indian-states";
 import { buildBillNotes } from "@/lib/billing/draft-bill";
 import type { BillHeader, BillPayment, CounterBillItem } from "@/lib/validations/billing";
 import { collectTestOrderIds } from "@/lib/opd/test-orders";
+import { collectBilledPlans } from "@/lib/opd/therapy-plan";
 import { AuditService, type AuditActor } from "@/services/domain/audit-service";
 import { TestOrderService } from "@/services/domain/test-order-service";
+import { TherapyOrderService } from "@/services/domain/therapy-order-service";
 import {
   BillingDomainService,
   CannotModifyIssuedInvoiceError,
@@ -28,6 +30,7 @@ type CounterBillLine = GroundedInvoiceItem & {
   gstRate: number;
   category?: string;
   testOrderId?: string;
+  carePlanId?: string;
 };
 
 type BillInput = Omit<BillHeader, "issueImmediately" | "payment" | "branchId"> & {
@@ -112,6 +115,9 @@ export class CounterBillService {
         input.patientId,
         collectTestOrderIds(input.items)
       ),
+      TherapyOrderService.assertBillable(organizationId, input.patientId, [
+        ...collectBilledPlans(input.items).keys(),
+      ]),
     ]);
 
     // Enforce non-GST entity default server-side unless explicitly overridden
@@ -147,6 +153,7 @@ export class CounterBillService {
         matchScore: 1,
         needsReview: false,
         ...(it.testOrderId ? { testOrderId: it.testOrderId } : {}),
+        ...(it.carePlanId ? { carePlanId: it.carePlanId } : {}),
       };
     });
 

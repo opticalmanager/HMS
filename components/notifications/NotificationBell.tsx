@@ -37,6 +37,7 @@ export function NotificationBell() {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const { access, run, bookingModal } = useNotificationActions({
     onBooked: (id) => void markAsActioned(id),
+    onOrderChanged: () => void refresh(),
     onLeave: () => setOpen(false),
   });
 

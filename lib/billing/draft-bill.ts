@@ -96,6 +96,7 @@ export function readDraftBill(invoice: {
       discount: Math.round(discount * 100) / 100,
       amount: amount(row.total, row.amount),
       ...(typeof row.testOrderId === "string" ? { testOrderId: row.testOrderId } : {}),
+      ...(typeof row.carePlanId === "string" ? { carePlanId: row.carePlanId } : {}),
     };
   });
 
