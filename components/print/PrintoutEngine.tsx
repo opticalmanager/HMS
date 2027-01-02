@@ -490,6 +490,7 @@ export function PrintoutEngine({
     showPinLine?: boolean;
     forceDoctorRight?: boolean;
     hideClinicNameWithLogo?: boolean;
+    hideClinicPhone?: boolean;
   }) => {
     if (custom.reserveHeaderSpace) {
       return (
@@ -540,29 +541,30 @@ export function PrintoutEngine({
                   onFocusField={onFieldFocus}
                 />
               </div>
-              {opts?.showPinLine && !hasCustomData ? (
-                <div className="text-[8.5pt] font-bold text-slate-800">
-                  <EditableText
-                    textKey="clinicContactLine"
-                    value={t("clinicContactLine", "PIN: 201301 | CONTACT NO: 9205240505")}
-                    editable={editable}
-                    onChange={onEditableTextChange}
-                    onFocusField={onFieldFocus}
-                  />
-                </div>
-              ) : (
-                clinicPhoneValue && (
+              {!opts?.hideClinicPhone &&
+                (opts?.showPinLine && !hasCustomData ? (
                   <div className="text-[8.5pt] font-bold text-slate-800">
                     <EditableText
-                      textKey="clinicPhone"
-                      value={clinicPhoneValue}
+                      textKey="clinicContactLine"
+                      value={t("clinicContactLine", "PIN: 201301 | CONTACT NO: 9205240505")}
                       editable={editable}
                       onChange={onEditableTextChange}
                       onFocusField={onFieldFocus}
                     />
                   </div>
-                )
-              )}
+                ) : (
+                  clinicPhoneValue && (
+                    <div className="text-[8.5pt] font-bold text-slate-800">
+                      <EditableText
+                        textKey="clinicPhone"
+                        value={clinicPhoneValue}
+                        editable={editable}
+                        onChange={onEditableTextChange}
+                        onFocusField={onFieldFocus}
+                      />
+                    </div>
+                  )
+                ))}
               {activeGstin && (
                 <div className="text-[8pt] font-mono font-bold text-slate-900">
                   GSTIN: {activeGstin}
@@ -2509,6 +2511,7 @@ export function PrintoutEngine({
             showPinLine: true,
             forceDoctorRight: kind === "deposit",
             hideClinicNameWithLogo: true,
+            hideClinicPhone: true,
           })}
 
           {/* Shaded Banner Box */}
