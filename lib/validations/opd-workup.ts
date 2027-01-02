@@ -525,10 +525,10 @@ const generalInvestigationRowSchema = z.object({
   name: str,
 });
 
-/** One row of Plan & Management. `setting` is empty until someone chooses it. */
+/** One row of Plan & Management. `setting` is empty until someone chooses Clinic or Tele. */
 const generalPlanRowSchema = z.object({
   name: str,
-  setting: z.enum(["", "clinic", "home"]).default(""),
+  setting: z.enum(["", "clinic", "tele", "home"]).default(""),
   eye: str,
   frequency: str,
   duration: str,

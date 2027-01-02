@@ -498,6 +498,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
           branchId: bookBranchId,
           patientId: selectedPatient.id,
           isWalkIn: bookIsWalkIn,
+          visitType: prescribedTherapy?.setting === "tele" ? "TELECOMMUNICATION" : "ON_CENTRE",
           bookingChannel: bookIsWalkIn ? "WALK_IN" : "WEB",
           sessions: chosenSlots.map((slot) => ({
             appointmentDate: dateStr,
@@ -972,6 +973,14 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                                             </span>
                                           ) : (
                                             <span>#{b.tokenNumber}</span>
+                                          )}
+                                          {b.visitType === "TELECOMMUNICATION" && (
+                                            <span
+                                              className="inline-flex items-center rounded bg-sky-100 px-1 font-sans text-[8px] font-bold text-sky-700"
+                                              title="Teleconsultation"
+                                            >
+                                              Tele
+                                            </span>
                                           )}
                                           {b.sameDayBookingCount > 1 && (
                                             <span

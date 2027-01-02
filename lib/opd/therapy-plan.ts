@@ -3,7 +3,7 @@ import { testKey } from "@/lib/opd/test-orders";
 
 export const THERAPY_ORDER_NOTIFICATION = "THERAPY_ORDER";
 
-export type PlanSetting = "clinic" | "home";
+export type PlanSetting = "clinic" | "tele";
 
 /** What the Plan & Management rows suggest, and where each is normally done. */
 export const PLAN_SUGGESTIONS: ReadonlyArray<{ name: string; setting: PlanSetting }> = [
@@ -15,33 +15,33 @@ export const PLAN_SUGGESTIONS: ReadonlyArray<{ name: string; setting: PlanSettin
   { name: "Dry Eye Therapy", setting: "clinic" },
   { name: "Low Vision Rehabilitation", setting: "clinic" },
   { name: "Lid Massage & Expression", setting: "clinic" },
-  { name: "Occlusion Patching", setting: "home" },
-  { name: "Pencil Push-ups", setting: "home" },
-  { name: "Brock String", setting: "home" },
-  { name: "Hot Compress", setting: "home" },
-  { name: "Lid Hygiene", setting: "home" },
-  { name: "20-20-20 Rule", setting: "home" },
-  { name: "Outdoor Time", setting: "home" },
-  { name: "Protective Eyewear", setting: "home" },
+  { name: "Occlusion Patching", setting: "tele" },
+  { name: "Pencil Push-ups", setting: "tele" },
+  { name: "Brock String", setting: "tele" },
+  { name: "Hot Compress", setting: "tele" },
+  { name: "Lid Hygiene", setting: "tele" },
+  { name: "20-20-20 Rule", setting: "tele" },
+  { name: "Outdoor Time", setting: "tele" },
+  { name: "Protective Eyewear", setting: "tele" },
 ];
 
 export const PLAN_FREQUENCY_SUGGESTIONS: Record<PlanSetting, readonly string[]> = {
   clinic: ["Daily", "Alternate days", "3 times a week", "2 times a week", "Once a week", "Once"],
-  home: ["Once a day", "Twice a day", "3 times a day", "2 hours a day", "4 hours a day", "6 hours a day"],
+  tele: ["Daily", "Alternate days", "3 times a week", "2 times a week", "Once a week", "Twice a day"],
 };
 
 export const PLAN_DURATION_SUGGESTIONS: Record<PlanSetting, readonly string[]> = {
   clinic: ["1 session", "5 sessions", "10 sessions", "12 sessions", "15 sessions", "20 sessions"],
-  home: ["1 week", "2 weeks", "4 weeks", "6 weeks", "3 months", "Until next visit"],
+  tele: ["1 session", "5 sessions", "10 sessions", "2 weeks", "4 weeks", "Until next visit"],
 };
 
-const HOME_CARE = new Set(
-  PLAN_SUGGESTIONS.filter((item) => item.setting === "home").map((item) => testKey(item.name))
+const TELE_CARE = new Set(
+  PLAN_SUGGESTIONS.filter((item) => item.setting === "tele").map((item) => testKey(item.name))
 );
 
-/** Unknown names count as done in the clinic, so that reception hears of them. */
+/** Unknown names count as in-clinic so reception checks station availability. */
 export const defaultPlanSetting = (name: string): PlanSetting =>
-  HOME_CARE.has(testKey(name)) ? "home" : "clinic";
+  TELE_CARE.has(testKey(name)) ? "tele" : "clinic";
 
 export interface PlanRow {
   name?: string;
@@ -53,12 +53,15 @@ export interface PlanRow {
 }
 
 export const planSettingOf = (row: PlanRow): PlanSetting =>
-  row.setting === "clinic" || row.setting === "home"
-    ? row.setting
-    : defaultPlanSetting(row.name ?? "");
+  row.setting === "tele" || row.setting === "home"
+    ? "tele"
+    : row.setting === "clinic"
+      ? "clinic"
+      : defaultPlanSetting(row.name ?? "");
 
 export interface CareTherapy {
   itemType?: "therapy" | "test";
+  setting?: PlanSetting;
   therapyName: string;
   frequency?: string;
   duration?: string;
@@ -107,12 +110,14 @@ export function plannedItems(workupData: unknown): PlannedItem[] {
 
 const isSame = (a: CareTherapy, b: CareTherapy) =>
   a.therapyName === b.therapyName &&
+  (a.setting ?? "clinic") === (b.setting ?? "clinic") &&
   (a.frequency ?? "") === (b.frequency ?? "") &&
   (a.duration ?? "") === (b.duration ?? "") &&
   (a.instructions ?? "") === (b.instructions ?? "");
 
-const toCare = ({ therapyName, frequency, duration, instructions }: CareTherapy): CareTherapy => ({
+const toCare = ({ setting, therapyName, frequency, duration, instructions }: CareTherapy): CareTherapy => ({
   itemType: "therapy",
+  ...(setting ? { setting } : {}),
   therapyName,
   frequency,
   duration,
@@ -222,7 +227,8 @@ export function planTherapyChanges<P extends KnownPlan>(
 const details = (item: CareTherapy) => [item.frequency, item.duration].filter(Boolean).join(", ");
 
 export function describePlanned(item: CareTherapy): string {
-  const more = details(item);
+  const mode = item.setting === "tele" ? "Tele" : "";
+  const more = [mode, details(item)].filter(Boolean).join(", ");
   return more ? `${item.therapyName} (${more})` : item.therapyName;
 }
 
@@ -250,6 +256,8 @@ export interface TherapyOrderView {
   id: string;
   name: string;
   details: string;
+  /** Whether the therapy is booked at the clinic or as a teleconsultation. */
+  setting?: PlanSetting;
   /** Sessions the doctor asked for, 0 when no number was given. */
   sessions: number;
   /** Sessions in the calendar that were not cancelled. */

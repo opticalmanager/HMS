@@ -7,24 +7,16 @@ import {
   CalendarClock,
   CalendarPlus,
   CalendarRange,
-  ChevronRight,
-  Clock,
   ExternalLink,
-  FileText,
-  IndianRupee,
   Loader2,
   Pencil,
   Plus,
-  Receipt,
   RefreshCw,
   Search,
-  Stethoscope,
   Trash2,
-  Users,
   FileSignature,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -34,6 +26,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  TherapyPlanBilling,
+  billingBadge,
+  type PlanBillingInfo,
+} from "@/components/appointments/TherapyPlanBilling";
 import { toast } from "sonner";
 import {
   formatSessionLabel,
@@ -140,6 +137,26 @@ function statusBadgeClass(status: TherapySeriesSummary["status"]): string {
   return "bg-slate-100 text-slate-600 border-slate-200";
 }
 
+function formatDay(ymd: string): string {
+  const date = new Date(`${ymd}T00:00:00Z`);
+  return Number.isNaN(date.getTime())
+    ? ymd
+    : date.toLocaleDateString("en-IN", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+}
+
+function segmentClass(status: Appointment["status"]): string {
+  if (status === "completed") return "bg-emerald-500";
+  if (status === "no_show") return "bg-rose-400";
+  if (status === "cancelled") return "bg-slate-200";
+  if (status === "arrived" || status === "in_consultation") return "bg-amber-400";
+  return "bg-blue-200";
+}
+
 export function TherapySeriesPanel({
   activeBranchId,
   focusSeriesId,
@@ -183,7 +200,10 @@ export function TherapySeriesPanel({
 
   const [carePlanDetail, setCarePlanDetail] = React.useState<CarePlanDetailResponse | null>(null);
   const [carePlanLoading, setCarePlanLoading] = React.useState(false);
-  const [invoicing, setInvoicing] = React.useState(false);
+  const [billingByPlan, setBillingByPlan] = React.useState<Record<string, PlanBillingInfo>>({});
+  const [billingFilter, setBillingFilter] = React.useState<"ALL" | "NOT_BILLED" | "DUE" | "PAID">(
+    "ALL"
+  );
   const [editOpen, setEditOpen] = React.useState(false);
   const [editPlanName, setEditPlanName] = React.useState("");
   const [editDiagnosis, setEditDiagnosis] = React.useState("");
@@ -208,6 +228,24 @@ export function TherapySeriesPanel({
       toast.error("Network error while loading therapy plans");
     } finally {
       setLoading(false);
+    }
+  }, [activeBranchId]);
+
+  const loadBilling = React.useCallback(async () => {
+    const params = new URLSearchParams({ limit: "200" });
+    if (activeBranchId) params.set("branchId", activeBranchId);
+    try {
+      const res = await fetch(`/api/crm/care-plans?${params.toString()}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && Array.isArray(data.carePlans)) {
+        setBillingByPlan(
+          Object.fromEntries(
+            (data.carePlans as Array<PlanBillingInfo & { id: string }>).map((p) => [p.id, p])
+          )
+        );
+      }
+    } catch {
+      // Cards then show no billing chip; the plan popup still loads its own.
     }
   }, [activeBranchId]);
 
@@ -236,7 +274,7 @@ export function TherapySeriesPanel({
   const loadDetail = React.useCallback(
     async (seriesId: string) => {
       setDetailLoading(true);
-      setCarePlanDetail(null);
+      setCarePlanDetail((current) => (current?.carePlan.id === seriesId ? current : null));
       try {
         const res = await fetch(`/api/crm/appointments/series/${encodeURIComponent(seriesId)}`);
         const data = await res.json().catch(() => ({}));
@@ -262,7 +300,8 @@ export function TherapySeriesPanel({
 
   React.useEffect(() => {
     void loadSeries();
-  }, [loadSeries]);
+    void loadBilling();
+  }, [loadSeries, loadBilling]);
 
   React.useEffect(() => {
     if (!focusSeriesId) return;
@@ -276,6 +315,14 @@ export function TherapySeriesPanel({
     const q = search.trim().toLowerCase();
     return seriesList.filter((s) => {
       if (statusFilter !== "ALL" && s.status !== statusFilter) return false;
+      if (billingFilter !== "ALL") {
+        const state = billingByPlan[s.seriesId]?.billingStatus;
+        const matches =
+          billingFilter === "DUE"
+            ? state === "INVOICED" || state === "PARTIALLY_PAID"
+            : state === billingFilter;
+        if (!matches) return false;
+      }
       if (!q) return true;
       return (
         (s.patientName || "").toLowerCase().includes(q) ||
@@ -286,7 +333,7 @@ export function TherapySeriesPanel({
         s.seriesId.toLowerCase().includes(q)
       );
     });
-  }, [seriesList, search, statusFilter]);
+  }, [seriesList, search, statusFilter, billingFilter, billingByPlan]);
 
   const openSeries = (seriesId: string) => {
     setSelectedSeriesId(seriesId);
@@ -296,9 +343,10 @@ export function TherapySeriesPanel({
 
   const refreshAll = React.useCallback(() => {
     void loadSeries();
+    void loadBilling();
     if (selectedSeriesId) void loadDetail(selectedSeriesId);
     onAppointmentsChanged?.();
-  }, [loadSeries, loadDetail, selectedSeriesId, onAppointmentsChanged]);
+  }, [loadBilling, loadSeries, loadDetail, selectedSeriesId, onAppointmentsChanged]);
 
   const handleCancelSeries = async () => {
     if (!selectedSeriesId) return;
@@ -558,76 +606,25 @@ export function TherapySeriesPanel({
     }
   };
 
-  const handleCreatePackageInvoice = async () => {
-    if (!selectedSeriesId || !carePlanDetail) return;
-    setInvoicing(true);
-    try {
-      const res = await fetch(
-        `/api/crm/care-plans/${encodeURIComponent(selectedSeriesId)}/invoice`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ packagePrice: carePlanDetail.carePlan.packagePrice }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to create package invoice");
-      }
-      toast.success(
-        data.alreadyInvoiced
-          ? `Package invoice ${data.invoice?.invoiceNumber || ""} already exists.`
-          : `Package invoice ${data.invoice?.invoiceNumber || ""} issued.`
-      );
-      refreshAll();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to create package invoice");
-    } finally {
-      setInvoicing(false);
-    }
-  };
-
   return (
     <div className="space-y-3">
       {/* Header */}
       <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-              <CalendarRange className="h-4 w-4 text-[#2563EB]" />
-              Therapy Plans
-            </h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Multi-day therapy, rehabilitation &amp; follow-up plans with session progress,
-              extend, reschedule and cancel controls.
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5">
+          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+            <CalendarRange className="h-4 w-4 text-[#2563EB]" />
+            Therapy Plans
+          </h2>
+          <div className="flex items-center gap-2">
             {showOpenFullPage && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                asChild
-                className="h-8 text-xs gap-1"
+              <Link
+                href="/therapy-plans"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] hover:underline"
               >
-                <Link href="/therapy-plans">
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Full Page
-                </Link>
-              </Button>
+                Full page
+                <ExternalLink className="h-3 w-3" />
+              </Link>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void loadSeries()}
-              disabled={loading}
-              className="h-8 text-xs gap-1"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              Refresh
-            </Button>
             <Button
               type="button"
               size="sm"
@@ -635,127 +632,103 @@ export function TherapySeriesPanel({
               className="h-8 text-xs gap-1 bg-[#2563EB] hover:bg-blue-700 text-white"
             >
               <CalendarPlus className="h-3.5 w-3.5" />
-              Book New Therapy Plan
+              New Therapy Plan
             </Button>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+            <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by patient, MRD, phone, doctor or service..."
-              className="pl-8 h-8 text-xs bg-slate-50 border-slate-200"
+              placeholder="Search patient, MRD, phone, doctor or service..."
+              className="pl-8 h-9 text-[13px] bg-slate-50 border-slate-200"
             />
           </div>
           <select
+            aria-label="Therapy status"
             value={statusFilter}
             onChange={(e) =>
               setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "COMPLETED" | "CANCELLED")
             }
-            className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700"
+            className="h-9 rounded-md border border-slate-200 bg-white px-2 text-[13px] text-slate-700"
           >
-            <option value="ALL">All Statuses</option>
+            <option value="ALL">All therapy</option>
             <option value="ACTIVE">Active</option>
             <option value="COMPLETED">Completed</option>
             <option value="CANCELLED">Cancelled</option>
+          </select>
+          <select
+            aria-label="Payment status"
+            value={billingFilter}
+            onChange={(e) =>
+              setBillingFilter(e.target.value as "ALL" | "NOT_BILLED" | "DUE" | "PAID")
+            }
+            className="h-9 rounded-md border border-slate-200 bg-white px-2 text-[13px] text-slate-700"
+          >
+            <option value="ALL">All payments</option>
+            <option value="NOT_BILLED">Not billed</option>
+            <option value="DUE">Payment due</option>
+            <option value="PAID">Paid in full</option>
           </select>
         </div>
       </div>
 
       {/* Loading / Empty / Grid */}
-      {loading ? (
+      {loading && seriesList.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
           <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" />
           Loading therapy plans...
         </div>
       ) : filteredSeries.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
-          <div className="w-12 h-12 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center mx-auto text-[#2563EB]">
-            <CalendarRange className="h-5 w-5" />
-          </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-1">
           <div className="text-sm font-bold text-slate-800">No therapy plans found</div>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Book a multi-day therapy or follow-up plan from the booking modal to track session
-            progress here.
+          <p className="text-xs text-slate-500">
+            {seriesList.length === 0
+              ? "Book a multi-day therapy plan to track its sessions and payment here."
+              : "Try a different search or filter."}
           </p>
-          <Button
-            type="button"
-            size="sm"
-            onClick={onOpenBooking}
-            className="mt-1 h-8 text-xs gap-1 bg-[#2563EB] hover:bg-blue-700 text-white"
-          >
-            <CalendarPlus className="h-3.5 w-3.5" />
-            Book New Therapy Plan
-          </Button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
           {filteredSeries.map((s) => {
             const progressPct =
               s.totalSessions > 0
                 ? Math.round((s.completedSessions / s.totalSessions) * 100)
                 : 0;
+            const billing = billingByPlan[s.seriesId];
+            const badge = billing ? billingBadge(billing) : null;
             return (
               <button
                 key={s.seriesId}
                 type="button"
                 onClick={() => openSeries(s.seriesId)}
-                className="text-left bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs hover:border-blue-300 hover:shadow-sm transition-all cursor-pointer"
+                className="text-left bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs hover:border-blue-300 hover:shadow-sm transition-all cursor-pointer space-y-2.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-sm font-bold text-slate-900 truncate">
-                        {s.patientName || "Unknown Patient"}
-                      </span>
-                      <Badge
-                        variant="outline"
-                        className={`text-[10px] ${statusBadgeClass(s.status)}`}
-                      >
-                        {s.status}
-                      </Badge>
+                    <div className="text-sm font-bold text-slate-900 truncate">
+                      {s.patientName || "Unknown Patient"}
                     </div>
-                    <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                      {s.patientUhid || "MRD-GEN"}
-                      {s.patientPhone ? ` • ${s.patientPhone}` : ""}
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {s.appointmentTypeName || s.department} · {s.doctorName || "Assigned Doctor"}
                     </div>
                   </div>
-                  <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+                  {badge && (
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badge.className}`}
+                    >
+                      {badge.label}
+                    </span>
+                  )}
                 </div>
 
-                <div className="mt-2.5 grid grid-cols-2 gap-2 text-[11px]">
-                  <div className="flex items-center gap-1 text-slate-600 min-w-0">
-                    <Stethoscope className="h-3 w-3 text-slate-400 shrink-0" />
-                    <span className="truncate">{s.doctorName || "Assigned Doctor"}</span>
-                  </div>
-                  <div className="flex items-center gap-1 text-slate-600 min-w-0">
-                    <Users className="h-3 w-3 text-slate-400 shrink-0" />
-                    <span className="truncate">{s.appointmentTypeName || s.department}</span>
-                  </div>
-                  <div className="flex items-center gap-1 text-slate-600 min-w-0">
-                    <CalendarClock className="h-3 w-3 text-slate-400 shrink-0" />
-                    <span className="truncate">
-                      {s.nextSessionDate
-                        ? `Next: ${s.nextSessionDate}`
-                        : `Ended: ${s.lastSessionDate}`}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 text-slate-600 min-w-0">
-                    <Clock className="h-3 w-3 text-slate-400 shrink-0" />
-                    <span className="truncate">
-                      {s.firstSessionDate} → {s.lastSessionDate}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="mt-2.5">
-                  <div className="flex items-center justify-between text-[10px] font-semibold text-slate-600 mb-1">
-                    <span>
-                      {s.completedSessions}/{s.totalSessions} completed
-                      {s.cancelledSessions > 0 ? ` • ${s.cancelledSessions} cancelled` : ""}
+                <div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 mb-1">
+                    <span className="font-semibold">
+                      {s.completedSessions} of {s.totalSessions} sessions done
                     </span>
                     <span>{progressPct}%</span>
                   </div>
@@ -766,6 +739,17 @@ export function TherapySeriesPanel({
                     />
                   </div>
                 </div>
+
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span className="font-mono truncate">{s.patientUhid || "MRD-GEN"}</span>
+                  <span className="shrink-0">
+                    {s.status === "CANCELLED"
+                      ? "Cancelled"
+                      : s.nextSessionDate
+                      ? `Next: ${formatDay(s.nextSessionDate)}`
+                      : `Last: ${formatDay(s.lastSessionDate)}`}
+                  </span>
+                </div>
               </button>
             );
           })}
@@ -774,206 +758,125 @@ export function TherapySeriesPanel({
 
       {/* Series Detail Dialog */}
       <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto p-4 sm:p-6">
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-5">
           <DialogHeader>
-            <DialogTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <CalendarRange className="h-4 w-4 text-[#2563EB]" />
-              Therapy Plan — {detail?.summary.patientName || "Loading..."}
+            <DialogTitle className="text-base font-bold text-slate-900 flex flex-wrap items-center gap-2 pr-8">
+              {(detail?.summary.seriesId === selectedSeriesId && detail?.summary.patientName) ||
+                "Therapy Plan"}
+              {detail?.summary.seriesId === selectedSeriesId && detail && (
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusBadgeClass(detail.summary.status)}`}
+                >
+                  {detail.summary.status}
+                </span>
+              )}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
-              {detail
-                ? `${detail.summary.patientUhid || "MRD-GEN"} • ${
-                    detail.summary.doctorName || "Assigned Doctor"
-                  } • ${detail.summary.appointmentTypeName || detail.summary.department}`
+              {detail && detail.summary.seriesId === selectedSeriesId
+                ? [
+                    carePlanDetail?.carePlan.planName ||
+                      detail.summary.appointmentTypeName ||
+                      detail.summary.department,
+                    detail.summary.doctorName || "Assigned Doctor",
+                    detail.summary.patientUhid || "MRD-GEN",
+                    detail.summary.branchName,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
                 : "Loading session details..."}
             </DialogDescription>
           </DialogHeader>
 
-          {detailLoading || !detail ? (
+          {!detail || detail.summary.seriesId !== selectedSeriesId ? (
             <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
-              <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" />
-              Loading sessions...
+              {detailLoading && <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" />}
+              {detailLoading ? "Loading sessions..." : "This therapy plan could not be loaded."}
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
-                  <div className="text-[10px] font-semibold uppercase text-slate-500">Status</div>
-                  <div className="mt-0.5">
-                    <Badge
-                      variant="outline"
-                      className={`text-[10px] ${statusBadgeClass(detail.summary.status)}`}
-                    >
-                      {detail.summary.status}
-                    </Badge>
-                  </div>
+            <div className="space-y-3.5">
+              {/* Progress: one segment for each session */}
+              <section className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="text-xs font-bold text-slate-900">Therapy progress</h3>
+                  <span className="text-xs font-semibold text-slate-700">
+                    {detail.summary.completedSessions} of {detail.summary.totalSessions} sessions done
+                  </span>
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
-                  <div className="text-[10px] font-semibold uppercase text-slate-500">Progress</div>
-                  <div className="mt-0.5 font-bold text-slate-900">
-                    {detail.summary.completedSessions}/{detail.summary.totalSessions} completed
-                  </div>
+                <div className="flex gap-1">
+                  {detail.appointments.map((apt) => (
+                    <div
+                      key={apt.id}
+                      title={`${formatDay(apt.appointmentDate)}: ${apt.status.replace(/_/g, " ")}`}
+                      className={`h-2 flex-1 rounded-full ${segmentClass(apt.status)}`}
+                    />
+                  ))}
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
-                  <div className="text-[10px] font-semibold uppercase text-slate-500">Upcoming</div>
-                  <div className="mt-0.5 font-bold text-slate-900">
-                    {detail.summary.upcomingSessions} session
-                    {detail.summary.upcomingSessions === 1 ? "" : "s"}
-                  </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                  <span>{detail.summary.upcomingSessions} left</span>
+                  <span>{detail.appointments.filter((a) => a.status === "no_show").length} missed</span>
+                  <span>{detail.summary.cancelledSessions} cancelled</span>
+                  {detail.summary.nextSessionDate && (
+                    <span className="ml-auto">
+                      Next: {formatDay(detail.summary.nextSessionDate)}
+                    </span>
+                  )}
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
-                  <div className="text-[10px] font-semibold uppercase text-slate-500">Branch</div>
-                  <div className="mt-0.5 font-bold text-slate-900 truncate">
-                    {detail.summary.branchName || "—"}
-                  </div>
-                </div>
-              </div>
+              </section>
 
-              {/* Therapy Plan & Package Billing */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
-                    <FileText className="h-3.5 w-3.5 text-[#2563EB]" />
-                    Therapy Plan &amp; Package Billing
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={openEditDialog}
-                      disabled={!carePlanDetail}
-                      className="h-7 text-[11px] gap-1"
-                    >
-                      <Pencil className="h-3 w-3" />
-                      Edit Plan
-                    </Button>
-                    {carePlanDetail && !carePlanDetail.invoice && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => void handleCreatePackageInvoice()}
-                        disabled={invoicing}
-                        className="h-7 text-[11px] gap-1 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
-                      >
-                        {invoicing ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Receipt className="h-3 w-3" />
-                        )}
-                        Create Package Invoice
-                      </Button>
-                    )}
-                  </div>
+              {carePlanDetail?.carePlan.id === selectedSeriesId ? (
+                <TherapyPlanBilling
+                  key={carePlanDetail.carePlan.id}
+                  carePlanId={carePlanDetail.carePlan.id}
+                  plan={carePlanDetail.carePlan}
+                  invoice={carePlanDetail.invoice}
+                  onChanged={refreshAll}
+                />
+              ) : (
+                <div className="rounded-xl border border-slate-200 p-3.5 text-[11px] text-slate-500">
+                  {carePlanLoading
+                    ? "Loading payment details..."
+                    : "No payment details are available for this therapy."}
                 </div>
-                {carePlanLoading ? (
-                  <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    Loading therapy plan...
-                  </div>
-                ) : carePlanDetail ? (
-                  <>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                      <div className="min-w-0">
-                        <div className="text-[10px] uppercase text-slate-500 font-semibold">
-                          Plan
-                        </div>
-                        <div className="font-semibold text-slate-900 truncate">
-                          {carePlanDetail.carePlan.planName}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] uppercase text-slate-500 font-semibold">
-                          Package Price
-                        </div>
-                        <div className="font-semibold text-slate-900 flex items-center gap-0.5">
-                          <IndianRupee className="h-3 w-3" />
-                          {Number(carePlanDetail.carePlan.packagePrice || 0).toFixed(2)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] uppercase text-slate-500 font-semibold">
-                          Paid
-                        </div>
-                        <div className="font-semibold text-slate-900 flex items-center gap-0.5">
-                          <IndianRupee className="h-3 w-3" />
-                          {Number(carePlanDetail.carePlan.amountPaid || 0).toFixed(2)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] uppercase text-slate-500 font-semibold">
-                          Billing
-                        </div>
-                        <Badge variant="outline" className="text-[10px] mt-0.5">
-                          {carePlanDetail.carePlan.billingStatus.replace(/_/g, " ")}
-                        </Badge>
-                      </div>
+              )}
+
+              {(carePlanDetail?.carePlan.diagnosis || carePlanDetail?.carePlan.notes) && (
+                <div className="text-[11px] text-slate-600 space-y-0.5">
+                  {carePlanDetail.carePlan.diagnosis && (
+                    <div>
+                      <span className="font-semibold text-slate-700">Diagnosis:</span>{" "}
+                      {carePlanDetail.carePlan.diagnosis}
                     </div>
-                    {carePlanDetail.invoice && (
-                      <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-semibold text-slate-800">
-                          {carePlanDetail.invoice.invoiceNumber}
-                        </span>
-                        <span>
-                          Total ₹{Number(carePlanDetail.invoice.grandTotal || 0).toFixed(2)}
-                        </span>
-                        <span>
-                          Balance ₹{Number(carePlanDetail.invoice.balanceDue || 0).toFixed(2)}
-                        </span>
-                        <Link
-                          href={`/billing?invoiceId=${encodeURIComponent(carePlanDetail.invoice.id)}`}
-                          className="text-[#2563EB] hover:underline inline-flex items-center gap-0.5"
-                        >
-                          Open Invoice
-                          <ExternalLink className="h-3 w-3" />
-                        </Link>
-                      </div>
-                    )}
-                    {(carePlanDetail.carePlan.diagnosis || carePlanDetail.carePlan.notes) && (
-                      <div className="text-[11px] text-slate-600 space-y-0.5">
-                        {carePlanDetail.carePlan.diagnosis && (
-                          <div>
-                            <span className="font-semibold text-slate-700">Diagnosis:</span>{" "}
-                            {carePlanDetail.carePlan.diagnosis}
-                          </div>
-                        )}
-                        {carePlanDetail.carePlan.notes && (
-                          <div>
-                            <span className="font-semibold text-slate-700">Notes:</span>{" "}
-                            {carePlanDetail.carePlan.notes}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="text-[11px] text-slate-500">
-                    No therapy plan metadata available for this series.
-                  </div>
-                )}
-              </div>
+                  )}
+                  {carePlanDetail.carePlan.notes && (
+                    <div>
+                      <span className="font-semibold text-slate-700">Notes:</span>{" "}
+                      {carePlanDetail.carePlan.notes}
+                    </div>
+                  )}
+                </div>
+              )}
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => setConsentModalOpen(true)}
-                  className="h-8 text-xs gap-1 border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                  onClick={openEditDialog}
+                  disabled={!carePlanDetail}
+                  className="h-9 sm:h-8 gap-1.5 text-xs text-slate-700"
                 >
-                  <FileSignature className="h-3.5 w-3.5" />
-                  Send Consent Form
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit Plan
                 </Button>
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
                   onClick={openExtendDialog}
-                  className="h-8 text-xs gap-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                  className="h-9 sm:h-8 gap-1.5 text-xs text-slate-700"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Extend Plan
+                  Add Sessions
                 </Button>
                 <Button
                   type="button"
@@ -981,10 +884,30 @@ export function TherapySeriesPanel({
                   variant="outline"
                   onClick={() => setShiftOpen(true)}
                   disabled={detail.summary.upcomingSessions === 0}
-                  className="h-8 text-xs gap-1 border-blue-200 text-blue-700 hover:bg-blue-50"
+                  className="h-9 sm:h-8 gap-1.5 text-xs text-slate-700"
                 >
                   <CalendarClock className="h-3.5 w-3.5" />
-                  Shift Upcoming
+                  Move Sessions
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setConsentModalOpen(true)}
+                  className="h-9 sm:h-8 gap-1.5 text-xs text-slate-700"
+                >
+                  <FileSignature className="h-3.5 w-3.5" />
+                  Consent Form
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadDetail(detail.summary.seriesId)}
+                  className="h-9 sm:h-8 gap-1.5 text-xs text-slate-700"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Refresh
                 </Button>
                 <Button
                   type="button"
@@ -992,78 +915,65 @@ export function TherapySeriesPanel({
                   variant="outline"
                   onClick={() => setCancelOpen(true)}
                   disabled={detail.summary.upcomingSessions === 0}
-                  className="h-8 text-xs gap-1 border-rose-200 text-rose-700 hover:bg-rose-50"
+                  className="h-9 sm:h-8 gap-1.5 text-xs sm:ml-auto border-rose-200 text-rose-700 hover:bg-rose-50 hover:text-rose-700"
                 >
                   <Ban className="h-3.5 w-3.5" />
                   Cancel Remaining
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void loadDetail(detail.summary.seriesId)}
-                  className="h-8 text-xs gap-1 ml-auto"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Refresh
-                </Button>
               </div>
 
-              <div className="rounded-xl border border-slate-200 overflow-hidden">
-                <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-700">
-                  Sessions ({detail.appointments.length})
+              <section className="rounded-xl border border-slate-200 overflow-hidden">
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-slate-50 border-b border-slate-200">
+                  <h3 className="text-xs font-bold text-slate-900">Sessions</h3>
                 </div>
-                <div className="divide-y divide-slate-100 max-h-[45vh] overflow-y-auto">
-                  {detail.appointments.map((apt) => {
-                    const sessionLabel = formatSessionLabel(apt);
-                    return (
-                      <button
-                        key={apt.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedAppointment(apt);
-                          setDetailsPopoverOpen(true);
-                        }}
-                        className="w-full text-left px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50 cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded shrink-0">
-                            {sessionLabel || `#${apt.sessionNumber ?? "?"}`}
+                <div className="divide-y divide-slate-100 max-h-[32vh] overflow-y-auto">
+                  {detail.appointments.map((apt) => (
+                    <button
+                      key={apt.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedAppointment(apt);
+                        setDetailsPopoverOpen(true);
+                      }}
+                      className="w-full min-h-11 text-left px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-50 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2">
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {formatSessionLabel(apt) || `#${apt.sessionNumber ?? "?"}`}
                           </span>
                           <span className="font-semibold text-slate-900">
-                            {apt.appointmentDate} • {formatSlot12h(apt.timeSlot)}
+                            {formatDay(apt.appointmentDate)} · {formatSlot12h(apt.timeSlot)}
                           </span>
-                          <span className="text-[11px] text-slate-500 truncate">
-                            {apt.doctorName} • {apt.appointmentTypeName || apt.department}
-                          </span>
-                          {apt.sessionNotes && (
-                            <span
-                              className="text-[10px] text-indigo-700 bg-indigo-50/70 border border-indigo-100 rounded px-1.5 py-0.5 truncate max-w-[220px]"
-                              title={apt.sessionNotes}
-                            >
-                              {apt.sessionNotes}
-                            </span>
+                          {apt.doctorName !== detail.summary.doctorName && (
+                            <span className="text-[11px] text-slate-500">{apt.doctorName}</span>
                           )}
                         </div>
-                        <Badge
-                          variant="outline"
-                          className={`text-[10px] capitalize shrink-0 ${
-                            apt.status === "completed"
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : apt.status === "cancelled" || apt.status === "no_show"
-                              ? "bg-slate-100 text-slate-500 border-slate-200"
-                              : apt.status === "arrived" || apt.status === "in_consultation"
-                              ? "bg-amber-50 text-amber-800 border-amber-200"
-                              : "bg-blue-50 text-blue-700 border-blue-200"
-                          }`}
-                        >
-                          {apt.status.replace(/_/g, " ")}
-                        </Badge>
-                      </button>
-                    );
-                  })}
+                        {apt.sessionNotes && (
+                          <div className="text-[11px] text-slate-500 truncate" title={apt.sessionNotes}>
+                            {apt.sessionNotes}
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                          apt.status === "completed"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : apt.status === "no_show"
+                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                            : apt.status === "cancelled"
+                            ? "bg-slate-100 text-slate-500 border-slate-200"
+                            : apt.status === "arrived" || apt.status === "in_consultation"
+                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                            : "bg-blue-50 text-blue-700 border-blue-200"
+                        }`}
+                      >
+                        {apt.status.replace(/_/g, " ")}
+                      </span>
+                    </button>
+                  ))}
                 </div>
-              </div>
+              </section>
             </div>
           )}
         </DialogContent>

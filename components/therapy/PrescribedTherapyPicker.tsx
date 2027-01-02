@@ -90,7 +90,19 @@ export function PrescribedTherapyPicker({
                 {isChosen && <Check className="h-3 w-3" />}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-bold text-slate-900">{order.name}</span>
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <span className="truncate text-xs font-bold text-slate-900">{order.name}</span>
+                  <span
+                    className={cn(
+                      "shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide",
+                      order.setting === "tele"
+                        ? "bg-sky-100 text-sky-800"
+                        : "bg-violet-100 text-violet-800"
+                    )}
+                  >
+                    {order.setting === "tele" ? "Tele" : "Clinic"}
+                  </span>
+                </span>
                 {order.details && (
                   <span className="block truncate text-[11px] text-slate-500">{order.details}</span>
                 )}

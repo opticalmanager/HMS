@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Building2, Home } from "lucide-react";
+import { Building2, Video } from "lucide-react";
 import { toast } from "sonner";
 import {
   PLAN_DURATION_SUGGESTIONS,
@@ -27,8 +27,14 @@ const COLUMNS =
   "md:grid-cols-[minmax(0,1.7fr)_5.5rem_3.25rem_minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,1.4fr)_1.75rem]";
 
 const SETTING_TEXT: Record<PlanSetting, { label: string; hint: string }> = {
-  clinic: { label: "Clinic", hint: "Done in the clinic. Reception bills it and books sessions." },
-  home: { label: "Home", hint: "Done at home. It goes on the prescription only." },
+  clinic: {
+    label: "At Clinic",
+    hint: "Done at the clinic. Reception bills it and books a clinic station slot.",
+  },
+  tele: {
+    label: "Tele",
+    hint: "Booked as a teleconsultation. Reception bills it and books a tele slot.",
+  },
 };
 
 interface PlanManagementSectionProps {
@@ -49,7 +55,7 @@ export function PlanManagementSection({ data, onChange, readOnly }: PlanManageme
   }
   const named = rows.filter((row) => row.name?.trim());
   const clinicCount = named.filter((row) => planSettingOf(row) === "clinic").length;
-  const homeCount = named.length - clinicCount;
+  const teleCount = named.length - clinicCount;
 
   const updateRow = (idx: number, patch: Partial<PlanItem>) =>
     onChange({
@@ -141,9 +147,9 @@ export function PlanManagementSection({ data, onChange, readOnly }: PlanManageme
               {clinicCount} in clinic
             </span>
           ) : null}
-          {homeCount > 0 ? (
-            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-              {homeCount} at home
+          {teleCount > 0 ? (
+            <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+              {teleCount} tele
             </span>
           ) : null}
         </div>
@@ -183,8 +189,8 @@ export function PlanManagementSection({ data, onChange, readOnly }: PlanManageme
           {rows.map((row, idx) => {
             const hasName = Boolean(row.name?.trim());
             const setting = planSettingOf(row);
-            const other: PlanSetting = setting === "clinic" ? "home" : "clinic";
-            const SettingIcon = setting === "clinic" ? Building2 : Home;
+            const other: PlanSetting = setting === "clinic" ? "tele" : "clinic";
+            const SettingIcon = setting === "clinic" ? Building2 : Video;
             const taken = new Set(
               rows.filter((_, i) => i !== idx).map((item) => testKey(item.name ?? ""))
             );
@@ -218,7 +224,7 @@ export function PlanManagementSection({ data, onChange, readOnly }: PlanManageme
                       "inline-flex h-9 items-center justify-center gap-1 rounded border text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 md:h-7",
                       setting === "clinic"
                         ? "border-violet-200 bg-violet-50 text-violet-800"
-                        : "border-emerald-200 bg-emerald-50 text-emerald-800",
+                        : "border-sky-200 bg-sky-50 text-sky-800",
                       readOnly ? "cursor-default" : "cursor-pointer hover:brightness-95"
                     )}
                   >
@@ -235,8 +241,8 @@ export function PlanManagementSection({ data, onChange, readOnly }: PlanManageme
                   suggestions: PLAN_FREQUENCY_SUGGESTIONS[setting],
                 })}
                 {cell(idx, "duration", {
-                  label: setting === "clinic" ? "Sessions" : "How long",
-                  placeholder: setting === "clinic" ? "Sessions" : "How long",
+                  label: "Sessions",
+                  placeholder: "Sessions",
                   suggestions: PLAN_DURATION_SUGGESTIONS[setting],
                 })}
                 {cell(idx, "notes", {
@@ -261,8 +267,10 @@ export function PlanManagementSection({ data, onChange, readOnly }: PlanManageme
 
       {!readOnly ? (
         <p className="text-[11px] text-slate-500">
-          When you save, the whole plan goes to the prescription. Clinic therapies also go to
-          reception for billing and booking.
+          When you save, the whole plan goes to the prescription and to reception for billing and
+          booking — choose <span className="font-semibold text-violet-700">At Clinic</span> for
+          in-clinic sessions or <span className="font-semibold text-sky-700">Tele</span> for
+          teleconsultation.
         </p>
       ) : null}
 

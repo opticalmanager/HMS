@@ -53,9 +53,13 @@ const isWithdrawn = (plan: Pick<CarePlanEntity, "therapiesJson">) =>
 
 function toView(plan: CarePlanEntity, booked: number, invoiceStatus: string | null): TherapyOrderView {
   const therapies = plan.therapiesJson as PlanTherapy[];
+  const setting: "clinic" | "tele" = therapies.some((t) => t.setting === "tele")
+    ? "tele"
+    : "clinic";
   return {
     id: plan.id,
     name: plan.planName,
+    setting,
     details: therapies
       .map((therapy) =>
         [therapy.frequency, therapy.duration, therapy.instructions].filter(Boolean).join(" · ")
@@ -138,7 +142,7 @@ export class TherapyOrderService {
       const now = new Date();
       const changes = planTherapyChanges(
         known,
-        wanted.filter((item) => item.setting === "clinic"),
+        wanted,
         now
       );
 
@@ -161,6 +165,7 @@ export class TherapyOrderService {
                   opdConsultationId: form.id,
                   therapiesJson: [
                     {
+                      setting: item.setting,
                       therapyName: item.therapyName,
                       frequency: item.frequency,
                       duration: item.duration,

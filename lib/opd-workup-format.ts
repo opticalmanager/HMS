@@ -777,7 +777,7 @@ export function buildStructuredWorkupSections(
       label: item.therapyName,
       value:
         [item.frequency, item.duration, item.instructions].filter(Boolean).join(" · ") ||
-        (item.setting === "clinic" ? "In clinic" : "At home"),
+        (item.setting === "clinic" ? "At clinic" : "Teleconsultation"),
     }));
     if (planItems.length > 0) {
       sections.push({ id: "planItems", title: "Plan & Management", kind: "kv", items: planItems });
