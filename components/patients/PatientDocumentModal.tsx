@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Dialog,
@@ -17,7 +17,6 @@ import {
   Pill,
   Receipt,
   Calendar,
-  Eye,
   Pencil,
   Printer,
   Send,
@@ -30,7 +29,6 @@ import {
   Stethoscope,
   Activity,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { OPD_WORKUP_META, type OpdWorkupReason } from "@/lib/validations/opd-workup";
 import { formatCurrencyINR } from "@/utils/formatting";
 import { MedicineTable } from "@/components/patients/profile/MedicinesTab";

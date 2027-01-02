@@ -123,15 +123,17 @@ function BillingPageContent() {
 
   React.useEffect(() => {
     if (!prefillPatient) return;
+    // Read here, not as a dependency: leaving the page must not save the patient again
+    const doctorId = new URLSearchParams(window.location.search).get("doctorId");
     const open = openDraft
       ? new URLSearchParams({ draft: openDraft.id })
       : new URLSearchParams({
           patientId: prefillPatient.patientId,
           ...(prefillPatient.appointmentId ? { appointmentId: prefillPatient.appointmentId } : {}),
-          ...(doctorIdParam ? { doctorId: doctorIdParam } : {}),
+          ...(doctorId ? { doctorId } : {}),
         });
     writePageState("billing:open", open.toString());
-  }, [prefillPatient, openDraft, doctorIdParam]);
+  }, [prefillPatient, openDraft]);
 
   React.useEffect(() => {
     const patientWasInAddress = Boolean(patientParamRef.current);
