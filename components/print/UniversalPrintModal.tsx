@@ -710,7 +710,7 @@ export function UniversalPrintModal({
             {/* Viewport Canvas */}
             <div
               data-print-viewport
-              className="flex-1 p-4 sm:p-6 bg-slate-100 overflow-y-auto flex justify-center print:p-0 print:bg-white print:max-h-none print:overflow-visible print:block"
+              className="flex-1 min-w-0 p-4 sm:p-6 pb-10 bg-slate-100 overflow-y-auto overflow-x-auto flex justify-center items-start print:p-0 print:bg-white print:max-h-none print:overflow-visible print:block"
             >
               <PrintoutEngine
                 templateType={activeTemplate}

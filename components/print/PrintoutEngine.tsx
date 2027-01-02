@@ -396,6 +396,7 @@ export function PrintoutEngine({
     ? {
         width: "78mm",
         minHeight: "130mm",
+        height: "auto",
         boxSizing: "border-box",
         padding: `${marginTop} ${marginRight} ${marginBottom} ${marginLeft}`,
         fontSize: `${fontSize}pt`,
@@ -406,6 +407,7 @@ export function PrintoutEngine({
     ? {
         width: "148mm",
         minHeight: "210mm",
+        height: "auto",
         boxSizing: "border-box",
         padding: `${marginTop} ${marginRight} ${marginBottom} ${marginLeft}`,
         fontSize: `${fontSize}pt`,
@@ -415,6 +417,7 @@ export function PrintoutEngine({
     : {
         width: "210mm",
         minHeight: "297mm",
+        height: "auto",
         boxSizing: "border-box",
         padding: `${marginTop} ${marginRight} ${marginBottom} ${marginLeft}`,
         fontSize: `${fontSize}pt`,
@@ -423,7 +426,7 @@ export function PrintoutEngine({
       };
 
   const paperFrameClass = cn(
-    "bg-white text-slate-900 border border-slate-300 shadow-xl relative select-text print:border-none print:shadow-none print:m-0 flex flex-col justify-between",
+    "bg-white text-slate-900 border border-slate-300 shadow-xl relative select-text h-auto self-start shrink-0 print:border-none print:shadow-none print:m-0 flex flex-col justify-between",
     custom.displayPageBorder && "ring-1 ring-inset ring-slate-800 border-slate-800",
     isThermal
       ? "print:w-[78mm] print:max-w-[78mm] print:mx-auto"
@@ -946,11 +949,22 @@ export function PrintoutEngine({
                   {sec.title}
                 </div>
                 {sec.kind === "table" && sec.columns && sec.rows && sec.rows.length > 0 && (
-                  <table className="w-full border-collapse border border-slate-300 text-[8pt]">
+                  <table
+                    className={cn(
+                      "w-full max-w-full border-collapse border border-slate-300",
+                      sec.columns.length >= 7 ? "text-[7.25pt]" : "text-[8pt]"
+                    )}
+                  >
                     <thead>
                       <tr className="bg-slate-100 border-b border-slate-300 text-slate-900">
                         {sec.columns.map((col, idx) => (
-                          <th key={idx} className="border border-slate-300 px-1.5 py-1 text-left font-bold">
+                          <th
+                            key={idx}
+                            className={cn(
+                              "border border-slate-300 text-left font-bold break-words",
+                              sec.columns!.length >= 7 ? "px-1 py-0.5" : "px-1.5 py-1"
+                            )}
+                          >
                             {col}
                           </th>
                         ))}
@@ -963,7 +977,8 @@ export function PrintoutEngine({
                             <td
                               key={cIdx}
                               className={cn(
-                                "border border-slate-200 px-1.5 py-1 align-top",
+                                "border border-slate-200 align-top break-words",
+                                sec.columns!.length >= 7 ? "px-1 py-0.5" : "px-1.5 py-1",
                                 cIdx === 0 ? "font-semibold text-slate-900 bg-slate-50/50" : "text-slate-800 tabular-nums"
                               )}
                             >
@@ -1125,7 +1140,7 @@ export function PrintoutEngine({
               workupForms.map((form) => (
                 <div
                   key={form.reason}
-                  className="rounded border border-slate-300 bg-white p-2.5 space-y-1.5 page-break-inside-avoid"
+                  className="rounded border border-slate-300 bg-white p-2.5 space-y-1.5"
                 >
                   <div className="font-bold text-[9.5pt] text-slate-950 border-b border-slate-300 pb-1">
                     {form.title}
@@ -1408,11 +1423,22 @@ export function PrintoutEngine({
                   {sec.title}
                 </div>
                 {sec.kind === "table" && sec.columns && sec.rows && sec.rows.length > 0 && (
-                  <table className="w-full border-collapse border border-slate-300 text-[8pt]">
+                  <table
+                    className={cn(
+                      "w-full max-w-full border-collapse border border-slate-300",
+                      sec.columns.length >= 7 ? "text-[7.25pt]" : "text-[8pt]"
+                    )}
+                  >
                     <thead>
                       <tr className="bg-slate-100 border-b border-slate-300 text-slate-900">
                         {sec.columns.map((col, idx) => (
-                          <th key={idx} className="border border-slate-300 px-1.5 py-1 text-left font-bold">
+                          <th
+                            key={idx}
+                            className={cn(
+                              "border border-slate-300 text-left font-bold break-words",
+                              sec.columns!.length >= 7 ? "px-1 py-0.5" : "px-1.5 py-1"
+                            )}
+                          >
                             {col}
                           </th>
                         ))}
@@ -1425,7 +1451,8 @@ export function PrintoutEngine({
                             <td
                               key={cIdx}
                               className={cn(
-                                "border border-slate-200 px-1.5 py-1 align-top",
+                                "border border-slate-200 align-top break-words",
+                                sec.columns!.length >= 7 ? "px-1 py-0.5" : "px-1.5 py-1",
                                 cIdx === 0 ? "font-semibold text-slate-900 bg-slate-50/50" : "text-slate-800 tabular-nums"
                               )}
                             >
@@ -1715,7 +1742,7 @@ export function PrintoutEngine({
                       caseWorkupForms.map((form) => (
                         <div
                           key={form.reason}
-                          className="rounded border border-slate-300 bg-white p-3 space-y-2 page-break-inside-avoid"
+                          className="rounded border border-slate-300 bg-white p-3 space-y-2"
                         >
                           <div className="font-bold text-[9.5pt] text-slate-950 border-b border-slate-300 pb-1">
                             {form.title}
@@ -3157,13 +3184,11 @@ export function PrintoutEngine({
       style={
         zoom !== 1
           ? {
-              transform: `scale(${zoom})`,
-              transformOrigin: "top center",
-              transition: "transform 0.15s ease-out",
+              zoom,
             }
           : undefined
       }
-      className={cn("flex justify-center print:block print:transform-none", className)}
+      className={cn("flex justify-center items-start h-auto self-start shrink-0 print:block print:transform-none", className)}
     >
       {zoom >= 0.25 && (
         <style media="print">{`@page { size: ${printPageSizeRule}; margin: ${printPageMarginRule}; } @media print { [data-printout-paper] { padding: 0 !important; width: 100% !important; min-height: 0 !important; } }`}</style>
