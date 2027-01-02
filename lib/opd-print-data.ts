@@ -243,7 +243,10 @@ export function buildOpdPrintData({
   const resolvedReason =
     targetReason || activeConsult?.workupReason || "GENERAL_OPD";
   const clinicalFindings = workupForms.flatMap((wf) => wf.findings);
-  const therapies = workupForms.flatMap((wf) => wf.therapies || []);
+  const therapies = [
+    ...workupForms.flatMap((wf) => wf.therapies || []),
+    ...records.rxTherapies,
+  ];
 
   const vitalConsult =
     apptConsults.find(
@@ -317,7 +320,10 @@ export function buildOpdPrintData({
     new Set(workupForms.flatMap((wf) => wf.advice || []).filter(Boolean))
   );
   const investigationsList = Array.from(
-    new Set(workupForms.flatMap((wf) => wf.investigations || []).filter(Boolean))
+    new Set([
+      ...workupForms.flatMap((wf) => wf.investigations || []).filter(Boolean),
+      ...records.rxTests.filter(Boolean),
+    ])
   );
   const followUpStr =
     workupForms.find((wf) => wf.followUp)?.followUp ||

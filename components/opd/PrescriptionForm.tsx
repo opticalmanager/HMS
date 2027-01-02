@@ -8,9 +8,12 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   FileCheck2,
+  FileText,
   Loader2,
   MessageCircle,
   Pill,
@@ -31,10 +34,13 @@ import type { StaffMentionOption } from "@/components/notifications/StaffMention
 import { DraftStatus } from "@/components/opd/DraftStatus";
 import {
   EMPTY_RX_CARE,
+  formatTestLine,
   MISSING_RX_FIELD,
   PrescriptionAdvice,
   PrescriptionSymptoms,
+  PrescriptionTests,
   PrescriptionTherapies,
+  splitCareItems,
   type RxCare,
 } from "@/components/opd/PrescriptionCareFields";
 import {
@@ -116,6 +122,7 @@ interface SavedPrescription {
   advice?: string | null;
   symptomsJson?: string[] | null;
   therapiesJson?: Array<{
+    itemType?: "therapy" | "test";
     therapyName: string;
     frequency?: string;
     duration?: string;
@@ -166,6 +173,7 @@ interface PrescriptionFormProps {
 const toCareTherapies = (rx: SavedPrescription) =>
   (rx.therapiesJson ?? []).map((therapy, idx) => ({
     id: `hist-${rx.id}-therapy-${idx}`,
+    ...(therapy.itemType ? { itemType: therapy.itemType } : {}),
     therapyName: therapy.therapyName,
     frequency: therapy.frequency ?? "",
     duration: therapy.duration ?? "",
@@ -203,6 +211,7 @@ export function PrescriptionForm({
   const [items, setItems] = React.useState<RxLineItem[]>([]);
   const [care, setCare] = React.useState<RxCare>(EMPTY_RX_CARE);
   const [staffNote, setStaffNote] = React.useState<StaffNote>(EMPTY_STAFF_NOTE);
+  const [showMedicines, setShowMedicines] = React.useState(false);
 
   // Medicine master search
   const [medQuery, setMedQuery] = React.useState("");
@@ -438,19 +447,29 @@ export function PrescriptionForm({
     }
   };
 
+  const hasAnyContent =
+    items.length > 0 ||
+    care.therapies.length > 0 ||
+    Boolean(diagnosis.trim()) ||
+    Boolean(care.clinicalAdvice.trim());
+
   const handleSaveDraft = async (): Promise<string | null> => {
     if (!patientId || !selectedDoctorId) {
       notify("error", "Patient and Doctor are required to save a prescription.");
       return null;
     }
-    if (items.length === 0) {
-      notify("error", "Add at least one medicine to save the prescription.");
+    if (!hasAnyContent) {
+      notify(
+        "error",
+        "Add at least one test, therapy, medicine, or diagnosis before saving."
+      );
       return null;
     }
 
     setSaving(true);
     const therapies = care.therapies.map(
-      ({ therapyName, frequency, duration, instructions }) => ({
+      ({ itemType, therapyName, frequency, duration, instructions }) => ({
+        ...(itemType ? { itemType } : {}),
         therapyName,
         frequency,
         duration,
@@ -624,6 +643,7 @@ export function PrescriptionForm({
         instructions: item.instructions || "",
       }))
     );
+    if ((rx.itemsJson || []).length > 0) setShowMedicines(true);
     if (rx.status === "APPROVED") {
       setActiveRxId(null);
       setActiveStatus("NEW");
@@ -664,8 +684,11 @@ export function PrescriptionForm({
           onOpenModal: (modal: string) => {
             if (modal === "rx") return true;
             if (modal !== "print") return false;
-            if (items.length === 0) {
-              return { ok: false, error: "There is no medicine on this prescription to print yet." };
+            if (!hasAnyContent) {
+              return {
+                ok: false,
+                error: "Add at least one test, therapy, medicine, or diagnosis before printing.",
+              };
             }
             setPrintOpen(true);
             return true;
@@ -756,6 +779,9 @@ export function PrescriptionForm({
     </Badge>
   );
 
+  const { tests: testItems, therapyItems } = splitCareItems(care.therapies);
+  const medicinesExpanded = showMedicines || items.length > 0;
+
   return (
     <div
       data-form-container
@@ -765,44 +791,44 @@ export function PrescriptionForm({
         if (e.defaultPrevented || (tag !== "INPUT" && tag !== "SELECT")) return;
         handleEnterNavigation(e);
       }}
-      className="@container w-full space-y-4 animate-fade-in"
+      className="@container w-full space-y-3 animate-fade-in"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 shadow-xs">
         {embedded ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Pill className="h-4 w-4 text-indigo-600" />
-            <h2 className="text-sm font-bold text-slate-900">Prescription</h2>
+            <FileText className="h-4 w-4 text-indigo-600" />
+            <h2 className="text-sm font-bold text-slate-900">Prescription &amp; Plan</h2>
             {statusBadge}
             <DraftStatus status={draftStatus} />
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             <div className="flex items-center gap-2">
               <Link
                 href={appointmentId ? `/opd?appointmentId=${appointmentId}` : "/opd"}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-900"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-900"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Back to OPD
               </Link>
               <span className="text-slate-300">/</span>
-              <span className="text-xs font-bold text-indigo-700 flex items-center gap-1">
-                <Pill className="h-3.5 w-3.5" />
-                Electronic Prescription (Rx)
+              <span className="flex items-center gap-1 text-[11px] font-bold text-indigo-700">
+                <FileText className="h-3.5 w-3.5" />
+                Prescription (Tests, Therapies &amp; Rx)
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg font-bold text-slate-900">
+              <h1 className="text-base font-bold text-slate-900">
                 {patient?.fullName || "Select Patient"}
               </h1>
               {patient?.uhid && (
-                <Badge variant="outline" className="font-mono text-[11px]">
+                <Badge variant="outline" className="font-mono text-[10px]">
                   {patient.uhid}
                 </Badge>
               )}
               {patient?.gender && (
-                <span className="text-xs text-slate-500 capitalize">
+                <span className="text-[11px] text-slate-500 capitalize">
                   {patient.gender}
                   {patient.age ? `, ${patient.age} yrs` : ""}
                 </span>
@@ -813,28 +839,34 @@ export function PrescriptionForm({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setPrintOpen(true)}
-            disabled={items.length === 0}
-            className="h-8 text-xs gap-1.5"
+            disabled={!hasAnyContent}
+            className="h-8 gap-1.5 border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Printer className="h-3.5 w-3.5 text-blue-600" />
-            Print Rx
+            Print
           </Button>
 
           {patientId && !embedded && (
-            <Button asChild type="button" variant="outline" size="sm" className="h-8 text-xs gap-1.5">
+            <Button
+              asChild
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+            >
               <Link
                 href={`/billing?patientId=${patientId}${
                   appointmentId ? `&appointmentId=${appointmentId}` : ""
                 }${selectedDoctorId ? `&doctorId=${selectedDoctorId}` : ""}`}
               >
                 <Receipt className="h-3.5 w-3.5 text-rose-600" />
-                Proceed to Bill
+                Bill
               </Link>
             </Button>
           )}
@@ -846,8 +878,8 @@ export function PrescriptionForm({
                 variant="outline"
                 size="sm"
                 onClick={() => void handleSaveDraft()}
-                disabled={saving || approving}
-                className="h-8 text-xs gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50"
+                disabled={saving || approving || !hasAnyContent}
+                className="h-8 gap-1.5 border-blue-300 text-xs font-semibold text-blue-700 hover:bg-blue-50"
               >
                 {saving ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -860,16 +892,16 @@ export function PrescriptionForm({
                 type="button"
                 size="sm"
                 onClick={() => void handleApproveAndSign()}
-                disabled={saving || approving || items.length === 0 || !canApprove}
+                disabled={saving || approving || !hasAnyContent || !canApprove}
                 title={canApprove ? undefined : "Your Staff Access does not include approving prescriptions"}
-                className="h-8 text-xs gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white"
+                className="h-8 gap-1.5 bg-indigo-600 text-xs font-semibold text-white hover:bg-indigo-700"
               >
                 {approving ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <FileCheck2 className="h-3.5 w-3.5" />
                 )}
-                Approve &amp; Sign Rx
+                Approve &amp; Sign
               </Button>
             </>
           )}
@@ -880,7 +912,7 @@ export function PrescriptionForm({
         <div
           role="status"
           className={cn(
-            "flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium",
+            "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium",
             feedback.type === "success"
               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
               : "border-rose-200 bg-rose-50 text-rose-800"
@@ -898,7 +930,7 @@ export function PrescriptionForm({
       {(allergyWarnings.length > 0 || allergyRecord.loadError) && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-300 bg-rose-50 p-3 space-y-1 text-xs text-rose-800"
+          className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 space-y-0.5 text-xs text-rose-800"
         >
           <div className="font-bold flex items-center gap-1.5">
             <ShieldAlert className="h-4 w-4 text-rose-600" />
@@ -912,288 +944,309 @@ export function PrescriptionForm({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 @5xl:grid-cols-3">
-        <div className="min-w-0 space-y-4 @5xl:col-span-2">
-          <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3.5 text-xs shadow-xs @2xl:grid-cols-3">
-            <label>
-              <span className="mb-1 block font-semibold text-slate-700">Prescribing Doctor</span>
-              <select
-                disabled={isLocked}
-                value={selectedDoctorId}
-                onChange={(e) => setSelectedDoctorId(e.target.value)}
-                className="w-full h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-900"
-              >
-                {doctors.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.fullName} ({d.specialty})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className="mb-1 block font-semibold text-slate-700">Chief Complaint</span>
-              <Input
-                disabled={isLocked}
-                value={chiefComplaint}
-                onChange={(e) => setChiefComplaint(e.target.value)}
-                placeholder="e.g. Blurred near vision, eye strain"
-                className="h-9 text-xs"
-              />
-            </label>
-            <label>
-              <span className="mb-1 block font-semibold text-slate-700">Clinical Diagnosis</span>
-              <Input
-                disabled={isLocked}
-                value={diagnosis}
-                onChange={(e) => setDiagnosis(e.target.value)}
-                placeholder="e.g. Myopia / Dry Eye Syndrome"
-                className="h-9 text-xs"
-              />
-            </label>
-          </div>
-
-          <PrescriptionSymptoms care={care} onChange={changeCare} locked={isLocked} />
-
-          {!isLocked && (
-            <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-3.5 space-y-3 text-xs">
-              <h3 className="font-semibold text-indigo-950">Add Medicine</h3>
-
-              <div className="relative">
-                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+      <div className="grid grid-cols-1 gap-3 @5xl:grid-cols-[minmax(0,1fr)_280px]">
+        <div className="min-w-0 space-y-3">
+          {/* Compact Clinical Context Header */}
+          <div className="rounded-xl border border-slate-300 bg-white p-3 text-xs shadow-xs space-y-2">
+            <div className="grid grid-cols-1 gap-2 @2xl:grid-cols-12">
+              <label className="@2xl:col-span-3">
+                <span className="mb-1 block text-[11px] font-semibold text-slate-700">Doctor</span>
+                <select
+                  disabled={isLocked}
+                  value={selectedDoctorId}
+                  onChange={(e) => setSelectedDoctorId(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs font-medium text-slate-900"
+                >
+                  {doctors.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.fullName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="@2xl:col-span-3">
+                <span className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Chief Complaint
+                </span>
                 <Input
-                  value={medQuery}
-                  onChange={(e) => setMedQuery(e.target.value)}
-                  placeholder="Search the clinic's medicine list (brand or generic name)"
-                  aria-label="Search medicines"
-                  className="pl-8 h-9 text-xs bg-white"
-                />
-                {(shownMedResults.length > 0 || searchingMeds) && (
-                  <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-52 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl divide-y divide-slate-100">
-                    {searchingMeds ? (
-                      <div className="p-3 text-slate-500 flex items-center gap-2">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Searching medicines...
-                      </div>
-                    ) : (
-                      shownMedResults.map((med) => (
-                        <button
-                          key={med.id}
-                          type="button"
-                          onClick={() => handlePickCatalogMedicine(med)}
-                          className="w-full px-3 py-2 text-left hover:bg-indigo-50 flex items-center justify-between cursor-pointer"
-                        >
-                          <div>
-                            <div className="font-semibold text-slate-900">
-                              {med.brandName}{" "}
-                              {med.strength ? (
-                                <span className="text-slate-500 font-normal">({med.strength})</span>
-                              ) : null}
-                            </div>
-                            {med.genericName && (
-                              <div className="text-[11px] text-slate-500">{med.genericName}</div>
-                            )}
-                          </div>
-                          <span className="text-[10px] font-semibold text-indigo-600">Select</span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5 @2xl:grid-cols-6">
-                <label className="col-span-2">
-                  <span className="mb-1 block font-semibold text-slate-700">Medicine / Brand *</span>
-                  <Input
-                    value={draftBrand}
-                    onChange={(e) => {
-                      setDraftBrand(e.target.value);
-                      // Another name is another medicine, so the picked one no longer applies.
-                      setDraftGeneric("");
-                      setDraftMasterId(null);
-                      setDraftStrength("");
-                    }}
-                    placeholder="e.g. Refresh Tears Eye Drops"
-                    className="h-8 text-xs bg-white"
-                  />
-                </label>
-                <label>
-                  <span className="mb-1 block font-semibold text-slate-700">Dosage</span>
-                  <Input
-                    value={draftDosage}
-                    onChange={(e) => setDraftDosage(e.target.value)}
-                    placeholder="1 drop / 1 tab"
-                    className="h-8 text-xs bg-white"
-                  />
-                </label>
-                <label>
-                  <span className="mb-1 block font-semibold text-slate-700">Frequency</span>
-                  <Input
-                    list={frequencyListId}
-                    value={draftFrequency}
-                    onChange={(e) => setDraftFrequency(e.target.value)}
-                    placeholder="1-0-1"
-                    className="h-8 text-xs bg-white font-mono"
-                  />
-                </label>
-                <label>
-                  <span className="mb-1 block font-semibold text-slate-700">Days</span>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={365}
-                    value={draftDuration}
-                    onChange={(e) => setDraftDuration(Math.max(1, Number(e.target.value) || 1))}
-                    className="h-8 text-xs bg-white"
-                  />
-                </label>
-                <div className="flex items-end">
-                  <Button
-                    type="button"
-                    onClick={handleAddMedicine}
-                    className="w-full h-8 text-xs gap-1 bg-indigo-600 hover:bg-indigo-700"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add
-                  </Button>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1">
-                {FREQUENCY_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    aria-pressed={draftFrequency === preset}
-                    onClick={() => setDraftFrequency(preset)}
-                    className={cn(
-                      "rounded border px-2 py-0.5 font-mono text-[10px] transition-colors cursor-pointer",
-                      draftFrequency === preset
-                        ? "border-indigo-600 bg-indigo-600 text-white"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300"
-                    )}
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-
-              <label className="block">
-                <span className="mb-1 block font-semibold text-slate-700">Instructions</span>
-                <Input
-                  value={draftInstructions}
-                  onChange={(e) => setDraftInstructions(e.target.value)}
-                  placeholder="e.g. Instill 1 drop in both eyes 3 times daily"
-                  className="h-8 text-xs bg-white"
+                  disabled={isLocked}
+                  value={chiefComplaint}
+                  onChange={(e) => setChiefComplaint(e.target.value)}
+                  placeholder="e.g. Eye strain, blurred near vision"
+                  className="h-8 border-slate-300 text-xs"
                 />
               </label>
-            </div>
-          )}
-
-          <datalist id={frequencyListId}>
-            {FREQUENCY_PRESETS.map((preset) => (
-              <option key={preset} value={preset} />
-            ))}
-          </datalist>
-
-          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
-            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-bold text-slate-800">Medicines ({items.length})</h3>
-              <label className="flex items-center gap-2 text-xs text-slate-500">
-                Follow-up Date:
+              <label className="@2xl:col-span-4">
+                <span className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Diagnosis / Impression
+                </span>
+                <Input
+                  disabled={isLocked}
+                  value={diagnosis}
+                  onChange={(e) => setDiagnosis(e.target.value)}
+                  placeholder="e.g. Convergence insufficiency, myopia"
+                  className="h-8 border-slate-300 text-xs"
+                />
+              </label>
+              <label className="@2xl:col-span-2">
+                <span className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Follow-up
+                </span>
                 <Input
                   type="date"
                   disabled={isLocked}
                   value={followUpDate}
                   onChange={(e) => setFollowUpDate(e.target.value)}
-                  className="h-8 w-36 text-xs"
+                  className="h-8 border-slate-300 text-xs"
                 />
               </label>
             </div>
+            <PrescriptionSymptoms care={care} onChange={changeCare} locked={isLocked} />
+          </div>
 
-            {items.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                No medicines yet. Search the list or type a medicine above, or dictate to EVA.
-              </div>
-            ) : (
-              <ul className="divide-y divide-slate-100">
-                {items.map((item, idx) => (
-                  <li key={item.id} className="space-y-2 px-3.5 py-2.5 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
-                        #{idx + 1}
-                      </span>
-                      <span className="font-bold text-slate-900">{item.brandName}</span>
-                      {item.strength && <span className="text-slate-500">({item.strength})</span>}
-                      {item.genericName && (
-                        <span className="truncate text-[11px] text-slate-500">
-                          {item.genericName}
-                        </span>
-                      )}
-                      {!isLocked && (
-                        <button
-                          type="button"
-                          onClick={() => setItems((prev) => prev.filter((i) => i.id !== item.id))}
-                          className="ml-auto p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
-                          aria-label={`Remove ${item.brandName}`}
-                          title="Remove medicine"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+          {/* Primary #1: Tests & Investigations */}
+          <PrescriptionTests care={care} onChange={changeCare} locked={isLocked} />
+
+          {/* Primary #2: Therapies & Exercises */}
+          <PrescriptionTherapies care={care} onChange={changeCare} locked={isLocked} />
+
+          {/* Optional #3: Medicines (Collapsed by default when empty) */}
+          <div className="rounded-xl border border-slate-300 bg-white overflow-hidden shadow-xs text-xs">
+            <button
+              type="button"
+              onClick={() => setShowMedicines((prev) => !prev)}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 bg-slate-50 px-3 py-2 text-left hover:bg-slate-100/80"
+            >
+              <span className="flex items-center gap-1.5 font-bold text-slate-800">
+                <Pill className="h-3.5 w-3.5 text-slate-500" />
+                Medicines (Optional)
+                {items.length > 0 && (
+                  <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
+                    {items.length}
+                  </span>
+                )}
+              </span>
+              <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+                {medicinesExpanded ? (
+                  <>
+                    Hide <ChevronUp className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    + Add medicine <ChevronDown className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </span>
+            </button>
+
+            {medicinesExpanded && (
+              <div className="border-t border-slate-200 p-2.5 space-y-2.5">
+                {!isLocked && (
+                  <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-2.5">
+                    <div className="relative">
+                      <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                      <Input
+                        value={medQuery}
+                        onChange={(e) => setMedQuery(e.target.value)}
+                        placeholder="Search clinic medicine list (optional)..."
+                        aria-label="Search medicines"
+                        className="h-8 border-slate-300 bg-white pl-8 text-xs"
+                      />
+                      {(shownMedResults.length > 0 || searchingMeds) && (
+                        <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl divide-y divide-slate-100">
+                          {searchingMeds ? (
+                            <div className="p-2.5 text-slate-500 flex items-center gap-2">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              Searching medicines...
+                            </div>
+                          ) : (
+                            shownMedResults.map((med) => (
+                              <button
+                                key={med.id}
+                                type="button"
+                                onClick={() => handlePickCatalogMedicine(med)}
+                                className="w-full px-3 py-1.5 text-left hover:bg-indigo-50 flex items-center justify-between cursor-pointer"
+                              >
+                                <div>
+                                  <div className="font-semibold text-slate-900">
+                                    {med.brandName}{" "}
+                                    {med.strength ? (
+                                      <span className="text-slate-500 font-normal">({med.strength})</span>
+                                    ) : null}
+                                  </div>
+                                  {med.genericName && (
+                                    <div className="text-[11px] text-slate-500">{med.genericName}</div>
+                                  )}
+                                </div>
+                                <span className="text-[10px] font-semibold text-indigo-600">Select</span>
+                              </button>
+                            ))
+                          )}
+                        </div>
                       )}
                     </div>
-                    <div className="grid grid-cols-3 gap-2 @2xl:grid-cols-[8rem_8rem_5rem_minmax(0,1fr)]">
+
+                    <div className="grid grid-cols-2 gap-1.5 @2xl:grid-cols-[minmax(0,1.4fr)_100px_92px_68px_minmax(0,1fr)_auto]">
                       <Input
-                        disabled={isLocked}
-                        value={item.dosage}
-                        onChange={(e) => updateItem(item.id, { dosage: e.target.value })}
-                        placeholder="Dosage?"
-                        aria-label={`Dosage for ${item.brandName}`}
-                        className={cn("h-8 text-xs", !item.dosage.trim() && MISSING_RX_FIELD)}
+                        value={draftBrand}
+                        onChange={(e) => {
+                          setDraftBrand(e.target.value);
+                          setDraftGeneric("");
+                          setDraftMasterId(null);
+                          setDraftStrength("");
+                        }}
+                        placeholder="Medicine name *"
+                        className="col-span-2 h-8 border-slate-300 bg-white text-xs @2xl:col-span-1"
                       />
                       <Input
-                        disabled={isLocked}
+                        value={draftDosage}
+                        onChange={(e) => setDraftDosage(e.target.value)}
+                        placeholder="Dosage"
+                        className="h-8 border-slate-300 bg-white text-xs"
+                      />
+                      <Input
                         list={frequencyListId}
-                        value={item.frequency}
-                        onChange={(e) => updateItem(item.id, { frequency: e.target.value })}
-                        placeholder="Frequency?"
-                        aria-label={`Frequency for ${item.brandName}`}
-                        className={cn("h-8 text-xs", !item.frequency.trim() && MISSING_RX_FIELD)}
+                        value={draftFrequency}
+                        onChange={(e) => setDraftFrequency(e.target.value)}
+                        placeholder="1-0-1"
+                        className="h-8 border-slate-300 bg-white font-mono text-xs"
                       />
                       <Input
                         type="number"
                         min={1}
                         max={365}
-                        disabled={isLocked}
-                        value={item.durationDays || ""}
-                        onChange={(e) =>
-                          updateItem(item.id, {
-                            durationDays: Math.min(
-                              365,
-                              Math.max(0, parseInt(e.target.value, 10) || 0)
-                            ),
-                          })
-                        }
-                        placeholder="Days?"
-                        aria-label={`Days for ${item.brandName}`}
-                        className={cn("h-8 text-xs", !item.durationDays && MISSING_RX_FIELD)}
+                        value={draftDuration}
+                        onChange={(e) => setDraftDuration(Math.max(1, Number(e.target.value) || 1))}
+                        placeholder="Days"
+                        className="h-8 border-slate-300 bg-white text-xs"
                       />
                       <Input
-                        disabled={isLocked}
-                        value={item.instructions}
-                        onChange={(e) => updateItem(item.id, { instructions: e.target.value })}
+                        value={draftInstructions}
+                        onChange={(e) => setDraftInstructions(e.target.value)}
                         placeholder="Instructions"
-                        aria-label={`Instructions for ${item.brandName}`}
-                        className="col-span-3 h-8 text-xs @2xl:col-span-1"
+                        className="col-span-2 h-8 border-slate-300 bg-white text-xs @2xl:col-span-1"
                       />
+                      <Button
+                        type="button"
+                        onClick={handleAddMedicine}
+                        size="sm"
+                        className="h-8 gap-1 bg-slate-800 px-3 text-xs text-white hover:bg-slate-900"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add
+                      </Button>
                     </div>
-                  </li>
-                ))}
-              </ul>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      {FREQUENCY_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          aria-pressed={draftFrequency === preset}
+                          onClick={() => setDraftFrequency(preset)}
+                          className={cn(
+                            "rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors cursor-pointer",
+                            draftFrequency === preset
+                              ? "border-slate-800 bg-slate-800 text-white"
+                              : "border-slate-200 bg-white text-slate-600 hover:border-slate-400"
+                          )}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <datalist id={frequencyListId}>
+                  {FREQUENCY_PRESETS.map((preset) => (
+                    <option key={preset} value={preset} />
+                  ))}
+                </datalist>
+
+                {items.length === 0 ? (
+                  <p className="py-1.5 text-center text-[11px] text-slate-400">
+                    No medicines added (leave blank if only prescribing tests or therapies).
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-slate-100">
+                    {items.map((item, idx) => (
+                      <li key={item.id} className="space-y-1.5 py-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                            #{idx + 1}
+                          </span>
+                          <span className="font-bold text-slate-900">{item.brandName}</span>
+                          {item.strength && <span className="text-slate-500">({item.strength})</span>}
+                          {item.genericName && (
+                            <span className="truncate text-[11px] text-slate-500">
+                              {item.genericName}
+                            </span>
+                          )}
+                          {!isLocked && (
+                            <button
+                              type="button"
+                              onClick={() => setItems((prev) => prev.filter((i) => i.id !== item.id))}
+                              className="ml-auto cursor-pointer p-1 text-slate-400 hover:text-rose-600"
+                              aria-label={`Remove ${item.brandName}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 @2xl:grid-cols-[7.5rem_7.5rem_4.5rem_minmax(0,1fr)]">
+                          <Input
+                            disabled={isLocked}
+                            value={item.dosage}
+                            onChange={(e) => updateItem(item.id, { dosage: e.target.value })}
+                            placeholder="Dosage?"
+                            aria-label={`Dosage for ${item.brandName}`}
+                            className={cn("h-7 text-xs", !item.dosage.trim() && MISSING_RX_FIELD)}
+                          />
+                          <Input
+                            disabled={isLocked}
+                            list={frequencyListId}
+                            value={item.frequency}
+                            onChange={(e) => updateItem(item.id, { frequency: e.target.value })}
+                            placeholder="Frequency?"
+                            aria-label={`Frequency for ${item.brandName}`}
+                            className={cn("h-7 text-xs", !item.frequency.trim() && MISSING_RX_FIELD)}
+                          />
+                          <Input
+                            type="number"
+                            min={1}
+                            max={365}
+                            disabled={isLocked}
+                            value={item.durationDays || ""}
+                            onChange={(e) =>
+                              updateItem(item.id, {
+                                durationDays: Math.min(
+                                  365,
+                                  Math.max(0, parseInt(e.target.value, 10) || 0)
+                                ),
+                              })
+                            }
+                            placeholder="Days?"
+                            aria-label={`Days for ${item.brandName}`}
+                            className={cn("h-7 text-xs", !item.durationDays && MISSING_RX_FIELD)}
+                          />
+                          <Input
+                            disabled={isLocked}
+                            value={item.instructions}
+                            onChange={(e) => updateItem(item.id, { instructions: e.target.value })}
+                            placeholder="Instructions"
+                            aria-label={`Instructions for ${item.brandName}`}
+                            className="col-span-3 h-7 border-slate-300 text-xs @2xl:col-span-1"
+                          />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
           </div>
 
-          <PrescriptionTherapies care={care} onChange={changeCare} locked={isLocked} />
           <PrescriptionAdvice care={care} onChange={changeCare} locked={isLocked} />
           <PrescriptionStaffNote
             note={staffNote}
@@ -1205,98 +1258,112 @@ export function PrescriptionForm({
         </div>
 
         {/* Previous prescriptions */}
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-3 h-fit">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-            <h2 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+        <div className="h-fit space-y-2.5 rounded-xl border border-slate-300 bg-white p-3 shadow-xs">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+            <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
               <Clock className="h-3.5 w-3.5 text-slate-500" />
-              Patient Rx History ({history.length})
+              History ({history.length})
             </h2>
             {activeRxId && (
               <button
                 type="button"
                 onClick={startNew}
-                className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                className="cursor-pointer text-[11px] font-semibold text-blue-600 hover:underline"
               >
-                + New Rx
+                + New
               </button>
             )}
           </div>
 
           {history.length === 0 ? (
-            <p className="text-xs text-slate-500 py-4 text-center">
-              No previous prescriptions recorded for this patient.
+            <p className="py-4 text-center text-[11px] text-slate-500">
+              No previous prescriptions recorded.
             </p>
           ) : (
-            <div className="space-y-2.5 max-h-[460px] overflow-y-auto">
-              {history.map((rx) => (
-                <div
-                  key={rx.id}
-                  className={cn(
-                    "rounded-lg border p-3 text-xs space-y-1.5",
-                    activeRxId === rx.id
-                      ? "border-indigo-300 bg-indigo-50/40"
-                      : "border-slate-200 bg-slate-50/40"
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <Badge
-                      variant={rx.status === "APPROVED" ? "success" : "warning"}
-                      className="text-[10px]"
-                    >
-                      {rx.status}
-                    </Badge>
-                    <span className="text-[10px] text-slate-500">
-                      {new Date(rx.createdAt).toLocaleDateString("en-IN", {
-                        day: "2-digit",
-                        month: "short",
-                        year: "numeric",
-                      })}
-                    </span>
-                  </div>
-                  <div className="font-semibold text-slate-800 truncate">
-                    {rx.diagnosis || rx.chiefComplaint || "OPD Prescription"}
-                  </div>
-                  <div className="text-[11px] text-slate-500 line-clamp-2">
-                    {(rx.itemsJson || []).map((i) => i.brandName).join(", ") || "No medicines"}
-                  </div>
-                  <div className="flex items-center gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => loadFromHistory(rx)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
-                    >
-                      {rx.status === "APPROVED" && <Copy className="h-3 w-3" />}
-                      {rx.status === "APPROVED" ? "Clone to New Rx" : "Edit Draft"}
-                    </button>
-                    {rx.status === "APPROVED" && (
+            <div className="max-h-[520px] space-y-2 overflow-y-auto">
+              {history.map((rx) => {
+                const rxCare = rx.therapiesJson ?? [];
+                const hTests = rxCare.filter((t) => t.itemType === "test");
+                const hTherapies = rxCare.filter((t) => t.itemType !== "test");
+                const hMeds = rx.itemsJson ?? [];
+                const summaryParts = [
+                  hTests.length > 0 ? `Tests: ${hTests.map((t) => t.therapyName).join(", ")}` : "",
+                  hTherapies.length > 0
+                    ? `Therapies: ${hTherapies.map((t) => t.therapyName).join(", ")}`
+                    : "",
+                  hMeds.length > 0 ? `Rx: ${hMeds.map((m) => m.brandName).join(", ")}` : "",
+                ].filter(Boolean);
+
+                return (
+                  <div
+                    key={rx.id}
+                    className={cn(
+                      "space-y-1.5 rounded-lg border p-2.5 text-xs",
+                      activeRxId === rx.id
+                        ? "border-indigo-300 bg-indigo-50/40"
+                        : "border-slate-200 bg-slate-50/40"
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <Badge
+                        variant={rx.status === "APPROVED" ? "success" : "warning"}
+                        className="text-[10px]"
+                      >
+                        {rx.status}
+                      </Badge>
+                      <span className="text-[10px] text-slate-500">
+                        {new Date(rx.createdAt).toLocaleDateString("en-IN", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </span>
+                    </div>
+                    <div className="truncate font-semibold text-slate-800">
+                      {rx.diagnosis || rx.chiefComplaint || "Prescription"}
+                    </div>
+                    <div className="line-clamp-2 text-[11px] text-slate-500">
+                      {summaryParts.join(" · ") || "Advice / Follow-up only"}
+                    </div>
+                    <div className="flex items-center gap-3 pt-0.5">
                       <button
                         type="button"
-                        disabled={sendingId === rx.id}
-                        onClick={() => void handleSendWhatsApp(rx.id)}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer disabled:opacity-60"
+                        onClick={() => loadFromHistory(rx)}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-blue-600 hover:underline"
                       >
-                        {sendingId === rx.id ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <MessageCircle className="h-3 w-3" />
-                        )}
-                        Send WhatsApp
+                        {rx.status === "APPROVED" && <Copy className="h-3 w-3" />}
+                        {rx.status === "APPROVED" ? "Clone" : "Edit Draft"}
                       </button>
-                    )}
+                      {rx.status === "APPROVED" && (
+                        <button
+                          type="button"
+                          disabled={sendingId === rx.id}
+                          onClick={() => void handleSendWhatsApp(rx.id)}
+                          className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline disabled:opacity-60"
+                        >
+                          {sendingId === rx.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <MessageCircle className="h-3 w-3" />
+                          )}
+                          WhatsApp
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       </div>
 
-      {/* Print Treatment Rx using Clinic Print Settings */}
+      {/* Print Prescription (Tests, Therapies & Optional Medicines) using Clinic Print Settings */}
       <UniversalPrintModal
         open={printOpen}
         onOpenChange={setPrintOpen}
         templateType="opd_treatment"
-        title="Print Treatment Prescription"
+        title="Print Prescription"
         data={{
           clinicName:
             readSwrCache<{ clinicName?: string }>("clinic:branding", 60 * 60 * 1000)
@@ -1320,7 +1387,13 @@ export function PrescriptionForm({
               .filter(Boolean)
               .join(". ") || undefined,
           advice: care.clinicalAdvice.trim() ? [care.clinicalAdvice.trim()] : [],
-          therapies: care.therapies,
+          investigations: testItems.map(formatTestLine),
+          therapies: therapyItems.map((t) => ({
+            therapyName: t.therapyName,
+            frequency: t.frequency || undefined,
+            duration: t.duration || undefined,
+            instructions: t.instructions || undefined,
+          })),
           medicines: items.map((m) => ({
             name: m.brandName,
             dosage: m.dosage,

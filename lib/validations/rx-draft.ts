@@ -34,6 +34,7 @@ export const rxDraftSchema = z
         z
           .object({
             id: z.string().min(1).max(100),
+            itemType: z.enum(["therapy", "test"]).optional(),
             therapyName: short,
             frequency: short,
             duration: short,

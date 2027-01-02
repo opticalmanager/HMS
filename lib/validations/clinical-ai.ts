@@ -69,9 +69,13 @@ export type ExtractedBillableItem = z.infer<typeof ExtractedBillableItemSchema>;
  * Non-pharmacological therapy, exercise, or procedure item extracted from clinical encounter.
  */
 export const ExtractedTherapySchema = z.object({
+  itemType: z
+    .enum(["therapy", "test"])
+    .optional()
+    .describe("Use 'test' for diagnostic investigations/tests, or 'therapy' for therapies, exercises, or procedures"),
   therapyName: z
     .string()
-    .describe("Name of therapy, vision exercise, patching, or clinical procedure (e.g. Vision Therapy, Pencil Push-ups, Occlusion Patching)"),
+    .describe("Name of therapy, vision exercise, patching, diagnostic test, or clinical procedure (e.g. Vision Therapy, Pencil Push-ups, Occlusion Patching, OCT Macula)"),
   frequency: z
     .string()
     .nullish()

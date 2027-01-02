@@ -17,6 +17,7 @@ export interface PrescriptionItem {
 }
 
 export interface PrescriptionTherapyItem {
+  itemType?: "therapy" | "test";
   therapyName: string;
   frequency?: string;
   duration?: string;
