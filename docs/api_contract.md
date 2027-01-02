@@ -840,6 +840,15 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - `GET /api/crm/notifications` (served by `StaffNotificationService.listInbox`) also adds `visit: { doctorId, therapies: [{ name, frequency, duration }], isPrescriptionSigned }` to rows with an `appointmentId`. Therapies come from the newest prescription of the visit (tests excluded) and may be from an unsigned draft. It is left out when the viewer can open none of Appointments, OPD or Patients, or the visit is outside their branches. `PATCH /api/crm/notifications/[id]` with `{ isActioned: false }` reopens a notification.
 - **RBAC Requirement**: `{ billing: ["read"] }` and the `billing` page.
 
+### 46b. Therapy orders: `GET /api/crm/therapy-orders?appointmentId=<uuid>` or `?patientId=<uuid>`
+- **When orders are made**: after the test orders, the same two routes call `TherapyOrderService.syncAfterSave`. It reads `planItems` of the General OPD form. All of them go to the Therapies of the unsigned prescription. Each one done in the clinic also becomes a `DRAFT` therapy plan (`care_plans`), and reception gets one alert when something changed. The response carries `therapyOrders: { level, message } | null`. A failure here never fails the save.
+- **The form decides**: a prescription line that came from the form (`fromOpd`) follows the form until someone edits it on the prescription. A line that is deleted there comes back with the next Save while its row is still on the form.
+- **`GET`** returns `{ success, orders: [{ id, name, details, sessions, booked, isBilled, isWithdrawn, isOpen, prescribedOn }], isVisitBilled }`. `id` is the therapy plan. By patient it returns the last 120 days. Therapies outside the person's branches are left out.
+- **Billing**: bill lines accept `carePlanId`. A therapy of another patient, or one already billed or taken back, answers `409 THERAPY_NOT_BILLABLE`, also when the bill is issued.
+- **Booking**: `POST /api/crm/therapy-slots/book` accepts `carePlanId` and then adds the sessions to that plan instead of making a new one. A plan of another patient or branch, or one taken back, answers `409 THERAPY_NOT_BOOKABLE`.
+- `GET /api/crm/notifications` adds `therapyOrders` to alerts with `metadataJson.kind = "THERAPY_ORDER"`.
+- **RBAC Requirement**: `{ appointment: ["read"] }` and the `billing` or `appointments` page.
+
 ### 46b. `GET / PUT / DELETE /api/crm/opd/rx-drafts`
 - **Purpose**: The prescription that is being written, shared by the OPD pop-up and the prescription page (`RxDraftService`, `hooks/useRxDraft.ts`). It is not a prescription yet and is never printed or counted.
 - `PUT { appointmentId, draft, expectedUpdatedAt }` answers `409 { code: "CONFLICT", draft, updatedAt }` when another computer saved in between.

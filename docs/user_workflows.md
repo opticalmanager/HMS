@@ -97,12 +97,20 @@ Tests added directly on the prescription page do not alert reception.
 
 ---
 
+## Therapies from the General OPD Form (Plan & Management)
+
+1. **Prescribe:** Click a Plan & Management row, pick or type a therapy or home care, and press Enter to go on to eye, how often, sessions or time, notes, and the next row. **Clinic** or **Home** is filled in by the name and changes with a click. Follow-up date and other advice are below.
+2. **Save or Finalize:** The whole plan goes to the prescription's Therapies. Clinic therapies also go to reception as one alert. Autosave sends nothing. An approved prescription is not changed, and the doctor is told what is missing on it.
+3. **Bill:** **Create bill** in the alert opens the bill with the therapies (one unit for each session) and any unbilled tests of the visit. Reception checks the prices.
+4. **Book:** **Book therapy** opens the booking form with the patient and the therapy chosen. The therapy board offers the prescribed therapies too, once a patient is chosen. Sessions can be booked in parts and count towards the same plan.
+5. **Changes:** When the doctor changes or removes a therapy that is already billed or booked, reception gets a new alert. Nothing is cancelled by itself.
+
 ## Notification Inbox (bell panel and `/notifications`)
 
 1. **Open:** The bell in the top bar shows the unread count and opens a side panel (full screen on a phone). **Open full page** goes to `/notifications`, which adds search, type filters and a list beside the detail view.
 2. **Read:** Each notification is marked by type (test order, therapy, patient arrived, call to cabin, appointment, billing, consultation, mention). Opening one marks it read and shows why it was sent, the patient and visit, its tests or prescribed therapies, and the next steps.
 3. **Take over:** **Book appointment** and **Book therapy** open the booking form on the current screen with the patient (and the visit's doctor) filled in. **Bill tests**, **Create bill**, **Open in OPD**, **Patient chart** and **Open <source>** go to that screen. Only steps the person's Staff Access allows are shown.
-4. **Finish:** A notification is marked done when a booking from it succeeds or when someone presses **Mark done** (it can be reopened). Test orders are done when billed. Opening a screen does not mark it done.
+4. **Finish:** A notification is marked done when a booking from it succeeds or when someone presses **Mark done** (it can be reopened). Test orders are done when billed. Therapy orders are done when each therapy is billed and has a session booked. Opening a screen does not mark it done.
 
 ## 5. Settings Hub, Printout Studio & Notification Governance (`/settings`)
 

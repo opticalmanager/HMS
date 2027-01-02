@@ -826,4 +826,177 @@ export class TherapySlotService {
       return { appointments: created, carePlanId: seriesId };
     });
   }
+
+  /**
+   * Atomically moves, postpones, or edits an existing therapy station booking
+   * (drag-and-drop across rows/columns OR inline Edit / Postpone modal).
+   */
+  static async updateTherapyBooking(
+    organizationId: string,
+    input: {
+      appointmentId: string;
+      allowedBranchIds?: string[];
+      appointmentDate?: string;
+      timeSlot?: string;
+      stationNumber?: number | null;
+      followUpDate?: string | null;
+      remarks?: string | null;
+    }
+  ) {
+    return db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(appointments)
+        .where(
+          and(
+            eq(appointments.organizationId, organizationId),
+            eq(appointments.id, input.appointmentId)
+          )
+        )
+        .limit(1);
+
+      if (!existing) {
+        throw new TherapySlotError("Therapy booking not found.", 404, "BOOKING_NOT_FOUND");
+      }
+      if (
+        input.allowedBranchIds &&
+        (!existing.branchId || !input.allowedBranchIds.includes(existing.branchId))
+      ) {
+        throw new TherapySlotError(
+          "Forbidden: You do not have access to modify bookings in this branch.",
+          403,
+          "BRANCH_FORBIDDEN"
+        );
+      }
+      if (existing.status === "cancelled") {
+        throw new TherapySlotError(
+          "Cancelled bookings cannot be moved or edited.",
+          400,
+          "BOOKING_CANCELLED"
+        );
+      }
+
+      const branchId = existing.branchId;
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`therapy:${organizationId}:${branchId ?? "org"}`}))`
+      );
+
+      const config = await this.getEffectiveConfig(organizationId, branchId);
+      const nextDate = input.appointmentDate ?? existing.appointmentDate;
+      const nextSlot = input.timeSlot ?? existing.timeSlot;
+      const nextStation =
+        input.stationNumber !== undefined ? input.stationNumber : existing.therapyStationNumber;
+      const nextEnd = minutesToTime(timeToMinutes(nextSlot) + config.slotDurationMinutes);
+
+      // Guard exact same-slot duplicate for the same patient when date or time changes
+      if (nextDate !== existing.appointmentDate || nextSlot !== existing.timeSlot) {
+        const [dupPatientSlot] = await tx
+          .select({ id: appointments.id, station: appointments.therapyStationNumber })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, organizationId),
+              branchId ? eq(appointments.branchId, branchId) : isNull(appointments.branchId),
+              eq(appointments.patientId, existing.patientId),
+              eq(appointments.appointmentDate, nextDate),
+              eq(appointments.timeSlot, nextSlot),
+              inArray(appointments.status, [...ACTIVE_STATUSES]),
+              sql`${appointments.id} != ${existing.id}`
+            )
+          )
+          .limit(1);
+
+        if (dupPatientSlot) {
+          throw new TherapySlotError(
+            `This patient already has another therapy session on ${nextDate} at ${nextSlot}${dupPatientSlot.station ? ` (S${dupPatientSlot.station})` : ""}.`,
+            409,
+            "PATIENT_ALREADY_IN_SLOT"
+          );
+        }
+      }
+
+      // Check target station occupancy (ignoring this booking itself)
+      let resolvedStation = nextStation;
+      if (resolvedStation !== null && resolvedStation !== undefined) {
+        const [occupied] = await tx
+          .select({ id: appointments.id })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, organizationId),
+              branchId ? eq(appointments.branchId, branchId) : isNull(appointments.branchId),
+              eq(appointments.appointmentDate, nextDate),
+              eq(appointments.timeSlot, nextSlot),
+              eq(appointments.therapyStationNumber, resolvedStation),
+              inArray(appointments.status, [...ACTIVE_STATUSES]),
+              sql`${appointments.id} != ${existing.id}`
+            )
+          )
+          .limit(1);
+
+        if (occupied) {
+          throw new TherapySlotError(
+            `Station S${resolvedStation} on ${nextDate} at ${nextSlot} is already occupied.`,
+            409,
+            "STATION_OCCUPIED"
+          );
+        }
+      } else {
+        // Auto-assign first free station on target slot
+        const occRows = await tx
+          .select({ station: appointments.therapyStationNumber })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, organizationId),
+              branchId ? eq(appointments.branchId, branchId) : isNull(appointments.branchId),
+              eq(appointments.appointmentDate, nextDate),
+              eq(appointments.timeSlot, nextSlot),
+              inArray(appointments.status, [...ACTIVE_STATUSES]),
+              isNotNull(appointments.therapyStationNumber),
+              sql`${appointments.id} != ${existing.id}`
+            )
+          );
+        const occSet = new Set(occRows.map((r) => r.station).filter((n): n is number => n !== null));
+        resolvedStation = null;
+        for (let s = 1; s <= config.stationCount; s++) {
+          if (!occSet.has(s)) {
+            resolvedStation = s;
+            break;
+          }
+        }
+        if (!resolvedStation) {
+          throw new TherapySlotError(
+            `All ${config.stationCount} stations on ${nextDate} at ${nextSlot} are full.`,
+            409,
+            "STATION_FULL"
+          );
+        }
+      }
+
+      const [updated] = await tx
+        .update(appointments)
+        .set({
+          appointmentDate: nextDate,
+          timeSlot: nextSlot,
+          therapySlotEndTime: nextEnd,
+          therapyStationNumber: resolvedStation,
+          durationMinutes: config.slotDurationMinutes,
+          therapyFollowUpDate:
+            input.followUpDate !== undefined ? input.followUpDate || null : existing.therapyFollowUpDate,
+          therapyRemarks:
+            input.remarks !== undefined ? input.remarks || null : existing.therapyRemarks,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(appointments.organizationId, organizationId),
+            eq(appointments.id, existing.id)
+          )
+        )
+        .returning();
+
+      return updated;
+    });
+  }
 }

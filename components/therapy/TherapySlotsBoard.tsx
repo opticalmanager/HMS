@@ -22,6 +22,8 @@ import {
   Building2,
   ExternalLink,
   FileSignature,
+  GripVertical,
+  Pencil,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -154,6 +156,50 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
   const [activeBookingBranchId, setActiveBookingBranchId] = React.useState<string | null>(null);
   const [consentModalOpen, setConsentModalOpen] = React.useState(false);
   const [updatingStatus, setUpdatingStatus] = React.useState(false);
+
+  // Edit / Postpone booking state
+  const [editMode, setEditMode] = React.useState(false);
+  const [editDate, setEditDate] = React.useState("");
+  const [editTimeSlot, setEditTimeSlot] = React.useState("");
+  const [editStation, setEditStation] = React.useState<number | null>(null);
+  const [editFollowUp, setEditFollowUp] = React.useState("");
+  const [editRemarks, setEditRemarks] = React.useState("");
+  const [editMatrix, setEditMatrix] = React.useState<TherapyDayMatrix | null>(null);
+  const [savingEdit, setSavingEdit] = React.useState(false);
+
+  // Load live slot availability when postponing to a different date
+  React.useEffect(() => {
+    if (!editMode || !activeBookingBranchId || !editDate || editDate === dateStr) {
+      return;
+    }
+    let active = true;
+    fetch(
+      `/api/crm/therapy-slots/grid?branchId=${encodeURIComponent(activeBookingBranchId)}&date=${encodeURIComponent(editDate)}`,
+      { cache: "no-store" }
+    )
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d?.success && d.matrix) {
+          setEditMatrix(d.matrix as TherapyDayMatrix);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [editMode, activeBookingBranchId, editDate, dateStr]);
+
+  // Drag-and-drop state
+  const [draggingBooking, setDraggingBooking] = React.useState<{
+    booking: TherapyMatrixBooking;
+    branchId: string;
+  } | null>(null);
+  const [dragOverCell, setDragOverCell] = React.useState<{
+    branchId: string;
+    timeSlot: string;
+    stationNumber: number;
+  } | null>(null);
+  const [movingId, setMovingId] = React.useState<string | null>(null);
 
   // Load clinic branches for quick centre switcher pills
   React.useEffect(() => {
@@ -356,6 +402,74 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
     }
     setActiveBooking(b);
     setActiveBookingBranchId(targetBranchId || null);
+    setEditMode(false);
+    setEditDate(b.appointmentDate);
+    setEditTimeSlot(b.timeSlot);
+    setEditStation(b.stationNumber);
+    setEditFollowUp(b.followUpDate || "");
+    setEditRemarks(b.remarks || "");
+  };
+
+  const handleMoveBooking = async (params: {
+    appointmentId: string;
+    patientName: string;
+    appointmentDate?: string;
+    timeSlot?: string;
+    stationNumber?: number | null;
+    followUpDate?: string | null;
+    remarks?: string | null;
+    branchId?: string | null;
+    closeModal?: boolean;
+  }) => {
+    setMovingId(params.appointmentId);
+    setSavingEdit(Boolean(params.closeModal));
+    try {
+      const res = await fetch("/api/crm/therapy-slots/move", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          appointmentId: params.appointmentId,
+          ...(params.appointmentDate !== undefined ? { appointmentDate: params.appointmentDate } : {}),
+          ...(params.timeSlot !== undefined ? { timeSlot: params.timeSlot } : {}),
+          ...(params.stationNumber !== undefined ? { stationNumber: params.stationNumber } : {}),
+          ...(params.followUpDate !== undefined ? { followUpDate: params.followUpDate || null } : {}),
+          ...(params.remarks !== undefined ? { remarks: params.remarks || null } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        toast.error(data?.error || "Could not update therapy slot.");
+        return;
+      }
+      const moved = data.appointment;
+      toast.success(
+        params.appointmentDate && params.appointmentDate !== dateStr
+          ? `Postponed ${params.patientName} to ${params.appointmentDate} at ${formatTime12h(moved?.timeSlot || params.timeSlot || "")}`
+          : `Moved ${params.patientName} to ${formatTime12h(moved?.timeSlot || params.timeSlot || "")} · S${moved?.therapyStationNumber ?? params.stationNumber ?? "?"}`
+      );
+      if (params.closeModal) {
+        setActiveBooking(null);
+        setEditMode(false);
+      }
+      invalidateSwrCache("appts:list:");
+      invalidateSwrCache("opd:appts:");
+      invalidateSwrCache("dashboard:appts:");
+      window.dispatchEvent(
+        new CustomEvent("hms-appointments-updated", {
+          detail: {
+            appointmentDate: moved?.appointmentDate || dateStr,
+            branchId: params.branchId || moved?.branchId || undefined,
+            isTherapy: true,
+          },
+        })
+      );
+      await loadGrids();
+    } catch {
+      toast.error("Failed to update therapy slot.");
+    } finally {
+      setMovingId(null);
+      setSavingEdit(false);
+    }
   };
 
   const handleBookSubmit = async (e: React.FormEvent) => {
@@ -713,19 +827,77 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                                 {slot.cells.map((cell) => {
                                   const b = cell.booking;
                                   if (!b) {
+                                    const isDropTarget =
+                                      dragOverCell?.branchId === bm.branchId &&
+                                      dragOverCell?.timeSlot === slot.startTime &&
+                                      dragOverCell?.stationNumber === cell.stationNumber;
+                                    const canAcceptDrop =
+                                      Boolean(draggingBooking) &&
+                                      draggingBooking?.branchId === bm.branchId;
                                     return (
                                       <td
                                         key={cell.stationNumber}
-                                        className="border-b border-r border-slate-200/80 p-[1.5px] align-middle"
+                                        onDragOver={(e) => {
+                                          if (!canAcceptDrop) return;
+                                          e.preventDefault();
+                                          e.dataTransfer.dropEffect = "move";
+                                          if (!isDropTarget) {
+                                            setDragOverCell({
+                                              branchId: bm.branchId,
+                                              timeSlot: slot.startTime,
+                                              stationNumber: cell.stationNumber,
+                                            });
+                                          }
+                                        }}
+                                        onDragLeave={(e) => {
+                                          if (
+                                            isDropTarget &&
+                                            !e.currentTarget.contains(e.relatedTarget as Node | null)
+                                          ) {
+                                            setDragOverCell(null);
+                                          }
+                                        }}
+                                        onDrop={(e) => {
+                                          e.preventDefault();
+                                          const dragged = draggingBooking;
+                                          setDragOverCell(null);
+                                          setDraggingBooking(null);
+                                          if (!dragged || dragged.branchId !== bm.branchId) return;
+                                          if (
+                                            dragged.booking.timeSlot === slot.startTime &&
+                                            dragged.booking.stationNumber === cell.stationNumber
+                                          ) {
+                                            return;
+                                          }
+                                          void handleMoveBooking({
+                                            appointmentId: dragged.booking.id,
+                                            patientName: dragged.booking.patientName,
+                                            appointmentDate: dateStr,
+                                            timeSlot: slot.startTime,
+                                            stationNumber: cell.stationNumber,
+                                            branchId: bm.branchId,
+                                          });
+                                        }}
+                                        className={cn(
+                                          "border-b border-r border-slate-200/80 p-[1.5px] align-middle transition-colors",
+                                          isDropTarget && "bg-blue-100/80"
+                                        )}
                                       >
                                         <button
                                           type="button"
                                           onClick={() =>
                                             openQuickBook(bm, slot.startTime, cell.stationNumber)
                                           }
-                                          className="flex h-[22px] w-full items-center justify-center rounded border border-dashed border-transparent text-[8.5px] font-semibold text-transparent transition-colors hover:border-blue-300 hover:bg-blue-50/60 hover:text-[#2563EB] cursor-pointer"
+                                          className={cn(
+                                            "flex h-[22px] w-full items-center justify-center rounded border border-dashed text-[8.5px] font-semibold transition-colors cursor-pointer",
+                                            isDropTarget
+                                              ? "border-[#2563EB] bg-blue-50 text-[#2563EB]"
+                                              : canAcceptDrop
+                                                ? "border-blue-200/70 bg-blue-50/20 text-blue-400"
+                                                : "border-transparent text-transparent hover:border-blue-300 hover:bg-blue-50/60 hover:text-[#2563EB]"
+                                          )}
                                         >
-                                          + S{cell.stationNumber}
+                                          {isDropTarget ? `Drop → S${cell.stationNumber}` : `+ S${cell.stationNumber}`}
                                         </button>
                                       </td>
                                     );
@@ -738,28 +910,54 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                                     b.patientName.toLowerCase().includes(q) ||
                                     b.patientPhone.includes(q) ||
                                     String(b.tokenNumber).includes(q);
+                                  const isBeingDragged = draggingBooking?.booking.id === b.id;
+                                  const isMoving = movingId === b.id;
 
                                   return (
                                     <td
                                       key={cell.stationNumber}
+                                      onDragOver={(e) => {
+                                        if (!draggingBooking || isBeingDragged) return;
+                                        e.dataTransfer.dropEffect = "none";
+                                      }}
                                       className="border-b border-r border-slate-200/80 p-[1.5px] align-middle"
                                     >
                                       <button
                                         type="button"
+                                        draggable={
+                                          b.status !== "cancelled" &&
+                                          b.status !== "completed" &&
+                                          !isMoving
+                                        }
+                                        onDragStart={(e) => {
+                                          setDraggingBooking({ booking: b, branchId: bm.branchId });
+                                          e.dataTransfer.effectAllowed = "move";
+                                          e.dataTransfer.setData("text/plain", b.id);
+                                        }}
+                                        onDragEnd={() => {
+                                          setDraggingBooking(null);
+                                          setDragOverCell(null);
+                                        }}
                                         onClick={() => handleBookingClick(b, bm.branchId)}
                                         title={
                                           b.seriesId
-                                            ? `${b.patientName} (#${b.tokenNumber}, Session ${b.sessionNumber || "?"}/${b.totalSessions || "?"})${b.sameDayBookingCount > 1 ? ` · ${b.sameDayBookingCount} slots today: ${(b.sameDaySlots || []).map(formatTime12h).join(", ")}` : ""} — Click to open Therapy Plan progress`
-                                            : `${b.patientName} (#${b.tokenNumber}, ${style.label})${b.sameDayBookingCount > 1 ? ` · ${b.sameDayBookingCount} slots today: ${(b.sameDaySlots || []).map(formatTime12h).join(", ")}` : ""} — Click for details`
+                                            ? `${b.patientName} (#${b.tokenNumber}, Session ${b.sessionNumber || "?"}/${b.totalSessions || "?"})${b.sameDayBookingCount > 1 ? ` · ${b.sameDayBookingCount} slots today: ${(b.sameDaySlots || []).map(formatTime12h).join(", ")}` : ""} — Drag to move or click to open`
+                                            : `${b.patientName} (#${b.tokenNumber}, ${style.label})${b.sameDayBookingCount > 1 ? ` · ${b.sameDayBookingCount} slots today: ${(b.sameDaySlots || []).map(formatTime12h).join(", ")}` : ""} — Drag to move or click to edit`
                                         }
                                         className={cn(
-                                          "flex h-[22px] w-full items-center justify-between gap-1 rounded border border-slate-200/70 border-l-[3px] px-1.5 py-0 text-left transition-all cursor-pointer",
+                                          "group flex h-[22px] w-full items-center justify-between gap-1 rounded border border-slate-200/70 border-l-[3px] px-1 py-0 text-left transition-all",
+                                          b.status !== "cancelled" && b.status !== "completed"
+                                            ? "cursor-grab active:cursor-grabbing"
+                                            : "cursor-pointer",
                                           style.border,
                                           style.bg,
-                                          !isMatch && "opacity-25 grayscale"
+                                          !isMatch && "opacity-25 grayscale",
+                                          isBeingDragged && "opacity-40 ring-1 ring-[#2563EB]",
+                                          isMoving && "opacity-60 pointer-events-none"
                                         )}
                                       >
-                                        <span className="flex items-center gap-1 min-w-0">
+                                        <span className="flex items-center gap-0.5 min-w-0">
+                                          <GripVertical className="h-2.5 w-2.5 shrink-0 text-slate-300 group-hover:text-slate-500" />
                                           <span
                                             className={cn("h-1.5 w-1.5 rounded-full shrink-0", style.dot)}
                                           />
@@ -1146,7 +1344,27 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                     </div>
                   </div>
                 )}
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditMode((v) => !v);
+                      setEditDate(activeBooking.appointmentDate);
+                      setEditTimeSlot(activeBooking.timeSlot);
+                      setEditStation(activeBooking.stationNumber);
+                      setEditFollowUp(activeBooking.followUpDate || "");
+                      setEditRemarks(activeBooking.remarks || "");
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold cursor-pointer",
+                      editMode
+                        ? "border-blue-300 bg-blue-50 text-[#2563EB]"
+                        : "border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:text-[#2563EB]"
+                    )}
+                  >
+                    <Pencil className="h-3 w-3" />
+                    {editMode ? "Close Edit" : "Edit / Postpone"}
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1165,7 +1383,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:underline cursor-pointer"
                   >
                     <Plus className="h-3 w-3" />
-                    Book Another Slot Today
+                    Book Another Slot
                   </button>
                   <button
                     type="button"
@@ -1173,16 +1391,162 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
                   >
                     <FileSignature className="h-3.5 w-3.5" />
-                    Send Consent Form (WhatsApp)
+                    Consent
                   </button>
                   <Link
                     href={`/patients/${activeBooking.patientId}`}
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:underline"
                   >
-                    Open Patient Profile
+                    Profile
                     <ExternalLink className="h-3 w-3" />
                   </Link>
                 </div>
+
+                {editMode && (() => {
+                  const targetBm = branchMatrices.find(
+                    (bm) => bm.branchId === activeBookingBranchId
+                  ) || branchMatrices[0];
+                  const activeEditMatrix =
+                    editDate && editDate !== dateStr && editMatrix?.date === editDate
+                      ? editMatrix
+                      : targetBm?.matrix;
+                  const slotOpts = activeEditMatrix?.slots || [];
+                  const stationOpts = activeEditMatrix?.stations || [];
+                  const selectedSlotRow = slotOpts.find((s) => s.startTime === editTimeSlot);
+                  return (
+                    <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2.5 space-y-2">
+                      <div className="text-[11px] font-bold text-slate-900">
+                        Reschedule / Postpone or Edit Slot
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[10px] font-semibold text-slate-600 block mb-0.5">
+                            Date (Postpone)
+                          </label>
+                          <Input
+                            type="date"
+                            value={editDate}
+                            onChange={(e) => {
+                              setEditDate(e.target.value);
+                              if (e.target.value !== dateStr) setEditStation(null);
+                            }}
+                            className="h-8 bg-white text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-semibold text-slate-600 block mb-0.5">
+                            Time Slot
+                          </label>
+                          <select
+                            value={editTimeSlot}
+                            onChange={(e) => setEditTimeSlot(e.target.value)}
+                            className="h-8 w-full rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-900"
+                          >
+                            {slotOpts.length > 0 ? (
+                              slotOpts.map((s) => (
+                                <option key={s.startTime} value={s.startTime}>
+                                  {formatTime12h(s.startTime)} ({s.openCount} free)
+                                </option>
+                              ))
+                            ) : (
+                              <option value={editTimeSlot}>{formatTime12h(editTimeSlot)}</option>
+                            )}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-semibold text-slate-600 block mb-0.5">
+                            Station
+                          </label>
+                          <select
+                            value={editStation ?? ""}
+                            onChange={(e) =>
+                              setEditStation(e.target.value ? Number(e.target.value) : null)
+                            }
+                            className="h-8 w-full rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-900"
+                          >
+                            <option value="">Auto-assign free</option>
+                            {stationOpts.map((st) => {
+                              const occ = selectedSlotRow?.cells.find(
+                                (c) => c.stationNumber === st.stationNumber
+                              )?.booking;
+                              const isSelf = occ?.id === activeBooking.id;
+                              const blocked = Boolean(occ && !isSelf);
+                              return (
+                                <option
+                                  key={st.stationNumber}
+                                  value={st.stationNumber}
+                                  disabled={blocked}
+                                >
+                                  {st.label}{" "}
+                                  {isSelf
+                                    ? "(Current)"
+                                    : blocked
+                                      ? `(Booked: ${occ?.patientName})`
+                                      : "(Free)"}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-semibold text-slate-600 block mb-0.5">
+                            Follow-up Date
+                          </label>
+                          <Input
+                            type="date"
+                            value={editFollowUp}
+                            onChange={(e) => setEditFollowUp(e.target.value)}
+                            className="h-8 bg-white text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-semibold text-slate-600 block mb-0.5">
+                          Remarks / Postpone Reason
+                        </label>
+                        <Input
+                          value={editRemarks}
+                          onChange={(e) => setEditRemarks(e.target.value)}
+                          placeholder="e.g. Patient requested evening slot / postponed by 1 day"
+                          className="h-8 bg-white text-xs"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-1.5 pt-0.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setEditMode(false)}
+                          className="h-7 text-[11px]"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={savingEdit}
+                          onClick={() =>
+                            void handleMoveBooking({
+                              appointmentId: activeBooking.id,
+                              patientName: activeBooking.patientName,
+                              appointmentDate: editDate,
+                              timeSlot: editTimeSlot,
+                              stationNumber: editStation,
+                              followUpDate: editFollowUp,
+                              remarks: editRemarks,
+                              branchId: activeBookingBranchId,
+                              closeModal: true,
+                            })
+                          }
+                          className="h-7 bg-[#2563EB] hover:bg-blue-700 text-white text-[11px]"
+                        >
+                          {savingEdit && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+                          Save Changes
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
               <DialogFooter className="flex-wrap gap-1.5 sm:justify-between">
                 <Button
