@@ -1,137 +1,66 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
-import {
-  Bell,
-  Check,
-  CheckCheck,
-  ArrowRight,
-  Stethoscope,
-  User,
-  Phone,
-  CalendarClock,
-  RefreshCw,
-  Inbox,
-  Sparkles,
-  FlaskConical,
-  Receipt,
-} from "lucide-react";
+import { ArrowLeft, Bell, CheckCheck, MousePointerClick, RefreshCw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
-import { isTestOrderNotification, type TestOrderView } from "@/lib/opd/test-orders";
+import { NotificationDetail } from "@/components/notifications/NotificationDetail";
+import { NotificationList } from "@/components/notifications/NotificationList";
+import { useNotificationActions } from "@/components/notifications/useNotificationActions";
+import { KIND_STYLES } from "@/components/notifications/visuals";
+import { useStaffNotifications } from "@/hooks/useStaffNotifications";
 import {
-  useStaffNotifications,
-  type StaffNotificationItem,
-} from "@/hooks/useStaffNotifications";
+  NOTIFICATION_KIND_LABELS,
+  getNotificationKind,
+  type NotificationKind,
+} from "@/lib/notifications/presentation";
+import { cn } from "@/lib/utils";
 
-type FilterTab = "all" | "unread" | "pending" | "completed";
-
-function formatRelativeTime(iso: string): string {
-  const ts = new Date(iso).getTime();
-  if (!Number.isFinite(ts)) return "";
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "Just now";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  return new Date(iso).toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function renderMessageWithMentions(message: string) {
-  const parts = message.split(/(@[A-Za-z0-9._-]+(?:\s+[A-Za-z0-9._-]+)?)/g);
-  return parts.map((part, idx) =>
-    part.startsWith("@") ? (
-      <span
-        key={idx}
-        className="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/70 font-semibold text-xs"
-      >
-        {part}
-      </span>
-    ) : (
-      <React.Fragment key={idx}>{part}</React.Fragment>
-    )
-  );
-}
-
-function testLabel({ status, isWithdrawn }: TestOrderView): { text: string; className: string } {
-  if (isWithdrawn) {
-    return { text: "Billed, no longer needed", className: "border-rose-200 bg-rose-50 text-rose-800" };
-  }
-  if (status === "BILLED") {
-    return { text: "Billed", className: "border-emerald-200 bg-emerald-50 text-emerald-800" };
-  }
-  if (status === "CANCELLED") {
-    return { text: "Cancelled", className: "border-slate-200 bg-slate-100 text-slate-500" };
-  }
-  return { text: "To bill", className: "border-amber-200 bg-amber-50 text-amber-900" };
-}
-
-/** The tests of a test order, with what has become of each. */
-function OrderedTests({ tests }: { tests: TestOrderView[] }) {
-  return (
-    <ul className="sm:ml-9 mb-3 flex flex-wrap gap-1.5" aria-label="Ordered tests">
-      {tests.map((test) => {
-        const label = testLabel(test);
-        return (
-          <li
-            key={test.id}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs",
-              label.className
-            )}
-          >
-            <FlaskConical className="h-3 w-3 shrink-0" />
-            <span className={cn("font-semibold", test.status === "CANCELLED" && "line-through")}>
-              {test.name}
-            </span>
-            <span className="text-[11px]">{label.text}</span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
+type Status = "all" | "unread" | "pending" | "done";
 
 export default function NotificationsPage() {
-  const router = useRouter();
   const {
     notifications,
     unreadCount,
     loading,
+    hasError,
     refresh,
     markAsRead,
     markAsActioned,
+    markAsPending,
     markAllAsRead,
   } = useStaffNotifications();
+  const { access, run, bookingModal } = useNotificationActions({
+    onBooked: (id) => void markAsActioned(id),
+  });
 
-  const [activeTab, setActiveTab] = React.useState<FilterTab>("all");
+  const [status, setStatus] = React.useState<Status>("all");
+  const [kind, setKind] = React.useState<NotificationKind | "all">("all");
+  const [query, setQuery] = React.useState("");
+  const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
 
-  const filtered = React.useMemo(() => {
-    switch (activeTab) {
-      case "unread":
-        return notifications.filter((n) => !n.isRead);
-      case "pending":
-        return notifications.filter((n) => !n.isActioned);
-      case "completed":
-        return notifications.filter((n) => n.isActioned);
-      default:
-        return notifications;
-    }
-  }, [notifications, activeTab]);
+  const pendingCount = notifications.filter((n) => !n.isActioned).length;
+  const statuses: Array<{ key: Status; label: string; count: number }> = [
+    { key: "all", label: "All", count: notifications.length },
+    { key: "unread", label: "Unread", count: unreadCount },
+    { key: "pending", label: "Pending", count: pendingCount },
+    { key: "done", label: "Done", count: notifications.length - pendingCount },
+  ];
+  const kinds = [...new Set(notifications.map(getNotificationKind))];
 
-  const pendingCount = React.useMemo(
-    () => notifications.filter((n) => !n.isActioned).length,
-    [notifications]
+  const needle = query.trim().toLowerCase();
+  const visible = notifications.filter(
+    (n) =>
+      (status === "all" ||
+        (status === "unread" ? !n.isRead : status === "pending" ? !n.isActioned : n.isActioned)) &&
+      (kind === "all" || getNotificationKind(n) === kind) &&
+      (!needle ||
+        [n.patientName, n.patientUhid, n.patientPhone, n.senderName, n.message].some((value) =>
+          value?.toLowerCase().includes(needle)
+        ))
   );
+  // Looked up in the whole list: reading an item must not take it off the screen.
+  const selected = notifications.find((n) => n.id === selectedId) ?? null;
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -139,340 +68,146 @@ export default function NotificationsPage() {
     setRefreshing(false);
   };
 
-  const handleCarryForward = async (item: StaffNotificationItem) => {
-    await markAsActioned(item.id);
-    const targetPath = item.sourcePath || "/opd";
-    router.push(targetPath);
-  };
-
-  /** The order is done when its tests are billed, not when the bill is opened. */
-  const handleCreateBill = async (item: StaffNotificationItem) => {
-    if (!item.isRead) await markAsRead(item.id, true);
-    router.push(item.sourcePath);
-  };
-
-  const handleOpenInOpd = async (item: StaffNotificationItem) => {
-    if (!item.isRead) {
-      await markAsRead(item.id, true);
-    }
-    const params = new URLSearchParams();
-    if (item.patientId) params.set("patientId", item.patientId);
-    if (item.appointmentId) params.set("appointmentId", item.appointmentId);
-    const qs = params.toString();
-    router.push(qs ? `/opd?${qs}` : "/opd");
-  };
-
   return (
-    <div className="max-w-5xl mx-auto space-y-5">
-      {/* Header */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div className="h-11 w-11 rounded-xl bg-blue-50 border border-blue-200/70 flex items-center justify-center shrink-0">
-            <Bell className="h-5 w-5 text-blue-600" />
-          </div>
+    <div className="mx-auto w-full max-w-7xl space-y-3.5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white">
+            <Bell className="h-5 w-5" />
+          </span>
           <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-lg sm:text-xl font-bold text-slate-900">
-                My Notifications & Handoffs
-              </h1>
-              {unreadCount > 0 && (
-                <Badge className="bg-blue-600 text-white text-xs font-semibold">
-                  {unreadCount} unread
-                </Badge>
-              )}
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Live Private Inbox
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Test orders for your branch, and @mentions of you from OPD, Prescriptions, Appointments & Billing.
+            <h1 className="text-lg font-bold text-slate-900">Notifications</h1>
+            <p className="text-xs text-slate-500">
+              {unreadCount} unread · {pendingCount} waiting for action
             </p>
           </div>
         </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleRefresh}
-            disabled={refreshing}
-            className="h-8 text-xs gap-1.5"
-          >
-            <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
+            <RefreshCw className={cn(refreshing && "animate-spin")} />
             Refresh
           </Button>
           {unreadCount > 0 && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => void markAllAsRead()}
-              className="h-8 text-xs gap-1.5 bg-slate-900 hover:bg-slate-800 text-white"
-            >
-              <CheckCheck className="h-3.5 w-3.5" />
-              Mark All Read
+            <Button type="button" variant="outline" size="sm" onClick={() => void markAllAsRead()}>
+              <CheckCheck />
+              Mark all read
             </Button>
           )}
         </div>
-      </div>
+      </header>
 
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-1.5 bg-white border border-slate-200/90 rounded-xl p-1.5 w-fit shadow-2xs">
-        {(
-          [
-            { key: "all", label: "All", count: notifications.length },
-            { key: "unread", label: "Unread", count: unreadCount },
-            { key: "pending", label: "Pending Handoffs", count: pendingCount },
-            {
-              key: "completed",
-              label: "Completed",
-              count: notifications.length - pendingCount,
-            },
-          ] as Array<{ key: FilterTab; label: string; count: number }>
-        ).map((tab) => {
-          const active = activeTab === tab.key;
-          return (
+      <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white p-2.5 lg:flex-row lg:items-center">
+        <div className="flex gap-1 overflow-x-auto">
+          {statuses.map((s) => (
             <button
-              key={tab.key}
+              key={s.key}
               type="button"
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() => setStatus(s.key)}
+              aria-pressed={status === s.key}
               className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer",
-                active
-                  ? "bg-blue-600 text-white shadow-2xs"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                "flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
+                status === s.key ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
               )}
             >
-              <span>{tab.label}</span>
-              <span
-                className={cn(
-                  "px-1.5 py-0.2 rounded-full text-[10px]",
-                  active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
-                )}
-              >
-                {tab.count}
+              {s.label}
+              <span className={cn("text-[10px]", status === s.key ? "text-white/70" : "text-slate-400")}>
+                {s.count}
               </span>
             </button>
-          );
-        })}
-      </div>
-
-      {/* Notification List */}
-      {loading && notifications.length === 0 ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="h-28 rounded-2xl bg-white border border-slate-200 animate-pulse"
-            />
           ))}
         </div>
-      ) : filtered.length === 0 ? (
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-10 text-center shadow-2xs">
-          <div className="h-12 w-12 rounded-2xl bg-slate-100 flex items-center justify-center mx-auto mb-3">
-            <Inbox className="h-6 w-6 text-slate-400" />
-          </div>
-          <h2 className="text-sm font-bold text-slate-800">
-            {activeTab === "all"
-              ? "No notifications yet"
-              : `No ${activeTab} notifications`}
-          </h2>
-          <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-            When a doctor or staff member tags you using <span className="font-semibold">@YourName</span> in OPD, Prescriptions, Appointments, or Billing remarks, it will appear here instantly with full patient context.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {filtered.map((item) => {
-            const hasPatientContext = Boolean(
-              item.patientName ||
-                item.patientUhid ||
-                item.patientPhone ||
-                item.metadataJson?.doctorName ||
-                item.metadataJson?.tokenNumber
-            );
-            const isOpdSource = item.sourcePath?.startsWith("/opd");
-            const isTestOrder = isTestOrderNotification(item.metadataJson);
-            const hasTestsToBill = item.tests?.some((test) => test.status === "ORDERED") ?? false;
+        <label className="relative lg:ml-auto lg:w-72">
+          <span className="sr-only">Search notifications</span>
+          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search patient, MRD, phone, message"
+            className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-[13px] outline-none focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-500/20"
+          />
+        </label>
+      </div>
 
+      {kinds.length > 1 && (
+        <div className="flex gap-1.5 overflow-x-auto" role="group" aria-label="Filter by type">
+          {(["all", ...kinds] as const).map((k) => {
+            const Icon = k === "all" ? null : KIND_STYLES[k].icon;
             return (
-              <div
-                key={item.id}
+              <button
+                key={k}
+                type="button"
+                onClick={() => setKind(k)}
+                aria-pressed={kind === k}
                 className={cn(
-                  "bg-white rounded-2xl border p-4 sm:p-5 transition-all shadow-2xs",
-                  !item.isRead
-                    ? "border-blue-300 ring-1 ring-blue-100 bg-blue-50/15"
-                    : "border-slate-200/90 hover:border-slate-300"
+                  "flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                  kind === k
+                    ? "border-blue-600 bg-blue-50 text-blue-700"
+                    : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
                 )}
               >
-                {/* Top Meta Row */}
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {!item.isRead && (
-                      <span
-                        className="h-2.5 w-2.5 rounded-full bg-blue-600 shrink-0"
-                        title="Unread"
-                      />
-                    )}
-                    <div className="h-7 w-7 rounded-full bg-indigo-100 text-indigo-700 font-bold text-xs flex items-center justify-center shrink-0">
-                      {item.senderName.charAt(0).toUpperCase()}
-                    </div>
-                    <span className="text-sm font-bold text-slate-900 truncate">
-                      {item.senderName}
-                    </span>
-                    <Badge
-                      variant="outline"
-                      className="text-[10px] uppercase tracking-wider font-semibold text-slate-600 border-slate-200 bg-slate-50"
-                    >
-                      {item.senderRole.replace(/_/g, " ")}
-                    </Badge>
-                    <Badge className="text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/80">
-                      {item.sourcePage}
-                    </Badge>
-                    {item.isActioned && (
-                      <Badge className="text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 gap-1">
-                        <Check className="h-2.5 w-2.5" />
-                        {isTestOrder ? "Done" : "Carried Forward"}
-                      </Badge>
-                    )}
-                  </div>
-
-                  <span className="text-[11px] text-slate-400 font-medium shrink-0">
-                    {formatRelativeTime(item.createdAt)}
-                  </span>
-                </div>
-
-                {/* Message Body */}
-                <p className="text-sm text-slate-800 leading-relaxed mb-3 pl-0 sm:pl-9">
-                  {renderMessageWithMentions(item.message)}
-                </p>
-
-                {item.tests && item.tests.length > 0 && <OrderedTests tests={item.tests} />}
-
-                {/* Ongoing Patient Context Card */}
-                {hasPatientContext && (
-                  <div className="sm:ml-9 mb-3.5 rounded-xl border border-slate-200/90 bg-slate-50/80 px-3.5 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
-                    {item.patientName && (
-                      <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                        <User className="h-3.5 w-3.5 text-blue-600 shrink-0" />
-                        <span>{item.patientName}</span>
-                        {item.patientUhid && (
-                          <span className="font-mono text-[11px] font-medium text-slate-500">
-                            ({item.patientUhid})
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {item.patientPhone && (
-                      <div className="flex items-center gap-1 text-slate-600 font-medium">
-                        <Phone className="h-3 w-3 text-slate-400" />
-                        <span>{item.patientPhone}</span>
-                      </div>
-                    )}
-                    {item.metadataJson?.tokenNumber != null && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[11px]">
-                        Token #{item.metadataJson.tokenNumber}
-                      </span>
-                    )}
-                    {item.metadataJson?.doctorName && (
-                      <div className="flex items-center gap-1 text-slate-600">
-                        <Stethoscope className="h-3 w-3 text-slate-400" />
-                        <span>{item.metadataJson.doctorName}</span>
-                      </div>
-                    )}
-                    {item.metadataJson?.department && (
-                      <span className="text-slate-500 font-medium">
-                        {item.metadataJson.department}
-                      </span>
-                    )}
-                    {(item.metadataJson?.appointmentDate || item.metadataJson?.timeSlot) && (
-                      <div className="flex items-center gap-1 text-slate-500">
-                        <CalendarClock className="h-3 w-3 text-slate-400" />
-                        <span>
-                          {[item.metadataJson?.appointmentDate, item.metadataJson?.timeSlot]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </span>
-                      </div>
-                    )}
-                    {item.metadataJson?.extraNote && (
-                      <span className="inline-flex items-center gap-1 text-indigo-700 font-medium">
-                        <Sparkles className="h-3 w-3" />
-                        {item.metadataJson.extraNote}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {/* Action Buttons */}
-                <div className="sm:pl-9 flex flex-wrap items-center gap-2">
-                  {!isTestOrder ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => void handleCarryForward(item)}
-                      className="h-8 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
-                    >
-                      <span>Carry Forward Patient</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Button>
-                  ) : hasTestsToBill ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => void handleCreateBill(item)}
-                      className="h-8 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
-                    >
-                      <Receipt className="h-3.5 w-3.5" />
-                      Create Bill
-                    </Button>
-                  ) : null}
-
-                  {item.patientId && !isOpdSource && !isTestOrder && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void handleOpenInOpd(item)}
-                      className="h-8 text-xs font-semibold gap-1.5 border-slate-300"
-                    >
-                      <Stethoscope className="h-3.5 w-3.5 text-blue-600" />
-                      Open in OPD
-                    </Button>
-                  )}
-
-                  {!item.isRead && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void markAsRead(item.id, true)}
-                      className="h-8 text-xs text-slate-600 hover:text-slate-900 gap-1"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      Mark Read
-                    </Button>
-                  )}
-
-                  {!item.isActioned && item.isRead && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void markAsActioned(item.id)}
-                      className="h-8 text-xs text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 gap-1"
-                    >
-                      <CheckCheck className="h-3.5 w-3.5" />
-                      Mark Done
-                    </Button>
-                  )}
-                </div>
-              </div>
+                {Icon && <Icon className="h-3.5 w-3.5" />}
+                {k === "all" ? "All types" : NOTIFICATION_KIND_LABELS[k]}
+              </button>
             );
           })}
         </div>
       )}
+
+      <div className="grid overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs lg:h-[calc(100vh-17rem)] lg:min-h-[480px] lg:grid-cols-[minmax(300px,400px)_1fr]">
+        <div
+          className={cn(
+            "min-h-0 overflow-y-auto lg:block lg:border-r lg:border-slate-200",
+            selected && "hidden"
+          )}
+        >
+          <NotificationList
+            items={visible}
+            selectedId={selectedId}
+            loading={loading}
+            hasError={hasError}
+            onRetry={() => void refresh()}
+            emptyText={notifications.length === 0 ? "No notifications yet" : "Nothing matches"}
+            onSelect={(item) => {
+              setSelectedId(item.id);
+              if (!item.isRead) void markAsRead(item.id);
+            }}
+          />
+        </div>
+        <div className={cn("min-h-0 overflow-y-auto lg:block", !selected && "hidden")}>
+          {selected ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setSelectedId(null)}
+                className="flex min-h-11 cursor-pointer items-center gap-1.5 px-4 text-xs font-semibold text-blue-700 lg:hidden"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                All notifications
+              </button>
+              <div className="mx-auto max-w-2xl">
+                <NotificationDetail
+                  item={selected}
+                  access={access}
+                  onAction={(item, action) => void run(item, action)}
+                  onMarkDone={(id) => void markAsActioned(id)}
+                  onReopen={(id) => void markAsPending(id)}
+                />
+              </div>
+            </>
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+              <MousePointerClick className="h-6 w-6 text-slate-300" />
+              <p className="text-[13px] font-semibold text-slate-700">Select a notification</p>
+              <p className="max-w-xs text-xs text-slate-500">
+                See why you got it and book, bill or open the record from here.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {bookingModal}
     </div>
   );
 }

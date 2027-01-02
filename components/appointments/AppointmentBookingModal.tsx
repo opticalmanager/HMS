@@ -1061,23 +1061,26 @@ export function AppointmentBookingModal({
     if (!open || !contextLoaded || !effectiveDoctor) return;
     const nextDepartment = selectedType?.name || effectiveDoctor.specialty || "";
     const nextFee = resolveBookingFee(selectedType, effectiveDoctor);
-    setFormData((prev) => {
-      if (
-        prev.doctorId === effectiveDoctor.id &&
-        prev.doctorName === effectiveDoctor.fullName &&
-        prev.department === nextDepartment &&
-        prev.fee === nextFee
-      ) {
-        return prev;
-      }
-      return {
-        ...prev,
-        doctorId: effectiveDoctor.id,
-        doctorName: effectiveDoctor.fullName,
-        department: nextDepartment,
-        fee: nextFee,
-      };
-    });
+    const t = window.setTimeout(() => {
+      setFormData((prev) => {
+        if (
+          prev.doctorId === effectiveDoctor.id &&
+          prev.doctorName === effectiveDoctor.fullName &&
+          prev.department === nextDepartment &&
+          prev.fee === nextFee
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          doctorId: effectiveDoctor.id,
+          doctorName: effectiveDoctor.fullName,
+          department: nextDepartment,
+          fee: nextFee,
+        };
+      });
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [open, contextLoaded, effectiveDoctor, selectedType]);
 
   // 5. Search real registered patients from Postgres
@@ -2501,6 +2504,7 @@ export function AppointmentBookingModal({
             {visitMode === "CARE_PLAN" && (
               <TherapyStationSlotPicker
                 branchId={selectedBranchId}
+                patientId={selectedPatient?.id}
                 selectedDate={formData.appointmentDate}
                 onDateChange={(d) =>
                   setFormData((prev) => ({ ...prev, appointmentDate: d }))

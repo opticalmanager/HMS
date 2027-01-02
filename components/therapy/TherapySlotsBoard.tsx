@@ -136,6 +136,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
   const [bookBranchName, setBookBranchName] = React.useState<string>("");
   const [bookMatrixRef, setBookMatrixRef] = React.useState<TherapyDayMatrix | null>(null);
   const [bookTimeSlot, setBookTimeSlot] = React.useState("09:40");
+  const [bookTimeSlots, setBookTimeSlots] = React.useState<string[]>(["09:40"]);
   const [bookStationNumber, setBookStationNumber] = React.useState<number | null>(null);
   const [bookIsWalkIn, setBookIsWalkIn] = React.useState(false);
   const [bookFollowUp, setBookFollowUp] = React.useState("");
@@ -268,7 +269,8 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
   const openQuickBook = (
     targetBranch: TherapyBranchMatrix,
     timeSlot?: string,
-    stationNumber?: number | null
+    stationNumber?: number | null,
+    prefillPatient?: PatientSearchRow | null
   ) => {
     const defaultSlot =
       timeSlot ||
@@ -279,14 +281,69 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
     setBookBranchName(targetBranch.branchName);
     setBookMatrixRef(targetBranch.matrix);
     setBookTimeSlot(defaultSlot);
-    setBookStationNumber(stationNumber ?? null);
+    setBookTimeSlots(
+      prefillPatient
+        ? (targetBranch.matrix.slots
+            .filter(
+              (s) =>
+                s.openCount > 0 &&
+                !s.cells.some(
+                  (c) =>
+                    c.booking &&
+                    c.booking.patientId === prefillPatient.id &&
+                    c.booking.status !== "cancelled"
+                )
+            )
+            .slice(0, 1)
+            .map((s) => s.startTime))
+        : [defaultSlot]
+    );
+    setBookStationNumber(prefillPatient ? null : (stationNumber ?? null));
     setBookIsWalkIn(false);
-    setSelectedPatient(null);
+    setSelectedPatient(prefillPatient ?? null);
     setPatientQuery("");
     setPatientResults([]);
     setBookFollowUp("");
     setBookRemarks("");
     setBookOpen(true);
+  };
+
+  const patientBookedSlotsInMatrix = React.useMemo(() => {
+    const set = new Set<string>();
+    if (!selectedPatient || !bookMatrixRef) return set;
+    for (const s of bookMatrixRef.slots) {
+      for (const c of s.cells) {
+        if (
+          c.booking &&
+          c.booking.patientId === selectedPatient.id &&
+          c.booking.status !== "cancelled"
+        ) {
+          set.add(s.startTime);
+        }
+      }
+    }
+    for (const u of bookMatrixRef.unalignedBookings) {
+      if (u.patientId === selectedPatient.id && u.status !== "cancelled") {
+        set.add(u.timeSlot);
+      }
+    }
+    return set;
+  }, [selectedPatient, bookMatrixRef]);
+
+  const toggleQuickBookSlot = (slotStart: string) => {
+    if (patientBookedSlotsInMatrix.has(slotStart)) return;
+    setBookTimeSlots((prev) => {
+      const exists = prev.includes(slotStart);
+      const next = exists
+        ? prev.filter((t) => t !== slotStart)
+        : [...prev, slotStart].sort();
+      if (next.length === 1) {
+        setBookTimeSlot(next[0]);
+      } else {
+        setBookStationNumber(null);
+      }
+      return next;
+    });
   };
 
   const handleBookingClick = (b: TherapyMatrixBooking, targetBranchId?: string | null) => {
@@ -308,6 +365,13 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
       toast.error("Please choose a branch.");
       return;
     }
+    const chosenSlots = bookTimeSlots.filter(
+      (t) => !patientBookedSlotsInMatrix.has(t)
+    );
+    if (chosenSlots.length === 0) {
+      toast.error("Please select at least one available time slot.");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/crm/therapy-slots/book", {
@@ -318,13 +382,11 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
           patientId: selectedPatient.id,
           isWalkIn: bookIsWalkIn,
           bookingChannel: bookIsWalkIn ? "WALK_IN" : "WEB",
-          sessions: [
-            {
-              appointmentDate: dateStr,
-              timeSlot: bookTimeSlot,
-              stationNumber: bookStationNumber,
-            },
-          ],
+          sessions: chosenSlots.map((slot) => ({
+            appointmentDate: dateStr,
+            timeSlot: slot,
+            stationNumber: chosenSlots.length === 1 ? bookStationNumber : null,
+          })),
           followUpDate: bookFollowUp || null,
           remarks: bookRemarks || null,
         }),
@@ -334,10 +396,17 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
         toast.error(data?.error || "Could not book therapy slot.");
         return;
       }
-      const booked = data.appointments?.[0];
-      toast.success(
-        `Booked ${selectedPatient.fullName} on S${booked?.therapyStationNumber ?? "?"} at ${formatTime12h(bookTimeSlot)}`
-      );
+      const bookedList = Array.isArray(data.appointments) ? data.appointments : [];
+      if (bookedList.length > 1) {
+        toast.success(
+          `Booked ${selectedPatient.fullName} for ${bookedList.length} sessions on ${dateStr} (${chosenSlots.map(formatTime12h).join(", ")})`
+        );
+      } else {
+        const booked = bookedList[0];
+        toast.success(
+          `Booked ${selectedPatient.fullName} on S${booked?.therapyStationNumber ?? "?"} at ${formatTime12h(chosenSlots[0])}`
+        );
+      }
       setBookOpen(false);
       invalidateSwrCache("appts:list:");
       invalidateSwrCache("opd:appts:");
@@ -676,8 +745,8 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                                         onClick={() => handleBookingClick(b, bm.branchId)}
                                         title={
                                           b.seriesId
-                                            ? `${b.patientName} (#${b.tokenNumber}, Session ${b.sessionNumber || "?"}/${b.totalSessions || "?"}) — Click to open Therapy Plan progress`
-                                            : `${b.patientName} (#${b.tokenNumber}, ${style.label}) — Click for details`
+                                            ? `${b.patientName} (#${b.tokenNumber}, Session ${b.sessionNumber || "?"}/${b.totalSessions || "?"})${b.sameDayBookingCount > 1 ? ` · ${b.sameDayBookingCount} slots today: ${(b.sameDaySlots || []).map(formatTime12h).join(", ")}` : ""} — Click to open Therapy Plan progress`
+                                            : `${b.patientName} (#${b.tokenNumber}, ${style.label})${b.sameDayBookingCount > 1 ? ` · ${b.sameDayBookingCount} slots today: ${(b.sameDaySlots || []).map(formatTime12h).join(", ")}` : ""} — Click for details`
                                         }
                                         className={cn(
                                           "flex h-[22px] w-full items-center justify-between gap-1 rounded border border-slate-200/70 border-l-[3px] px-1.5 py-0 text-left transition-all cursor-pointer",
@@ -703,7 +772,13 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                                             <span>#{b.tokenNumber}</span>
                                           )}
                                           {b.sameDayBookingCount > 1 && (
-                                            <Repeat className="h-2 w-2 text-indigo-600" />
+                                            <span
+                                              className="inline-flex items-center gap-0.5 rounded bg-indigo-100 px-1 font-bold text-indigo-700"
+                                              title={`${b.sameDayBookingCount} sessions today`}
+                                            >
+                                              <Repeat className="h-2 w-2" />
+                                              {b.sameDayBookingCount}
+                                            </span>
                                           )}
                                         </span>
                                       </button>
@@ -789,18 +864,19 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
               </div>
               <div>
                 <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                  Station
+                  Station {bookTimeSlots.length > 1 ? "(Auto for multi-slot)" : ""}
                 </label>
                 <select
-                  value={bookStationNumber ?? ""}
+                  disabled={bookTimeSlots.length > 1}
+                  value={bookTimeSlots.length > 1 ? "" : (bookStationNumber ?? "")}
                   onChange={(e) =>
                     setBookStationNumber(e.target.value ? Number(e.target.value) : null)
                   }
-                  className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
+                  className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
                 >
                   <option value="">Auto-assign next free</option>
                   {(bookMatrixRef?.stations || []).map((st) => {
-                    const slotRow = bookMatrixRef?.slots.find((s) => s.startTime === bookTimeSlot);
+                    const slotRow = bookMatrixRef?.slots.find((s) => s.startTime === (bookTimeSlots[0] || bookTimeSlot));
                     const cell = slotRow?.cells.find((c) => c.stationNumber === st.stationNumber);
                     const occupied = Boolean(cell?.booking);
                     return (
@@ -818,46 +894,78 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
             </div>
 
             <div>
-              <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                Time Slot ({bookMatrixRef?.config.stationCount ?? 6} stations per slot)
-              </label>
-              <select
-                value={bookTimeSlot}
-                onChange={(e) => {
-                  const nextSlot = e.target.value;
-                  setBookTimeSlot(nextSlot);
-                  if (bookStationNumber) {
-                    const slotRow = bookMatrixRef?.slots.find((s) => s.startTime === nextSlot);
-                    const cell = slotRow?.cells.find((c) => c.stationNumber === bookStationNumber);
-                    if (cell?.booking) setBookStationNumber(null);
-                  }
-                }}
-                className="h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
-              >
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] font-semibold text-slate-600">
+                  Time Slots — pick 1 or more ({bookMatrixRef?.config.stationCount ?? 6} stations/slot)
+                </label>
+                {bookTimeSlots.length > 0 && (
+                  <span className="text-[10.5px] font-bold text-[#2563EB]">
+                    {bookTimeSlots.length} selected
+                  </span>
+                )}
+              </div>
+              {patientBookedSlotsInMatrix.size > 0 && (
+                <div className="mb-1.5 rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 text-[10.5px] text-indigo-800">
+                  Already booked today:{" "}
+                  <span className="font-bold">
+                    {Array.from(patientBookedSlotsInMatrix)
+                      .sort()
+                      .map((t) => formatTime12h(t))
+                      .join(", ")}
+                  </span>
+                  . Pick any other open slot(s).
+                </div>
+              )}
+              <div className="grid grid-cols-3 gap-1.5 max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/60 p-1.5">
                 {(bookMatrixRef?.slots || []).map((s) => {
+                  const isAlreadyBooked = patientBookedSlotsInMatrix.has(s.startTime);
+                  const isSelected = bookTimeSlots.includes(s.startTime) && !isAlreadyBooked;
+                  const isFull = s.openCount <= 0;
                   const isToday = dateStr === getLocalDateStr();
                   const now = new Date();
                   const nowMin = now.getHours() * 60 + now.getMinutes();
-                  const tag = isToday
-                    ? timeToMinutes(s.endTime) <= nowMin
-                      ? " · past"
-                      : timeToMinutes(s.startTime) <= nowMin
-                        ? " · ongoing"
-                        : ""
-                    : "";
+                  const isPast = isToday && timeToMinutes(s.endTime) <= nowMin;
+                  const isOngoing =
+                    isToday &&
+                    timeToMinutes(s.startTime) <= nowMin &&
+                    timeToMinutes(s.endTime) > nowMin;
+                  const disabled = isAlreadyBooked || isFull;
                   return (
-                    <option
+                    <button
                       key={s.startTime}
-                      value={s.startTime}
-                      disabled={s.openCount <= 0}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => toggleQuickBookSlot(s.startTime)}
+                      className={cn(
+                        "flex flex-col items-start rounded-md border px-2 py-1 text-left transition-all",
+                        isAlreadyBooked
+                          ? "border-indigo-200 bg-indigo-50 text-indigo-400 cursor-not-allowed"
+                          : isFull
+                            ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                            : isSelected
+                              ? "border-[#2563EB] bg-blue-50 ring-1 ring-[#2563EB]/30 text-blue-900 cursor-pointer"
+                              : "border-slate-200 bg-white text-slate-800 hover:border-blue-300 cursor-pointer"
+                      )}
                     >
-                      {formatTime12h(s.startTime)} – {formatTime12h(s.endTime)} (
-                      {s.openCount > 0 ? `${s.openCount} free` : "Full"}
-                      {tag})
-                    </option>
+                      <span className="font-mono text-[10.5px] font-bold flex items-center justify-between w-full gap-1">
+                        <span>{formatTime12h(s.startTime)}</span>
+                        {isAlreadyBooked && (
+                          <span className="rounded bg-indigo-100 px-1 text-[8px] font-sans text-indigo-700">
+                            Booked
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-[9px] font-medium text-slate-500">
+                        {isAlreadyBooked
+                          ? "Same patient"
+                          : isFull
+                            ? "Full"
+                            : `${s.openCount} free${isOngoing ? " · now" : isPast ? " · past" : ""}`}
+                      </span>
+                    </button>
                   );
                 })}
-              </select>
+              </div>
             </div>
 
             <div>
@@ -946,7 +1054,7 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                 className="bg-[#2563EB] hover:bg-blue-700 text-white"
               >
                 {submitting && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                Confirm Slot
+                Confirm {bookTimeSlots.filter((t) => !patientBookedSlotsInMatrix.has(t)).length > 1 ? `${bookTimeSlots.filter((t) => !patientBookedSlotsInMatrix.has(t)).length} Slots` : "Slot"}
               </Button>
             </DialogFooter>
           </form>
@@ -1002,7 +1110,50 @@ export function TherapySlotsBoard({ branchId, onOpenPlanProgress }: TherapySlots
                     <p className="text-slate-700">{activeBooking.remarks}</p>
                   </div>
                 )}
+                {activeBooking.sameDayBookingCount > 1 && (
+                  <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 p-2.5 space-y-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-indigo-700 flex items-center gap-1">
+                      <Repeat className="h-3 w-3" />
+                      All Sessions Today ({activeBooking.sameDayBookingCount})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(activeBooking.sameDaySlots || [activeBooking.timeSlot]).map((slotTime, i) => (
+                        <span
+                          key={`${slotTime}-${i}`}
+                          className={cn(
+                            "rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold",
+                            slotTime === activeBooking.timeSlot
+                              ? "border-indigo-400 bg-indigo-100 text-indigo-900"
+                              : "border-indigo-200 bg-white text-indigo-700"
+                          )}
+                        >
+                          {formatTime12h(slotTime)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetBm = branchMatrices.find(
+                        (bm) => bm.branchId === activeBookingBranchId
+                      ) || branchMatrices[0];
+                      const pat: PatientSearchRow = {
+                        id: activeBooking.patientId,
+                        fullName: activeBooking.patientName,
+                        phone: activeBooking.patientPhone,
+                        uhid: activeBooking.patientUhid,
+                      };
+                      setActiveBooking(null);
+                      if (targetBm) openQuickBook(targetBm, undefined, null, pat);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:underline cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Book Another Slot Today
+                  </button>
                   <button
                     type="button"
                     onClick={() => setConsentModalOpen(true)}

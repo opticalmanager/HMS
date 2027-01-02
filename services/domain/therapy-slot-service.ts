@@ -72,6 +72,7 @@ export interface TherapyMatrixBooking {
   sessionNumber: number | null;
   totalSessions: number | null;
   sameDayBookingCount: number;
+  sameDaySlots: string[];
 }
 
 export interface TherapyDayMatrix {
@@ -384,37 +385,43 @@ export class TherapySlotService {
       .orderBy(asc(appointments.timeSlot), asc(appointments.therapyStationNumber));
 
     // Count same-day therapy sessions per patient (e.g. Patient A at 9:40 and 5:30)
-    const patientDayCounts = new Map<string, number>();
+    const patientDaySlots = new Map<string, string[]>();
     for (const r of rows) {
-      patientDayCounts.set(r.patientId, (patientDayCounts.get(r.patientId) || 0) + 1);
+      const existing = patientDaySlots.get(r.patientId) || [];
+      existing.push(r.timeSlot);
+      patientDaySlots.set(r.patientId, existing);
     }
 
-    const bookings: TherapyMatrixBooking[] = rows.map((r) => ({
-      id: r.id,
-      tokenNumber: r.tokenNumber,
-      appointmentDate: r.appointmentDate,
-      timeSlot: r.timeSlot,
-      endTime:
-        r.therapySlotEndTime ||
-        minutesToTime(timeToMinutes(r.timeSlot) + config.slotDurationMinutes),
-      stationNumber: r.therapyStationNumber,
-      status: r.status,
-      visitType: r.visitType,
-      patientId: r.patientId,
-      patientName: r.patientName || "Patient",
-      patientUhid: r.patientUhid || "",
-      patientPhone: r.patientPhone || "",
-      doctorId: r.doctorId,
-      doctorName: r.doctorName || "Staff",
-      appointmentTypeName: r.appointmentTypeName || null,
-      chiefComplaints: r.chiefComplaints || null,
-      followUpDate: r.therapyFollowUpDate || null,
-      remarks: r.therapyRemarks || null,
-      seriesId: r.seriesId || null,
-      sessionNumber: r.sessionNumber ?? null,
-      totalSessions: r.totalSessions ?? null,
-      sameDayBookingCount: patientDayCounts.get(r.patientId) || 1,
-    }));
+    const bookings: TherapyMatrixBooking[] = rows.map((r) => {
+      const daySlots = patientDaySlots.get(r.patientId) || [r.timeSlot];
+      return {
+        id: r.id,
+        tokenNumber: r.tokenNumber,
+        appointmentDate: r.appointmentDate,
+        timeSlot: r.timeSlot,
+        endTime:
+          r.therapySlotEndTime ||
+          minutesToTime(timeToMinutes(r.timeSlot) + config.slotDurationMinutes),
+        stationNumber: r.therapyStationNumber,
+        status: r.status,
+        visitType: r.visitType,
+        patientId: r.patientId,
+        patientName: r.patientName || "Patient",
+        patientUhid: r.patientUhid || "",
+        patientPhone: r.patientPhone || "",
+        doctorId: r.doctorId,
+        doctorName: r.doctorName || "Staff",
+        appointmentTypeName: r.appointmentTypeName || null,
+        chiefComplaints: r.chiefComplaints || null,
+        followUpDate: r.therapyFollowUpDate || null,
+        remarks: r.therapyRemarks || null,
+        seriesId: r.seriesId || null,
+        sessionNumber: r.sessionNumber ?? null,
+        totalSessions: r.totalSessions ?? null,
+        sameDayBookingCount: daySlots.length,
+        sameDaySlots: daySlots,
+      };
+    });
 
     const maxBookedStation = bookings.reduce(
       (max, b) => (b.stationNumber && b.stationNumber > max ? b.stationNumber : max),
@@ -601,10 +608,26 @@ export class TherapySlotService {
         throw new TherapySlotError("Patient not found in this clinic.", 404, "PATIENT_NOT_FOUND");
       }
 
+      // Reject exact duplicate (date, timeSlot) entries in the same submission
+      const seenPayloadSlots = new Set<string>();
+      for (const s of input.sessions) {
+        const key = `${s.appointmentDate}::${s.timeSlot}`;
+        if (seenPayloadSlots.has(key)) {
+          throw new TherapySlotError(
+            `Duplicate therapy slot selected for ${s.appointmentDate} at ${s.timeSlot}. Choose different timings for multiple same-day sessions.`,
+            400,
+            "DUPLICATE_SESSION_SLOT"
+          );
+        }
+        seenPayloadSlots.add(key);
+      }
+
       // Create Care Plan automatically when booking >= 2 sessions
       let seriesId: string | null = null;
-      const isMultiDay = input.sessions.length > 1;
-      if (isMultiDay) {
+      const isMultiSession = input.sessions.length > 1;
+      const uniqueDates = new Set(input.sessions.map((s) => s.appointmentDate));
+      const isSameDayMulti = isMultiSession && uniqueDates.size === 1;
+      if (isMultiSession) {
         const sortedDates = input.sessions.map((s) => s.appointmentDate).sort();
         const [plan] = await tx
           .insert(carePlans)
@@ -615,7 +638,9 @@ export class TherapySlotService {
             doctorId: resolvedDoctorId!,
             appointmentTypeId: input.appointmentTypeId || null,
             department: "Vision Therapy",
-            planName: input.planName?.trim() || "Therapy Station Plan",
+            planName:
+              input.planName?.trim() ||
+              (isSameDayMulti ? "Same-Day Therapy Sessions" : "Therapy Station Plan"),
             notes: input.remarks?.trim() || null,
             status: "ACTIVE",
             totalSessions: input.sessions.length,
@@ -639,6 +664,29 @@ export class TherapySlotService {
       for (let idx = 0; idx < input.sessions.length; idx++) {
         const sess = input.sessions[idx];
         const slotEnd = minutesToTime(timeToMinutes(sess.timeSlot) + config.slotDurationMinutes);
+
+        // Guard exact same-slot duplicate for this patient, while ALLOWING other slots on the same day
+        const [sameSlotExisting] = await tx
+          .select({ id: appointments.id, station: appointments.therapyStationNumber })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.organizationId, organizationId),
+              eq(appointments.branchId, input.branchId),
+              eq(appointments.patientId, input.patientId),
+              eq(appointments.appointmentDate, sess.appointmentDate),
+              eq(appointments.timeSlot, sess.timeSlot),
+              inArray(appointments.status, [...ACTIVE_STATUSES])
+            )
+          )
+          .limit(1);
+        if (sameSlotExisting) {
+          throw new TherapySlotError(
+            `This patient already has a therapy session booked on ${sess.appointmentDate} at ${sess.timeSlot}${sameSlotExisting.station ? ` (S${sameSlotExisting.station})` : ""}. Please pick a different time slot.`,
+            409,
+            "PATIENT_ALREADY_IN_SLOT"
+          );
+        }
 
         // Fetch already-occupied stations for (org, branch, date, timeSlot)
         const occupiedRows = await tx
@@ -719,8 +767,8 @@ export class TherapySlotService {
             approvalStatus: "NOT_REQUIRED",
             chiefComplaints: input.chiefComplaints?.trim() || null,
             seriesId,
-            sessionNumber: isMultiDay ? idx + 1 : null,
-            totalSessions: isMultiDay ? input.sessions.length : null,
+            sessionNumber: isMultiSession ? idx + 1 : null,
+            totalSessions: isMultiSession ? input.sessions.length : null,
             consultationFee: String(input.feePerSession ?? 0),
           })
           .returning();

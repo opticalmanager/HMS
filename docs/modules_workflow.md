@@ -265,3 +265,7 @@ The audit log lists who changed what and when: bills issued, payments, approvals
 - **Branch-Isolated Optical Stock**: Powered by PostgreSQL (`inventory_items`, `inventory_batches`, `stock_movements`) via `GET /api/crm/inventory`. Selecting a store in the topbar `BranchSwitcher` filters stock strictly to that branch (`NOIDA`, `JAMSHEDPUR`, `PATNA`, etc.); selecting **All Centres** shows combined stock across permitted centres with store badges.
 - **Inward GRN & Stock Adjustments**: Staff with `{ billing: ["issue"] }` and the **Manage Pharmacy Stock** tick (`canManageInventory`) can receive new optical shipments for the active store (`POST /api/crm/inventory` via `GrnModal`) or adjust individual frame/batch quantities (`POST /api/crm/inventory/adjust` via `StockAdjustmentModal`) with an audit trail in `stock_movements`.
 - **Store Stock Seeding (`db/seed-optical-stock.ts`)**: Idempotently imports Noida, Jamshedpur, and Patna optical frame stock from `db/optical-stock-data.json` into their respective store branches without cross-store leakage.
+
+## Staff Notification Inbox
+
+`lib/notifications/presentation.ts` decides each notification's type and the actions a viewer may take. `components/notifications/*` renders the same list and detail in the top bar panel and on `/notifications`. See [user_workflows.md](user_workflows.md) for the steps.

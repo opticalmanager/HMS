@@ -3,6 +3,7 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { isTestOrderNotification, type TestOrderView } from "@/lib/opd/test-orders";
+import type { NotificationVisit } from "@/lib/notifications/presentation";
 import { readSwrCache, writeSwrCache } from "@/lib/client-swr";
 
 export interface StaffNotificationMetadata {
@@ -35,6 +36,8 @@ export interface StaffNotificationItem {
   metadataJson?: StaffNotificationMetadata | null;
   /** What has become of the tests in a test order notification. */
   tests?: TestOrderView[];
+  /** The doctor and prescribed therapies of the visit, when the viewer may see them. */
+  visit?: NotificationVisit;
   isRead: boolean;
   readAt?: string | null;
   isActioned: boolean;
@@ -66,6 +69,7 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
     return !cached;
   });
   const [streamConnected, setStreamConnected] = React.useState(false);
+  const [hasError, setHasError] = React.useState(false);
 
   const syncCacheAndBroadcast = React.useCallback(
     (nextList: StaffNotificationItem[], nextUnread: number) => {
@@ -74,7 +78,8 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
         unreadCount: nextUnread,
       });
       if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event(NOTIFICATIONS_UPDATED_EVENT));
+        // Deferred: this runs inside a state updater, and other instances set state on it.
+        queueMicrotask(() => window.dispatchEvent(new Event(NOTIFICATIONS_UPDATED_EVENT)));
       }
     },
     []
@@ -98,10 +103,13 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
           notifications: list,
           unreadCount: unread,
         });
+        setHasError(false);
         window.dispatchEvent(new Event(NOTIFICATIONS_UPDATED_EVENT));
+      } else {
+        setHasError(true);
       }
     } catch {
-      // Non-fatal network fallback
+      setHasError(true);
     } finally {
       setLoading(false);
     }
@@ -164,8 +172,8 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
               : `${item.senderName} tagged you (${item.sourcePage}${patientTag})`,
             { description: item.message }
           );
-          // The live message does not carry the state of the tests.
-          if (isTestOrder) void fetchNotifications();
+          // The live message carries neither the state of the tests nor the visit.
+          void fetchNotifications();
         } catch {
           // ignore malformed SSE frame
         }
@@ -238,9 +246,11 @@ export function useStaffNotifications(options?: { enableStream?: boolean }) {
     unreadCount,
     loading,
     streamConnected,
+    hasError,
     refresh: fetchNotifications,
     markAsRead: (id: string, isRead = true) => patchNotification(id, { isRead }),
     markAsActioned: (id: string) => patchNotification(id, { isRead: true, isActioned: true }),
+    markAsPending: (id: string) => patchNotification(id, { isActioned: false }),
     markAllAsRead,
   };
 }

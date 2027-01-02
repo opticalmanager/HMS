@@ -21,6 +21,7 @@ import { useSession, signOut, authClient } from "@/lib/auth-client";
 import { evaConversations } from "@/lib/eva/conversations";
 import { invalidateSwrCache } from "@/lib/client-swr";
 import { BranchSwitcher } from "@/components/layout/BranchSwitcher";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { usePwaInstall, clearServiceWorkerCaches } from "@/components/pwa/PwaProvider";
 import { EvaAvatar } from "@/components/copilot/EvaAvatar";
 
@@ -275,6 +276,7 @@ export function AppTopbar({ displayName, onOpenCommand, onOpenMobileMenu }: AppT
           </button>
         )}
         <BranchSwitcher />
+        <NotificationBell />
 
         {/* User Mini Profile with Sign Out Toggle */}
         <div className="relative" ref={menuRef}>

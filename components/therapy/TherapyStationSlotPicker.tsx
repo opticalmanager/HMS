@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Clock, Loader2, Trash2, Calendar, CalendarRange, CheckCircle2 } from "lucide-react";
+import { Clock, Loader2, Plus, Trash2, Calendar, CalendarRange, CheckCircle2, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { formatTime12h, timeToMinutes } from "@/lib/validations/therapy-slots";
 import { cn } from "@/lib/utils";
@@ -17,6 +17,7 @@ export interface SelectedTherapySession {
 
 interface TherapyStationSlotPickerProps {
   branchId: string;
+  patientId?: string;
   selectedDate: string;
   onDateChange: (date: string) => void;
   sessions: SelectedTherapySession[];
@@ -101,6 +102,7 @@ function buildDateRange(from: string, to: string, mode: RecurrenceMode): string[
 
 export function TherapyStationSlotPicker({
   branchId,
+  patientId,
   selectedDate,
   onDateChange,
   sessions,
@@ -166,6 +168,35 @@ export function TherapyStationSlotPicker({
 
   const startMatrix = matricesByDate[selectedDate] || null;
 
+  // Slots where this patient is already actively booked on the selected date
+  const patientBookedSlotsOn = React.useCallback(
+    (dateStr: string): Set<string> => {
+      const set = new Set<string>();
+      if (!patientId) return set;
+      const mat = matricesByDate[dateStr];
+      if (!mat) return set;
+      for (const s of mat.slots) {
+        for (const c of s.cells) {
+          if (c.booking && c.booking.patientId === patientId && c.booking.status !== "cancelled") {
+            set.add(s.startTime);
+          }
+        }
+      }
+      for (const u of mat.unalignedBookings) {
+        if (u.patientId === patientId && u.status !== "cancelled") {
+          set.add(u.timeSlot);
+        }
+      }
+      return set;
+    },
+    [patientId, matricesByDate]
+  );
+
+  const patientBookedStartSlots = React.useMemo(
+    () => patientBookedSlotsOn(selectedDate),
+    [patientBookedSlotsOn, selectedDate]
+  );
+
   const availableStartSlots = React.useMemo(() => {
     if (!startMatrix || !startMatrix.isDayActive) return [];
     const nowCheck = getClinicNowIst();
@@ -173,6 +204,64 @@ export function TherapyStationSlotPicker({
       isTherapySlotAvailable(selectedDate, slot, nowCheck, isWalkIn)
     );
   }, [startMatrix, selectedDate, isWalkIn]);
+
+  const toggleSingleDaySlot = (slot: { startTime: string; endTime: string }) => {
+    if (patientBookedStartSlots.has(slot.startTime)) return;
+    setDefaultTimeSlot(slot.startTime);
+    const exists = sessions.some(
+      (s) => s.appointmentDate === selectedDate && s.timeSlot === slot.startTime
+    );
+    if (exists) {
+      onChangeSessions(
+        sessions.filter(
+          (s) => !(s.appointmentDate === selectedDate && s.timeSlot === slot.startTime)
+        )
+      );
+      return;
+    }
+    const next = [
+      ...sessions.filter((s) => s.appointmentDate === selectedDate),
+      {
+        id: `th-${selectedDate}-${slot.startTime}`,
+        appointmentDate: selectedDate,
+        timeSlot: slot.startTime,
+        endTime: slot.endTime,
+        stationNumber: null,
+      },
+    ].sort((a, b) => a.timeSlot.localeCompare(b.timeSlot));
+    onChangeSessions(next);
+  };
+
+  const addExtraSlotOnDate = (dateStr: string) => {
+    const dayMat = matricesByDate[dateStr] || startMatrix;
+    const nowCheck = getClinicNowIst();
+    const bookedForPatient = patientBookedSlotsOn(dateStr);
+    const chosenOnDay = new Set(
+      sessions.filter((s) => s.appointmentDate === dateStr).map((s) => s.timeSlot)
+    );
+    const openNext = (dayMat?.slots || []).find(
+      (opt) =>
+        isTherapySlotAvailable(dateStr, opt, nowCheck, isWalkIn) &&
+        !chosenOnDay.has(opt.startTime) &&
+        !bookedForPatient.has(opt.startTime)
+    );
+    if (!openNext) return;
+    const next = [
+      ...sessions,
+      {
+        id: `th-${dateStr}-${openNext.startTime}-${Date.now()}`,
+        appointmentDate: dateStr,
+        timeSlot: openNext.startTime,
+        endTime: openNext.endTime,
+        stationNumber: null,
+      },
+    ].sort((a, b) =>
+      a.appointmentDate === b.appointmentDate
+        ? a.timeSlot.localeCompare(b.timeSlot)
+        : a.appointmentDate.localeCompare(b.appointmentDate)
+    );
+    onChangeSessions(next);
+  };
 
   // Generate session rows automatically when in Multi-Day mode and range/pattern/default slot changes
   const applyDateRange = React.useCallback(
@@ -248,7 +337,7 @@ export function TherapyStationSlotPicker({
             4. Therapy Timing &amp; Schedule
           </div>
           <p className="text-[10.5px] text-slate-500">
-            Showing only available slots ({startMatrix?.config.stationCount ?? 6} stations max per slot).
+            Select 1 or more timings on the same day ({startMatrix?.config.stationCount ?? 6} stations max per slot).
           </p>
         </div>
 
@@ -317,56 +406,76 @@ export function TherapyStationSlotPicker({
               No available therapy slots left for {selectedDate}. Please choose another day.
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
-              {availableStartSlots.map((slot) => {
-                const isSelected = sessions.some(
-                  (s) => s.appointmentDate === selectedDate && s.timeSlot === slot.startTime
-                );
-                return (
-                  <button
-                    key={slot.startTime}
-                    type="button"
-                    onClick={() => {
-                      setDefaultTimeSlot(slot.startTime);
-                      onChangeSessions([
-                        {
-                          id: `th-${selectedDate}-${slot.startTime}`,
-                          appointmentDate: selectedDate,
-                          timeSlot: slot.startTime,
-                          endTime: slot.endTime,
-                          stationNumber: null,
-                        },
-                      ]);
-                    }}
-                    className={cn(
-                      "flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-all cursor-pointer",
-                      isSelected
-                        ? "border-[#2563EB] bg-blue-50 ring-1 ring-[#2563EB]/30 text-blue-900"
-                        : "border-slate-200 bg-white text-slate-800 hover:border-blue-300 hover:bg-blue-50/40"
-                    )}
-                  >
-                    <span className="font-mono text-[11px] font-bold flex items-center gap-1">
-                      {formatTime12h(slot.startTime)}
-                      {isWalkIn &&
-                        selectedDate === clinicNow.todayStr &&
-                        timeToMinutes(slot.startTime) <= clinicNow.nowMinutes &&
-                        timeToMinutes(slot.endTime) > clinicNow.nowMinutes && (
-                          <span className="rounded bg-emerald-100 px-1 py-0.2 text-[8.5px] font-sans font-bold text-emerald-800">
-                            Now
-                          </span>
-                        )}
-                    </span>
-                    <span
+            <div className="space-y-2">
+              {patientBookedStartSlots.size > 0 && (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[10.5px] text-indigo-800">
+                  Patient already has{" "}
+                  <span className="font-bold">
+                    {Array.from(patientBookedStartSlots)
+                      .sort()
+                      .map((t) => formatTime12h(t))
+                      .join(", ")}
+                  </span>{" "}
+                  booked on {selectedDate}. You can select additional open timings below.
+                </div>
+              )}
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
+                {availableStartSlots.map((slot) => {
+                  const isAlreadyBooked = patientBookedStartSlots.has(slot.startTime);
+                  const isSelected = sessions.some(
+                    (s) => s.appointmentDate === selectedDate && s.timeSlot === slot.startTime
+                  );
+                  return (
+                    <button
+                      key={slot.startTime}
+                      type="button"
+                      disabled={isAlreadyBooked}
+                      onClick={() => toggleSingleDaySlot(slot)}
                       className={cn(
-                        "text-[9.5px] font-semibold",
-                        slot.openCount <= 2 ? "text-amber-700" : "text-emerald-700"
+                        "flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-all",
+                        isAlreadyBooked
+                          ? "border-indigo-200 bg-indigo-50/60 text-indigo-400 cursor-not-allowed"
+                          : isSelected
+                            ? "border-[#2563EB] bg-blue-50 ring-1 ring-[#2563EB]/30 text-blue-900 cursor-pointer"
+                            : "border-slate-200 bg-white text-slate-800 hover:border-blue-300 hover:bg-blue-50/40 cursor-pointer"
                       )}
                     >
-                      {slot.openCount} free · {slot.bookedCount}/{startMatrix?.config.stationCount ?? 6}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span className="font-mono text-[11px] font-bold flex items-center justify-between w-full gap-1">
+                        <span className="flex items-center gap-1">
+                          {isSelected && <CheckCircle2 className="h-3 w-3 text-[#2563EB] shrink-0" />}
+                          {formatTime12h(slot.startTime)}
+                        </span>
+                        {isAlreadyBooked ? (
+                          <span className="rounded bg-indigo-100 px-1 text-[8.5px] font-sans font-bold text-indigo-700">
+                            Booked
+                          </span>
+                        ) : isWalkIn &&
+                          selectedDate === clinicNow.todayStr &&
+                          timeToMinutes(slot.startTime) <= clinicNow.nowMinutes &&
+                          timeToMinutes(slot.endTime) > clinicNow.nowMinutes ? (
+                          <span className="rounded bg-emerald-100 px-1 text-[8.5px] font-sans font-bold text-emerald-800">
+                            Now
+                          </span>
+                        ) : null}
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[9.5px] font-semibold",
+                          isAlreadyBooked
+                            ? "text-indigo-500"
+                            : slot.openCount <= 2
+                              ? "text-amber-700"
+                              : "text-emerald-700"
+                        )}
+                      >
+                        {isAlreadyBooked
+                          ? "Already booked"
+                          : `${slot.openCount} free · ${slot.bookedCount}/${startMatrix?.config.stationCount ?? 6}`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -506,17 +615,28 @@ export function TherapyStationSlotPicker({
                             ))}
                           </select>
                         </td>
-                        <td className="px-2 py-1.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onChangeSessions(sessions.filter((r) => r.id !== sess.id))
-                            }
-                            aria-label="Remove date"
-                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                        <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => addExtraSlotOnDate(sess.appointmentDate)}
+                              title="Add another timing on this same day"
+                              className="inline-flex items-center gap-0.5 rounded border border-cyan-200 bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100 cursor-pointer"
+                            >
+                              <Plus className="h-2.5 w-2.5" />
+                              Slot
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChangeSessions(sessions.filter((r) => r.id !== sess.id))
+                              }
+                              aria-label="Remove date"
+                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -532,11 +652,42 @@ export function TherapyStationSlotPicker({
         </div>
       )}
 
-      {/* Compact Selected Summary */}
+      {/* Compact Selected Summary (supports 1 or multiple same-day slots) */}
       {sessions.length > 0 && bookingSpan === "single" && (
-        <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800">
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-          Selected {sessions[0].appointmentDate} at {formatTime12h(sessions[0].timeSlot)} (free station auto-assigned)
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+            <span>
+              {sessions.length} {sessions.length === 1 ? "slot" : "slots"} on {selectedDate}:
+            </span>
+            {sessions.map((s) => (
+              <span
+                key={s.id}
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-white px-2 py-0.5 font-mono text-[10px] text-emerald-900"
+              >
+                {formatTime12h(s.timeSlot)}
+                <button
+                  type="button"
+                  aria-label={`Remove ${formatTime12h(s.timeSlot)}`}
+                  onClick={() =>
+                    onChangeSessions(sessions.filter((row) => row.id !== s.id))
+                  }
+                  className="cursor-pointer text-emerald-600 hover:text-rose-600"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            ))}
+          </div>
+          {sessions.length > 1 && (
+            <button
+              type="button"
+              onClick={() => onChangeSessions([])}
+              className="text-[10px] font-semibold text-emerald-700 hover:text-rose-600 hover:underline cursor-pointer"
+            >
+              Clear all
+            </button>
+          )}
         </div>
       )}
 

@@ -837,6 +837,7 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - **`GET`** returns the tests still to be billed: `{ success, tests: [{ id, name }], isVisitBilled }`. `404` outside the person's branches, `503 NOT_SET_UP` until migration `0017` is applied.
 - **Billing**: lines of `POST /api/crm/invoices` and `PUT /api/crm/invoices/:id` accept `testOrderId`. A test of another patient, or one already billed or cancelled, answers `409 TEST_NOT_BILLABLE`, also when the bill is issued.
 - `GET /api/crm/notifications` adds `tests: [{ id, name, status, isWithdrawn }]` to alerts with `metadataJson.kind = "TEST_ORDER"`.
+- `GET /api/crm/notifications` (served by `StaffNotificationService.listInbox`) also adds `visit: { doctorId, therapies: [{ name, frequency, duration }], isPrescriptionSigned }` to rows with an `appointmentId`. Therapies come from the newest prescription of the visit (tests excluded) and may be from an unsigned draft. It is left out when the viewer can open none of Appointments, OPD or Patients, or the visit is outside their branches. `PATCH /api/crm/notifications/[id]` with `{ isActioned: false }` reopens a notification.
 - **RBAC Requirement**: `{ billing: ["read"] }` and the `billing` page.
 
 ### 46b. `GET / PUT / DELETE /api/crm/opd/rx-drafts`

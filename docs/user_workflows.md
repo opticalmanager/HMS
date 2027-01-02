@@ -85,7 +85,7 @@ flowchart LR
 1. **Order:** On General OPD, click an Investigations row, pick or type a test, and press Enter for the next row. There is always one empty row, and the same test cannot be added twice.
 2. **Save or Finalize:** The ticked tests appear in the Tests section of the prescription. Details entered there (eye, timing, notes) are kept. An approved prescription is not changed, and the doctor is told so. Autosave sends nothing.
 3. **Alert:** The receptionists of that branch get one notification with the patient, doctor and tests. A later save alerts them only about tests that were added or taken back.
-4. **Bill:** **Create Bill** on the notification opens Billing with the patient and the tests still to be billed. Prices come from the price list, and a test without a price is flagged. When the bill is issued the tests show as Billed for every receptionist and the alert is done.
+4. **Bill:** **Bill tests** on the notification opens Billing with the patient and the tests still to be billed. Prices come from the price list, and a test without a price is flagged. When the bill is issued the tests show as Billed for every receptionist and the alert is done.
 
 Tests added directly on the prescription page do not alert reception.
 
@@ -96,6 +96,13 @@ Tests added directly on the prescription page do not alert reception.
    - **Draft bills:** **Save Draft** on the New Invoice form keeps the bill without issuing it. The register lists it under `Drafts`, and **Continue** opens it in the same form (`/billing?draft=<id>`) to change, save again or issue. A draft adds nothing to dues or totals and cannot be paid, printed or sent on WhatsApp. Staff without **Issue Bills** can only save drafts. Entries on the form stay while the register is open.
 
 ---
+
+## Notification Inbox (bell panel and `/notifications`)
+
+1. **Open:** The bell in the top bar shows the unread count and opens a side panel (full screen on a phone). **Open full page** goes to `/notifications`, which adds search, type filters and a list beside the detail view.
+2. **Read:** Each notification is marked by type (test order, therapy, patient arrived, call to cabin, appointment, billing, consultation, mention). Opening one marks it read and shows why it was sent, the patient and visit, its tests or prescribed therapies, and the next steps.
+3. **Take over:** **Book appointment** and **Book therapy** open the booking form on the current screen with the patient (and the visit's doctor) filled in. **Bill tests**, **Create bill**, **Open in OPD**, **Patient chart** and **Open <source>** go to that screen. Only steps the person's Staff Access allows are shown.
+4. **Finish:** A notification is marked done when a booking from it succeeds or when someone presses **Mark done** (it can be reopened). Test orders are done when billed. Opening a screen does not mark it done.
 
 ## 5. Settings Hub, Printout Studio & Notification Governance (`/settings`)
 

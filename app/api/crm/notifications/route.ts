@@ -1,11 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/lib/drizzle";
 import { member } from "@/db/schema/auth";
 import { staffNotifications } from "@/db/schema/notifications";
 import { requireApiAccess, handleAuthError } from "@/lib/auth-guard";
-import { TestOrderService } from "@/services/domain/test-order-service";
+import { StaffNotificationService } from "@/services/domain/staff-notification-service";
 import { publishStaffNotification } from "@/lib/realtime/notification-bus";
 
 const createNotificationSchema = z.object({
@@ -36,7 +36,7 @@ const createNotificationSchema = z.object({
 
 export async function GET(request: NextRequest) {
   try {
-    const { clinicId, user } = await requireApiAccess({
+    const { clinicId, user, role } = await requireApiAccess({
       headers: request.headers,
       redirectIfUnauthorized: false, pathname: request.nextUrl.pathname,
     });
@@ -47,36 +47,12 @@ export async function GET(request: NextRequest) {
     const limit =
       Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 100) : 50;
 
-    const baseCondition = and(
-      eq(staffNotifications.organizationId, clinicId),
-      eq(staffNotifications.recipientUserId, user.id)
+    const inbox = await StaffNotificationService.listInbox(
+      { clinicId, userId: user.id, role },
+      { filter, limit }
     );
 
-    const listCondition =
-      filter === "unread"
-        ? and(baseCondition, eq(staffNotifications.isRead, false))
-        : filter === "pending"
-        ? and(baseCondition, eq(staffNotifications.isActioned, false))
-        : baseCondition;
-
-    const [rows, unreadCountRows] = await Promise.all([
-      db
-        .select()
-        .from(staffNotifications)
-        .where(listCondition)
-        .orderBy(desc(staffNotifications.createdAt))
-        .limit(limit),
-      db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(staffNotifications)
-        .where(and(baseCondition, eq(staffNotifications.isRead, false))),
-    ]);
-
-    return NextResponse.json({
-      success: true,
-      unreadCount: unreadCountRows[0]?.count ?? 0,
-      notifications: await TestOrderService.withTestStatus(clinicId, rows),
-    });
+    return NextResponse.json({ success: true, ...inbox });
   } catch (error) {
     return handleAuthError(error);
   }
