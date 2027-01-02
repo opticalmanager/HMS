@@ -25,19 +25,19 @@ export function FormSection({
   return (
     <section
       className={cn(
-        "rounded-xl border border-slate-300/85 bg-white shadow-xs ring-1 ring-slate-900/[0.03] overflow-hidden transition-shadow hover:shadow-sm",
+        "rounded-xl border border-slate-300 bg-white shadow-xs ring-1 ring-slate-900/[0.04] overflow-hidden transition-shadow hover:shadow-sm",
         className
       )}
     >
-      <div className="px-3 py-2 bg-slate-50/95 border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="h-4 w-1 rounded-full bg-blue-600 shrink-0" />
+      <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="h-3.5 w-1 rounded-full bg-blue-600 shrink-0" />
           <div className="min-w-0">
             <h3 className="text-xs font-bold text-slate-900 tracking-tight truncate">
               {title}
             </h3>
             {subtitle && (
-              <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+              <p className="text-[10.5px] text-slate-500 leading-tight">
                 {subtitle}
               </p>
             )}
@@ -45,7 +45,7 @@ export function FormSection({
         </div>
         {action}
       </div>
-      <div className="p-3 space-y-3">{children}</div>
+      <div className="p-2.5 space-y-2.5">{children}</div>
     </section>
   );
 }

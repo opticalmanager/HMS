@@ -98,32 +98,34 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
         title="Scleral Lens Fitting Assessment"
         subtitle="Wearing schedule, saline & cleaner regimen"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          <div>
-            <FieldLabel>Average Wearing Time</FieldLabel>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+          <div className="lg:col-span-2">
+            <FieldLabel>Avg Wearing</FieldLabel>
             <CompactSelect
+              compact
               fieldPath="averageWearingTimeHrs"
               value={data.averageWearingTimeHrs}
               onChange={(v) => onChange({ ...data, averageWearingTimeHrs: v })}
               options={WEARING_HRS_OPTIONS}
-              placeholder="- Select hrs -"
+              placeholder="Hrs"
               disabled={readOnly}
             />
           </div>
-          <div>
-            <FieldLabel>Waking Wearing Time</FieldLabel>
+          <div className="lg:col-span-2">
+            <FieldLabel>Waking Wear</FieldLabel>
             <CompactSelect
+              compact
               fieldPath="wakingWearingTimeHrs"
               value={data.wakingWearingTimeHrs}
               onChange={(v) => onChange({ ...data, wakingWearingTimeHrs: v })}
               options={WEARING_HRS_OPTIONS}
-              placeholder="- Select hrs -"
+              placeholder="Hrs"
               disabled={readOnly}
             />
           </div>
-          <div>
-            <FieldLabel>Age of Contact Lens</FieldLabel>
-            <div className="grid grid-cols-2 gap-2">
+          <div className="lg:col-span-3">
+            <FieldLabel>Age of Lens</FieldLabel>
+            <div className="grid grid-cols-2 gap-1.5">
               <CompactInput
                 fieldPath="ageOfContactLensYears"
                 value={data.ageOfContactLensYears}
@@ -141,8 +143,8 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
             </div>
           </div>
 
-          <div>
-            <FieldLabel>Usage of Saline</FieldLabel>
+          <div className="lg:col-span-2">
+            <FieldLabel>Saline Use</FieldLabel>
             <SegmentedChoice
               fieldPath="usageOfSaline"
               value={data.usageOfSaline}
@@ -151,7 +153,7 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
               disabled={readOnly}
             />
           </div>
-          <div>
+          <div className="lg:col-span-3">
             <FieldLabel>Daily Cleaner</FieldLabel>
             <CompactInput
               fieldPath="dailyCleaner"
@@ -161,7 +163,10 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
               disabled={readOnly}
             />
           </div>
-          <div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
+          <div className="lg:col-span-3">
             <FieldLabel>H/O Sleeping With CL</FieldLabel>
             <SegmentedChoice
               fieldPath="historySleepingWithCl"
@@ -171,17 +176,16 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
               disabled={readOnly}
             />
           </div>
-        </div>
-
-        <div>
-          <FieldLabel>Wearing Remarks</FieldLabel>
-          <CompactTextarea
-            fieldPath="wearingRemarks"
-            value={data.wearingRemarks}
-            onChange={(v) => onChange({ ...data, wearingRemarks: v })}
-            disabled={readOnly}
-            rows={2}
-          />
+          <div className="lg:col-span-9">
+            <FieldLabel>Wearing Remarks</FieldLabel>
+            <CompactTextarea
+              fieldPath="wearingRemarks"
+              value={data.wearingRemarks}
+              onChange={(v) => onChange({ ...data, wearingRemarks: v })}
+              disabled={readOnly}
+              rows={2}
+            />
+          </div>
         </div>
       </FormSection>
 
@@ -276,8 +280,8 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
               <CompactSelect compact fieldPath="overAcceptanceOd.sph" placeholder="Sph" value={data.overAcceptanceOd.sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, sph: v } })} disabled={readOnly} />
               <CompactSelect compact fieldPath="overAcceptanceOd.cyl" placeholder="Cyl" value={data.overAcceptanceOd.cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, cyl: v } })} disabled={readOnly} />
               <CompactSelect compact fieldPath="overAcceptanceOd.axis" placeholder="Axis" value={data.overAcceptanceOd.axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, axis: v } })} disabled={readOnly} />
-              <CompactSelect fieldPath="overAcceptanceOd.bcva" placeholder="BCVA" value={data.overAcceptanceOd.bcva} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
-              <CompactSelect fieldPath="overAcceptanceOd.addNear" placeholder="Add" value={data.overAcceptanceOd.addNear} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, addNear: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
+              <CompactSelect compact fieldPath="overAcceptanceOd.bcva" placeholder="BCVA" value={data.overAcceptanceOd.bcva} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
+              <CompactSelect compact fieldPath="overAcceptanceOd.addNear" placeholder="Add" value={data.overAcceptanceOd.addNear} onChange={(v) => onChange({ ...data, overAcceptanceOd: { ...data.overAcceptanceOd, addNear: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
             </div>
           </div>
 
@@ -298,8 +302,8 @@ export function ScleralLensForm({ data, onChange, readOnly }: ScleralLensFormPro
               <CompactSelect compact fieldPath="overAcceptanceOs.sph" placeholder="Sph" value={data.overAcceptanceOs.sph} options={SPH_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, sph: v } })} disabled={readOnly} />
               <CompactSelect compact fieldPath="overAcceptanceOs.cyl" placeholder="Cyl" value={data.overAcceptanceOs.cyl} options={CYL_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, cyl: v } })} disabled={readOnly} />
               <CompactSelect compact fieldPath="overAcceptanceOs.axis" placeholder="Axis" value={data.overAcceptanceOs.axis} options={AXIS_SUGGESTIONS} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, axis: v } })} disabled={readOnly} />
-              <CompactSelect fieldPath="overAcceptanceOs.bcva" placeholder="BCVA" value={data.overAcceptanceOs.bcva} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
-              <CompactSelect fieldPath="overAcceptanceOs.addNear" placeholder="Add" value={data.overAcceptanceOs.addNear} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, addNear: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
+              <CompactSelect compact fieldPath="overAcceptanceOs.bcva" placeholder="BCVA" value={data.overAcceptanceOs.bcva} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, bcva: v } })} options={VA_OPTIONS} disabled={readOnly} />
+              <CompactSelect compact fieldPath="overAcceptanceOs.addNear" placeholder="Add" value={data.overAcceptanceOs.addNear} onChange={(v) => onChange({ ...data, overAcceptanceOs: { ...data.overAcceptanceOs, addNear: v } })} options={NEAR_VA_OPTIONS} disabled={readOnly} />
             </div>
           </div>
         </div>
