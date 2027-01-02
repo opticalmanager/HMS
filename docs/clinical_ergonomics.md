@@ -117,3 +117,14 @@ All specialty forms (Refraction, History Sheet, Orthoptics, Myopia, RGP, Soft an
 
 ### Rows that are filled by clicking
 A list on a form (for example Investigations) has no Add button. Clicking a row opens its list of suggestions, Enter moves to the next row, one empty row always waits at the end, and a duplicate is refused with a message. Each named row can be removed.
+
+---
+
+## Page State Across Navigation
+
+Pages keep their view with `usePageState` (`hooks/usePageState.ts`), which works like `useState` and is held per browser tab, user, clinic and centre.
+
+- Save only record IDs, dates, tabs and filters. Never save patient names or phone numbers.
+- Text a person typed uses `{ memoryOnly: true }`.
+- Dates and the patient being seen use `{ daily: true }`.
+- Address parameters take priority over saved state.

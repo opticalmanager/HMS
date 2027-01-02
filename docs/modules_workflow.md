@@ -247,7 +247,7 @@ The audit log lists who changed what and when: bills issued, payments, approvals
 
 ### Patient Detail & Post-Finalize OPD Print Flow (`/patients/[id]` & `/opd`)
 - **OPD Consultation Finalize (`/opd`)**: Clicking **Finalize & Complete** saves dirty workup sheets, finalizes via `POST /api/crm/opd/consultations/:id/finalize` (with timeout safeguard), displays the **Patient Records Added Successfully** completion dialog, offers 1-click **Print Finalized Case Paper** (`opd_case_paper`), **Print Finalized Rx** (`opd_treatment`), and **Print Finalized Bill** (`opd_billing`) rendered via `UniversalPrintModal` using the clinic's saved Print Settings, and provides direct navigation to `/patients/[id]`. The page-header **Print Treatment Rx** / **Print OPD Case Paper** menu also passes the currently active workup reason. **Print Finalized Rx** and **Print Finalized Case Paper** print the currently active workup sheet (matched by `appointmentId` + `workupReason`), so multiple workups on one visit print independently without merging. Printout headers prefer the clinic's real branding (from the `clinic:branding` SWR cache) and never fall back to sample/dummy clinic or patient data when real record data is supplied.
-- **Patient Detail & Clinical Record (`/patients/[id]`)**: Displays demographics, allergies, OPD medical workups, finalized prescriptions, bills/invoices, and appointments, with template-driven print actions (`opd_treatment`, `opd_case_paper`, `opd_billing`, `opd_receipt`, `thermal_print`).
+- **Patient Detail & Clinical Record (`/patients/[id]`)**: Displays demographics, allergies, OPD medical workups, finalized prescriptions, bills/invoices, and appointments, with template-driven print actions (`opd_treatment`, `opd_case_paper`, `opd_billing`, `opd_receipt`, `thermal_print`). The page is built from `components/patients/profile/*`. `PatientCareService` joins prescriptions, orders and bills, and `lib/patients/visits.ts` groups the records by visit. One popup (`PatientDocumentModal`) opens every record, with one main button and the rest under **More**.
 
 
 ### Billing & Invoice Printout Flow (`/billing` & `/billing/invoices/[id]`)
@@ -258,7 +258,7 @@ The audit log lists who changed what and when: bills issued, payments, approvals
 
 ### Patients Directory & Clinical Record Hub (`/patients` & `/patients/[id]`)
 - **Left Navigation Entry (`/patients`)**: Displays KPI cards, live search (name/UHID/phone/city), multi-criteria filters (Gender, Age Group, Source, Allergies, Pending Balance, Active Centre), an industry-grade Patient Table with **WhatsApp Send** (`Prescription`, `Invoice`, `Medical Record`), **OPD**, **Book Appointment**, **Billing**, **AI Copilot**, and **View Profile** shortcuts.
-- **Patient Detail (`/patients/[id]`)**: Includes **Edit Profile** (`PATCH /api/crm/patients/:id`), **Send WhatsApp**, **Create Bill**, **AI Copilot**, **Book Appointment**, and template-driven printouts (`PrintoutEngine`).
+- **Patient Detail (`/patients/[id]`)**: Includes **Edit Profile** (`PATCH /api/crm/patients/:id`), **Send WhatsApp**, **Create Bill**, **AI Copilot**, **Book Appointment**, and template-driven printouts (`PrintoutEngine`). Tabs: Overview, Visits, Medicines, Bills, Documents, Forms. See "Patient Profile Workflow" in `docs/user_workflows.md`.
 
 
 ### Optical Stock & Store Inventory (`/inventory`)

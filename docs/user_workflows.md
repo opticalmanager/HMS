@@ -124,14 +124,27 @@ Tests added directly on the prescription page do not alert reception.
 
 ---
 
+## Patient Profile Workflow (`/patients/[id]`)
+
+1. **Top of the page**: name, MRD number, age and phone, allergies and conditions, **Book** and **Create bill**, other actions under **More**. Five tiles (Current medicines, Not billed, Balance due, Next visit, Consent form) open the matching tab.
+2. **Overview**: what needs attention, current medicines, and the latest visit as Seen → Prescribed → Billed → Paid.
+3. **Visits**: workup, prescription, tests, therapies and bill of each visit together.
+4. **Medicines**: dose, days left, quantity where it can be counted, and the bill status of every medicine. **Bill medicines** opens the bill form with the unbilled ones. Staff check the quantity and price, because a price is filled in only when the catalogue name matches exactly.
+5. **Bills**: billed, paid and due. Drafts are separate, and **Continue draft** opens the draft in the bill form, which is the only place where bills are edited.
+6. **Documents** lists the files first, with **Add document** on top. **Forms** is described below.
+7. Medicines prescribed before 2 January 2027 show **Not linked**, because older bills did not record which medicine they charged.
+
+The open tab is kept in the address (`?tab=medicines`).
+
 ## Digital Consent & Follow-Up Forms Workflow
 
-1. **Template Management (`Settings → Consent & Follow-Up Forms`)**: Browse 7 Consent (In-Clinic Only) + 6 Follow-Up templates, preview forms live, toggle active status, and edit `Appointment Type` codes.
-2. **In-Clinic Only Consent Policy**: Consent forms are **never** sent on WhatsApp or via public links during appointment booking or from OPD/Patient Profile; patients complete consent forms at the clinic.
+1. **Template Management (`Settings → Consent & Follow-Up Forms`)**: Browse 7 Consent + 6 Follow-Up templates, preview forms live, toggle active status, and edit `Appointment Type` codes.
+2. **Sending Forms**: Staff send a consent form or survey from the patient profile, or from the consent chip and therapy screens. The patient signs through a 14-day link on WhatsApp, or on the clinic tablet.
 3. **Follow-Up Surveys (`/forms/[token]`)**: Post-visit Follow-Up & Satisfaction Surveys can be sent via WhatsApp (`Send Follow-Up Survey` from Patient Profile) with mobile-first ratings and **Kokonut UI `SignaturePad`**.
 4. **OPD & Patient Profile**:
    - **OPD** displays a read-only **`Consent Form: Already Filled`** (green, opens signed viewer) or **`Consent Form: Not Filled`** indicator.
-   - **Patient Profile → Forms & Consents** tab tracks signed consents and follow-up surveys with View/Print (sandboxed SVG signature), Send Follow-Up Survey, and Revoke actions.
+   - **Patient Profile → Forms** groups forms as Waiting for the patient, Signed, and Expired or cancelled. "Send again" opens the send popup with the same form selected. Cancelling a link asks a second time.
+   - **Send popup**: pick the kind of form, search, and select one form. Nothing is selected by itself, and the chosen form is named beside the Send button.
 
 ### Therapy Slots & Stations Workflow (`S1–S6+`)
 1. **Configure (`/settings/therapy-slots`):** Choose Org Default or a specific branch, set start time (`09:40 AM`), closing time (`06:45 PM`), slot duration (`45`–`60` min default, `30`–`120` supported), active days, and parallel stations (`S1..S6+`) with optional custom room labels.
@@ -157,3 +170,23 @@ The floating icon opens a menu with two large buttons, **Dictate** and **Chat**,
 
 ### OPD Allergy Records
 The allergy pop-up on the OPD page saves to the patient's record. The same list shows on the patient page, in reports and on printouts, and a prescription with a conflicting medicine shows a warning, also for medicines of the same group.
+
+## Pages Keep Their Place
+
+Leaving a page and coming back shows it as it was left.
+
+| Page | What is kept |
+|---|---|
+| `/opd` | Open patient, queue date, queue drawer |
+| `/appointments` | Date, month, tab, calendar view, doctor filter, therapy view |
+| `/billing` | Tab, register filters and search, the patient or draft being billed |
+| `/patients` | Card filter, filters, search |
+| `/dashboard` | Date, card filter, filters, search, table page |
+| `/staff` | Doctors or Staff tab, search, inactive doctors toggle |
+| `/therapy-plans` | Filters, search, the open therapy plan |
+
+- A link that names a patient, bill, date or tab wins over what was kept.
+- Dates and the open patient are forgotten the next day.
+- Search text lasts until the browser is reloaded.
+- Each user, clinic and centre has its own view. Signing out or switching clinic clears it.
+- Not kept: settings pages, historical entry, and half-filled pop-up forms.
