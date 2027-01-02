@@ -851,7 +851,7 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 
 ### 46d. Prescribed medicines to bill: `GET /api/crm/medicine-orders?prescriptionId=<uuid>`
 - **Auth**: the `billing` page and `billing: read`. Limited to the person's branches.
-- **Returns** `{ success, medicines: [{ prescriptionId, prescriptionItem, name, quantity }], isVisitBilled }`: the medicines of an approved prescription that are on no issued bill. `quantity` is `null` when it cannot be counted from the dose (drops, syrups, "as told"), and staff enter it. No price is returned.
+- **Returns** `{ success, medicines: [{ prescriptionId, prescriptionItem, name, quantity }], isVisitBilled }`: the medicines of an approved prescription that are on no bill yet, not even a draft. `quantity` is `null` when it cannot be counted from the dose (drops, syrups, "as told"), and staff enter it. No price is returned.
 - **Billing**: lines of `POST /api/crm/invoices`, `PUT` and `PATCH /api/crm/invoices/:id` accept `prescriptionId` with `prescriptionItem` (the position of the medicine on the prescription). A medicine that is on another issued bill, twice on this bill, on an unapproved prescription or of another patient answers `409 MEDICINE_NOT_BILLABLE`, also when the bill is issued.
 - `/billing?patientId=…&medicines=<prescriptionId>` opens the bill form with these medicines filled in.
 

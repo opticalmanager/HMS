@@ -1,1 +1,0 @@
-{ "version": "0.0.1", "configurations": [ { "name": "throwaway", "runtimeExecutable": "C:/Program Files/Git/bin/bash.exe", "runtimeArgs": ["C:/Users/Gaurav/AppData/Local/Temp/claude/s/740992297544/scratchpad/pg/dev.sh"], "port": 3055 } ] }

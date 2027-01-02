@@ -1865,7 +1865,7 @@ export function InvoiceBuilder({
                           <option value="consultation">Consultation</option>
                           <option value="procedure">Procedure / Therapy</option>
                           <option value="lab_test">Diagnostics</option>
-                          <option value="medicine">Optical</option>
+                          <option value="medicine">{row.prescriptionId ? "Medicine" : "Optical"}</option>
                         </select>
                       </td>
                       <td className="p-0">

@@ -54,9 +54,41 @@ export function MedicineTable({
   showPrescribed?: boolean;
 }) {
   const showBilling = medicines.some((m) => m.bill);
+  const billing = (m: CareMedicine) =>
+    m.course.state === "DRAFT" ? (
+      <span className="text-slate-500">After approval</span>
+    ) : (
+      <BillStatusBadge bill={m.bill} />
+    );
+  const howToTake = (m: CareMedicine) =>
+    [m.dosage, m.frequency].filter(Boolean).join(" · ") || "Dose not stated";
+  const prescribed = (m: CareMedicine) =>
+    [shortDate(m.prescribedAt), m.doctorName].filter(Boolean).join(" · ");
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+    <>
+    {/* Phones get a list, so that the bill status never hides behind sideways scrolling. */}
+    <ul className="divide-y divide-slate-100 text-xs md:hidden">
+      {medicines.map((m) => (
+        <li key={`${m.prescriptionId}:${m.prescriptionItem}`} className="space-y-1.5 px-4 py-3">
+          <div className="flex items-start justify-between gap-3">
+            <p className="text-[13px] font-semibold text-slate-900">{m.name}</p>
+            {showBilling && <span className="shrink-0">{billing(m)}</span>}
+          </div>
+          <p className="text-slate-700">
+            {howToTake(m)}
+            {m.instructions && ` · ${m.instructions}`}
+          </p>
+          <CourseProgress medicine={m} />
+          <p className="text-slate-500">
+            {m.quantity != null && `Quantity ${m.quantity}`}
+            {m.quantity != null && showPrescribed && " · "}
+            {showPrescribed && prescribed(m)}
+          </p>
+        </li>
+      ))}
+    </ul>
+    <div className="overflow-x-auto max-md:hidden">
+      <table className="w-full min-w-[600px] border-collapse text-left text-xs">
         <thead>
           <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600">
             <th scope="col" className="px-4 py-2">Medicine</th>
@@ -74,14 +106,13 @@ export function MedicineTable({
                 {m.genericName && <p className="text-slate-500">{m.genericName}</p>}
                 {showPrescribed && (
                   <p className="text-slate-500">
-                    {shortDate(m.prescribedAt)}
-                    {m.doctorName && ` · ${m.doctorName}`}
+                    {prescribed(m)}
                   </p>
                 )}
               </td>
               <td className="px-4 py-2.5 text-slate-700">
                 <p className="font-medium text-slate-900">
-                  {[m.dosage, m.frequency].filter(Boolean).join(" · ") || "Not stated"}
+                  {howToTake(m)}
                 </p>
                 {m.instructions && <p>{m.instructions}</p>}
               </td>
@@ -93,7 +124,7 @@ export function MedicineTable({
               </td>
               {showBilling && (
                 <td className="px-4 py-2.5">
-                  <BillStatusBadge bill={m.bill} />
+                  {billing(m)}
                 </td>
               )}
             </tr>
@@ -101,6 +132,7 @@ export function MedicineTable({
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 
@@ -148,7 +180,7 @@ export function MedicinesTab({
         value={filter}
         onChange={setFilter}
         options={[
-          { id: "current", label: "Current", count: count("current") },
+          { id: "current", label: "Current and drafts", count: count("current") },
           { id: "past", label: "Past", count: count("past") },
           ...(hasBilling ? [{ id: "unbilled" as const, label: "Not billed", count: count("unbilled") }] : []),
           { id: "all", label: "All", count: count("all") },

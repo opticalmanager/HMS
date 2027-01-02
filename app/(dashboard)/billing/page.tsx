@@ -231,7 +231,7 @@ function BillingPageContent() {
         const tests = (testData?.tests ?? []) as Array<{ id: string; name: string }>;
         const therapies = ((therapyData?.orders ?? []) as TherapyOrderView[]).filter(canBillTherapy);
         if (tests.length + therapies.length + medicines.length === 0) {
-          toast.info("The orders of this visit are already billed or no longer needed.");
+          toast.info("Everything ordered is already on a bill, or no longer needed.");
           return;
         }
         const result = await fillBill(

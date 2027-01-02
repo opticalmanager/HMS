@@ -173,7 +173,7 @@ export function BillsTab({
                   const isDraft = inv.status === "DRAFT";
                   return (
                     <tr key={inv.id}>
-                      <td className="px-4 py-2.5">
+                      <td className="whitespace-nowrap px-4 py-2.5">
                         <button
                           type="button"
                           onClick={() => handlers.open(doc)}

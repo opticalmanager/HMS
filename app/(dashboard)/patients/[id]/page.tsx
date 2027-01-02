@@ -258,6 +258,7 @@ function PatientProfile() {
 
   const open = unbilledItems(care);
   const openCount = open.medicines.length + open.tests.length + open.therapies.length;
+  const hasUnlinked = care.medicines.some((m) => m.bill?.status === "NOT_LINKED");
   const currentCount = care.medicines.filter(isCurrentMedicine).length;
   const nextVisit = [...visits]
     .reverse()
@@ -285,7 +286,7 @@ function PatientProfile() {
           {
             label: "Not billed",
             value: plural(openCount, "item"),
-            hint: openCount > 0 ? "Needs a bill" : "All billed",
+            hint: openCount > 0 ? "Needs a bill" : hasUnlinked ? "Older ones not linked" : "Nothing open",
             tab: "bills" as const,
             tone: openCount > 0 ? "text-amber-700" : undefined,
           },

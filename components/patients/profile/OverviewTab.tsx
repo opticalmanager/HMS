@@ -122,8 +122,8 @@ export function OverviewTab({
   ];
 
   return (
-    <div className="grid grid-cols-1 items-start gap-3.5 lg:grid-cols-3">
-      <div className="min-w-0 space-y-3.5 lg:col-span-2">
+    <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-3">
+      <div className="min-w-0 space-y-3.5 xl:col-span-2">
         <Panel title="Needs attention">
           {tasks.length === 0 ? (
             <p className="flex items-center gap-2 px-4 py-3.5 text-[13px] text-slate-700">

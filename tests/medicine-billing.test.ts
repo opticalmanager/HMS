@@ -185,6 +185,8 @@ describe("Billing prescribed medicines", () => {
       await CounterBillService.createDraft(org, desk, bill(rx, [0])),
     ];
     assert.deepEqual(await statusOf(rx), ["DRAFT_BILL", "DRAFT_BILL"]);
+    // A new bill is not filled with what already waits on a draft.
+    assert.deepEqual((await MedicineBillingService.listBillable(org, rx, null))?.medicines, []);
 
     // The bill form reads a draft back with its link, GST and discount.
     const [item] = readDraftBill({ ...first, updatedAt: first.updatedAt.toISOString(), createdAt: first.createdAt.toISOString() }).items;

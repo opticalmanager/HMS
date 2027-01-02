@@ -54,7 +54,7 @@ export class MedicineBillingService {
       .orderBy(desc(invoices.createdAt));
   }
 
-  /** The medicines of one approved prescription that are not on an issued bill. */
+  /** The medicines of one approved prescription that are on no bill yet, not even a draft. */
   static async listBillable(
     organizationId: string,
     prescriptionId: string,
@@ -91,7 +91,7 @@ export class MedicineBillingService {
             .limit(1)
         : [],
     ]);
-    const billed = indexMedicineBills(bills.filter((bill) => bill.status !== "DRAFT"));
+    const billed = indexMedicineBills(bills);
     return {
       medicines: rx.itemsJson.flatMap((item, prescriptionItem) =>
         billed.has(medicineLinkKey({ prescriptionId, prescriptionItem }))
