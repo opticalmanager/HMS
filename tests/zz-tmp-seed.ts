@@ -13,6 +13,7 @@ async function main() {
   await db.insert(s.user).values({ id: userId, name: "Demo Owner", email: "owner@example.test", emailVerified: true });
   await db.insert(s.account).values({ id: id(), userId, accountId: userId, providerId: "credential", password: await hashPassword(password) });
   await db.insert(s.member).values({ organizationId: org, userId, role: "owner" });
+  await db.insert(s.profiles).values({ id: userId, organizationId: org, fullName: "Demo Owner", role: "owner" } as never);
   await db.insert(s.branches).values({ id: branchId, organizationId: org, name: "Main", branchCode: "MAIN", addressLine1: "1", city: "Pune", pincode: "411001", phone: "+919800000000" });
   await db.insert(s.doctors).values({ id: doctorId, organizationId: org, fullName: "Dr. Meera Rao", specialty: "Ophthalmology" });
   await db.insert(s.patients).values({ id: patientId, organizationId: org, branchId, uhid: "MRD-1001", fullName: "Asha Example", phone: "+919811111111", gender: "female", age: 34, allergies: ["Penicillin (severe)"] });
@@ -38,7 +39,7 @@ async function main() {
   await rx(v0, -40, "APPROVED", "Dry eye");
   await rx(v1, 0, "DRAFT", "Follow-up");
   const inv = async (no: string, status: "ISSUED" | "DRAFT" | "PAID", total: number, due: number, items: object[], appointmentId: string) =>
-    db.insert(s.invoices).values({ organizationId: org, branchId, patientId, appointmentId, invoiceNumber: no, status, paymentStatus: due === 0 ? "paid" : "partial", items, subtotal: String(total), taxTotal: "0", discountTotal: "0", grandTotal: String(total), amountPaid: String(total - due), balanceDue: String(due) } as never);
+    db.insert(s.invoices).values({ billerId: userId, organizationId: org, branchId, patientId, appointmentId, invoiceNumber: no, status, paymentStatus: due === 0 ? "paid" : "partial", items, subtotal: String(total), taxTotal: "0", discountTotal: "0", grandTotal: String(total), amountPaid: String(total - due), balanceDue: String(due) } as never);
   const line = (description: string, unitPrice: number, more = {}) => ({ id: id(), name: description, description, quantity: 1, unitPrice, amount: unitPrice, taxRate: 0, gstRate: 0, taxAmount: 0, total: unitPrice, ...more });
   await inv("INV-0002", "ISSUED", 740, 240, [line("Consultation", 500), line("Moxicip Eye Drops", 240, { prescriptionId: r1, prescriptionItem: 1 })], v1);
   await inv("INV-0001", "PAID", 500, 0, [line("Consultation", 500)], v0);
