@@ -17,6 +17,7 @@ import {
   Pill,
   Activity,
   AlertTriangle,
+  BellRing,
   Loader2,
   Maximize2,
 } from "lucide-react";
@@ -69,6 +70,8 @@ interface OpdPatientQueueDrawerProps {
   queue: Appointment[];
   activeAppointmentId?: string;
   onSelectAppointment: (appointment: Appointment) => void;
+  onCallToCabin?: (appointment: Appointment) => void;
+  callingAppointmentId?: string | null;
   onViewFullProfile?: (patientId: string, appointment: Appointment) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -80,6 +83,8 @@ export function OpdPatientQueueDrawer({
   queue,
   activeAppointmentId,
   onSelectAppointment,
+  onCallToCabin,
+  callingAppointmentId,
   onViewFullProfile,
   collapsed,
   onToggleCollapse,
@@ -546,6 +551,27 @@ export function OpdPatientQueueDrawer({
                     {apt.patientUhid && (
                       <span className="text-slate-400">{apt.patientUhid}</span>
                     )}
+                  </div>
+                )}
+
+                {onCallToCabin && apt.status === "arrived" && (
+                  <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={callingAppointmentId === apt.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCallToCabin(apt);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10.5px] font-bold text-blue-700 hover:bg-blue-600 hover:text-white transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {callingAppointmentId === apt.id ? (
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      ) : (
+                        <BellRing className="h-2.5 w-2.5" />
+                      )}
+                      Call to Cabin
+                    </button>
                   </div>
                 )}
 

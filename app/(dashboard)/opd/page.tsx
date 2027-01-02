@@ -138,7 +138,10 @@ export default function OpdPage() {
     };
   }, [activeBranchId, selectedDate, fetchOpdAppointmentRows]);
 
-  useKeepFresh(loadOpdAppointments, { everyMs: 45_000, events: ["hms-appointments-updated"] });
+  useKeepFresh(loadOpdAppointments, {
+    everyMs: 45_000,
+    events: ["hms-appointments-updated", "hms-staff-notifications-updated"],
+  });
 
   const mergedAppointments = dbAppointments;
 
@@ -436,12 +439,15 @@ export default function OpdPage() {
 
   const [callingToCabin, setCallingToCabin] = React.useState(false);
 
-  const handleCallToCabin = React.useCallback(async () => {
-    if (!selectedAppointment || callingToCabin) return;
+  const [callingToCabinId, setCallingToCabinId] = React.useState<string | null>(null);
+  const handleCallToCabin = React.useCallback(async (target?: Appointment) => {
+    const apt = target || selectedAppointment;
+    if (!apt || callingToCabinId) return;
+    setCallingToCabinId(apt.id);
     setCallingToCabin(true);
     try {
       const res = await fetch(
-        `/api/crm/appointments/${encodeURIComponent(selectedAppointment.id)}`,
+        `/api/crm/appointments/${encodeURIComponent(apt.id)}`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -457,11 +463,11 @@ export default function OpdPage() {
         return;
       }
       toast.success(
-        `Reception notified to send ${selectedAppointment.patientName || "patient"} to Doctor Cabin.`
+        `Reception notified to send ${apt.patientName || "patient"} to Doctor Cabin.`
       );
       setDbAppointments((prev) =>
         prev.map((a) =>
-          a.id === selectedAppointment.id ? { ...a, status: "in_consultation" } : a
+          a.id === apt.id ? { ...a, status: "in_consultation" } : a
         )
       );
       invalidateSwrCache("opd:appts:");
@@ -472,9 +478,10 @@ export default function OpdPage() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to notify reception");
     } finally {
+      setCallingToCabinId(null);
       setCallingToCabin(false);
     }
-  }, [selectedAppointment, callingToCabin, loadOpdAppointments]);
+  }, [selectedAppointment, callingToCabinId, loadOpdAppointments]);
 
   const cleanName = (selectedAppointment?.patientName || "Patient")
     .replace(/^(MR\.|MS\.|MRS\.|MASTER)\s+/i, "")
@@ -651,6 +658,8 @@ export default function OpdPage() {
           queue={mergedAppointments}
           activeAppointmentId={selectedAppointment?.id}
           onSelectAppointment={handleSelectPatientFromQueue}
+          onCallToCabin={(apt) => void handleCallToCabin(apt)}
+          callingAppointmentId={callingToCabinId}
           onViewFullProfile={(patientId, apt) =>
             setFullProfileTarget({ patientId, appointment: apt })
           }

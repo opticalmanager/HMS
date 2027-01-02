@@ -18,9 +18,12 @@ import {
   Send,
   Receipt,
   AlertCircle,
+  BellRing,
   Pencil,
   Loader2,
 } from "lucide-react";
+import { useStaffNotifications } from "@/hooks/useStaffNotifications";
+import { getNotificationKind } from "@/lib/notifications/presentation";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -89,6 +92,19 @@ export function AppointmentQueueDrawer({
   };
 
   // Filter appointments for the selected date
+  const { notifications } = useStaffNotifications({ enableStream: false });
+  const calledByApptId = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const n of notifications) {
+      if (n.isRead || !n.appointmentId) continue;
+      if (getNotificationKind(n) !== "cabin_call") continue;
+      if (!map.has(n.appointmentId)) {
+        map.set(n.appointmentId, n.senderName || n.metadataJson?.doctorName || "Doctor");
+      }
+    }
+    return map;
+  }, [notifications]);
+
   const dateAppointments = React.useMemo(() => {
     return appointments.filter((a) => {
       const matchesDate = a.appointmentDate === selectedDate;
@@ -413,6 +429,15 @@ export function AppointmentQueueDrawer({
                     >
                       {formatSessionLabel(apt)}
                     </Badge>
+                  )}
+                  {calledByApptId.has(apt.id) && (
+                    <span
+                      title={`Called to cabin by ${calledByApptId.get(apt.id)}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-900 animate-pulse"
+                    >
+                      <BellRing className="h-2.5 w-2.5 text-amber-700" />
+                      Called to Cabin
+                    </span>
                   )}
                 </div>
 

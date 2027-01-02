@@ -53,6 +53,7 @@ import { useActiveBranch } from "@/hooks/useActiveBranch";
 import { PrintDayScheduleModal } from "@/components/appointments/PrintDayScheduleModal";
 import { AppointmentDetailsPopover } from "@/components/appointments/AppointmentDetailsPopover";
 import { EditAppointmentModal } from "@/components/appointments/EditAppointmentModal";
+import { CabinCallBanner } from "@/components/appointments/CabinCallBanner";
 import {
   EnquiriesWaitlistPanel,
   type EnquiryTicketRow,
@@ -1436,6 +1437,9 @@ export default function AppointmentsPage() {
           });
         }}
       />
+
+      {/* 9. Real-Time Branch-Scoped "Call to Cabin" Popup */}
+      <CabinCallBanner activeBranchId={activeBranchId} />
     </div>
   );
 }
