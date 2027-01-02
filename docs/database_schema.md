@@ -382,6 +382,7 @@ Reason-driven outpatient consultation and specialty workup records:
 ### 12d. `test_orders` (`db/schema/test-orders.ts`, Migration `0017_test_orders.sql`)
 - One test that a doctor ordered on the General OPD form of a visit: `id`, `organizationId`, `branchId?`, `patientId`, `appointmentId`, `consultationId?`, `doctorId?`, `testName`, `testKey` (the name in lower case, for comparing), `status` (`ORDERED` | `BILLED` | `CANCELLED`), `invoiceId?`, `orderedByUserId?`, `orderedAt`, `billedAt?`, `cancelledAt?`, `createdAt`, `updatedAt`.
 - Unique on (`organization_id`, `appointment_id`, `test_key`), so saving a form again never orders a test twice. A test that the doctor takes back after it was billed stays `BILLED` with `cancelledAt` set.
+- An invoice line points to a prescribed medicine with `prescriptionId` and `prescriptionItem` (its position in `prescriptions.items_json`) in `invoices.items`. There is no table for this: the status of a medicine is read from the bills that are not `VOID`. Approved prescriptions cannot change, so the position stays right.
 - An invoice line points to its test with `testOrderId` in `invoices.items`. Issuing the bill sets `BILLED`, voiding it frees the test.
 - RLS is on without policies. Until the migration is applied forms save as before, without orders or alerts.
 

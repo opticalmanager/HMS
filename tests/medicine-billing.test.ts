@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/drizzle";
-import { branches, doctors, member, organizations, patients, prescriptions, user } from "@/db/schema";
+import { branches, doctors, invoices, member, organizations, patients, prescriptions, user } from "@/db/schema";
 import { buildBillLines } from "@/lib/eva/bill-prefill";
 import { readDraftBill } from "@/lib/billing/draft-bill";
 import {
@@ -23,6 +23,7 @@ import {
   MedicineBillingService,
   MedicineNotBillableError,
 } from "@/services/domain/medicine-billing-service";
+import { NotificationConfigService } from "@/services/domain/notification-config-service";
 import { PatientCareService } from "@/services/domain/patient-care-service";
 
 const RX = "11111111-1111-4111-8111-111111111111";
@@ -134,6 +135,8 @@ describe("Billing prescribed medicines", () => {
         phone: `+91981111111${i}`,
       }))
     );
+    // Issuing a bill reads these settings beside its transaction. Cached, one connection is enough.
+    await NotificationConfigService.resolveEventRuntimeConfig(org, "invoice.issued");
   });
   after(async () => {
     await db.delete(organizations).where(inArray(organizations.id, [org, otherOrg]));
@@ -200,6 +203,10 @@ describe("Billing prescribed medicines", () => {
     assert.equal(care.money?.unpaidBills, 1);
     assert.equal(care.money?.balanceDue, Number(first.grandTotal));
     assert.equal(unbilledItems(care).medicines.length, 0);
+
+    // A cancelled bill gives its medicines back.
+    await db.update(invoices).set({ status: "VOID" }).where(eq(invoices.id, first.id));
+    assert.deepEqual(await statusOf(rx), ["DRAFT_BILL", "NOT_BILLED"]);
   });
 
   test("two bills issued at the same moment charge a medicine once", async () => {
