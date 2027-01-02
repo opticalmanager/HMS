@@ -492,14 +492,9 @@ export function AppointmentQueueDrawer({
                 )}
 
                 {apt.status === "arrived" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => handleStatusChange(apt.id, "in_consultation")}
-                    className="h-6 text-[10px] bg-blue-600 hover:bg-blue-700 text-white px-2 rounded focus-visible:ring-2 focus-visible:ring-[#2563EB]"
-                  >
-                    Call to Cabin
-                  </Button>
+                  <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                    Arrived · Waiting for Doctor
+                  </span>
                 )}
 
                 {apt.status === "in_consultation" && (

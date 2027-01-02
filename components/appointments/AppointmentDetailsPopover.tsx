@@ -766,17 +766,6 @@ export function AppointmentDetailsPopover({
                 </Button>
               )}
 
-              {appointment.status === "arrived" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => handleStatusChange("in_consultation")}
-                  className="col-span-2 bg-blue-600 hover:bg-blue-700 text-white text-xs focus-visible:ring-2 focus-visible:ring-[#2563EB]"
-                >
-                  Call to Doctor Cabin
-                </Button>
-              )}
-
               {(appointment.status === "in_consultation" || appointment.status === "arrived") && (
                 <Button
                   type="button"
