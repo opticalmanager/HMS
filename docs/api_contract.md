@@ -849,6 +849,12 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - `GET /api/crm/notifications` adds `therapyOrders` to alerts with `metadataJson.kind = "THERAPY_ORDER"`.
 - **RBAC Requirement**: `{ appointment: ["read"] }` and the `billing` or `appointments` page.
 
+### 46d. Prescribed medicines to bill: `GET /api/crm/medicine-orders?prescriptionId=<uuid>`
+- **Auth**: the `billing` page and `billing: read`. Limited to the person's branches.
+- **Returns** `{ success, medicines: [{ prescriptionId, prescriptionItem, name, quantity }], isVisitBilled }`: the medicines of an approved prescription that are on no issued bill. `quantity` is `null` when it cannot be counted from the dose (drops, syrups, "as told"), and staff enter it. No price is returned.
+- **Billing**: lines of `POST /api/crm/invoices`, `PUT` and `PATCH /api/crm/invoices/:id` accept `prescriptionId` with `prescriptionItem` (the position of the medicine on the prescription). A medicine that is on another issued bill, twice on this bill, on an unapproved prescription or of another patient answers `409 MEDICINE_NOT_BILLABLE`, also when the bill is issued.
+- `/billing?patientId=…&medicines=<prescriptionId>` opens the bill form with these medicines filled in.
+
 ### 46b. `GET / PUT / DELETE /api/crm/opd/rx-drafts`
 - **Purpose**: The prescription that is being written, shared by the OPD pop-up and the prescription page (`RxDraftService`, `hooks/useRxDraft.ts`). It is not a prescription yet and is never printed or counted.
 - `PUT { appointmentId, draft, expectedUpdatedAt }` answers `409 { code: "CONFLICT", draft, updatedAt }` when another computer saved in between.
@@ -909,6 +915,11 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 
 
 ### 51. `GET /api/crm/patients/:id?include=records`
+- **`care`** (`PatientCareSummary` in `lib/patients/care-summary.ts`) sums up the patient: `medicines` (dose, course day and days left, countable quantity, bill status), `tests`, `therapies` and `money` (`billed`, `paid`, `balanceDue`, `unpaidBills`, `draftBills`). Draft bills are never part of the amounts.
+- Bill status is `NOT_BILLED`, `DRAFT_BILL`, `BILLED`, `PAID` or `NOT_LINKED`. `NOT_LINKED` is for prescriptions from before bills recorded their medicines (2 January 2027).
+- Without `billing: read`, `invoices` is empty, `care.money` is `null` and every medicine has `bill: null`.
+- Prescriptions also carry `therapiesJson`, `advice` and `followUpInstructions`.
+
 - **Purpose**: Loads a patient's profile along with tenant-scoped `appointments`, `opdConsultations` (medical workup sheets), `prescriptions`, and `invoices` from PostgreSQL for `/patients/[id]`.
 - **RBAC Requirement**: `{ patient: ["read"] }`.
 
@@ -973,10 +984,10 @@ All endpoints authenticate via `Authorization: Bearer <agent_token>` (`requireDo
 - `GET /api/crm/forms/templates?category=&activeOnly=` — Lists tenant form templates (auto-seeds 7 Consent + 6 Follow-Up defaults idempotently) with submission counts.
 - `PATCH /api/crm/forms/templates` — Updates `isActive`, `linkedAppointmentTypeCodes`, `title`, or `description` (`requireClinicSession({ clinic: ["update"] })`).
 - `GET /api/crm/forms/submissions?patientId=&appointmentId=&status=&category=` — Lists tenant form submissions (never exposes `tokenHash`).
-- `POST /api/crm/forms/submissions` — Creates a 14-day SHA-256 hashed link for `FOLLOW_UP` surveys only (rejects `CONSENT` templates with `403 CONSENT_IN_CLINIC_ONLY`), auto-revokes prior `PENDING` link for the same `(patientId, templateId)`, dispatches via WhatsApp outbox when enabled, and returns `publicUrl` + `whatsappFallbackUrl` (`wa.me`).
+- `POST /api/crm/forms/submissions` — Creates a 14-day SHA-256 hashed link for consent forms and `FOLLOW_UP` surveys, auto-revokes prior `PENDING` link for the same `(patientId, templateId)`, dispatches via WhatsApp outbox when enabled, and returns `publicUrl` + `whatsappFallbackUrl` (`wa.me`).
 - `GET /api/crm/forms/submissions/[id]` — Returns full signed record with immutable `templateSnapshotJson` and sanitized `signatureSvg` for staff viewing/printing.
 - `DELETE /api/crm/forms/submissions/[id]` — Revokes a `PENDING` link.
-- `GET /api/public/forms/[token]` — Unauthenticated token-hash lookup returning minimal non-PII context for `FOLLOW_UP` forms (blocks `CONSENT` templates with `403 CONSENT_IN_CLINIC_ONLY`).
+- `GET /api/public/forms/[token]` — Unauthenticated token-hash lookup returning minimal non-PII context for consent and follow-up forms.
 - `POST /api/public/forms/[token]` — Validates required responses, enforces Parent/Guardian signature for minors, sanitizes Kokonut SVG signature, writes immutable snapshot + SHA-256 content hash, and atomically marks `SUBMITTED` (blocks `CONSENT` templates with `403 CONSENT_IN_CLINIC_ONLY`).
 
 
