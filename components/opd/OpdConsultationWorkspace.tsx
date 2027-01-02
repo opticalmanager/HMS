@@ -12,6 +12,7 @@ import {
   AlertCircle,
   Lock,
   Pencil,
+  Pill,
   Sparkles,
   ArrowRight,
   User,
@@ -1442,41 +1443,82 @@ export function OpdConsultationWorkspace({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {onOpenPrescriptionModal && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => handleOpenPrescription()}
+              className="h-8 px-2.5 text-xs font-semibold gap-1.5 border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300 cursor-pointer"
+              title="Open Prescription (Rx)"
+            >
+              <Pill className="h-3.5 w-3.5 shrink-0" />
+              <span>Rx</span>
+              {rxCount > 0 && (
+                <span className="rounded-full bg-indigo-600 px-1.5 text-[10px] font-bold text-white leading-4">
+                  {rxCount}
+                </span>
+              )}
+            </Button>
+          )}
+          {onOpenBillingModal && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onOpenBillingModal()}
+              className="h-8 px-2.5 text-xs font-semibold gap-1.5 border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 hover:border-emerald-300 cursor-pointer"
+              title="Open Billing / Invoice"
+            >
+              <Receipt className="h-3.5 w-3.5 shrink-0" />
+              <span>Bill</span>
+              {billCount > 0 && (
+                <span className="rounded-full bg-emerald-600 px-1.5 text-[10px] font-bold text-white leading-4">
+                  {billCount}
+                </span>
+              )}
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => onOpenPrintModal(selectedReason)}
-            className="h-8 text-xs gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+            className="h-8 px-2.5 text-xs font-medium gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
             title="Select sections & print OPD form"
           >
-            <Printer className="h-3.5 w-3.5 text-slate-600" />
-            <span className="hidden sm:inline">Print</span>
+            <Printer className="h-3.5 w-3.5 text-slate-600 shrink-0" />
+            <span className="hidden md:inline">Print</span>
           </Button>
           <Button
             asChild
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 text-xs gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50"
+            className="h-8 px-2.5 text-xs font-medium gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50"
           >
-            <Link href={`/patients/${appointment.patientId}`}>
-              <User className="h-3.5 w-3.5 text-blue-600" />
-              <span className="hidden sm:inline">Patient Detail</span>
+            <Link href={`/patients/${appointment.patientId}`} title="Open full patient profile">
+              <User className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+              <span className="hidden xl:inline">Profile</span>
             </Link>
           </Button>
+
+          {(canEditFinalized || !isReadOnly) && (
+            <div className="hidden sm:block h-5 w-px bg-slate-200 mx-0.5 shrink-0" />
+          )}
+
           {isReadOnly && canEditFinalized && (
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={handleUnlockFinalized}
-              className="h-8 text-xs gap-1.5 border-amber-300 bg-amber-50/70 text-amber-800 hover:bg-amber-100 cursor-pointer"
+              className="h-8 px-3 text-xs font-semibold gap-1.5 border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 hover:border-amber-400 shadow-2xs cursor-pointer"
               title="Unlock this finalized form to make an audited clinical amendment"
             >
-              <Pencil className="h-3.5 w-3.5" />
-              Edit Finalized
+              <Pencil className="h-3.5 w-3.5 shrink-0" />
+              <span>Edit Finalized</span>
             </Button>
           )}
           {isEditingFinalized && (
@@ -1487,24 +1529,24 @@ export function OpdConsultationWorkspace({
                 size="sm"
                 onClick={handleCancelFinalizedEdit}
                 disabled={isSaving}
-                className="h-8 text-xs gap-1 border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                className="h-8 px-2.5 text-xs font-medium gap-1 border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
-                Cancel
+                <X className="h-3.5 w-3.5 shrink-0" />
+                <span>Cancel</span>
               </Button>
               <Button
                 type="button"
                 size="sm"
                 onClick={handleSave}
                 disabled={isSaving}
-                className="h-8 text-xs gap-1.5 bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
+                className="h-8 px-3 text-xs font-semibold gap-1.5 bg-amber-600 hover:bg-amber-700 text-white shadow-xs cursor-pointer"
               >
                 {isSaving ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                 ) : (
-                  <Save className="h-3.5 w-3.5" />
+                  <Save className="h-3.5 w-3.5 shrink-0" />
                 )}
-                Save Changes
+                <span>Save Changes</span>
               </Button>
             </>
           )}
@@ -1516,30 +1558,32 @@ export function OpdConsultationWorkspace({
                 size="sm"
                 onClick={handleSave}
                 disabled={isSaving || isFinalizing}
-                className="h-8 text-xs gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50 cursor-pointer"
+                className="h-8 px-2.5 text-xs font-semibold gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50 cursor-pointer"
               >
                 {isSaving ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                 ) : (
-                  <Save className="h-3.5 w-3.5" />
+                  <Save className="h-3.5 w-3.5 shrink-0" />
                 )}
-                {dirtyReasons.length > 1
-                  ? `Save All Drafts (${dirtyReasons.length})`
-                  : "Save Draft"}
+                <span>
+                  {dirtyReasons.length > 1
+                    ? `Save All (${dirtyReasons.length})`
+                    : "Save Draft"}
+                </span>
               </Button>
               <Button
                 type="button"
                 size="sm"
                 onClick={handleFinalize}
                 disabled={isSaving || isFinalizing}
-                className="h-8 text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+                className="h-8 px-3 text-xs font-semibold gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shadow-xs cursor-pointer"
               >
                 {isFinalizing ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                 ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                 )}
-                Finalize &amp; Complete
+                <span>Finalize &amp; Complete</span>
               </Button>
             </>
           )}
